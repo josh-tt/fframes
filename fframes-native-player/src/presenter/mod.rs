@@ -87,7 +87,7 @@ impl Presenter {
             video_aspect: model.video_aspect,
         };
 
-        presenter.resize()?;
+        presenter.resize(&model.state)?;
         Ok(presenter)
     }
 
@@ -100,15 +100,13 @@ impl Presenter {
         &self.layout
     }
 
-    /// Resizes the window images to the current window size.
-    pub(crate) fn resize(&mut self) -> PlayerResult<()> {
+    pub(crate) fn refresh_studio_layout(
+        &mut self,
+        state: &crate::studio::TimelineViewState,
+        rows: usize,
+    ) {
+        self.audio_rows = rows;
         let size = self.window.inner_size();
-        if size.width == 0 || size.height == 0 {
-            // Minimized, keep the old images around until the window is visible again.
-            return Ok(());
-        }
-
-        self.target.resize(size.width, size.height)?;
         let logical = size.to_logical::<f32>(self.window.scale_factor());
         self.studio_layout = StudioLayout::new(
             logical.width,
@@ -116,6 +114,21 @@ impl Presenter {
             self.audio_rows,
             self.video_aspect,
         );
+        if let Some(layout) = &mut self.studio_layout {
+            layout.apply_view_state(state, logical.height, rows);
+        }
+    }
+
+    /// Resizes the window images to the current window size.
+    pub(crate) fn resize(&mut self, state: &crate::studio::TimelineViewState) -> PlayerResult<()> {
+        let size = self.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            // Minimized, keep the old images around until the window is visible again.
+            return Ok(());
+        }
+
+        self.target.resize(size.width, size.height)?;
+        self.refresh_studio_layout(state, self.audio_rows);
         self.layout = ControlsLayout::new(
             &self.controls,
             &self.duration_label,

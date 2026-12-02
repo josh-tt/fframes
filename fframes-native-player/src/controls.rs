@@ -24,6 +24,13 @@ pub(crate) enum Control {
     Forward,
     Seek,
     Timeline,
+    LaneView(crate::studio::TimelineViewMode),
+    PreviewTimelineDivider,
+    TrackHeaderDivider,
+    TrackHeader(usize),
+    FollowPlayhead,
+    ToggleSelectedTrackHeight,
+    Zoom(crate::studio::ViewportAction),
     Scene(usize),
     /// The focus view: the video alone, with the dock.
     Focus,
@@ -435,17 +442,13 @@ impl Controls {
         canvas.save();
         press_into(canvas, rect, press);
 
-        let background = mix(
-            mix(TRANSPARENT, GHOST_HOVER, hover),
-            mix(GHOST_HOVER, GHOST_ACTIVE, hover),
-            on,
-        );
+        let (background, foreground) = ghost_colors(hover, on);
         if background.a() > 0 {
             paint.set_color(fade(background, reveal));
             canvas.draw_circle(rect.center(), rect.width() / 2., &paint);
         }
 
-        paint.set_color(fade(mix(TEXT_SECONDARY, TEXT, hover.max(on)), reveal));
+        paint.set_color(fade(foreground, reveal));
         draw_icon(canvas, icon, rect, scale, &paint);
         canvas.restore();
     }
@@ -537,7 +540,16 @@ pub(crate) fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// Shrinks what is drawn next around the middle of `rect` by how far it is pressed.
-fn press_into(canvas: &Canvas, rect: Rect, press: f32) {
+pub(crate) fn ghost_colors(hover: f32, on: f32) -> (Color, Color) {
+    let background = mix(
+        mix(TRANSPARENT, GHOST_HOVER, hover),
+        mix(GHOST_HOVER, GHOST_ACTIVE, hover),
+        on,
+    );
+    (background, mix(TEXT_SECONDARY, TEXT, hover.max(on)))
+}
+
+pub(crate) fn press_into(canvas: &Canvas, rect: Rect, press: f32) {
     if press <= 0. {
         return;
     }

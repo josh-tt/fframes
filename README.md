@@ -297,6 +297,8 @@ libraries and takes under a minute on a fast machine; other targets and feature 
 compile them from source (up to ~20 minutes). Later builds take seconds. `--backend cpu` skips Skia (no preview window, slower renders). To track `main`, install with
 `--git https://github.com/dmtrKovalenko/fframes`.
 
+See the [native preview timeline](fframes-native-player/TIMELINE.md) for track views, navigation and controls.
+
 ## Requirements
 
 [Rust](https://www.rust-lang.org/learn/get-started) and, for working on the editor, [NodeJS](https://nodejs.org/en/download/).

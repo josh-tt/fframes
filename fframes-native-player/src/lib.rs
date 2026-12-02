@@ -26,7 +26,7 @@
 //! - click a scene to jump to its start, or drag across the timeline to scrub
 //! - `[` / `]`: previous/next scene start, `t`: switch between the studio and the focus view
 //! - scroll the audio lanes to browse overlapping clips
-//! - `r`: toggle looping, `f`: full screen, `q`/`Esc`: quit
+//! - `r`: toggle looping, `f`: full screen, `Esc`: quit
 //!
 //! [`play`] must be called from the main thread and only once per process (a winit
 //! requirement on macOS).
@@ -168,7 +168,12 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
                 options.media,
                 thumbnail_count,
                 aspect,
-            ),
+            )
+            .with_preview_lanes(
+                video.preview_stem_lanes(),
+                video.preview_region_lanes(),
+                options.media,
+            )?,
             fps: TVideo::FPS,
             duration_in_frames: timeline.duration_in_frames,
             background: TVideo::BACKGROUND_COLOR,

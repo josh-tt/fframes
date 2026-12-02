@@ -5,6 +5,38 @@ use crate::{
     TimeBase, scenes::*,
 };
 
+/// Stable project-defined instrument identity shared by stem and region preview lanes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PreviewTrackId(pub String);
+
+impl From<&str> for PreviewTrackId {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+/// One fixed native-preview row for all placements of a file in the resolved audio map.
+pub struct PreviewStemLane<'a> {
+    /// Unique within this view and shared across views of the same instrument.
+    pub track_id: PreviewTrackId,
+    /// Track label and its position in the returned list determine the display order.
+    pub name: &'a str,
+    /// Media file used by the audio track. An unused file leaves an empty lane.
+    pub file: &'a str,
+}
+
+/// One fixed preview lane with regions measured in seconds from the start of the video.
+pub struct PreviewRegionLane<'a> {
+    /// Unique within this view and shared across views of the same instrument.
+    pub track_id: PreviewTrackId,
+    /// Name displayed in the native timeline.
+    pub name: &'a str,
+    /// Optional aligned stem used to draw waveform slices.
+    pub stem: Option<&'a str>,
+    /// Display ranges on this lane. Audio playback is defined independently by `Video::audio`.
+    pub regions: Vec<std::ops::Range<f64>>,
+}
+
 /// The base fframes video trait. It represents how to render a video for a struct which becomes an
 /// input of the video.
 pub trait Video: Sync + Sized {
@@ -24,6 +56,16 @@ pub trait Video: Sync + Sized {
 
     /// Defines the audio timeline of the video (when and how long audio tracks are played)
     fn audio(&self) -> AudioMap<'_>;
+
+    /// Optional named stem lanes, in display order. These only affect the native preview.
+    fn preview_stem_lanes(&self) -> Vec<PreviewStemLane<'_>> {
+        Vec::new()
+    }
+
+    /// Optional fixed region lanes. Press V to cycle the available preview layouts.
+    fn preview_region_lanes(&self) -> Vec<PreviewRegionLane<'_>> {
+        Vec::new()
+    }
 
     /// Defines the scenes timeline of the video.
     /// Each scene is an dyn object which implements the `Scene` trait.

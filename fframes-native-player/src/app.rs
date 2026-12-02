@@ -15,7 +15,7 @@ use crate::motion::{Intent, Motion, Timing};
 use crate::options::PlayerBackend;
 use crate::presenter::Presenter;
 use crate::scheduler::Scheduler;
-use crate::studio::{Studio, StudioLayout, StudioScroll};
+use crate::studio::{Studio, StudioLayout};
 use fframes_skia_renderer::skia_safe::Point;
 
 /// The focus dock hides after this long without pointer movement while playing.
@@ -119,7 +119,7 @@ pub(crate) struct App<'s> {
     /// The newest destination under the pointer while a native frame is being prepared.
     scrub_target: Option<usize>,
     studio_open: bool,
-    scroll: StudioScroll,
+    track_list_focused: bool,
 
     stats_since: Instant,
     /// New frames drawn into the window since `stats_since`. Frames taken from the
@@ -181,7 +181,7 @@ impl<'s> App<'s> {
             scene_press_axis: 0.,
             scrub_target: None,
             studio_open: true,
-            scroll: StudioScroll::default(),
+            track_list_focused: false,
             stats_since: now,
             frames_shown: 0,
             presented: None,
@@ -363,12 +363,25 @@ impl<'s> App<'s> {
         let second = self.config.fps as i64;
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_play_with_flash(),
-            Key::Named(NamedKey::Escape) | Key::Character("q") => event_loop.exit(),
+            Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Named(NamedKey::ArrowLeft) | Key::Character("h") => {
                 self.seek_to_frame(frame - second);
             }
             Key::Named(NamedKey::ArrowRight) | Key::Character("l") => {
                 self.seek_to_frame(frame + second);
+            }
+            Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
+                if self.track_list_focused
+                    && self.studio_open
+                    && self.config.studio.selected_row().is_some() =>
+            {
+                let row = self.config.studio.selected_row().unwrap();
+                let next = if key == NamedKey::ArrowUp {
+                    row.saturating_sub(1)
+                } else {
+                    (row + 1).min(self.config.studio.audio_rows() - 1)
+                };
+                self.select_track(next);
             }
             Key::Named(NamedKey::ArrowDown) | Key::Character("j" | ",") => self.step(frame - 1),
             Key::Named(NamedKey::ArrowUp) | Key::Character("k" | ".") => self.step(frame + 1),
@@ -384,6 +397,25 @@ impl<'s> App<'s> {
             Key::Character("b") => {
                 self.controls_enabled = !self.controls_enabled;
                 self.needs_redraw = true;
+            }
+            Key::Character(key @ ("+" | "=" | "-" | "w" | "s" | "a" | "d" | "\\"))
+                if self.studio_open =>
+            {
+                use crate::studio::ViewportAction::*;
+                let action = match key {
+                    "+" | "=" => In,
+                    "-" => Out,
+                    "w" => Taller,
+                    "s" => Shorter,
+                    "a" => PanEarlier,
+                    "d" => PanLater,
+                    _ => Reset,
+                };
+                self.apply_zoom(action);
+            }
+            Key::Character("v") if !event.repeat => {
+                self.config.studio.cycle_lane_view();
+                self.refresh_lane_view();
             }
             Key::Character("t") => self.toggle_studio(),
             Key::Character("[" | "]") => {
@@ -405,6 +437,47 @@ impl<'s> App<'s> {
     fn step(&mut self, frame: i64) {
         let frame = frame.clamp(0, self.last_frame() as i64) as u64;
         self.seek_to(frame, false);
+    }
+
+    fn select_track(&mut self, row: usize) {
+        self.config.studio.select_track(row);
+        if let Some(layout) = self
+            .presenter
+            .as_ref()
+            .and_then(|p| p.studio_layout.as_ref())
+        {
+            let mut scroll = self.config.studio.state.scroll;
+            layout.reveal_row(&self.config.studio, row, &mut scroll);
+            self.config.studio.state.scroll = scroll;
+        }
+        self.needs_redraw = true;
+    }
+
+    fn apply_zoom(&mut self, action: crate::studio::ViewportAction) {
+        if matches!(
+            action,
+            crate::studio::ViewportAction::PanEarlier | crate::studio::ViewportAction::PanLater
+        ) {
+            self.config.studio.state.follow_playhead = false;
+        }
+        let frame = self.playhead() as usize;
+        if self.studio_layout().is_some_and(|l| !l.portrait) {
+            self.config
+                .studio
+                .state
+                .viewport
+                .adjust(action, frame, self.config.duration_in_frames);
+            self.refresh_lane_view();
+            self.needs_redraw = true;
+        }
+    }
+
+    fn refresh_lane_view(&mut self) {
+        if let Some(presenter) = &mut self.presenter {
+            presenter
+                .refresh_studio_layout(&self.config.studio.state, self.config.studio.audio_rows());
+        }
+        self.needs_redraw = true;
     }
 
     fn studio_layout(&self) -> Option<&StudioLayout> {
@@ -522,7 +595,13 @@ impl<'s> App<'s> {
         if self.studio_open
             && let Some(layout) = self.studio_layout()
         {
-            return layout.hit(point, &self.config.studio);
+            return layout
+                .header_at(
+                    point,
+                    &self.config.studio,
+                    self.config.studio.state.scroll.audio,
+                )
+                .or_else(|| layout.hit(point, &self.config.studio));
         }
         if self.controls_visible
             && let Some(control) = self
@@ -576,6 +655,28 @@ impl<'s> App<'s> {
         self.cursor_inside = true;
         self.last_pointer_activity = Instant::now();
 
+        if self.drag == Some(Control::TrackHeaderDivider) {
+            let x = self.pointer().x;
+            if let Some(layout) = self.studio_layout() {
+                self.config.studio.state.track_header_width =
+                    x.clamp(48., layout.stage.width() - 160.);
+                self.refresh_lane_view();
+                self.needs_redraw = true;
+            }
+        }
+        if self.drag == Some(Control::PreviewTimelineDivider) {
+            let y = self.pointer().y;
+            if let Some(window) = &self.window {
+                let height = window
+                    .inner_size()
+                    .to_logical::<f32>(window.scale_factor())
+                    .height
+                    .max(1.);
+                self.config.studio.state.preview_height_fraction = Some((y / height).clamp(0., 1.));
+                self.refresh_lane_view();
+                self.needs_redraw = true;
+            }
+        }
         if matches!(self.drag, Some(Control::Scene(_)))
             && self.studio_layout().is_some_and(|ui| {
                 (ui.time_axis(self.pointer()) - self.scene_press_axis).abs() >= 3.
@@ -595,6 +696,8 @@ impl<'s> App<'s> {
             if let Some(window) = &self.window {
                 window.set_cursor(match hovered {
                     None | Some(Control::Bar) => CursorIcon::Default,
+                    Some(Control::TrackHeaderDivider) => CursorIcon::EwResize,
+                    Some(Control::PreviewTimelineDivider) => CursorIcon::NsResize,
                     Some(Control::Timeline)
                         if self.studio_layout().is_some_and(|ui| ui.portrait) =>
                     {
@@ -624,6 +727,10 @@ impl<'s> App<'s> {
         let second = self.config.fps as i64;
 
         let control = self.control_under_cursor();
+        self.track_list_focused = matches!(
+            control,
+            Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
+        );
         self.pressed = control.filter(|control| {
             matches!(
                 control,
@@ -632,6 +739,10 @@ impl<'s> App<'s> {
                     | Control::Forward
                     | Control::Loop
                     | Control::Fullscreen
+                    | Control::FollowPlayhead
+                    | Control::ToggleSelectedTrackHeight
+                    | Control::Zoom(_)
+                    | Control::LaneView(_)
                     | Control::Focus
             )
         });
@@ -655,6 +766,26 @@ impl<'s> App<'s> {
                 self.seek_to(frame as u64, playing);
             }
             Some(Control::Fullscreen) => self.toggle_fullscreen(),
+            Some(Control::TrackHeader(row)) => self.select_track(row),
+            Some(Control::FollowPlayhead) => {
+                self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
+            }
+            Some(Control::ToggleSelectedTrackHeight)
+                if self.config.studio.selected_row().is_some() =>
+            {
+                self.config.studio.state.selected_track_height_expanded =
+                    !self.config.studio.state.selected_track_height_expanded;
+                self.select_track(self.config.studio.selected_row().unwrap());
+            }
+            Some(Control::ToggleSelectedTrackHeight) => {}
+            Some(Control::Zoom(action)) => self.apply_zoom(action),
+            Some(Control::LaneView(kind)) => {
+                self.config.studio.select_lane_view(kind);
+                self.refresh_lane_view();
+            }
+            Some(control @ (Control::PreviewTimelineDivider | Control::TrackHeaderDivider)) => {
+                self.set_drag(Some(control))
+            }
             Some(Control::Bar) => {}
             Some(Control::PlayPause) => self.toggle_play(),
             // Clicking the video itself toggles playback too
@@ -689,12 +820,23 @@ impl<'s> App<'s> {
             motion: self.motion.sample(Instant::now()),
         };
 
+        if self.config.studio.state.follow_playhead
+            && self.studio_layout().is_some_and(|layout| !layout.portrait)
+            && self
+                .config
+                .studio
+                .state
+                .viewport
+                .page_to(controls.frame, controls.duration_in_frames)
+        {
+            self.refresh_lane_view();
+        }
         if let Some(presenter) = self.presenter.as_mut() {
             presenter.present(
                 self.current.as_ref().map(|(_, tree)| tree),
                 &controls,
                 &self.config.studio,
-                &self.scroll,
+                &self.config.studio.state.scroll,
             )?;
 
             let position = self.current.as_ref().map(|(position, _)| *position);
@@ -764,7 +906,11 @@ impl ApplicationHandler<FrameReady> for App<'_> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                if let Some(Err(err)) = self.presenter.as_mut().map(Presenter::resize) {
+                if let Some(Err(err)) = self
+                    .presenter
+                    .as_mut()
+                    .map(|p| p.resize(&self.config.studio.state))
+                {
                     return self.fail(event_loop, err);
                 }
                 self.invalidate_view();
@@ -787,12 +933,14 @@ impl ApplicationHandler<FrameReady> for App<'_> {
                     .as_ref()
                     .and_then(|p| p.studio_layout.as_ref())
                 {
+                    let mut scroll = self.config.studio.state.scroll;
                     ui.scroll(
                         &self.config.studio,
-                        &mut self.scroll,
+                        &mut scroll,
                         point,
                         isize::from(dy < 0.) - isize::from(dy > 0.),
                     );
+                    self.config.studio.state.scroll = scroll;
                     self.hovered = self.control_under_cursor();
                     self.needs_redraw = true;
                 }
@@ -865,6 +1013,18 @@ mod tests {
             #[cfg(feature = "audio")]
             None,
         )
+    }
+
+    #[test]
+    fn manual_pan_disengages_follow_without_seeking() {
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.seek_to(32, false);
+        app.config.studio.state.follow_playhead = true;
+        app.apply_zoom(crate::studio::ViewportAction::PanEarlier);
+        assert!(!app.config.studio.state.follow_playhead);
+        assert_eq!(app.clock.position(), 32);
+        assert!(!app.clock.is_playing());
     }
 
     #[test]

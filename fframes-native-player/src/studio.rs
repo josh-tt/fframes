@@ -20,13 +20,69 @@ use crate::controls::{
 pub(crate) struct Studio {
     pub index: TimelineIndex,
     pub video_aspect: f32,
-    audio: Vec<Vec<Clip>>,
+    views: Vec<LaneView>,
+    pub state: TimelineViewState,
     thumbnails: Vec<Option<Image>>,
     /// When each thumbnail arrived, so it can fade in instead of popping.
     thumbnail_arrivals: Vec<Option<Instant>>,
     thumbnail_revision: u64,
 }
 
+pub(crate) struct TimelineViewState {
+    selected_track_id: Option<fframes::PreviewTrackId>,
+    pub follow_playhead: bool,
+    pub selected_track_height_expanded: bool,
+    active_view: usize,
+    pub viewport: TimelineViewport,
+    pub scroll: StudioScroll,
+    pub track_header_width: f32,
+    pub preview_height_fraction: Option<f32>,
+}
+
+impl Default for TimelineViewState {
+    fn default() -> Self {
+        Self {
+            selected_track_id: None,
+            follow_playhead: false,
+            selected_track_height_expanded: false,
+            active_view: 0,
+            viewport: Default::default(),
+            scroll: Default::default(),
+            track_header_width: 138.,
+            preview_height_fraction: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimelineViewMode {
+    Regions,
+    Stems,
+    Packed,
+}
+
+struct LaneView {
+    kind: TimelineViewMode,
+    lanes: Vec<TimelineLane>,
+}
+
+struct TimelineLane {
+    track_id: Option<fframes::PreviewTrackId>,
+    label: String,
+    clips: Vec<Clip>,
+}
+
+impl TimelineLane {
+    fn packed(clips: Vec<Clip>) -> Self {
+        Self {
+            track_id: None,
+            label: String::new(),
+            clips,
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Clip {
     name: String,
     frames: Range<usize>,
@@ -70,11 +126,145 @@ impl Studio {
         Self {
             index,
             video_aspect,
-            audio: pack_clips(clips),
+            views: vec![LaneView {
+                kind: TimelineViewMode::Packed,
+
+                lanes: pack_clips(clips)
+                    .into_iter()
+                    .map(TimelineLane::packed)
+                    .collect(),
+            }],
+            state: TimelineViewState::default(),
             thumbnails: vec![None; thumbnail_count],
             thumbnail_arrivals: vec![None; thumbnail_count],
             thumbnail_revision: 0,
         }
+    }
+
+    pub fn with_preview_lanes<'m>(
+        mut self,
+        stems: Vec<fframes::PreviewStemLane<'_>>,
+        lanes: Vec<fframes::PreviewRegionLane<'_>>,
+        media: Option<&'m dyn MediaProvider<'m>>,
+    ) -> crate::PlayerResult<Self> {
+        for (mode, ids) in [
+            (
+                "Stems",
+                stems.iter().map(|lane| &lane.track_id).collect::<Vec<_>>(),
+            ),
+            ("Regions", lanes.iter().map(|lane| &lane.track_id).collect()),
+        ] {
+            let mut seen = std::collections::HashSet::new();
+            for id in ids {
+                if !seen.insert(id) {
+                    return Err(crate::PlayerError::PreviewLanes(format!(
+                        "duplicate track ID {:?} in {mode}",
+                        id.0
+                    )));
+                }
+            }
+        }
+
+        let fps = self.index.fps as f64;
+        let duration = self.index.duration_in_frames as f64 / fps;
+        if !stems.is_empty() {
+            let packed = &self.view().lanes;
+            let stem_view = LaneView {
+                kind: TimelineViewMode::Stems,
+                lanes: stems
+                    .iter()
+                    .map(|s| {
+                        let mut clips: Vec<_> = packed
+                            .iter()
+                            .flat_map(|lane| &lane.clips)
+                            .filter(|clip| clip.name == s.file)
+                            .cloned()
+                            .collect();
+                        clips.sort_by_key(|clip| clip.frames.start);
+                        TimelineLane {
+                            track_id: Some(s.track_id.clone()),
+                            label: s.name.to_owned(),
+                            clips,
+                        }
+                    })
+                    .collect(),
+            };
+            self.views.insert(0, stem_view);
+        }
+        let mut regions = LaneView {
+            kind: TimelineViewMode::Regions,
+            lanes: Vec::new(),
+        };
+        for lane in lanes {
+            let audio = lane.stem.and_then(|file| media?.resolve_audio(file));
+            let clips = lane
+                .regions
+                .into_iter()
+                .filter_map(|range| {
+                    if !range.start.is_finite() || !range.end.is_finite() {
+                        return None;
+                    }
+                    let start = range.start.max(0.);
+                    let end = range.end.min(duration);
+                    if start >= end {
+                        return None;
+                    }
+                    Some(Clip {
+                        name: lane.name.to_owned(),
+                        frames: (start * fps).floor() as usize..(end * fps).ceil() as usize,
+                        waveform: match audio {
+                            Some(AudioData::Preloaded(data)) => {
+                                Some(waveform_bins(data, start, end - start, 32))
+                            }
+                            _ => None,
+                        },
+                    })
+                })
+                .collect();
+            regions.lanes.push(TimelineLane {
+                track_id: Some(lane.track_id),
+                label: lane.name.to_owned(),
+                clips,
+            });
+        }
+        if !regions.lanes.is_empty() {
+            self.views.insert(0, regions);
+        }
+        self.state.preview_height_fraction = self.has_custom_lanes().then_some(0.35);
+        Ok(self)
+    }
+
+    fn view(&self) -> &LaneView {
+        &self.views[self.state.active_view]
+    }
+
+    pub fn selected_row(&self) -> Option<usize> {
+        let id = self.state.selected_track_id.as_ref()?;
+        self.view()
+            .lanes
+            .iter()
+            .position(|lane| lane.track_id.as_ref() == Some(id))
+    }
+
+    pub fn select_track(&mut self, row: usize) {
+        if let Some(id) = self
+            .view()
+            .lanes
+            .get(row)
+            .and_then(|lane| lane.track_id.as_ref())
+        {
+            self.state.selected_track_id = Some(id.clone());
+        }
+    }
+
+    pub fn select_lane_view(&mut self, kind: TimelineViewMode) {
+        if let Some(index) = self.views.iter().position(|view| view.kind == kind) {
+            self.state.active_view = index;
+        }
+    }
+
+    pub fn cycle_lane_view(&mut self) {
+        self.state.active_view = (self.state.active_view + 1) % self.views.len();
     }
 
     pub fn set_thumbnail(&mut self, slot: usize, image: Image, now: Instant) {
@@ -126,8 +316,12 @@ impl Studio {
         }
     }
 
+    pub fn has_custom_lanes(&self) -> bool {
+        self.views.len() > 1
+    }
+
     pub fn audio_rows(&self) -> usize {
-        self.audio.len()
+        self.view().lanes.len()
     }
 }
 
@@ -154,13 +348,16 @@ pub(crate) fn thumbnail(tree: &fframes::usvgr::Tree, bg: fframes::Color) -> Opti
 // A source envelope in unit coordinates, computed once per clip. Include both channels
 // and keep silence past EOF when a cue extends beyond the source.
 fn waveform(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64) -> Path {
-    const BINS: usize = 512;
+    waveform_bins(data, offset, seconds, 512)
+}
+
+fn waveform_bins(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64, bins: usize) -> Path {
     let rate = f64::from(data.sample_rate);
     let (left, right) = data.channels();
     let mut path = PathBuilder::new();
     path.move_to((0., 1.));
-    let sample = |i: usize| ((offset + seconds * i as f64 / BINS as f64) * rate) as usize;
-    for i in 0..BINS {
+    let sample = |i: usize| ((offset + seconds * i as f64 / bins as f64) * rate) as usize;
+    for i in 0..bins {
         let start = sample(i).min(left.len());
         let end = sample(i + 1).min(left.len());
         // Bound startup work even for a multi-hour file.
@@ -170,7 +367,7 @@ fn waveform(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64) -> Path {
             .map(|j| left[j].abs().max(right.get(j).copied().unwrap_or(0.).abs()))
             .fold(0., f32::max)
             .min(1.);
-        path.line_to(((i as f32 + 0.5) / BINS as f32, 1. - peak));
+        path.line_to(((i as f32 + 0.5) / bins as f32, 1. - peak));
     }
     path.line_to((1., 1.)).close();
     path.detach()
@@ -209,6 +406,14 @@ const SCENE_COLORS: [Color; 6] = [
     Color::from_rgb(250, 66, 62),
 ];
 const AUDIO: Color = Color::from_rgb(45, 45, 45);
+const ZOOM_BAR: f32 = 28.;
+fn toolbar_height(width: f32) -> f32 {
+    if width < 530. {
+        2. * ZOOM_BAR
+    } else {
+        ZOOM_BAR
+    }
+}
 const TRANSPORT: f32 = 50.;
 const RULER: f32 = 22.;
 const SCENE_HEIGHT: f32 = 24.;
@@ -216,9 +421,84 @@ const LANE: f32 = 31.;
 const MARGIN: f32 = 16.;
 pub(crate) const PORTRAIT_SIDEBAR_WIDTH: f32 = 360.;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct StudioScroll {
     pub audio: usize,
+}
+
+/// Normalized visible time interval and lane height of a landscape timeline.
+#[derive(Clone, Copy)]
+pub(crate) struct TimelineViewport {
+    start: f32,
+    span: f32,
+    lane: f32,
+}
+
+impl Default for TimelineViewport {
+    fn default() -> Self {
+        Self {
+            start: 0.,
+            span: 1.,
+            lane: LANE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewportAction {
+    In,
+    Out,
+    Taller,
+    Shorter,
+    PanEarlier,
+    PanLater,
+    Reset,
+}
+
+impl TimelineViewport {
+    pub fn page_to(&mut self, frame: usize, duration: usize) -> bool {
+        let at = frame as f32 / duration.max(1) as f32;
+        if at >= self.start && at < self.start + self.span {
+            return false;
+        }
+        let pages = ((at - self.start) / self.span).floor();
+        let start = (self.start + pages * self.span).clamp(0., 1. - self.span);
+        let changed = start != self.start;
+        self.start = start;
+        changed
+    }
+
+    pub fn adjust(&mut self, action: ViewportAction, frame: usize, duration: usize) {
+        match action {
+            ViewportAction::In | ViewportAction::Out => {
+                let factor = if action == ViewportAction::In {
+                    2.
+                } else {
+                    0.5
+                };
+                let playhead = frame as f32 / duration.max(1) as f32;
+                let anchor = if (self.start..=self.start + self.span).contains(&playhead) {
+                    playhead
+                } else {
+                    self.start + self.span * 0.5
+                };
+                let relative = (anchor - self.start) / self.span;
+                self.span = (self.span / factor).clamp(1. / (duration.max(1).min(128) as f32), 1.);
+                self.start = (anchor - relative * self.span).clamp(0., 1. - self.span);
+            }
+            ViewportAction::Taller => self.lane = (self.lane * 1.25).min(128.),
+            ViewportAction::Shorter => self.lane = (self.lane * 0.8).max(18.),
+            ViewportAction::PanEarlier | ViewportAction::PanLater => {
+                let amount = if action == ViewportAction::PanEarlier {
+                    -0.5
+                } else {
+                    0.5
+                };
+                self.start = (self.start + amount * self.span).clamp(0., 1. - self.span)
+            }
+            ViewportAction::Reset => *self = Self::default(),
+        }
+    }
 }
 
 pub(crate) struct StudioLayout {
@@ -230,6 +510,8 @@ pub(crate) struct StudioLayout {
     pub portrait: bool,
     audio_slots: usize,
     film_height: f32,
+    track_header_width: f32,
+    pub zoom: TimelineViewport,
     timeline_cache: Option<TimelineCache>,
 }
 
@@ -242,6 +524,9 @@ struct TimelineCache {
     frames: Range<usize>,
     thumbnail_revision: u64,
     audio_scroll: usize,
+    selected_row: Option<usize>,
+    selected_track_height_expanded: bool,
+    active_view: usize,
     scale: (f32, f32),
 }
 
@@ -270,6 +555,8 @@ impl StudioLayout {
                 audio_slots: audio_rows.min(if panel >= 260. { 3 } else { 1 }),
                 film_height: 0.,
                 timeline_cache: None,
+                track_header_width: 138.,
+                zoom: TimelineViewport::default(),
             });
         }
         let audio_slots = audio_rows.min(if height >= 600. {
@@ -286,6 +573,7 @@ impl StudioLayout {
         };
         let timeline_y = height
             - TRANSPORT
+            - toolbar_height(width)
             - RULER
             - SCENE_HEIGHT
             - film_height
@@ -300,7 +588,51 @@ impl StudioLayout {
             audio_slots,
             film_height,
             timeline_cache: None,
+            track_header_width: 138.,
+            zoom: TimelineViewport::default(),
         })
+    }
+
+    pub fn apply_view_state(&mut self, state: &TimelineViewState, height: f32, rows: usize) {
+        if self.portrait {
+            return;
+        }
+        self.set_track_header_width(state.track_header_width);
+        self.zoom = state.viewport;
+        let stage_height = state
+            .preview_height_fraction
+            .map_or(self.stage.bottom, |fraction| height * fraction);
+        self.set_stage_height(stage_height, rows);
+    }
+
+    /// Move the landscape divider in logical pixels and fit whole lanes below it.
+    pub fn set_stage_height(&mut self, requested: f32, rows: usize) {
+        if self.portrait {
+            return;
+        }
+        let height = self.timeline.bottom;
+        let chrome = TRANSPORT
+            + toolbar_height(self.timeline.width())
+            + RULER
+            + SCENE_HEIGHT
+            + self.film_height
+            + 16.;
+        let max_top = height - chrome - if rows > 0 { self.zoom.lane } else { 0. };
+        let top = requested.clamp(40., max_top.max(40.));
+        self.stage.bottom = top;
+        self.timeline.top = top;
+        self.transport = Rect::from_xywh(0., top, self.timeline.width(), TRANSPORT);
+        self.audio_slots = rows.min(((height - top - chrome) / self.zoom.lane).floor() as usize);
+        self.timeline_cache = None;
+    }
+
+    pub fn set_track_header_width(&mut self, width: f32) -> f32 {
+        if self.portrait {
+            return width;
+        }
+        self.track_header_width = width.clamp(48., self.timeline.width() - 160.);
+        self.timeline_cache = None;
+        self.track_header_width
     }
 
     fn tracks(&self) -> Rect {
@@ -318,8 +650,8 @@ impl StudioLayout {
             );
         }
         Rect::from_ltrb(
-            48.,
-            self.timeline.top + TRANSPORT + 2.,
+            self.track_header_width,
+            self.timeline.top + TRANSPORT + toolbar_height(self.timeline.width()) + 2.,
             self.timeline.right - MARGIN,
             self.timeline.bottom - 5.,
         )
@@ -423,7 +755,8 @@ impl StudioLayout {
             .audio
             .min(model.audio_rows().saturating_sub(self.audio_slots));
         for (i, lane) in model
-            .audio
+            .view()
+            .lanes
             .iter()
             .skip(first)
             .take(self.audio_slots)
@@ -438,7 +771,7 @@ impl StudioLayout {
                 QUIET,
                 false,
             );
-            for clip in lane {
+            for clip in &lane.clips {
                 let r = Rect::from_ltrb(
                     x,
                     at(clip.frames.start),
@@ -485,6 +818,172 @@ impl StudioLayout {
         ]
     }
 
+    fn track_height_in_slots(&self, model: &Studio, row: usize) -> usize {
+        if model.state.selected_track_height_expanded && model.selected_row() == Some(row) {
+            self.audio_slots.clamp(1, 3)
+        } else {
+            1
+        }
+    }
+
+    fn max_scroll(&self, model: &Studio) -> usize {
+        let mut used = 0;
+        for row in (0..model.audio_rows()).rev() {
+            used += self.track_height_in_slots(model, row);
+            if used > self.audio_slots {
+                return row + 1;
+            }
+        }
+        0
+    }
+
+    fn visible_rows<'a>(
+        &'a self,
+        model: &'a Studio,
+        scroll: usize,
+    ) -> impl Iterator<Item = (usize, f32, f32)> + 'a {
+        let mut top = self.tracks().top + RULER + SCENE_HEIGHT + self.film_height + 6.;
+        let mut slots = self.audio_slots;
+        (scroll.min(self.max_scroll(model))..model.audio_rows()).map_while(move |row| {
+            if slots == 0 {
+                return None;
+            }
+            let used = self.track_height_in_slots(model, row).min(slots);
+            slots -= used;
+            let height = self.zoom.lane * used as f32;
+            let start = top;
+            top += height;
+            Some((row, start, height))
+        })
+    }
+
+    pub fn reveal_row(&self, model: &Studio, row: usize, scroll: &mut StudioScroll) {
+        scroll.audio = scroll.audio.min(row);
+        while scroll.audio < row
+            && !self.visible_rows(model, scroll.audio).any(|(i, _, h)| {
+                i == row && h >= self.zoom.lane * self.track_height_in_slots(model, row) as f32
+            })
+        {
+            scroll.audio += 1;
+        }
+    }
+
+    pub fn header_at(&self, point: Point, model: &Studio, scroll: usize) -> Option<Control> {
+        if self.portrait
+            || model.view().kind == TimelineViewMode::Packed
+            || point.x >= self.track_header_width - 5.
+            || point.x < 0.
+        {
+            return None;
+        }
+        self.visible_rows(model, scroll)
+            .find(|(_, y, h)| (*y..*y + *h).contains(&point.y))
+            .map(|(i, _, _)| Control::TrackHeader(i))
+    }
+
+    fn track_buttons(&self) -> impl Iterator<Item = (Control, &'static str, Rect)> {
+        let narrow = self.transport.width() < 530.;
+        let left = if narrow {
+            4.
+        } else {
+            4. + 7. * self.zoom_button_width()
+        };
+        [
+            (Control::FollowPlayhead, "Follow", 56.),
+            (Control::ToggleSelectedTrackHeight, "Expand selected", 104.),
+        ]
+        .into_iter()
+        .scan(left, move |x, (control, label, width)| {
+            let rect = Rect::from_xywh(
+                *x,
+                self.transport.bottom + 1. + if narrow { ZOOM_BAR } else { 0. },
+                width - 1.,
+                ZOOM_BAR - 2.,
+            );
+            *x += width;
+            Some((control, label, rect))
+        })
+        .filter(|_| !self.portrait)
+    }
+
+    fn zoom_button_width(&self) -> f32 {
+        ((self.transport.width()
+            - if self.transport.width() < 530. {
+                8.
+            } else {
+                168.
+            })
+            / 7.)
+            .min(64.)
+    }
+
+    fn zoom_buttons(&self) -> impl Iterator<Item = (ViewportAction, &'static str, Rect)> {
+        use ViewportAction::*;
+        let items = [
+            (Out, "Time −"),
+            (In, "Time +"),
+            (Shorter, "Rows −"),
+            (Taller, "Rows +"),
+            (PanEarlier, "Pan ‹"),
+            (PanLater, "Pan ›"),
+            (Reset, "Reset"),
+        ];
+        let width = self.zoom_button_width();
+        items
+            .into_iter()
+            .enumerate()
+            .filter(|_| !self.portrait)
+            .map(move |(i, (action, label))| {
+                (
+                    action,
+                    label,
+                    Rect::from_xywh(
+                        4. + i as f32 * width,
+                        self.transport.bottom + 1.,
+                        width - 1.,
+                        ZOOM_BAR - 2.,
+                    ),
+                )
+            })
+    }
+
+    fn lane_buttons<'a>(
+        &self,
+        model: &'a Studio,
+    ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
+        let transport = self.buttons();
+        let right = transport[3].1.left - 6.;
+        let width = model.views.len() as f32 * 62.;
+        let fits = right - width >= transport[2].1.right + 6.;
+        let left = if fits {
+            right - width
+        } else {
+            self.stage.right - width - 6.
+        };
+        let y = if fits {
+            self.transport.center_y() - 14.
+        } else {
+            self.stage.top + 8.
+        };
+        model
+            .views
+            .iter()
+            .enumerate()
+            .filter(|_| model.has_custom_lanes())
+            .map(move |(i, view)| {
+                let label = match view.kind {
+                    TimelineViewMode::Regions => "Regions",
+                    TimelineViewMode::Stems => "Stems",
+                    TimelineViewMode::Packed => "Auto",
+                };
+                (
+                    view.kind,
+                    label,
+                    Rect::from_xywh(left + i as f32 * 62., y, 60., 28.),
+                )
+            })
+    }
+
     /// The translation that moves the whole panel off its edge of the window, so the
     /// studio can slide away as the focus view takes over.
     pub fn closed_offset(&self) -> (f32, f32) {
@@ -510,20 +1009,45 @@ impl StudioLayout {
 
     fn frame_position(&self, frame: usize, duration: usize) -> f32 {
         let (start, length) = self.time_bounds();
-        start + length * (frame.min(duration) as f32 / duration.max(1) as f32)
+        start
+            + length
+                * ((frame.min(duration) as f32 / duration.max(1) as f32 - self.zoom.start)
+                    / self.zoom.span)
     }
 
     pub fn frame_at(&self, position: f32, duration: usize) -> usize {
         let (start, length) = self.time_bounds();
         let fraction = ((position - start) / length).clamp(0., 1.);
-        ((fraction * duration as f32).floor() as usize).min(duration.saturating_sub(1))
+        (((self.zoom.start + fraction * self.zoom.span) * duration as f32).floor() as usize)
+            .min(duration.saturating_sub(1))
     }
 
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
+        if let Some((control, _, _)) = self.track_buttons().find(|(_, _, r)| r.contains(point)) {
+            return Some(control);
+        }
+        if let Some((action, _, _)) = self.zoom_buttons().find(|(_, _, r)| r.contains(point)) {
+            return Some(Control::Zoom(action));
+        }
+        if let Some((kind, _, _)) = self
+            .lane_buttons(model)
+            .find(|(_, _, rect)| rect.contains(point))
+        {
+            return Some(Control::LaneView(kind));
+        }
+        if !self.portrait && (point.y - self.stage.bottom).abs() <= 6. {
+            return Some(Control::PreviewTimelineDivider);
+        }
         if let Some((control, _)) = self.buttons().into_iter().find(|(_, r)| r.contains(point)) {
             return Some(control);
         }
         let tracks = self.tracks();
+        if !self.portrait
+            && (point.x - tracks.left).abs() <= 5.
+            && (tracks.top..=tracks.bottom).contains(&point.y)
+        {
+            return Some(Control::TrackHeaderDivider);
+        }
         if tracks.contains(point) {
             let in_scenes = if self.portrait {
                 self.portrait_columns().1.contains(point)
@@ -546,7 +1070,11 @@ impl StudioLayout {
             scroll.audio = scroll
                 .audio
                 .saturating_add_signed(steps)
-                .min(model.audio_rows().saturating_sub(self.audio_slots));
+                .min(if self.portrait {
+                    model.audio_rows().saturating_sub(self.audio_slots)
+                } else {
+                    self.max_scroll(model)
+                });
         }
     }
 
@@ -588,7 +1116,7 @@ impl StudioLayout {
         self.draw_cached_timeline(&ui, state, model, scroll);
         self.draw_arriving_thumbnails(&ui, state, model);
         self.draw_scene_hover(&ui, state, model);
-        self.draw_transport(&ui, controls, state);
+        self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
     }
 
@@ -616,9 +1144,16 @@ impl StudioLayout {
             track.right,
             strip_top + self.film_height,
         );
-        let w = strip.width() / count as f32;
+        let w = strip.width() / self.zoom.span / count as f32;
         let slots = (0..count)
-            .map(|i| Rect::from_xywh(track.left + i as f32 * w, strip.top, w, self.film_height))
+            .map(|i| {
+                Rect::from_xywh(
+                    self.frame_position(i, count),
+                    strip.top,
+                    w,
+                    self.film_height,
+                )
+            })
             .collect();
         Some((RRect::new_rect_xy(strip, 5., 5.), slots))
     }
@@ -671,8 +1206,15 @@ impl StudioLayout {
             );
             return;
         }
-        let left = self.frame_position(scene.frames.start, duration);
-        let right = self.frame_position(scene.frames.end, duration);
+        let left = self
+            .frame_position(scene.frames.start, duration)
+            .max(track.left);
+        let right = self
+            .frame_position(scene.frames.end, duration)
+            .min(track.right);
+        if right <= left {
+            return;
+        }
         let scene_top = track.top + RULER;
         let strip_top = scene_top + SCENE_HEIGHT;
         ui.fill(Rect::from_ltrb(left, scene_top, right, strip_top), color);
@@ -682,13 +1224,31 @@ impl StudioLayout {
         );
     }
 
-    fn draw_transport(&self, ui: &Ink<'_>, controls: &Controls, state: &ControlsState) {
+    fn draw_transport(
+        &self,
+        ui: &Ink<'_>,
+        controls: &Controls,
+        state: &ControlsState,
+        model: &Studio,
+    ) {
         let canvas = ui.canvas;
         ui.fill(self.transport, SURFACE);
         ui.fill(
             Rect::from_xywh(0., self.transport.top, self.transport.width(), 1.),
             LINE,
         );
+        if !self.portrait {
+            ui.round(
+                Rect::from_xywh(
+                    self.transport.center_x() - 24.,
+                    self.transport.top + 1.,
+                    48.,
+                    3.,
+                ),
+                QUIET,
+                1.5,
+            );
+        }
         let buttons = self.buttons();
         let center = self.transport.center_y();
         let compact = self.transport.width() < 460.;
@@ -755,6 +1315,52 @@ impl StudioLayout {
             &Ink::paint(QUIET),
         );
 
+        let font = ui.medium.with_size(12.).unwrap();
+        let views = self.lane_buttons(model).map(|(kind, label, rect)| {
+            (
+                Control::LaneView(kind),
+                label,
+                rect,
+                kind == model.view().kind,
+            )
+        });
+        let zoom = self
+            .zoom_buttons()
+            .map(|(action, label, rect)| (Control::Zoom(action), label, rect, false));
+        let tracks = self.track_buttons().map(|(control, label, rect)| {
+            (
+                control,
+                label,
+                rect,
+                match control {
+                    Control::FollowPlayhead => model.state.follow_playhead,
+                    Control::ToggleSelectedTrackHeight => {
+                        model.state.selected_track_height_expanded
+                            && model.view().kind != TimelineViewMode::Packed
+                    }
+                    _ => false,
+                },
+            )
+        });
+        for (control, label, rect, active) in views.chain(zoom).chain(tracks) {
+            let (background, foreground) =
+                crate::controls::ghost_colors(state.motion.hover(control), f32::from(active));
+            canvas.save();
+            crate::controls::press_into(canvas, rect, state.motion.press(control));
+            ui.round(rect, background, rect.height() / 2.);
+            let width = font.measure_str(label, None).0;
+            canvas.draw_str(
+                label,
+                (
+                    rect.center_x() - width / 2.,
+                    rect.center_y() + font.metrics().1.cap_height / 2.,
+                ),
+                &font,
+                &Ink::paint(foreground),
+            );
+            canvas.restore();
+        }
+
         for (control, rect) in buttons {
             controls.draw_button(canvas, control, rect, state, 1., 1.);
         }
@@ -779,7 +1385,11 @@ impl StudioLayout {
             cache.frames.contains(&state.frame)
                 && cache.translation == translation
                 && cache.thumbnail_revision == model.thumbnail_revision
+                && cache.selected_row == model.selected_row()
+                && cache.selected_track_height_expanded
+                    == model.state.selected_track_height_expanded
                 && cache.audio_scroll == scroll.audio
+                && cache.active_view == model.state.active_view
                 && cache.scale == scale
         });
         if !valid {
@@ -819,6 +1429,9 @@ impl StudioLayout {
                     frames,
                     thumbnail_revision: model.thumbnail_revision,
                     audio_scroll: scroll.audio,
+                    selected_row: model.selected_row(),
+                    selected_track_height_expanded: model.state.selected_track_height_expanded,
+                    active_view: model.state.active_view,
                     scale,
                 }
             });
@@ -850,13 +1463,20 @@ impl StudioLayout {
         if self.portrait {
             return self.draw_portrait_tracks(ui, state, model, scroll);
         }
+        ui.fill(
+            Rect::from_xywh(track.left - 1., track.top, 1., track.height()),
+            LINE,
+        );
         let scene_top = track.top + RULER;
         let duration = state.duration_in_frames;
         let fps = state.fps.max(1);
-        let step = tick_step(duration, fps, track.width(), 100.);
-        for frame in (0..=duration).step_by(step) {
+        let visible_frames = (duration as f32 * self.zoom.span).ceil() as usize;
+        let step = tick_step(visible_frames, fps, track.width(), 100.);
+        let first = self.frame_at(track.left, duration).div_ceil(step) * step;
+        let last = ((self.zoom.start + self.zoom.span) * duration as f32).ceil() as usize;
+        for frame in (first..=last.min(duration)).step_by(step) {
             let x = self.frame_position(frame, duration);
-            let time = if duration < fps {
+            let time = if visible_frames < fps {
                 format!("{frame}f")
             } else {
                 format_time(frame, state.fps)
@@ -875,15 +1495,19 @@ impl StudioLayout {
         let strip_top = scene_top + SCENE_HEIGHT;
         let mut previous_end = 0;
         for scene in &model.index.scenes {
-            let left = self.frame_position(scene.frames.start, duration);
-            let right = self.frame_position(scene.frames.end, duration);
+            let left = self
+                .frame_position(scene.frames.start, duration)
+                .max(track.left);
+            let right = self
+                .frame_position(scene.frames.end, duration)
+                .min(track.right);
             if right <= left {
                 continue;
             }
             // Keep the earlier scene's end notch legible during a crossfade.
             let rail = self
                 .frame_position(previous_end.max(scene.frames.start), duration)
-                .min(right);
+                .clamp(left, right);
             previous_end = scene.frames.end;
             let color = SCENE_COLORS[scene.index % SCENE_COLORS.len()];
             ui.fill(
@@ -927,42 +1551,67 @@ impl StudioLayout {
             canvas.save();
             canvas.clip_rrect(RRect::new_rect_xy(strip, 5., 5.), None, true);
             ui.fill(strip, CANVAS);
-            let w = strip.width() / model.thumbnails.len() as f32;
+            let w = strip.width() / self.zoom.span / model.thumbnails.len() as f32;
             for (slot, image) in model.thumbnails.iter().enumerate() {
                 let Some(image) = image else {
                     continue;
                 };
-                let rect =
-                    Rect::from_xywh(track.left + slot as f32 * w, strip.top, w, self.film_height);
+                let rect = Rect::from_xywh(
+                    self.frame_position(slot, model.thumbnails.len()),
+                    strip.top,
+                    w,
+                    self.film_height,
+                );
                 ui.thumbnail(image, rect);
             }
             canvas.restore();
         }
-        let first_lane = scroll
-            .audio
-            .min(model.audio_rows().saturating_sub(self.audio_slots));
-        for (row, lane) in model
-            .audio
-            .iter()
-            .skip(first_lane)
-            .take(self.audio_slots)
-            .enumerate()
-        {
-            let top = strip_top + self.film_height + 6. + LANE * row as f32;
+        for (row, top, height) in self.visible_rows(model, scroll.audio) {
+            let lane = &model.view().lanes[row];
+            if model.selected_row() == Some(row) {
+                ui.fill(
+                    Rect::from_ltrb(0., top, track.right, top + height - 2.),
+                    TEXT.with_a(27),
+                );
+            }
             let label = if model.audio_rows() > self.audio_slots {
-                format!("A{}/{}", row + first_lane + 1, model.audio_rows())
+                format!("A{}/{}", row + 1, model.audio_rows())
             } else {
-                format!("A{}", row + first_lane + 1)
+                format!("A{}", row + 1)
             };
-            ui.text(&label, MARGIN, top + 14., 12., QUIET, false);
-            for clip in lane {
+            if model.view().kind != TimelineViewMode::Packed {
+                ui.clipped_text(
+                    &lane.label,
+                    Rect::from_ltrb(MARGIN, top, track.left - 4., top + height),
+                    top + 14.,
+                    12.,
+                    TEXT,
+                    false,
+                );
+            } else {
+                ui.text(&label, MARGIN, top + 14., 12., QUIET, false);
+            }
+            canvas.save();
+            canvas.clip_rect(track, None, false);
+            for clip in &lane.clips {
                 let r = Rect::from_ltrb(
                     self.frame_position(clip.frames.start, duration),
                     top,
                     self.frame_position(clip.frames.end, duration),
-                    top + LANE - 3.,
+                    top + height - 3.,
                 );
-                ui.round(r, AUDIO, 4.);
+                if r.right <= track.left || r.left >= track.right {
+                    continue;
+                }
+                ui.round(
+                    r,
+                    if model.view().kind != TimelineViewMode::Packed {
+                        Color::from_rgb(138, 194, 168)
+                    } else {
+                        AUDIO
+                    },
+                    4.,
+                );
                 if let Some(path) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.left, r.top + 2.));
@@ -975,6 +1624,7 @@ impl StudioLayout {
                     ui.clipped_text(&clip.name, label, r.top + 13., 11., TEXT, true);
                 }
             }
+            canvas.restore();
         }
     }
 
@@ -991,6 +1641,9 @@ impl StudioLayout {
             return;
         }
         let x = self.frame_position(state.frame, state.duration_in_frames);
+        if x < track.left || x > track.right {
+            return;
+        }
         ui.fill(
             Rect::from_ltrb(x - 1., track.top, x + 1., track.bottom),
             ORANGE,
@@ -1114,10 +1767,308 @@ mod tests {
                     })
                     .collect(),
             },
-            audio: vec![],
+            views: vec![LaneView {
+                kind: TimelineViewMode::Packed,
+
+                lanes: vec![],
+            }],
+            state: TimelineViewState::default(),
             thumbnails: vec![],
             thumbnail_arrivals: vec![],
             thumbnail_revision: 0,
+        }
+    }
+
+    #[test]
+    fn divider_gives_the_timeline_more_lanes_without_moving_time() {
+        let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
+        let time_x = layout.frame_position(50, 100);
+        assert_eq!(layout.audio_slots, 3);
+        layout.set_stage_height(130., 24);
+        assert!(layout.audio_slots >= 12);
+        assert_eq!(layout.frame_position(50, 100), time_x);
+        assert_eq!(
+            layout.hit(Point::new(550., 130.), &studio()),
+            Some(Control::PreviewTimelineDivider)
+        );
+        layout.set_stage_height(900., 24);
+        assert_eq!(layout.audio_slots, 1);
+    }
+
+    #[test]
+    fn fixed_stems_keep_nonoverlapping_files_on_separate_rows() {
+        let mut model = studio();
+        model.views[0].lanes = vec![TimelineLane::packed(vec![
+            Clip {
+                name: "kick".into(),
+                frames: 0..10,
+                waveform: None,
+            },
+            Clip {
+                name: "bass".into(),
+                frames: 20..30,
+                waveform: None,
+            },
+        ])];
+        let mut model = model
+            .with_preview_lanes(
+                vec![
+                    fframes::PreviewStemLane {
+                        track_id: "bass".into(),
+                        name: "Bass",
+                        file: "bass",
+                    },
+                    fframes::PreviewStemLane {
+                        track_id: "kick".into(),
+                        name: "Kick",
+                        file: "kick",
+                    },
+                ],
+                vec![fframes::PreviewRegionLane {
+                    track_id: "hit".into(),
+                    name: "Hit",
+                    stem: None,
+                    regions: vec![],
+                }],
+                None,
+            )
+            .unwrap();
+        assert!(model.view().kind == TimelineViewMode::Regions);
+        model.cycle_lane_view();
+        assert_eq!(
+            model
+                .view()
+                .lanes
+                .iter()
+                .map(|l| l.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Bass", "Kick"]
+        );
+        assert_eq!(model.view().lanes[0].clips[0].frames, 20..30);
+        assert_eq!(model.view().lanes[1].clips[0].frames, 0..10);
+        model.cycle_lane_view();
+        assert!(model.view().kind == TimelineViewMode::Packed);
+        assert_eq!(model.audio_rows(), 1);
+        model.cycle_lane_view();
+        assert!(model.view().kind == TimelineViewMode::Regions);
+    }
+
+    #[test]
+    fn track_ids_survive_shared_files_labels_reordering_and_absent_views() {
+        let stem = |id: &'static str| fframes::PreviewStemLane {
+            track_id: id.into(),
+            name: "Hit",
+            file: "same.wav",
+        };
+        let region = |id: &'static str| fframes::PreviewRegionLane {
+            track_id: id.into(),
+            name: "Renamed",
+            stem: Some("replacement.wav"),
+            regions: vec![],
+        };
+        let mut model = studio()
+            .with_preview_lanes(
+                vec![stem("a"), stem("b")],
+                vec![region("b"), region("extra")],
+                None,
+            )
+            .unwrap();
+        model.select_track(0);
+        model.select_lane_view(TimelineViewMode::Stems);
+        assert_eq!(model.selected_row(), Some(1));
+        model.select_track(0);
+        model.select_lane_view(TimelineViewMode::Regions);
+        assert_eq!(model.selected_row(), None);
+        model.select_lane_view(TimelineViewMode::Packed);
+        assert_eq!(model.selected_row(), None);
+        model.select_lane_view(TimelineViewMode::Stems);
+        assert_eq!(model.selected_row(), Some(0));
+        for (result, mode) in [
+            (
+                studio().with_preview_lanes(vec![stem("a"), stem("a")], vec![], None),
+                "Stems",
+            ),
+            (
+                studio().with_preview_lanes(vec![], vec![region("a"), region("a")], None),
+                "Regions",
+            ),
+        ] {
+            let error = result.err().unwrap().to_string();
+            assert!(error.contains(mode) && error.contains("\"a\""));
+        }
+    }
+
+    #[test]
+    fn resized_layout_preserves_view_preferences_across_modes() {
+        let mut model = studio()
+            .with_preview_lanes(
+                vec![fframes::PreviewStemLane {
+                    track_id: "kick".into(),
+                    name: "Kick",
+                    file: "k",
+                }],
+                vec![],
+                None,
+            )
+            .unwrap();
+        model.select_track(0);
+        model.state.selected_track_height_expanded = true;
+        model.state.track_header_width = 203.;
+        model.state.preview_height_fraction = Some(0.4);
+        model.state.viewport.adjust(ViewportAction::In, 1200, 4800);
+        for (width, height, mode) in [
+            (1200., 720., TimelineViewMode::Stems),
+            (900., 600., TimelineViewMode::Packed),
+            (1000., 680., TimelineViewMode::Stems),
+        ] {
+            model.select_lane_view(mode);
+            let mut layout = StudioLayout::new(width, height, model.audio_rows(), 1.6).unwrap();
+            layout.apply_view_state(&model.state, height, model.audio_rows());
+            assert_eq!(layout.tracks().left, 203.);
+            assert_eq!(layout.stage.bottom, height * 0.4);
+            assert_eq!(layout.zoom.span, 0.5);
+            assert!(model.state.selected_track_height_expanded);
+            assert_eq!(
+                model.selected_row(),
+                (mode == TimelineViewMode::Stems).then_some(0)
+            );
+        }
+    }
+
+    #[test]
+    fn follow_pages_at_edges_and_wraps_without_continuous_scrolling() {
+        let mut zoom = TimelineViewport {
+            start: 0.,
+            span: 0.25,
+            lane: LANE,
+        };
+        assert!(!zoom.page_to(99, 400));
+        assert!(zoom.page_to(100, 400));
+        assert_eq!(zoom.start, 0.25);
+        assert!(!zoom.page_to(199, 400));
+        assert!(zoom.page_to(350, 400));
+        assert_eq!(zoom.start, 0.75);
+        assert!(zoom.page_to(0, 400));
+        assert_eq!(zoom.start, 0.);
+    }
+
+    #[test]
+    fn selected_track_follows_identity_and_expands_only_its_own_lane() {
+        let mut model = studio()
+            .with_preview_lanes(
+                vec![
+                    fframes::PreviewStemLane {
+                        track_id: "bass".into(),
+                        name: "Bass",
+                        file: "bass.flac",
+                    },
+                    fframes::PreviewStemLane {
+                        track_id: "kick".into(),
+                        name: "Kick",
+                        file: "kick.flac",
+                    },
+                ],
+                vec![
+                    fframes::PreviewRegionLane {
+                        track_id: "kick".into(),
+                        name: "Kick",
+                        stem: Some("kick.flac"),
+                        regions: vec![],
+                    },
+                    fframes::PreviewRegionLane {
+                        track_id: "bass".into(),
+                        name: "Bass",
+                        stem: Some("bass.flac"),
+                        regions: vec![],
+                    },
+                ],
+                None,
+            )
+            .unwrap();
+        model.select_track(0);
+        model.state.selected_track_height_expanded = true;
+        model.select_lane_view(TimelineViewMode::Stems);
+        assert_eq!(model.selected_row(), Some(1));
+        let layout = StudioLayout::new(1000., 720., 24, 1.5).unwrap();
+        let mut scroll = StudioScroll::default();
+        layout.reveal_row(&model, 1, &mut scroll);
+        let (row, y, height) = layout
+            .visible_rows(&model, scroll.audio)
+            .find(|(row, _, _)| *row == 1)
+            .unwrap();
+        assert_eq!(height, 3. * LANE);
+        assert_eq!(
+            layout.header_at(Point::new(20., y + height / 2.), &model, scroll.audio),
+            Some(Control::TrackHeader(row))
+        );
+        model.select_lane_view(TimelineViewMode::Packed);
+        assert_eq!(model.selected_row(), None);
+        model.select_lane_view(TimelineViewMode::Regions);
+        assert_eq!(model.selected_row(), Some(0));
+    }
+
+    #[test]
+    fn timeline_zoom_keeps_seek_and_playhead_aligned() {
+        let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
+        let duration = 4800;
+        let anchor = layout.frame_position(1200, duration);
+        layout.zoom.adjust(ViewportAction::In, 1200, duration);
+        assert_eq!(layout.frame_position(1200, duration), anchor);
+        assert_eq!(layout.frame_at(anchor, duration), 1200);
+        layout.zoom.adjust(ViewportAction::PanLater, 1200, duration);
+        assert_eq!(layout.frame_at(anchor, duration), 2400);
+        layout.set_stage_height(160., 24);
+        let slots = layout.audio_slots;
+        layout.zoom.adjust(ViewportAction::Taller, 1200, duration);
+        layout.set_stage_height(160., 24);
+        assert!(layout.audio_slots < slots);
+        layout.zoom.adjust(ViewportAction::Reset, 1200, duration);
+        assert_eq!(layout.zoom.lane, LANE);
+        assert_eq!(layout.frame_position(1200, duration), anchor);
+    }
+
+    #[test]
+    fn zoom_toolbar_actions_have_hit_targets_above_the_ruler() {
+        for width in [320., 1200.] {
+            let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
+            assert_eq!(layout.zoom_buttons().count(), 7);
+            for (action, _, rect) in layout.zoom_buttons() {
+                assert!(rect.bottom <= layout.tracks().top);
+                assert_eq!(
+                    layout.hit(rect.center(), &studio()),
+                    Some(Control::Zoom(action))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn view_buttons_select_one_view_and_share_the_keyboard_selection() {
+        let mut model = studio();
+        for kind in [TimelineViewMode::Stems, TimelineViewMode::Regions] {
+            model.views.insert(
+                0,
+                LaneView {
+                    kind,
+
+                    lanes: Vec::new(),
+                },
+            );
+        }
+        for width in [320., 800., 1200.] {
+            let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
+            let buttons: Vec<_> = layout.lane_buttons(&model).collect();
+            for (kind, _, rect) in buttons {
+                assert_eq!(
+                    layout.hit(rect.center(), &model),
+                    Some(Control::LaneView(kind))
+                );
+                model.select_lane_view(kind);
+                model.select_lane_view(kind);
+                assert_eq!(model.view().kind, kind);
+            }
+            model.cycle_lane_view();
+            assert_eq!(model.view().kind, TimelineViewMode::Regions);
         }
     }
 
@@ -1137,13 +2088,13 @@ mod tests {
         let mut model = studio();
         model.thumbnails = vec![None];
         model.thumbnail_arrivals = vec![None];
-        model.audio = (0..4)
+        model.views[0].lanes = (0..4)
             .map(|i| {
-                vec![Clip {
+                TimelineLane::packed(vec![Clip {
                     name: format!("Audio {i}"),
                     frames: i * 10..100,
                     waveform: None,
-                }]
+                }])
             })
             .collect();
         let mut scroll = StudioScroll::default();
@@ -1183,13 +2134,59 @@ mod tests {
             } else {
                 let ui = Ink::new(canvas, &controls);
                 layout.draw_tracks(&ui, state, model, scroll);
-                layout.draw_transport(&ui, &controls, state);
+                layout.draw_transport(&ui, &controls, state, model);
                 layout.draw_playhead(&ui, state);
             }
             let mut pixels = vec![0; (size * size * 4) as usize];
             assert!(surface.read_pixels(&info, &mut pixels, size as usize * 4, (0, 0)));
             pixels
         };
+        // A zoomed stem extends off-screen. Its waveform must stay out of the header.
+        let mut clipped = StudioLayout::new(800., 800., 4, 1.6).unwrap();
+        clipped.zoom.adjust(ViewportAction::In, 50, 100);
+        let before = draw(&mut clipped, &state, &model, &scroll, 1., false);
+        let mut path = PathBuilder::new();
+        path.move_to((0., 0.))
+            .line_to((1., 0.))
+            .line_to((1., 1.))
+            .line_to((0., 1.))
+            .close();
+        model.views[0].lanes[0].clips[0].waveform = Some(path.detach());
+        let after = draw(&mut clipped, &state, &model, &scroll, 1., false);
+        assert!(before != after);
+        for (left, right) in before.chunks_exact(3200).zip(after.chunks_exact(3200)) {
+            assert_eq!(&left[..138 * 4], &right[..138 * 4]);
+        }
+        // Render the labels, since hit testing alone cannot detect misplaced glyphs.
+        let mut radio_model = studio();
+        for kind in [TimelineViewMode::Regions, TimelineViewMode::Stems] {
+            radio_model.views.push(LaneView {
+                kind,
+                lanes: vec![],
+            });
+        }
+        let mut layout = StudioLayout::new(800., 800., 24, 16. / 9.).unwrap();
+        layout.set_track_header_width(194.);
+        for _ in 0..3 {
+            let pixels = draw(&mut layout, &state, &radio_model, &scroll, 1., true);
+            assert_eq!(layout.tracks().left, 194.);
+            assert_eq!(
+                layout.hit(Point::new(194., layout.tracks().center_y()), &radio_model),
+                Some(Control::TrackHeaderDivider)
+            );
+            for (_, _, rect) in layout.lane_buttons(&radio_model) {
+                let mut ink_pixels = 0;
+                for y in rect.top.ceil() as usize..rect.bottom as usize {
+                    for x in rect.left.ceil() as usize..rect.right as usize {
+                        if pixels[(y * 800 + x) * 4] > 130 {
+                            ink_pixels += 1;
+                        }
+                    }
+                }
+                assert!(ink_pixels > 12, "label must be visible inside its button");
+            }
+            radio_model.cycle_lane_view();
+        }
         for aspect in [16. / 9., 9. / 16.] {
             let mut layout = StudioLayout::new(800., 800., 4, aspect).unwrap();
             for scale in [1., 1.25, 2.] {

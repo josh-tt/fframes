@@ -6,6 +6,8 @@ pub enum PlayerError {
     Renderer(fframes::FFramesRendererError),
     /// The window or the event loop could not be created.
     Window(String),
+    /// Invalid project-supplied preview lanes.
+    PreviewLanes(String),
     /// The window surface could not be created or presented.
     Surface(String),
     /// No Skia backend could be initialized.
@@ -18,6 +20,7 @@ impl fmt::Display for PlayerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PlayerError::Renderer(err) => write!(f, "renderer error: {err}"),
+            PlayerError::PreviewLanes(err) => write!(f, "preview lanes: {err}"),
             PlayerError::Window(err) => write!(f, "window error: {err}"),
             PlayerError::Surface(err) => write!(f, "surface error: {err}"),
             PlayerError::Skia(err) => write!(f, "skia error: {err}"),
