@@ -31,6 +31,7 @@ pub(crate) struct Studio {
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
     pub selection: std::collections::BTreeSet<String>,
+    pub gain_input: Option<String>,
     pub marquee: Option<RegionMarquee>,
     pub drag_seconds: f64,
     pub drag_tracks: isize,
@@ -51,6 +52,8 @@ pub(crate) struct TimelineViewState {
     active_view: usize,
     pub viewport: TimelineViewport,
     pub scroll: StudioScroll,
+    pub inspector_open: bool,
+    pub inspector_width: f32,
     pub track_header_width: f32,
     pub preview_height_fraction: Option<f32>,
 }
@@ -59,6 +62,8 @@ impl Default for TimelineViewState {
     fn default() -> Self {
         Self {
             selected_track_id: None,
+            inspector_open: false,
+            inspector_width: 232.,
             follow_playhead: false,
             selected_track_height_expanded: false,
             active_view: 0,
@@ -169,6 +174,7 @@ impl Studio {
             history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
+            gain_input: None,
             marquee: None,
             drag_seconds: 0.,
             drag_tracks: 0,
@@ -343,6 +349,8 @@ impl Studio {
             );
         }
         self.state.preview_height_fraction.get_or_insert(0.35);
+        self.state.selected_track_id = arrangement.tracks.first().map(|t| t.id.as_str().into());
+        self.state.inspector_open = !arrangement.tracks.is_empty();
         self.arrangement = arrangement.clone();
         Ok(self)
     }
@@ -462,6 +470,11 @@ impl Studio {
                 .lanes;
         }
         &self.view().lanes
+    }
+
+    fn active_arrangement_track(&self) -> Option<&fframes::SampleLane> {
+        let id = self.state.selected_track_id.as_ref()?;
+        self.arrangement.tracks.iter().find(|t| t.id == id.0)
     }
 
     pub fn selected_row(&self) -> Option<usize> {
@@ -645,6 +658,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Zoom(Reset), "Reset", 54.),
         (Control::FollowPlayhead, "Follow", 56.),
         (Control::ToggleSelectedTrackHeight, "Expand", 60.),
+        (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
     items.into_iter().map(move |(control, label, w)| {
@@ -652,7 +666,13 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             x = 4.;
             y += ZOOM_BAR;
         }
-        let rect = Rect::from_xywh(x, y, w - 1., ZOOM_BAR - 2.);
+        let button_width = w - 1.;
+        let left = if control == Control::ToggleInspector {
+            width - 4. - button_width
+        } else {
+            x
+        };
+        let rect = Rect::from_xywh(left, y, button_width, ZOOM_BAR - 2.);
         x += w;
         (control, label, rect)
     })
@@ -766,6 +786,7 @@ pub(crate) struct StudioLayout {
     pub portrait: bool,
     audio_slots: usize,
     film_height: f32,
+    inspector_width: f32,
     track_header_width: f32,
     pub zoom: TimelineViewport,
     timeline_cache: Option<TimelineCache>,
@@ -811,6 +832,7 @@ impl StudioLayout {
                 audio_slots: audio_rows.min(if panel >= 260. { 3 } else { 1 }),
                 film_height: 0.,
                 timeline_cache: None,
+                inspector_width: 0.,
                 track_header_width: 138.,
                 zoom: TimelineViewport::default(),
             });
@@ -844,6 +866,7 @@ impl StudioLayout {
             audio_slots,
             film_height,
             timeline_cache: None,
+            inspector_width: 0.,
             track_header_width: 138.,
             zoom: TimelineViewport::default(),
         })
@@ -853,6 +876,13 @@ impl StudioLayout {
         if self.portrait {
             return;
         }
+        self.inspector_width = if state.inspector_open && self.timeline.width() >= 480. {
+            state
+                .inspector_width
+                .clamp(156., self.timeline.width() - 220.)
+        } else {
+            0.
+        };
         self.set_track_header_width(state.track_header_width);
         self.zoom = state.viewport;
         let stage_height = state
@@ -886,7 +916,8 @@ impl StudioLayout {
         if self.portrait {
             return width;
         }
-        self.track_header_width = width.clamp(48., self.timeline.width() - 160.);
+        self.track_header_width =
+            width.clamp(48., self.timeline.width() - self.inspector_width - 160.);
         self.timeline_cache = None;
         self.track_header_width
     }
@@ -908,7 +939,7 @@ impl StudioLayout {
         Rect::from_ltrb(
             self.track_header_width,
             self.timeline.top + TRANSPORT + toolbar_height(self.timeline.width()) + 2.,
-            self.timeline.right - MARGIN,
+            self.timeline.right - self.inspector_width - MARGIN,
             self.timeline.bottom - 5.,
         )
     }
@@ -1162,9 +1193,113 @@ impl StudioLayout {
             .map(|(i, _, _)| Control::TrackHeader(i))
     }
 
+    fn inspector(&self) -> Option<Rect> {
+        (self.inspector_width > 0.).then(|| {
+            Rect::from_ltrb(
+                self.timeline.right - self.inspector_width,
+                self.tracks().top,
+                self.timeline.right,
+                self.timeline.bottom,
+            )
+        })
+    }
+
+    fn gain_controls(panel: Rect) -> [(Control, Rect); 3] {
+        let y = panel.top + 104.;
+        let right = panel.right - MARGIN;
+        [
+            (
+                Control::GainDown,
+                Rect::from_xywh(panel.left + MARGIN, y, 28., 24.),
+            ),
+            (
+                Control::EnterGain,
+                Rect::from_ltrb(panel.left + MARGIN + 32., y, right - 32., y + 24.),
+            ),
+            (Control::GainUp, Rect::from_xywh(right - 28., y, 28., 24.)),
+        ]
+    }
+
+    fn draw_inspector(&self, ui: &Ink<'_>, model: &Studio, panel: Rect) {
+        ui.fill(panel, SURFACE);
+        ui.fill(
+            Rect::from_xywh(panel.left, panel.top, 1., panel.height()),
+            LINE,
+        );
+        let x = panel.left + MARGIN;
+        let text_box = Rect::from_ltrb(x, panel.top, panel.right - MARGIN, panel.bottom);
+        if let Some(track) = model.active_arrangement_track() {
+            let top = if model.selection.is_empty() {
+                panel.top
+            } else {
+                let top = Self::gain_controls(panel)[0].1.bottom + 12.;
+                ui.fill(Rect::from_ltrb(x, top, text_box.right, top + 1.), LINE);
+                top
+            };
+            ui.clipped_text(
+                &format!("Track · {}", track.name),
+                text_box,
+                top + 18.,
+                12.,
+                TEXT,
+                true,
+            );
+            let count = track.regions.len();
+            let unit = if count == 1 { "region" } else { "regions" };
+            ui.clipped_text(
+                &format!("{count} {unit}"),
+                text_box,
+                top + 38.,
+                12.,
+                QUIET,
+                false,
+            );
+        }
+        if model.selection.is_empty() {
+            return;
+        }
+        let mut regions = model
+            .arrangement
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .filter(|r| model.selection.contains(&r.id));
+        let Some(first) = regions.next() else {
+            return;
+        };
+        let header = match model.selection.len() {
+            1 => format!("Region · {}", first.id),
+            count => format!("Regions · {count} selected"),
+        };
+        ui.clipped_text(&header, text_box, panel.top + 18., 12., TEXT, true);
+        let mut source = first.sample.as_str();
+        let mut gain = Some(first.mix.gain_db);
+        for r in regions {
+            if r.sample != first.sample {
+                source = "Multiple sources";
+            }
+            if r.mix.gain_db != first.mix.gain_db {
+                gain = None;
+            }
+        }
+        ui.text("Source", x, panel.top + 46., 11., QUIET, false);
+        ui.clipped_text(source, text_box, panel.top + 64., 12., TEXT, false);
+        ui.text("Gain", x, panel.top + 96., 11., QUIET, false);
+        let value = Self::gain_controls(panel)[1].1;
+        ui.round(value, CANVAS, 4.);
+        let label = gain.map_or_else(|| "Mixed".to_string(), |db| format!("{db} dB"));
+        ui.clipped_text(&label, value, value.top + 16., 12., TEXT, false);
+    }
+
     fn text_button_state(&self, control: Control, model: &Studio) -> TextButtonState {
         use TextButtonState::*;
         match control {
+            Control::ToggleInspector
+                if model.arrangement.tracks.is_empty() || self.timeline.width() < 480. =>
+            {
+                Disabled
+            }
+            Control::ToggleInspector if model.state.inspector_open => Active,
             Control::History(direction) if !model.history.available(direction) => Disabled,
             Control::Zoom(action)
                 if !self.zoom.can_adjust(action, model.index.duration_in_frames) =>
@@ -1336,6 +1471,19 @@ impl StudioLayout {
         if let Some((control, _)) = self.buttons().into_iter().find(|(_, r)| r.contains(point)) {
             return Some(control);
         }
+        if let Some(panel) = self.inspector() {
+            if point.y >= panel.top && (point.x - panel.left).abs() <= 5. {
+                return Some(Control::InspectorDivider);
+            }
+            if panel.contains(point) {
+                return Some(
+                    Self::gain_controls(panel)
+                        .into_iter()
+                        .find(|(_, r)| !model.selection.is_empty() && r.contains(point))
+                        .map_or(Control::Bar, |(c, _)| c),
+                );
+            }
+        }
         let tracks = self.tracks();
         if !self.portrait
             && (point.x - tracks.left).abs() <= 5.
@@ -1432,6 +1580,18 @@ impl StudioLayout {
         self.draw_scene_hover(&ui, state, model);
         self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
+        if let (Some(panel), Some(input)) = (self.inspector(), model.gain_input.as_ref()) {
+            let value = Self::gain_controls(panel)[1].1;
+            ui.round(value, AUDIO, 4.);
+            ui.clipped_text(
+                &format!("{input}│"),
+                value,
+                value.top + 16.,
+                12.,
+                TEXT,
+                true,
+            );
+        }
         if let Some(gesture) = model.marquee.as_ref().filter(|g| g.active) {
             let rect = self.marquee_rect(gesture);
             ui.fill(rect, TEXT.with_a(32));
@@ -1641,7 +1801,17 @@ impl StudioLayout {
         let views = self
             .lane_buttons(model)
             .map(|(mode, label, rect)| (Control::LaneView(mode), label, rect));
-        for (control, label, rect) in views.chain(self.toolbar()) {
+        let gain_buttons = self
+            .inspector()
+            .into_iter()
+            .filter(|_| !model.selection.is_empty())
+            .flat_map(Self::gain_controls)
+            .filter_map(|(c, r)| match c {
+                Control::GainDown => Some((c, "−", r)),
+                Control::GainUp => Some((c, "+", r)),
+                _ => None,
+            });
+        for (control, label, rect) in views.chain(self.toolbar()).chain(gain_buttons) {
             let button = self.text_button_state(control, model);
             let (background, foreground) = button.colors(state.motion.hover(control));
             canvas.save();
@@ -1970,6 +2140,9 @@ impl StudioLayout {
             }
             canvas.restore();
         }
+        if let Some(panel) = self.inspector() {
+            self.draw_inspector(ui, model, panel);
+        }
     }
 
     fn draw_playhead(&self, ui: &Ink<'_>, state: &ControlsState) {
@@ -2122,11 +2295,40 @@ mod tests {
             history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
+            gain_input: None,
             marquee: None,
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
         }
+    }
+
+    #[test]
+    fn active_track_is_independent_of_marquee_selection_and_lane_view() {
+        let lane = |id: &str| fframes::SampleLane {
+            id: id.into(),
+            name: id.into(),
+            regions: vec![],
+        };
+        let arrangement = fframes::SampleArrangement {
+            tracks: vec![lane("kick"), lane("hats")],
+        };
+        let mut model = studio().with_arrangement(Some(&arrangement)).unwrap();
+        assert_eq!(model.active_arrangement_track().unwrap().id, "kick");
+        model.select_track(1);
+        model.set_region_selection(["kick-hit".into(), "hat-hit".into()].into());
+        model.select_lane_view(TimelineViewMode::Packed);
+        assert_eq!(model.selected_row(), None);
+        assert_eq!(model.active_arrangement_track().unwrap().id, "hats");
+        model.set_region_selection(Default::default());
+        assert_eq!(model.active_arrangement_track().unwrap().id, "hats");
+        assert!(
+            studio()
+                .with_arrangement(Some(&Default::default()))
+                .unwrap()
+                .active_arrangement_track()
+                .is_none()
+        );
     }
 
     #[test]
@@ -2140,8 +2342,8 @@ mod tests {
             }],
         };
         model = model.with_arrangement(Some(&arrangement)).unwrap();
+        assert_eq!(model.active_arrangement_track().unwrap().id, "kick");
         let rows = model.lanes().as_ptr();
-        model.select_track(0);
         model.select_lane_view(TimelineViewMode::Tracks);
         assert_eq!(model.lanes().as_ptr(), rows);
         assert_eq!(model.selected_row(), Some(0));
@@ -2420,6 +2622,9 @@ mod tests {
                 [buttons[0].1, buttons[1].1, buttons[2].1],
                 ["Undo", "Redo", "Time −"]
             );
+            let (control, _, inspector) = *buttons.last().unwrap();
+            assert_eq!(control, Control::ToggleInspector);
+            assert_eq!(inspector.right, width - 4.);
             for (control, _, rect) in buttons {
                 assert!(rect.bottom <= layout.tracks().top && rect.right <= width);
                 let expected = match control {

@@ -158,6 +158,23 @@ impl SampleArrangement {
         selected: &BTreeSet<String>,
         db: f32,
     ) -> Vec<RegionPosition> {
+        self.update_selected_gain(selected, |gain| gain + db)
+    }
+
+    /// Set one absolute gain for all selected hits in a single edit.
+    pub fn set_selected_gain(
+        &mut self,
+        selected: &BTreeSet<String>,
+        db: f32,
+    ) -> Vec<RegionPosition> {
+        self.update_selected_gain(selected, |_| db)
+    }
+
+    fn update_selected_gain(
+        &mut self,
+        selected: &BTreeSet<String>,
+        update: impl Fn(f32) -> f32,
+    ) -> Vec<RegionPosition> {
         let regions: Vec<_> = self
             .tracks
             .iter_mut()
@@ -165,15 +182,17 @@ impl SampleArrangement {
             .filter(|r| selected.contains(&r.id))
             .collect();
         if regions.len() != selected.len()
-            || db == 0.
-            || regions.iter().any(|r| !(r.mix.gain_db + db).is_finite())
+            || regions
+                .iter()
+                .all(|r| update(r.mix.gain_db) == r.mix.gain_db)
+            || regions.iter().any(|r| !update(r.mix.gain_db).is_finite())
         {
             return Vec::new();
         }
         regions
             .into_iter()
             .map(|region| {
-                region.mix.gain_db += db;
+                region.mix.gain_db = update(region.mix.gain_db);
                 RegionPosition {
                     id: region.id.clone(),
                     start: region.start,

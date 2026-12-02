@@ -159,7 +159,10 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 22] = [
+const BUTTONS: [Control; 25] = [
+    Control::ToggleInspector,
+    Control::GainDown,
+    Control::GainUp,
     Control::FollowPlayhead,
     Control::ToggleSelectedTrackHeight,
     Control::Back,

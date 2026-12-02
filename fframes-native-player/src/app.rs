@@ -373,6 +373,33 @@ impl<'s> App<'s> {
             return;
         }
 
+        if let Some(input) = self.config.studio.gain_input.as_mut() {
+            match event.logical_key.as_ref() {
+                Key::Named(NamedKey::Enter) => {
+                    if let Ok(db) = input.parse::<f32>()
+                        && db.is_finite()
+                    {
+                        self.config.studio.gain_input = None;
+                        self.edit_region_gain(db, true);
+                    }
+                }
+                Key::Named(NamedKey::Escape) => self.config.studio.gain_input = None,
+                Key::Named(NamedKey::Backspace) => {
+                    input.pop();
+                }
+                Key::Character(text)
+                    if input.len() < 12
+                        && text
+                            .chars()
+                            .all(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.')) =>
+                {
+                    input.push_str(text)
+                }
+                _ => {}
+            }
+            self.needs_redraw = true;
+            return;
+        }
         if self.drag == Some(Control::RegionMarquee) {
             if event.logical_key == Key::Named(NamedKey::Escape) {
                 self.set_drag(None);
@@ -420,11 +447,7 @@ impl<'s> App<'s> {
                     && self.studio_open
                     && !self.config.studio.selection.is_empty() =>
             {
-                let studio = &self.config.studio;
-                let mut project = studio.arrangement.clone();
-                let delta = if key == NamedKey::ArrowUp { 1. } else { -1. };
-                let changes = project.adjust_selected_gain(&studio.selection, delta);
-                self.record_region_edit(project, changes);
+                self.edit_region_gain(if key == NamedKey::ArrowUp { 1. } else { -1. }, false);
             }
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
                 if self.track_list_focused
@@ -734,6 +757,14 @@ impl<'s> App<'s> {
             self.config.studio.drag_tracks = shift;
             self.needs_redraw = true;
         }
+        if self.drag == Some(Control::InspectorDivider)
+            && let Some(layout) = self.studio_layout()
+        {
+            let width = layout.stage.width();
+            self.config.studio.state.inspector_width =
+                (width - self.pointer().x).clamp(156., (width - 220.).max(156.));
+            self.refresh_lane_view();
+        }
         if self.drag == Some(Control::TrackHeaderDivider) {
             let x = self.pointer().x;
             if let Some(layout) = self.studio_layout() {
@@ -776,7 +807,9 @@ impl<'s> App<'s> {
                 window.set_cursor(match hovered {
                     None | Some(Control::Bar) => CursorIcon::Default,
                     Some(Control::RegionMarquee) => CursorIcon::Crosshair,
-                    Some(Control::TrackHeaderDivider) => CursorIcon::EwResize,
+                    Some(Control::TrackHeaderDivider | Control::InspectorDivider) => {
+                        CursorIcon::EwResize
+                    }
                     Some(Control::PreviewTimelineDivider) => CursorIcon::NsResize,
                     Some(Control::Timeline)
                         if self.studio_layout().is_some_and(|ui| ui.portrait) =>
@@ -819,6 +852,7 @@ impl<'s> App<'s> {
         let second = self.config.fps as i64;
 
         let control = self.control_under_cursor();
+        self.config.studio.gain_input = None;
         self.track_list_focused = matches!(
             control,
             Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
@@ -833,6 +867,9 @@ impl<'s> App<'s> {
                     | Control::Fullscreen
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
+                    | Control::ToggleInspector
+                    | Control::GainDown
+                    | Control::GainUp
                     | Control::History(_)
                     | Control::Zoom(_)
                     | Control::LaneView(_)
@@ -840,6 +877,13 @@ impl<'s> App<'s> {
             )
         });
         match control {
+            Some(Control::ToggleInspector) => {
+                self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
+                self.refresh_lane_view();
+            }
+            Some(Control::GainDown) => self.edit_region_gain(-1., false),
+            Some(Control::GainUp) => self.edit_region_gain(1., false),
+            Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
             Some(Control::Region(row, col))
                 if self.modifiers.shift_key() || self.modifiers.alt_key() =>
@@ -905,9 +949,11 @@ impl<'s> App<'s> {
                 self.config.studio.select_lane_view(kind);
                 self.refresh_lane_view();
             }
-            Some(control @ (Control::PreviewTimelineDivider | Control::TrackHeaderDivider)) => {
-                self.set_drag(Some(control))
-            }
+            Some(
+                control @ (Control::PreviewTimelineDivider
+                | Control::TrackHeaderDivider
+                | Control::InspectorDivider),
+            ) => self.set_drag(Some(control)),
             Some(Control::Bar) => {}
             Some(Control::PlayPause) => self.toggle_play(),
             // Clicking the video itself toggles playback too
@@ -915,6 +961,17 @@ impl<'s> App<'s> {
         }
         self.follow_motion();
         self.needs_redraw = true;
+    }
+
+    fn edit_region_gain(&mut self, db: f32, absolute: bool) {
+        let studio = &self.config.studio;
+        let mut project = studio.arrangement.clone();
+        let changes = if absolute {
+            project.set_selected_gain(&studio.selection, db)
+        } else {
+            project.adjust_selected_gain(&studio.selection, db)
+        };
+        self.record_region_edit(project, changes);
     }
 
     fn move_selected_regions(&mut self, delta: f64, shift: isize) {
@@ -1136,6 +1193,7 @@ impl ApplicationHandler<FrameReady> for App<'_> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.config.studio.gain_input = None;
                 if self.config.studio.marquee.is_some() {
                     self.set_drag(None);
                 }
@@ -1184,6 +1242,7 @@ impl ApplicationHandler<FrameReady> for App<'_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.config.studio.gain_input = None;
                 self.config.studio.preview_move(0.);
                 self.modifiers = Default::default();
                 self.set_drag(None);
