@@ -18,6 +18,8 @@ pub enum PlayerBackend {
 /// so the same video setup can be rendered or previewed.
 #[derive(Debug, Clone)]
 pub struct PlayerOptions<'a, 'media> {
+    /// Project directory for opt-in local live commands.
+    pub session_dir: Option<&'a std::path::Path>,
     pub media: Option<&'media dyn MediaProvider<'media>>,
     /// See `RenderOptions::load_system_fonts`.
     pub load_system_fonts: bool,
@@ -60,6 +62,7 @@ impl Default for PlayerOptions<'_, '_> {
     fn default() -> Self {
         Self {
             media: None,
+            session_dir: None,
             load_system_fonts: false,
             default_font: "Arial",
             title: "fframes",

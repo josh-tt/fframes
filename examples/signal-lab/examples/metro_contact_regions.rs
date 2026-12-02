@@ -159,8 +159,65 @@ impl Video for Song {
 }
 
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let args = cli::parse::<cli::NoArgs>();
+    use fframes::cli::clap::{self, CommandFactory, FromArgMatches, Subcommand};
+    use fframes_native_player::session::{SessionCommand, TrackPatch};
+    #[derive(Subcommand)]
+    enum Live {
+        /// Read the transport, active track, region selection and track states.
+        GetSessionState,
+        /// Set the supplied flags in one undo step. Defaults to the active track.
+        SetTrackState {
+            #[arg(long)]
+            track_id: Option<String>,
+            #[arg(long)]
+            muted: Option<bool>,
+            #[arg(long)]
+            solo: Option<bool>,
+            #[arg(long)]
+            locked: Option<bool>,
+        },
+    }
+    let session = Live::augment_subcommands(
+        clap::Command::new("session")
+            .about("Control an open Metro Contact preview")
+            .subcommand_required(true)
+            .arg(
+                clap::Arg::new("pid")
+                    .long("pid")
+                    .global(true)
+                    .value_parser(clap::value_parser!(u32)),
+            ),
+    );
+    let matches = cli::Cli::<cli::NoArgs>::command()
+        .subcommand(session)
+        .get_matches();
     let root = std::env::current_exe()?.parent().unwrap().to_owned();
+    if let Some(live) = matches.subcommand_matches("session") {
+        let command = match Live::from_arg_matches(live)? {
+            Live::GetSessionState => SessionCommand::GetSessionState,
+            Live::SetTrackState {
+                track_id,
+                muted,
+                solo,
+                locked,
+            } => SessionCommand::SetTrackState {
+                track_id,
+                patch: TrackPatch {
+                    muted,
+                    solo,
+                    locked,
+                },
+            },
+        };
+        let result = fframes_native_player::session::request(
+            &root,
+            live.get_one::<u32>("pid").copied(),
+            command,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let args = cli::Cli::<cli::NoArgs>::from_arg_matches(&matches)?;
     let bytes = fs::read(root.join("Arrangement.json"))?;
     let project: SampleArrangement = serde_json::from_slice(&bytes)?;
     project.validate()?;
@@ -197,7 +254,9 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         },
     )
     .args(args)
-    .preview(fframes_native_player::cli_preview)
+    .preview(|video, options, request| {
+        fframes_native_player::cli_preview_with_session(video, options, request, Some(&song.root))
+    })
     .renderers(SkiaRenderers::default())
     .run();
     if preview {

@@ -43,6 +43,7 @@ mod options;
 mod presenter;
 mod region_inspector;
 mod scheduler;
+pub mod session;
 mod studio;
 
 pub use error::*;
@@ -55,7 +56,7 @@ use fframes::{FFramesContext, FFramesRendererRuntime, TimeBase, Video, VideoSize
 use winit::dpi::LogicalSize;
 use winit::event_loop::EventLoop;
 
-use crate::app::{App, AppConfig, FrameReady};
+use crate::app::{App, AppConfig, PlayerEvent};
 use crate::scheduler::{Scheduler, WorkerKind};
 
 /// Opens a window and plays `video` in real time until the window is closed.
@@ -66,7 +67,7 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
     video: &'a TVideo,
     options: &PlayerOptions<'a, 'media>,
 ) -> PlayerResult<()> {
-    let event_loop = EventLoop::<FrameReady>::with_user_event().build()?;
+    let event_loop = EventLoop::<PlayerEvent>::with_user_event().build()?;
 
     #[cfg(feature = "audio")]
     let mut audio = None;
@@ -150,11 +151,16 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
         options.software_decode,
     );
     let proxy = Mutex::new(event_loop.create_proxy());
+    let _session = options
+        .session_dir
+        .map(|dir| session::Server::start(dir, event_loop.create_proxy()))
+        .transpose()
+        .map_err(|e| PlayerError::Window(format!("live session: {e}")))?;
     let notify_frame_ready = |event| {
         let _ = proxy
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .send_event(event);
+            .send_event(PlayerEvent::Frame(event));
     };
 
     let save = |project: &fframes::SampleArrangement| video.save_sample_arrangement(project);
@@ -245,6 +251,16 @@ pub fn cli_preview<'a, 'media: 'a, TVideo: Video + Sync>(
     options: &fframes::RenderOptions<'a, 'media>,
     request: &fframes::PreviewRequest,
 ) -> Result<(), String> {
+    cli_preview_with_session(video, options, request, None)
+}
+
+/// Opens a CLI preview and optionally exposes its live session in the supplied project directory.
+pub fn cli_preview_with_session<'a, 'media: 'a, TVideo: Video + Sync>(
+    video: &'a TVideo,
+    options: &fframes::RenderOptions<'a, 'media>,
+    request: &fframes::PreviewRequest,
+    session_dir: Option<&std::path::Path>,
+) -> Result<(), String> {
     let backend = match request.backend.as_str() {
         "auto" => PlayerBackend::Auto,
         "cpu" => PlayerBackend::Cpu,
@@ -278,6 +294,7 @@ pub fn cli_preview<'a, 'media: 'a, TVideo: Video + Sync>(
     play(
         video,
         &PlayerOptions {
+            session_dir,
             media: options.media,
             load_system_fonts: options.load_system_fonts,
             default_font: options.default_font,

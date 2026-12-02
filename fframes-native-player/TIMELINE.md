@@ -16,6 +16,7 @@ The local preview work began at upstream commit `356429f`. The native player use
 | Follow | Pages when the playhead crosses the visible edge, including when playback wraps. Manual pan disengages Follow. |
 | Track selection | Click a named track header to select it without seeking. Up/Down moves selection when the track list has focus. Auto lanes can combine instruments. |
 | Expand | Gives the selected track up to three rows of height in the available space. Switching between Regions and Stems preserves instrument selection. |
+| Normalize | The track view setting `TimelineViewState::track_waveform_display_normalized` appears after Expand and scales each clip’s displayed waveform to its own visible envelope peak in Regions, Tracks, Auto, and Stems. Silent clips stay blank. The setting starts off and applies across view switches for the window session. It only changes drawing. |
 | Transport | Space toggles playback, R toggles whole-song looping, Esc closes the window. Bare Q leaves it open. |
 
 The landscape timeline provides the zoom toolbar, dividers and track-header interactions. Portrait uses the native player's compact side timeline.
@@ -31,6 +32,23 @@ Keep one Metro Contact preview window open for the user. Use the installed launc
 ### Undo and redo
 
 A completed region drag, including a multi-region move, creates one undo step. Undo and Redo appear immediately before Time −. Unavailable toolbar actions have dimmed labels and ignore clicks. Zoom and pan disable at their limits, Reset disables at the default viewport, and Expand requires a selected track in the current view. On macOS use Command-Z and Shift-Command-Z. On Windows and Linux use Ctrl-Z and Ctrl-Shift-Z (or Ctrl-Y). Undo and redo save the arrangement and update playback through the same path as a drag. A new committed edit clears redo. Selection, navigation and unsuccessful saves leave history intact. Each preview window starts with empty history.
+
+### Live session commands
+
+Run the installed Metro Contact executable with the `session` subcommand from the editable arrangement folder. It connects to the open preview for that project, including when paused. It prints JSON on success and returns a nonzero exit status on failure.
+
+```sh
+cd "$HOME/Music/Metro Contact - 120 BPM/Editable Arrangement"
+"./Metro Contact Preview" session get-session-state
+"./Metro Contact Preview" session set-track-state --track-id foundation --solo true
+"./Metro Contact Preview" session set-track-state --muted false --locked true
+```
+
+**Get session state** returns the preview PID, active arrangement track ID, selected region IDs, displayed playhead in frames and seconds, playing status, and each track’s ID, name and mute/solo/lock flags. Track selection and region selection are independent. Use the region IDs to look up the full region properties in `Arrangement.json`.
+
+**Set track state** takes one or more explicit boolean values. Omitting `--track-id` targets the active arrangement track when the window handles the request. A successful reply includes the resolved track ID, resulting flags, and `changed`. All supplied flags form one saved, undoable edit through the header controls’ edit path. Repeating the same values returns `changed: false` and adds no history entry. Use `--locked false` to unlock explicitly. Region edits still respect track locks.
+
+If more than one preview is open for the same project, add `--pid <preview_pid>` to the session command. The client ignores descriptors left by terminated processes. Hosts opt in through `PlayerOptions::session_dir` or `cli_preview_with_session`. The preview creates a temporary session directory beside the arrangement and handles authenticated loopback requests on the window’s event queue. Direct region editing and transport control remain UI operations.
 
 ### Track mute, solo and lock
 
@@ -68,7 +86,7 @@ A track identifies an instrument, a lane is a display row, and a stem is a rende
 
 Hosts opt in with `Video::sample_arrangement`. Each lane groups regions. Each region owns its media-provider key and its own `TrackMix`, including source offset, playback rate, fades, gain, pan and ordered effects. Preview and export resolve the same placements alongside ordinary project and scene audio. A future library can map user-selected assets onto these source keys. The stable region ID survives changing the source.
 
-`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the edit before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. The inspector edits the same region properties exposed to the host. AI command execution is future UI work.
+`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the edit before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. The inspector edits the same region properties exposed to the host. The live session API currently exposes selection, transport state, and track flags.
 
 ### Project integration and migration
 

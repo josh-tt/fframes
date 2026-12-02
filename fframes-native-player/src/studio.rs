@@ -53,6 +53,8 @@ pub(crate) struct Studio {
 pub(crate) struct TimelineViewState {
     selected_track_id: Option<fframes::PreviewTrackId>,
     pub follow_playhead: bool,
+    /// Track view setting: scale each drawn waveform to its own peak.
+    pub track_waveform_display_normalized: bool,
     pub selected_track_height_expanded: bool,
     active_view: usize,
     pub viewport: TimelineViewport,
@@ -70,6 +72,7 @@ impl Default for TimelineViewState {
             inspector_open: false,
             inspector_width: 232.,
             follow_playhead: false,
+            track_waveform_display_normalized: false,
             selected_track_height_expanded: false,
             active_view: 0,
             viewport: Default::default(),
@@ -120,7 +123,7 @@ struct Clip {
     region: Option<ClipRegion>,
     name: String,
     frames: Range<usize>,
-    waveform: Option<Path>,
+    waveform: Option<Waveform>,
 }
 
 impl Studio {
@@ -547,7 +550,7 @@ impl Studio {
         &self.view().lanes
     }
 
-    fn active_arrangement_track(&self) -> Option<&fframes::SampleLane> {
+    pub(crate) fn active_arrangement_track(&self) -> Option<&fframes::SampleLane> {
         let id = self.state.selected_track_id.as_ref()?;
         self.arrangement.tracks.iter().find(|t| t.id == id.0)
     }
@@ -657,17 +660,42 @@ pub(crate) fn thumbnail(tree: &fframes::usvgr::Tree, bg: fframes::Color) -> Opti
     Some(surface.image_snapshot())
 }
 
+#[derive(Clone)]
+struct Waveform {
+    // Peak-relative envelope above a zero baseline, shared by both display modes.
+    shape: Path,
+    peak: f32,
+}
+
+impl Waveform {
+    fn draw(&self, canvas: &Canvas, track_waveform_display_normalized: bool) {
+        if self.peak == 0. {
+            return;
+        }
+        canvas.translate((0., 1.));
+        if !track_waveform_display_normalized {
+            canvas.scale((1., self.peak));
+        }
+        canvas.draw_path(&self.shape, &Ink::paint(Color::from_rgb(86, 86, 86)));
+    }
+}
+
 // A source envelope in unit coordinates, computed once per clip. Include both channels
 // and keep silence past EOF when a cue extends beyond the source.
-fn waveform(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64) -> Path {
+fn waveform(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64) -> Waveform {
     waveform_bins(data, offset, seconds, 512)
 }
 
-fn waveform_bins(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64, bins: usize) -> Path {
+fn waveform_bins(
+    data: &PreloadedAudioData<'_>,
+    offset: f64,
+    seconds: f64,
+    bins: usize,
+) -> Waveform {
     let rate = f64::from(data.sample_rate);
     let (left, right) = data.channels();
-    let mut path = PathBuilder::new();
-    path.move_to((0., 1.));
+    let mut peaks = Vec::with_capacity(bins);
+    let mut maximum = 0_f32;
     let sample = |i: usize| ((offset + seconds * i as f64 / bins as f64) * rate) as usize;
     for i in 0..bins {
         let start = sample(i).min(left.len());
@@ -679,10 +707,21 @@ fn waveform_bins(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64, bins:
             .map(|j| left[j].abs().max(right.get(j).copied().unwrap_or(0.).abs()))
             .fold(0., f32::max)
             .min(1.);
-        path.line_to(((i as f32 + 0.5) / bins as f32, 1. - peak));
+        peaks.push(peak);
+        maximum = maximum.max(peak);
     }
-    path.line_to((1., 1.)).close();
-    path.detach()
+    let mut path = PathBuilder::new();
+    path.move_to((0., 0.));
+    if maximum > 0. {
+        for (i, peak) in peaks.into_iter().enumerate() {
+            path.line_to(((i as f32 + 0.5) / bins as f32, -peak / maximum));
+        }
+    }
+    path.line_to((1., 0.)).close();
+    Waveform {
+        shape: path.detach(),
+        peak: maximum,
+    }
 }
 
 // Put simultaneous sounds on separate rows while letting disjoint clips share a row.
@@ -733,6 +772,11 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Zoom(Reset), "Reset", 54.),
         (Control::FollowPlayhead, "Follow", 56.),
         (Control::ToggleSelectedTrackHeight, "Expand", 60.),
+        (
+            Control::ToggleTrackWaveformDisplayNormalization,
+            "Normalize",
+            78.,
+        ),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
@@ -875,6 +919,7 @@ struct TimelineCache {
     translation: (f32, f32),
     frames: Range<usize>,
     timeline_revision: u64,
+    track_waveform_display_normalized: bool,
     audio_scroll: usize,
     selected_row: Option<usize>,
     selected_track_height_expanded: bool,
@@ -1149,12 +1194,12 @@ impl StudioLayout {
                 if !continuous {
                     ui.round(r, AUDIO, 3.);
                 }
-                if let Some(path) = &clip.waveform {
+                if let Some(waveform) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.right - 1., r.top));
                     canvas.rotate(90., None);
                     canvas.scale((r.height(), r.width() - 2.));
-                    canvas.draw_path(path, &Ink::paint(Color::from_rgb(86, 86, 86)));
+                    waveform.draw(canvas, model.state.track_waveform_display_normalized);
                     canvas.restore();
                 }
                 if !continuous && r.width() >= 55. && r.height() >= 17. {
@@ -1500,6 +1545,11 @@ impl StudioLayout {
             }
             Control::ToggleSelectedTrackHeight if model.selected_row().is_none() => Disabled,
             Control::ToggleSelectedTrackHeight if model.state.selected_track_height_expanded => {
+                Active
+            }
+            Control::ToggleTrackWaveformDisplayNormalization
+                if model.state.track_waveform_display_normalized =>
+            {
                 Active
             }
             Control::FollowPlayhead if model.state.follow_playhead => Active,
@@ -2095,6 +2145,8 @@ impl StudioLayout {
                 && cache.selected_row == model.selected_row()
                 && cache.selected_track_height_expanded
                     == model.state.selected_track_height_expanded
+                && cache.track_waveform_display_normalized
+                    == model.state.track_waveform_display_normalized
                 && cache.audio_scroll == scroll.audio
                 && cache.active_view == model.state.active_view
                 && cache.scale == scale
@@ -2135,6 +2187,9 @@ impl StudioLayout {
                     translation,
                     frames,
                     timeline_revision: model.timeline_revision,
+                    track_waveform_display_normalized: model
+                        .state
+                        .track_waveform_display_normalized,
                     audio_scroll: scroll.audio,
                     selected_row: model.selected_row(),
                     selected_track_height_expanded: model.state.selected_track_height_expanded,
@@ -2406,11 +2461,11 @@ impl StudioLayout {
                         4.,
                     );
                 }
-                if let Some(path) = &clip.waveform {
+                if let Some(waveform) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.left, r.top + 2.));
                     canvas.scale((r.width(), r.height() - 3.));
-                    canvas.draw_path(path, &Ink::paint(Color::from_rgb(86, 86, 86)));
+                    waveform.draw(canvas, model.state.track_waveform_display_normalized);
                     canvas.restore();
                 }
                 if !continuous && r.width() > 20. {
@@ -2921,7 +2976,8 @@ mod tests {
                     Control::Zoom(
                         ViewportAction::In | ViewportAction::Taller | ViewportAction::Shorter,
                     )
-                    | Control::FollowPlayhead => control,
+                    | Control::FollowPlayhead
+                    | Control::ToggleTrackWaveformDisplayNormalization => control,
                     _ => Control::Bar,
                 };
                 assert_eq!(layout.hit(rect.center(), &model), Some(expected));
@@ -3039,11 +3095,53 @@ mod tests {
             .line_to((1., 1.))
             .line_to((0., 1.))
             .close();
-        model.views[0].lanes[0].clips[0].waveform = Some(path.detach());
+        model.views[0].lanes[0].clips[0].waveform = Some(Waveform {
+            shape: path.detach().with_offset((0., -1.)),
+            peak: 0.25,
+        });
         let after = draw(&mut clipped, &state, &model, &scroll, 1., false);
         assert!(before != after);
         for (left, right) in before.chunks_exact(3200).zip(after.chunks_exact(3200)) {
             assert_eq!(&left[..138 * 4], &right[..138 * 4]);
+        }
+        // Compare only the lane pixels so the toolbar highlight cannot satisfy this check.
+        let clip = model.views[0].lanes[0].clips[0].clone();
+        let mut modes = studio();
+        for kind in [
+            TimelineViewMode::Packed,
+            TimelineViewMode::Regions,
+            TimelineViewMode::Stems,
+        ] {
+            let lanes = vec![TimelineLane::packed(vec![clip.clone()])];
+            if kind == TimelineViewMode::Packed {
+                modes.views[0].lanes = lanes;
+            } else {
+                modes.views.push(LaneView { kind, lanes });
+            }
+        }
+        modes.views.push(LaneView {
+            kind: TimelineViewMode::Tracks,
+            lanes: vec![],
+        });
+        for mode in [
+            TimelineViewMode::Regions,
+            TimelineViewMode::Tracks,
+            TimelineViewMode::Packed,
+            TimelineViewMode::Stems,
+        ] {
+            modes.select_lane_view(mode);
+            let mut layout = StudioLayout::new(800., 800., 1, 1.6).unwrap();
+            let (_, top, height) = layout.visible_rows(&modes, 0).next().unwrap();
+            let strip = (top as usize * 3200)..((top + height) as usize * 3200);
+            let original = draw(&mut layout, &state, &modes, &scroll, 1., true);
+            modes.state.track_waveform_display_normalized = true;
+            let enlarged = draw(&mut layout, &state, &modes, &scroll, 1., true);
+            assert!(original[strip.clone()] != enlarged[strip], "{mode:?}");
+            modes.state.track_waveform_display_normalized = false;
+            assert_eq!(
+                original,
+                draw(&mut layout, &state, &modes, &scroll, 1., true)
+            );
         }
         // Render the labels, since hit testing alone cannot detect misplaced glyphs.
         let mut radio_model = studio();
@@ -3193,9 +3291,9 @@ mod tests {
             samples: vec![0.; 1024].into(),
             right: Some([vec![0.; 512], vec![0.75; 512]].concat().into()),
         };
-        assert_eq!(waveform(&data, 0., 1.).bounds().top, 1.);
-        assert_eq!(waveform(&data, 1., 1.).bounds().top, 0.25);
-        assert_eq!(waveform(&data, 2., 1.).bounds().top, 1.);
+        assert_eq!(waveform(&data, 0., 1.).peak, 0.);
+        assert_eq!(waveform(&data, 1., 1.).peak, 0.75);
+        assert_eq!(waveform(&data, 2., 1.).peak, 0.);
     }
 
     #[test]

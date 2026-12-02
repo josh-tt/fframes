@@ -1,0 +1,212 @@
+//! Local request/reply interface to one running preview. Only the window thread edits the project.
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tempfile::{NamedTempFile, TempDir};
+use winit::event_loop::EventLoopProxy;
+
+use crate::app::PlayerEvent;
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackPatch {
+    pub muted: Option<bool>,
+    pub solo: Option<bool>,
+    pub locked: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SessionCommand {
+    GetSessionState,
+    SetTrackState {
+        /// When omitted, resolve the active track when the window handles this command.
+        track_id: Option<String>,
+        patch: TrackPatch,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct Endpoint {
+    port: u16,
+    token: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    token: String,
+    request: SessionCommand,
+}
+
+pub(crate) type Reply = Result<Value, String>;
+const TIMEOUT: Duration = Duration::from_secs(10);
+const PREFIX: &str = ".fframes-session-";
+
+fn io_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+pub(crate) struct Server {
+    // The client uses this exclusive lock to distinguish stale files from live previews.
+    _lock: File,
+    _directory: TempDir,
+    port: u16,
+    stopping: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Server {
+    pub fn start(dir: &Path, proxy: EventLoopProxy<PlayerEvent>) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let mut secret = [0u8; 32];
+        getrandom::fill(&mut secret).map_err(io_error)?;
+        let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+        let directory = tempfile::Builder::new()
+            .prefix(&format!("{PREFIX}{}-", std::process::id()))
+            .tempdir_in(dir)?;
+        let lock = File::create(directory.path().join("live"))?;
+        lock.lock()?;
+        let mut file = NamedTempFile::new_in(directory.path())?;
+        serde_json::to_writer(
+            &mut file,
+            &Endpoint {
+                port,
+                token: token.clone(),
+            },
+        )?;
+        file.flush()?;
+        file.persist(directory.path().join("endpoint.json"))?;
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        let worker = thread::Builder::new()
+            .name("preview-session".into())
+            .spawn(move || {
+                for connection in listener.incoming() {
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let Ok(mut stream) = connection else { break };
+                    let reply =
+                        serve(&mut stream, &token, &proxy).unwrap_or_else(|e| Err(e.to_string()));
+                    let _ = serde_json::to_writer(&mut stream, &reply);
+                }
+            })?;
+        Ok(Self {
+            _directory: directory,
+            _lock: lock,
+            port,
+            stopping,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn serve(
+    stream: &mut TcpStream,
+    token: &str,
+    proxy: &EventLoopProxy<PlayerEvent>,
+) -> io::Result<Reply> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    let mut line = Vec::new();
+    BufReader::new(&mut *stream)
+        .take(16384)
+        .read_until(b'\n', &mut line)?;
+    if line.last() != Some(&b'\n') {
+        return Err(io_error("Incomplete or oversized session request"));
+    }
+    let request: Request = serde_json::from_slice(&line)?;
+    if request.token != token {
+        return Err(io_error("Invalid session credential"));
+    }
+    let (reply, response) = mpsc::channel();
+    proxy
+        .send_event(PlayerEvent::Session(request.request, reply))
+        .map_err(|_| io_error("Preview closed"))?;
+    response.recv_timeout(TIMEOUT).map_err(io_error)
+}
+
+/// Send a command to an open preview for this project. Multiple previews require an explicit PID.
+pub fn request(dir: &Path, pid: Option<u32>, command: SessionCommand) -> io::Result<Value> {
+    let mut endpoints = Vec::new();
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix(PREFIX))
+            .and_then(|s| s.split_once('-').map(|(id, _)| id))
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid.is_some_and(|p| p != id) {
+            continue;
+        }
+        let endpoint = entry.path().join("endpoint.json");
+        if !endpoint.is_file() {
+            continue;
+        }
+        let file = match File::open(entry.path().join("live")) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => continue,
+            Err(std::fs::TryLockError::WouldBlock) => endpoints.push((id, endpoint)),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    let [(_, path)] = endpoints.as_slice() else {
+        return Err(io_error(if endpoints.is_empty() {
+            "No running preview for this project".into()
+        } else {
+            format!(
+                "Multiple previews are open. Specify --pid from {:?}",
+                endpoints.iter().map(|(id, _)| id).collect::<Vec<_>>()
+            )
+        }));
+    };
+    let endpoint: Endpoint = serde_json::from_reader(File::open(path)?)?;
+    let mut stream = TcpStream::connect_timeout(
+        &SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port)),
+        TIMEOUT,
+    )?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    serde_json::to_writer(
+        &mut stream,
+        &Request {
+            token: endpoint.token,
+            request: command,
+        },
+    )?;
+    stream.write_all(b"\n")?;
+    let reply: Reply = serde_json::from_reader(BufReader::new(stream))?;
+    reply.map_err(io_error)
+}

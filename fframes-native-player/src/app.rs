@@ -32,6 +32,14 @@ pub(crate) enum FrameReady {
     Thumbnail(usize, fframes_skia_renderer::skia_safe::Image),
 }
 
+pub(crate) enum PlayerEvent {
+    Frame(FrameReady),
+    Session(
+        crate::session::SessionCommand,
+        std::sync::mpsc::Sender<crate::session::Reply>,
+    ),
+}
+
 /// Playback clock in player positions (see `scheduler`), driven by wall time.
 struct Clock {
     fps: f64,
@@ -904,6 +912,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Fullscreen
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
+                    | Control::ToggleTrackWaveformDisplayNormalization
                     | Control::ToggleInspector
                     | Control::GainDown
                     | Control::GainUp
@@ -995,22 +1004,23 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::Fullscreen) => self.toggle_fullscreen(),
             Some(Control::TrackButton(index, button)) => {
                 use crate::controls::TrackButton::*;
-                let mut project = self.config.studio.arrangement.clone();
-                let track = &mut project.tracks[index];
-                let before = track.state;
+                let track = &self.config.studio.arrangement.tracks[index];
+                let id = track.id.clone();
+                let mut patch = crate::session::TrackPatch::default();
                 match button {
-                    Mute => track.state.muted ^= true,
-                    Solo => track.state.solo ^= true,
-                    Lock => track.state.locked ^= true,
+                    Mute => patch.muted = Some(!track.state.muted),
+                    Solo => patch.solo = Some(!track.state.solo),
+                    Lock => patch.locked = Some(!track.state.locked),
                 }
-                let edit = ArrangementEdit::track_state(track.id.clone(), before, track.state);
-                if self.commit_arrangement(project, Vec::new()) {
-                    self.config.studio.history.record(edit);
-                }
+                let _ = self.set_track_state(&id, patch);
             }
             Some(Control::TrackHeader(row)) => self.select_track(row),
             Some(Control::FollowPlayhead) => {
                 self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
+            }
+            Some(Control::ToggleTrackWaveformDisplayNormalization) => {
+                let state = &mut self.config.studio.state;
+                state.track_waveform_display_normalized = !state.track_waveform_display_normalized;
             }
             Some(Control::ToggleSelectedTrackHeight)
                 if self.config.studio.selected_row().is_some() =>
@@ -1139,6 +1149,80 @@ impl<'s, 'media> App<'s, 'media> {
             && self.commit_arrangement(project, moves)
         {
             self.config.studio.history.did_apply(direction);
+        }
+    }
+
+    fn set_track_state(
+        &mut self,
+        id: &str,
+        patch: crate::session::TrackPatch,
+    ) -> Result<bool, String> {
+        if patch.muted.is_none() && patch.solo.is_none() && patch.locked.is_none() {
+            return Err("Specify muted, solo, or locked".into());
+        }
+        let studio = &self.config.studio;
+        let index = studio
+            .arrangement
+            .tracks
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or_else(|| format!("Unknown track ID {id:?}"))?;
+        let before = studio.arrangement.tracks[index].state;
+        let after = fframes::SampleTrackState {
+            muted: patch.muted.unwrap_or(before.muted),
+            solo: patch.solo.unwrap_or(before.solo),
+            locked: patch.locked.unwrap_or(before.locked),
+        };
+        if after == before {
+            return Ok(false);
+        }
+        let mut project = studio.arrangement.clone();
+        project.tracks[index].state = after;
+        if !self.commit_arrangement(project, Vec::new()) {
+            return Err(self
+                .region_save_error
+                .clone()
+                .unwrap_or_else(|| "Save failed".into()));
+        }
+        self.config
+            .studio
+            .history
+            .record(ArrangementEdit::track_state(id.into(), before, after));
+        Ok(true)
+    }
+
+    fn session_command(
+        &mut self,
+        command: crate::session::SessionCommand,
+    ) -> crate::session::Reply {
+        use crate::session::SessionCommand::*;
+        use serde_json::json;
+        let studio = &self.config.studio;
+        let active = studio.active_arrangement_track().map(|t| t.id.as_str());
+        match command {
+            GetSessionState => {
+                let frame = self.playhead();
+                Ok(
+                    json!({"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
+                    "playing":self.clock.is_playing(),"playhead_frame":frame,"playhead_seconds":frame as f64/self.config.fps as f64,
+                    "tracks":studio.arrangement.tracks.iter().map(|t|json!({"id":t.id,"name":t.name,"state":t.state})).collect::<Vec<_>>() }),
+                )
+            }
+            SetTrackState { track_id, patch } => {
+                let id = track_id
+                    .or_else(|| active.map(str::to_owned))
+                    .ok_or("No active arrangement track")?;
+                let changed = self.set_track_state(&id, patch)?;
+                let track = self
+                    .config
+                    .studio
+                    .arrangement
+                    .tracks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .expect("validated track ID");
+                Ok(json!({"track_id":id,"state":track.state,"changed":changed}))
+            }
         }
     }
 
@@ -1276,7 +1360,7 @@ impl<'s, 'media> App<'s, 'media> {
     }
 }
 
-impl ApplicationHandler<FrameReady> for App<'_, '_> {
+impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -1318,8 +1402,13 @@ impl ApplicationHandler<FrameReady> for App<'_, '_> {
         self.needs_redraw = true;
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: FrameReady) {
-        self.frame_ready(event);
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerEvent) {
+        match event {
+            PlayerEvent::Frame(frame) => self.frame_ready(frame),
+            PlayerEvent::Session(command, reply) => {
+                let _ = reply.send(self.session_command(command));
+            }
+        }
         self.tick();
     }
 
@@ -1475,6 +1564,57 @@ mod tests {
             #[cfg(feature = "audio")]
             None,
         )
+    }
+
+    #[test]
+    fn session_track_patch_is_atomic_and_idempotent() {
+        use crate::session::TrackPatch;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let fail = std::cell::Cell::new(false);
+        let save = |_: &fframes::SampleArrangement| {
+            if fail.get() {
+                Err("project changed".into())
+            } else {
+                Ok(())
+            }
+        };
+        let mut app = paused_app(&scheduler);
+        app.config.save_regions = &save;
+        app.config
+            .studio
+            .arrangement
+            .tracks
+            .push(fframes::SampleLane {
+                id: "kick".into(),
+                name: "Kick".into(),
+                regions: vec![],
+                state: Default::default(),
+            });
+        let patch = TrackPatch {
+            muted: Some(true),
+            locked: Some(true),
+            solo: None,
+        };
+        fail.set(true);
+        assert_eq!(
+            app.set_track_state("kick", patch),
+            Err("project changed".into())
+        );
+        assert_eq!(
+            app.config.studio.arrangement.tracks[0].state,
+            Default::default()
+        );
+        assert!(!app.config.studio.history.available(Direction::Undo));
+        fail.set(false);
+        assert_eq!(app.set_track_state("kick", patch), Ok(true));
+        assert_eq!(app.set_track_state("kick", patch), Ok(false));
+        assert!(app.set_track_state("absent", patch).is_err());
+        app.apply_history(Direction::Undo);
+        assert_eq!(
+            app.config.studio.arrangement.tracks[0].state,
+            Default::default()
+        );
+        assert!(!app.config.studio.history.available(Direction::Undo));
     }
 
     #[test]

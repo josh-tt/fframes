@@ -46,6 +46,7 @@ pub(crate) enum Control {
     RegionMarquee,
     FollowPlayhead,
     ToggleSelectedTrackHeight,
+    ToggleTrackWaveformDisplayNormalization,
     History(crate::edit_history::Direction),
     Zoom(crate::studio::ViewportAction),
     Scene(usize),

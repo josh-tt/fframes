@@ -1313,10 +1313,14 @@ dependencies = [
  "cpal",
  "fframes",
  "fframes_skia_renderer",
+ "getrandom 0.3.2",
  "hello-world-example",
  "raw-window-metal",
  "rtrb",
+ "serde",
+ "serde_json",
  "softbuffer",
+ "tempfile",
  "winit",
 ]
 
