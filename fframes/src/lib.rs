@@ -108,6 +108,8 @@
 mod audio_analysis;
 mod audio_data;
 mod audio_effects;
+mod sample_arrangement;
+pub use sample_arrangement::*;
 mod audio_map;
 mod audio_mix;
 mod audio_window_functions;

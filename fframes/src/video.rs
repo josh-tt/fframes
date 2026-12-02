@@ -57,6 +57,35 @@ pub trait Video: Sync + Sized {
     /// Defines the audio timeline of the video (when and how long audio tracks are played)
     fn audio(&self) -> AudioMap<'_>;
 
+    /// Optional editable audio project, mixed alongside ordinary audio tracks.
+    fn sample_arrangement(&self) -> Option<&crate::SampleArrangement> {
+        None
+    }
+
+    /// Combined schedule used for rendering and native playback.
+    fn arranged_audio(&self) -> AudioMap<'_> {
+        match self.sample_arrangement() {
+            Some(project) => project.append_to(self.audio()),
+            None => self.audio(),
+        }
+    }
+
+    /// Persist a completed drag. Returning an error cancels the edit.
+    fn save_sample_arrangement(
+        &self,
+        _project: &crate::SampleArrangement,
+    ) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
+    /// Host integration point for AI tools. IDs refer to the project arrangement.
+    fn region_selection_changed(
+        &self,
+        _project: &crate::SampleArrangement,
+        _ids: &std::collections::BTreeSet<String>,
+    ) {
+    }
+
     /// Optional named stem lanes, in display order. These only affect the native preview.
     fn preview_stem_lanes(&self) -> Vec<PreviewStemLane<'_>> {
         Vec::new()

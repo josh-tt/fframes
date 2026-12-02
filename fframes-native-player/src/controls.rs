@@ -28,6 +28,7 @@ pub(crate) enum Control {
     PreviewTimelineDivider,
     TrackHeaderDivider,
     TrackHeader(usize),
+    Region(usize, usize),
     FollowPlayhead,
     ToggleSelectedTrackHeight,
     Zoom(crate::studio::ViewportAction),

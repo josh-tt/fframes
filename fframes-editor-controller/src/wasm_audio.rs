@@ -176,7 +176,7 @@ pub async fn prepare_video_with_audio<
 ) {
     let video_duration = video.duration();
 
-    let audio_map = video.audio();
+    let audio_map = video.arranged_audio();
     let scene_audios = ScenesWithAudio::new(scenes);
 
     let audio_durations = resolve_used_media_durations(

@@ -132,7 +132,7 @@ impl<'a, 'media: 'a> FFramesRendererRuntime<'a> {
         audio_sample_rate: impl FnOnce() -> usize,
     ) -> FFramesRendererResult<Self> {
         let scenes = ScenesWithAudio::new(scenes);
-        let audio = video.audio();
+        let audio = video.arranged_audio();
         let has_tracks =
             |map: &crate::AudioMap<'_>| map.0.as_ref().is_some_and(|tracks| !tracks.is_empty());
         if has_tracks(&audio)
@@ -172,7 +172,7 @@ impl<'a, 'media: 'a> FFramesRendererRuntime<'a> {
             time_base,
             video,
             &ScenesWithAudio::new(scenes),
-            &video.audio(),
+            &video.arranged_audio(),
             media,
         )
     }
@@ -184,6 +184,11 @@ impl<'a, 'media: 'a> FFramesRendererRuntime<'a> {
         audio: &crate::AudioMap<'_>,
         media: Option<&'media dyn MediaProvider<'media>>,
     ) -> FFramesRendererResult<ResolvedRenderingTimeline<'a, AudioTimelineSamples>> {
+        if let Some(project) = video.sample_arrangement() {
+            project
+                .validate()
+                .map_err(crate::FFramesRendererError::Custom)?;
+        }
         Ok(crate::resolve_timeline(
             &video.duration(),
             scenes,

@@ -270,6 +270,7 @@ fn read_sample(resampler: Option<&SincResampler>, channel: &[f32], position: f64
 }
 
 struct PreparedTrack<'m> {
+    region_id: Option<String>,
     file: String,
     left: &'m [f32],
     right: Option<&'m [f32]>,
@@ -284,7 +285,7 @@ struct PreparedTrack<'m> {
     source_start: f64,
     /// Source samples per output sample.
     ratio: f64,
-    resampler: Option<SincResampler>,
+    resampler: Option<std::sync::Arc<SincResampler>>,
     gain: f32,
     /// Mono: equal-power pan gains; stereo: balance attenuation per side.
     pan: (f32, f32),
@@ -305,7 +306,7 @@ impl PreparedTrack<'_> {
             return (channels[0][i], channels.get(1).map(|right| right[i]));
         }
         let position = self.source_start + (n - self.range.start) as f64 * self.ratio;
-        let resampler = self.resampler.as_ref();
+        let resampler = self.resampler.as_deref();
         (
             read_sample(resampler, self.left, position),
             self.right
@@ -435,6 +436,7 @@ impl<'m> AudioMixer<'m> {
             .collect();
 
         let mut tracks = Vec::new();
+        let mut tables = std::collections::HashMap::new();
         for track in resolved {
             let audio = match media.and_then(|m| m.resolve_audio(&track.file)) {
                 Some(AudioData::Preloaded(data)) => data,
@@ -465,7 +467,14 @@ impl<'m> AudioMixer<'m> {
                 clippy::float_cmp,
                 reason = "1.0 means the file is read sample by sample"
             )]
-            let resampler = (ratio != 1.).then(|| SincResampler::new(source_rate * speed, rate));
+            let resampler = (ratio != 1.).then(|| {
+                tables
+                    .entry((audio.sample_rate, track.mix.rate.to_bits()))
+                    .or_insert_with(|| {
+                        std::sync::Arc::new(SincResampler::new(source_rate * speed, rate))
+                    })
+                    .clone()
+            });
 
             let mut normalize_db = 0.;
             let processed = (!track.mix.effects.is_empty()).then(|| {
@@ -473,7 +482,7 @@ impl<'m> AudioMixer<'m> {
                     (0..range.len())
                         .map(|i| {
                             let position = source_start + i as f64 * ratio;
-                            read_sample(resampler.as_ref(), channel, position)
+                            read_sample(resampler.as_deref(), channel, position)
                         })
                         .collect()
                 };
@@ -528,6 +537,7 @@ impl<'m> AudioMixer<'m> {
             };
 
             tracks.push(PreparedTrack {
+                region_id: track.region_id.clone(),
                 file: track.file.clone(),
                 left: audio.samples.as_ref(),
                 right: audio.right.as_deref(),
@@ -564,6 +574,42 @@ impl<'m> AudioMixer<'m> {
     /// Audio files of the map the media provider does not have.
     pub fn missing_files(&self) -> &[String] {
         &self.missing
+    }
+
+    /// Reposition prepared samples without decoding or filtering them again.
+    pub fn move_regions(&mut self, positions: &[crate::RegionPosition]) {
+        let positions: std::collections::HashMap<_, _> =
+            positions.iter().map(|p| (p.id.as_str(), p.start)).collect();
+        let mut moved_voice = false;
+        for track in &mut self.tracks {
+            if let Some(start) = track.region_id.as_deref().and_then(|id| positions.get(id)) {
+                let start = (start * self.sample_rate as f64).round() as usize;
+                track.range = start..start.saturating_add(track.range.len());
+                moved_voice |= track.mix.voice;
+            }
+        }
+        if moved_voice {
+            let voices: Vec<_> = self
+                .tracks
+                .iter()
+                .filter(|t| t.mix.voice)
+                .map(|t| t.range.start as f64..t.range.end as f64)
+                .collect();
+            for track in &mut self.tracks {
+                if let Some(duck) = track.mix.duck {
+                    let own = track.range.start as f64..track.range.end as f64;
+                    track.duck_under = merge_ranges(
+                        voices
+                            .iter()
+                            .filter(|r| !track.mix.voice || **r != own)
+                            .cloned()
+                            .collect(),
+                        f64::from(duck.merge_gap) * self.sample_rate as f64,
+                    );
+                }
+            }
+        }
+        self.next_raw = None;
     }
 
     pub fn sample_rate(&self) -> usize {
@@ -804,6 +850,55 @@ mod tests {
             declick: false,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn moving_a_processed_region_matches_reopening_the_project() {
+        use crate::{SampleArrangement, SampleLane, SampleRegion};
+        let media = Media(HashMap::from([
+            ("kick".into(), audio(vec![0.5; 1200], RATE as u32)),
+            ("other".into(), audio(vec![0.25; 1200], RATE as u32)),
+        ]));
+        let lane = SampleLane {
+            id: "drums".into(),
+            name: "Drums".into(),
+            sample: "kick".into(),
+            mix: AudioTrack::new("kick", Second(0.)..Eof)
+                .lowpass(6000.)
+                .offset(0.001)
+                .fade_out(0.002)
+                .mix,
+            regions: vec![
+                SampleRegion {
+                    id: "a".into(),
+                    start: 0.01,
+                    duration: 0.02,
+                    sample: None,
+                    mix: None,
+                },
+                SampleRegion {
+                    id: "b".into(),
+                    start: 0.08,
+                    duration: 0.02,
+                    sample: Some("other".into()),
+                    mix: None,
+                },
+            ],
+        };
+        let mut project = SampleArrangement { tracks: vec![lane] };
+        let map = resolve(project.append_to(AudioMap::none()), &media);
+        let mut live = AudioMixer::new(Some(&map), Some(&media), RATE, 0..RATE, RATE, no_master());
+        let before = live.render_all().0;
+        let positions = project.move_selected(&["a".to_string()].into(), 0.03, 1.);
+        live.move_regions(&positions);
+        let moved = live.render_all().0;
+        let fresh = resolve(project.append_to(AudioMap::none()), &media);
+        let mut reopened =
+            AudioMixer::new(Some(&fresh), Some(&media), RATE, 0..RATE, RATE, no_master());
+        assert_eq!(moved, reopened.render_all().0);
+        assert!(before[600] > 0.4 && moved[600] == 0.);
+        assert!(moved[2000] > 0.4 && before[2000] == 0.);
+        assert_eq!(&before[3500..], &moved[3500..]);
     }
 
     #[test]

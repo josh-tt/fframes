@@ -18,6 +18,9 @@ use crate::controls::{
 };
 
 pub(crate) struct Studio {
+    pub arrangement: fframes::SampleArrangement,
+    pub selection: std::collections::BTreeSet<String>,
+    pub drag_seconds: f64,
     pub index: TimelineIndex,
     pub video_aspect: f32,
     views: Vec<LaneView>,
@@ -25,7 +28,7 @@ pub(crate) struct Studio {
     thumbnails: Vec<Option<Image>>,
     /// When each thumbnail arrived, so it can fade in instead of popping.
     thumbnail_arrivals: Vec<Option<Instant>>,
-    thumbnail_revision: u64,
+    timeline_revision: u64,
 }
 
 pub(crate) struct TimelineViewState {
@@ -83,7 +86,14 @@ impl TimelineLane {
 }
 
 #[derive(Clone)]
+struct ClipRegion {
+    id: String,
+    seconds: Range<f64>,
+}
+
+#[derive(Clone)]
 struct Clip {
+    region: Option<ClipRegion>,
     name: String,
     frames: Range<usize>,
     waveform: Option<Path>,
@@ -106,6 +116,11 @@ impl Studio {
         if let Some(audio) = &timeline.audio_map {
             for track in audio.tracks() {
                 clips.push(Clip {
+                    region: track.region_id.as_ref().map(|id| ClipRegion {
+                        id: id.clone(),
+                        seconds: track.range.start.to_seconds(&time)
+                            ..track.range.end.to_seconds(&time),
+                    }),
                     name: track.file.clone(),
                     waveform: match media.and_then(|m| m.resolve_audio(&track.file)) {
                         Some(AudioData::Preloaded(data)) => {
@@ -137,7 +152,10 @@ impl Studio {
             state: TimelineViewState::default(),
             thumbnails: vec![None; thumbnail_count],
             thumbnail_arrivals: vec![None; thumbnail_count],
-            thumbnail_revision: 0,
+            arrangement: Default::default(),
+            selection: Default::default(),
+            drag_seconds: 0.,
+            timeline_revision: 0,
         }
     }
 
@@ -210,6 +228,7 @@ impl Studio {
                         return None;
                     }
                     Some(Clip {
+                        region: None,
                         name: lane.name.to_owned(),
                         frames: (start * fps).floor() as usize..(end * fps).ceil() as usize,
                         waveform: match audio {
@@ -232,6 +251,139 @@ impl Studio {
         }
         self.state.preview_height_fraction = self.has_custom_lanes().then_some(0.35);
         Ok(self)
+    }
+
+    pub fn with_arrangement(
+        mut self,
+        arrangement: Option<&fframes::SampleArrangement>,
+    ) -> crate::PlayerResult<Self> {
+        let Some(arrangement) = arrangement else {
+            return Ok(self);
+        };
+        arrangement
+            .validate()
+            .map_err(crate::PlayerError::PreviewLanes)?;
+        let packed = self
+            .views
+            .iter()
+            .find(|v| v.kind == TimelineViewMode::Packed)
+            .unwrap();
+        let by_id: std::collections::HashMap<_, _> = packed
+            .lanes
+            .iter()
+            .flat_map(|lane| &lane.clips)
+            .filter_map(|clip| Some((clip.region.as_ref()?.id.as_str(), clip)))
+            .collect();
+        let mut lanes = Vec::new();
+        for lane in &arrangement.tracks {
+            let mut clips = Vec::new();
+            for region in &lane.regions {
+                let clip = by_id.get(region.id.as_str()).ok_or_else(|| {
+                    crate::PlayerError::PreviewLanes(format!(
+                        "region {} lies outside the audio timeline",
+                        region.id
+                    ))
+                })?;
+                let mut clip = (*clip).clone();
+                clip.frames = self.region_frames(region.start, region.duration);
+                clips.push(clip);
+            }
+            lanes.push(TimelineLane {
+                track_id: Some(lane.id.as_str().into()),
+                label: lane.name.clone(),
+                clips,
+            });
+        }
+        if let Some(view) = self
+            .views
+            .iter_mut()
+            .find(|v| v.kind == TimelineViewMode::Regions)
+        {
+            for lane in lanes {
+                if let Some(old) = view.lanes.iter_mut().find(|l| l.track_id == lane.track_id) {
+                    *old = lane;
+                } else {
+                    view.lanes.push(lane);
+                }
+            }
+        } else {
+            self.views.insert(
+                0,
+                LaneView {
+                    kind: TimelineViewMode::Regions,
+                    lanes,
+                },
+            );
+        }
+        self.state.preview_height_fraction.get_or_insert(0.35);
+        self.arrangement = arrangement.clone();
+        Ok(self)
+    }
+
+    fn region_frames(&self, start: f64, duration: f64) -> Range<usize> {
+        let fps = self.index.fps as f64;
+        (start * fps).floor() as usize..((start + duration) * fps).ceil() as usize
+    }
+
+    pub fn select_region(&mut self, row: usize, col: usize, toggle: bool) {
+        let Some(id) = self.view().lanes[row].clips[col]
+            .region
+            .as_ref()
+            .map(|r| r.id.clone())
+        else {
+            return;
+        };
+        if toggle {
+            if !self.selection.remove(&id) {
+                self.selection.insert(id);
+            }
+        } else if !self.selection.contains(&id) {
+            self.selection.clear();
+            self.selection.insert(id);
+        }
+        self.select_track(row);
+        self.timeline_revision += 1;
+    }
+
+    pub fn preview_move(&mut self, delta: f64) {
+        self.drag_seconds = delta;
+        self.timeline_revision += 1;
+    }
+
+    pub fn install_edit(&mut self, project: fframes::SampleArrangement) {
+        let frames: std::collections::HashMap<_, _> = project
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .map(|r| {
+                (
+                    &r.id,
+                    (
+                        self.region_frames(r.start, r.duration),
+                        r.start..r.start + r.duration,
+                    ),
+                )
+            })
+            .collect();
+        for view in &mut self.views {
+            for clip in view.lanes.iter_mut().flat_map(|l| &mut l.clips) {
+                if let Some(region) = &mut clip.region
+                    && let Some((range, seconds)) = frames.get(&region.id)
+                {
+                    clip.frames = range.clone();
+                    region.seconds = seconds.clone();
+                }
+            }
+            if view.kind == TimelineViewMode::Packed {
+                let clips = view.lanes.drain(..).flat_map(|l| l.clips).collect();
+                view.lanes = pack_clips(clips)
+                    .into_iter()
+                    .map(TimelineLane::packed)
+                    .collect();
+            }
+        }
+        self.arrangement = project;
+        self.preview_move(0.);
     }
 
     fn view(&self) -> &LaneView {
@@ -270,7 +422,7 @@ impl Studio {
     pub fn set_thumbnail(&mut self, slot: usize, image: Image, now: Instant) {
         self.thumbnails[slot] = Some(image);
         self.thumbnail_arrivals[slot] = Some(now);
-        self.thumbnail_revision += 1;
+        self.timeline_revision += 1;
     }
 
     /// Whether a thumbnail that arrived less than `fade` ago is still fading in.
@@ -522,7 +674,7 @@ struct TimelineCache {
     /// made again at each position (a few frames, the studio draws in about a millisecond).
     translation: (f32, f32),
     frames: Range<usize>,
-    thumbnail_revision: u64,
+    timeline_revision: u64,
     audio_scroll: usize,
     selected_row: Option<usize>,
     selected_track_height_expanded: bool,
@@ -1007,6 +1159,26 @@ impl StudioLayout {
         }
     }
 
+    pub fn seconds_delta(&self, dx: f32, model: &Studio) -> f64 {
+        f64::from(dx / self.time_bounds().1 * self.zoom.span)
+            * model.index.duration_in_frames as f64
+            / model.index.fps as f64
+    }
+
+    fn clip_bounds(&self, clip: &Clip, model: &Studio, shift: f64) -> Range<f32> {
+        let duration = model.index.duration_in_frames;
+        if let Some(region) = &clip.region {
+            let seconds = duration as f64 / model.index.fps as f64;
+            let (left, width) = self.time_bounds();
+            let x = |t: f64| {
+                left + width * (((t + shift) / seconds) as f32 - self.zoom.start) / self.zoom.span
+            };
+            return x(region.seconds.start)..x(region.seconds.end);
+        }
+        self.frame_position(clip.frames.start, duration)
+            ..self.frame_position(clip.frames.end, duration)
+    }
+
     fn frame_position(&self, frame: usize, duration: usize) -> f32 {
         let (start, length) = self.time_bounds();
         start
@@ -1054,6 +1226,20 @@ impl StudioLayout {
             } else {
                 (tracks.top + RULER..tracks.top + RULER + SCENE_HEIGHT).contains(&point.y)
             };
+            if !self.portrait && model.view().kind == TimelineViewMode::Regions {
+                for (row, top, height) in self.visible_rows(model, model.state.scroll.audio) {
+                    if !(top..top + height - 3.).contains(&point.y) {
+                        continue;
+                    }
+                    for (col, clip) in model.view().lanes[row].clips.iter().enumerate().rev() {
+                        if clip.region.is_some()
+                            && self.clip_bounds(clip, model, 0.).contains(&point.x)
+                        {
+                            return Some(Control::Region(row, col));
+                        }
+                    }
+                }
+            }
             if in_scenes {
                 let frame = self.frame_at(self.time_axis(point), model.index.duration_in_frames);
                 if let Some(scene) = model.index.scenes_at(frame).last() {
@@ -1384,7 +1570,7 @@ impl StudioLayout {
         let valid = self.timeline_cache.as_ref().is_some_and(|cache| {
             cache.frames.contains(&state.frame)
                 && cache.translation == translation
-                && cache.thumbnail_revision == model.thumbnail_revision
+                && cache.timeline_revision == model.timeline_revision
                 && cache.selected_row == model.selected_row()
                 && cache.selected_track_height_expanded
                     == model.state.selected_track_height_expanded
@@ -1427,7 +1613,7 @@ impl StudioLayout {
                     bounds,
                     translation,
                     frames,
-                    thumbnail_revision: model.thumbnail_revision,
+                    timeline_revision: model.timeline_revision,
                     audio_scroll: scroll.audio,
                     selected_row: model.selected_row(),
                     selected_track_height_expanded: model.state.selected_track_height_expanded,
@@ -1594,18 +1780,21 @@ impl StudioLayout {
             canvas.save();
             canvas.clip_rect(track, None, false);
             for clip in &lane.clips {
-                let r = Rect::from_ltrb(
-                    self.frame_position(clip.frames.start, duration),
-                    top,
-                    self.frame_position(clip.frames.end, duration),
-                    top + height - 3.,
-                );
+                let selected = clip
+                    .region
+                    .as_ref()
+                    .is_some_and(|r| model.selection.contains(&r.id));
+                let shift = if selected { model.drag_seconds } else { 0. };
+                let bounds = self.clip_bounds(clip, model, shift);
+                let r = Rect::from_ltrb(bounds.start, top, bounds.end, top + height - 3.);
                 if r.right <= track.left || r.left >= track.right {
                     continue;
                 }
                 ui.round(
                     r,
-                    if model.view().kind != TimelineViewMode::Packed {
+                    if selected {
+                        ORANGE
+                    } else if model.view().kind != TimelineViewMode::Packed {
                         Color::from_rgb(138, 194, 168)
                     } else {
                         AUDIO
@@ -1775,7 +1964,10 @@ mod tests {
             state: TimelineViewState::default(),
             thumbnails: vec![],
             thumbnail_arrivals: vec![],
-            thumbnail_revision: 0,
+            arrangement: Default::default(),
+            selection: Default::default(),
+            drag_seconds: 0.,
+            timeline_revision: 0,
         }
     }
 
@@ -1800,11 +1992,13 @@ mod tests {
         let mut model = studio();
         model.views[0].lanes = vec![TimelineLane::packed(vec![
             Clip {
+                region: None,
                 name: "kick".into(),
                 frames: 0..10,
                 waveform: None,
             },
             Clip {
+                region: None,
                 name: "bass".into(),
                 frames: 20..30,
                 waveform: None,
@@ -2091,6 +2285,7 @@ mod tests {
         model.views[0].lanes = (0..4)
             .map(|i| {
                 TimelineLane::packed(vec![Clip {
+                    region: None,
                     name: format!("Audio {i}"),
                     frames: i * 10..100,
                     waveform: None,
@@ -2313,6 +2508,7 @@ mod tests {
     #[test]
     fn overlapping_audio_stacks_and_reuses_the_first_free_lane() {
         let clips = [15..18, 0..32, 3..5, 5..7].map(|frames| Clip {
+            region: None,
             name: String::new(),
             waveform: None,
             frames,

@@ -17,6 +17,8 @@ pub enum AudioTimestamp<'a> {
     Frame(usize),
     /// A second within a video timeline.
     Second(f32),
+    /// Full-precision seconds for sample-aligned project regions.
+    ExactSecond(f64),
     Time {
         minutes: f32,
         seconds: f32,
@@ -133,9 +135,10 @@ impl AudioTimestamp<'_> {
                     (None, None) => None,
                 }
             }
-            AudioTimestamp::Frame(_) | AudioTimestamp::Second(_) | AudioTimestamp::Time { .. } => {
-                None
-            }
+            AudioTimestamp::Frame(_)
+            | AudioTimestamp::ExactSecond(_)
+            | AudioTimestamp::Second(_)
+            | AudioTimestamp::Time { .. } => None,
         }
     }
 
@@ -152,6 +155,7 @@ impl AudioTimestamp<'_> {
     ) -> error::Result<f64> {
         Ok(match self {
             AudioTimestamp::Frame(frame) => *frame as f64 / fps as f64,
+            AudioTimestamp::ExactSecond(seconds) => *seconds,
             AudioTimestamp::Second(seconds) => f64::from(*seconds),
             AudioTimestamp::Eof => {
                 resolve_audio_duration(filename)? / eof_rate + eof_base.unwrap_or(0.)
@@ -178,7 +182,7 @@ impl AudioTimestamp<'_> {
 type AudioDuration<'a> = Range<AudioTimestamp<'a>>;
 
 /// Shape of a fade.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FadeCurve {
     /// Amplitude changes linearly. Good for very short de-click fades.
@@ -214,7 +218,7 @@ impl FadeCurve {
 
 /// Lowers a track while voice tracks (see `AudioTrack::voice`) play. Driven by the timeline,
 /// not the signal: the level drops before the voice starts and comes back after it ends.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, Serialize)]
 pub struct Ducking {
     /// Attenuation while a voice plays, e.g. `-12.0`.
     pub depth_db: f32,
@@ -245,7 +249,8 @@ impl Default for Ducking {
 ///
 /// Order: the mixer reads the file at `rate`, runs `effects` in order, then applies
 /// `gain_db`, pan, fades and ducking.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, Serialize)]
+#[serde(default)]
 pub struct TrackMix {
     /// Level in decibels, `0.0` is the file's level.
     pub gain_db: f32,
@@ -298,6 +303,8 @@ impl Default for TrackMix {
 /// ```
 #[derive(Debug, Clone)]
 pub struct AudioTrack<'a> {
+    /// Stable edit target when this placement comes from a sample arrangement.
+    pub region_id: Option<&'a str>,
     pub file: &'a str,
     pub range: AudioDuration<'a>,
     pub mix: TrackMix,
@@ -306,6 +313,7 @@ pub struct AudioTrack<'a> {
 impl<'a> AudioTrack<'a> {
     pub fn new(file: &'a str, range: AudioDuration<'a>) -> Self {
         Self {
+            region_id: None,
             file,
             range,
             mix: TrackMix::default(),
@@ -481,6 +489,7 @@ pub struct AudioMap<'a>(pub Option<Vec<AudioTrack<'a>>>);
 /// A track with its position on the timeline resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedAudioTrack<TUnit: AudioTimelineUnit> {
+    pub region_id: Option<String>,
     pub file: String,
     pub range: Range<TUnit>,
     pub mix: TrackMix,
@@ -584,31 +593,39 @@ impl<'a> AudioMap<'a> {
             .map(|tracks| {
                 tracks
                     .iter()
-                    .map(|AudioTrack { file, range, mix }| {
-                        let start = range.start.to_seconds(
-                            file,
-                            tb.fps,
-                            None,
-                            1.,
-                            &resolve_audio_duration,
-                        )?;
+                    .map(
+                        |AudioTrack {
+                             file,
+                             range,
+                             mix,
+                             region_id,
+                         }| {
+                            let start = range.start.to_seconds(
+                                file,
+                                tb.fps,
+                                None,
+                                1.,
+                                &resolve_audio_duration,
+                            )?;
 
-                        let rate = f64::from(mix.rate);
-                        let end = range.end.to_seconds(
-                            file,
-                            tb.fps,
-                            Some(start - f64::from(mix.offset) / rate),
-                            rate,
-                            &resolve_audio_duration,
-                        )?;
+                            let rate = f64::from(mix.rate);
+                            let end = range.end.to_seconds(
+                                file,
+                                tb.fps,
+                                Some(start - f64::from(mix.offset) / rate),
+                                rate,
+                                &resolve_audio_duration,
+                            )?;
 
-                        Ok(ResolvedAudioTrack {
-                            file: file.to_string(),
-                            range: TUnit::from_seconds(start + offset, tb)
-                                ..TUnit::from_seconds(end.max(start) + offset, tb),
-                            mix: mix.clone(),
-                        })
-                    })
+                            Ok(ResolvedAudioTrack {
+                                region_id: region_id.map(str::to_owned),
+                                file: file.to_string(),
+                                range: TUnit::from_seconds(start + offset, tb)
+                                    ..TUnit::from_seconds(end.max(start) + offset, tb),
+                                mix: mix.clone(),
+                            })
+                        },
+                    )
                     .collect::<error::Result<Vec<_>>>()
             })
             .transpose()

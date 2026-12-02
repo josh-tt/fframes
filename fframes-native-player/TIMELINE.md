@@ -21,11 +21,21 @@ The landscape timeline provides the zoom toolbar, dividers and track-header inte
 
 ### Metro Contact
 
-The separate Metro Contact project demonstrates 48 tracks, 4,194 regions and eleven sections across 180 bars at 120 BPM. Python and FFmpeg produced the audio. The preview draws a custom upper arrangement animation and plays 48 aligned FLAC stems. The lower regions are navigation and waveform data. The composition, source media and compiled demo live outside this repository.
+Metro Contact has 48 tracks, 4,194 regions and 11 sections across 180 bars at 120 BPM. The original preview plays 48 full-length stems. The editable edition schedules 87 short stereo samples using the same mixer for preview and export. Its initial six-minute float WAV matched the original preview's float WAV byte for byte. The existing processing is in the sound of those short samples. Additional processing can be specified on a lane or individual hit.
+
+### Selecting and moving samples
+
+In landscape Regions view, click a hit to select it. Shift-click, Command-click or Control-click toggles individual hits, including hits on different tracks. The selection is highlighted and its size appears in the window title. Drag a selected hit horizontally to move the group. Dropping commits the move and preserves the spacing between hits. Dragging clamps the group at the project edges. Clicking empty timeline space clears the selection and uses the usual seek control.
+
+The demo saves each completed move to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
 
 ## Internal model
 
-A track identifies an instrument. A lane is a display row. A stem is a rendered audio file. A region is a displayed time interval. A scene or section has a start and end. A marker denotes a point.
+A track identifies an instrument, a lane is a display row, and a stem is a rendered audio file. A `SampleRegion` is a playable placement with a stable project-wide ID, a start and a duration in seconds. A `PreviewRegionLane` can still supply display-only ranges. A scene or section has a start and end. A marker denotes a point.
+
+Hosts opt in with `Video::sample_arrangement`. Each `SampleLane` provides a default media-provider key and mix settings. An individual region can override the sample and supply a complete `TrackMix`, including source offset, playback rate, fades, gain, pan and ordered effects. Preview and export resolve the same placements alongside ordinary project and scene audio. A future library can map user-selected assets onto these source keys. The stable region ID survives changing the source.
+
+`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the move before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The current interactive gesture edits time on the same track. Sample swaps, effect controls and AI command execution are future UI work.
 
 ### Project integration and migration
 

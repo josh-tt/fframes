@@ -155,6 +155,11 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
             .send_event(event);
     };
 
+    let save = |project: &fframes::SampleArrangement| video.save_sample_arrangement(project);
+    let select = |project: &fframes::SampleArrangement,
+                  ids: &std::collections::BTreeSet<String>| {
+        video.region_selection_changed(project, ids)
+    };
     let mut app = App::new(
         AppConfig {
             title: options.title,
@@ -173,7 +178,10 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
                 video.preview_stem_lanes(),
                 video.preview_region_lanes(),
                 options.media,
-            )?,
+            )?
+            .with_arrangement(video.sample_arrangement())?,
+            save_regions: &save,
+            on_selection: &select,
             fps: TVideo::FPS,
             duration_in_frames: timeline.duration_in_frames,
             background: TVideo::BACKGROUND_COLOR,

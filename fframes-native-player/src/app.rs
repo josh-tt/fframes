@@ -69,6 +69,8 @@ impl Clock {
 
 pub(crate) struct AppConfig<'a> {
     pub studio: Studio,
+    pub save_regions: &'a dyn Fn(&fframes::SampleArrangement) -> Result<(), String>,
+    pub on_selection: &'a dyn Fn(&fframes::SampleArrangement, &std::collections::BTreeSet<String>),
     pub title: &'a str,
     pub window_size: LogicalSize<u32>,
     pub fit_portrait_to_screen: bool,
@@ -116,10 +118,12 @@ pub(crate) struct App<'s> {
     pressed: Option<Control>,
     drag: Option<Control>,
     scene_press_axis: f32,
+    modifiers: winit::keyboard::ModifiersState,
     /// The newest destination under the pointer while a native frame is being prepared.
     scrub_target: Option<usize>,
     studio_open: bool,
     track_list_focused: bool,
+    region_save_error: Option<String>,
 
     stats_since: Instant,
     /// New frames drawn into the window since `stats_since`. Frames taken from the
@@ -179,9 +183,11 @@ impl<'s> App<'s> {
             pressed: None,
             drag: None,
             scene_press_axis: 0.,
+            modifiers: Default::default(),
             scrub_target: None,
             studio_open: true,
             track_list_focused: false,
+            region_save_error: None,
             stats_since: now,
             frames_shown: 0,
             presented: None,
@@ -351,6 +357,13 @@ impl<'s> App<'s> {
             title += " | cpu";
         }
 
+        let selected = self.config.studio.selection.len();
+        if selected > 0 {
+            let _ = write!(title, " | {selected} selected");
+        }
+        if let Some(error) = &self.region_save_error {
+            let _ = write!(title, " | Move unsaved: {error}");
+        }
         window.set_title(&title);
     }
 
@@ -359,6 +372,10 @@ impl<'s> App<'s> {
             return;
         }
 
+        if matches!(self.drag, Some(Control::Region(..))) {
+            self.config.studio.preview_move(0.);
+            self.set_drag(None);
+        }
         let frame = self.playhead() as i64;
         let second = self.config.fps as i64;
         match event.logical_key.as_ref() {
@@ -655,6 +672,18 @@ impl<'s> App<'s> {
         self.cursor_inside = true;
         self.last_pointer_activity = Instant::now();
 
+        if matches!(self.drag, Some(Control::Region(..)))
+            && let Some(layout) = self.studio_layout()
+        {
+            let dx = self.pointer().x - self.scene_press_axis;
+            let delta = if dx.abs() >= 3. {
+                layout.seconds_delta(dx, &self.config.studio)
+            } else {
+                0.
+            };
+            self.config.studio.preview_move(delta);
+            self.needs_redraw = true;
+        }
         if self.drag == Some(Control::TrackHeaderDivider) {
             let x = self.pointer().x;
             if let Some(layout) = self.studio_layout() {
@@ -747,9 +776,31 @@ impl<'s> App<'s> {
             )
         });
         match control {
+            Some(c @ Control::Region(row, col)) => {
+                let toggle = self.modifiers.shift_key()
+                    || self.modifiers.super_key()
+                    || self.modifiers.control_key();
+                self.config.studio.select_region(row, col, toggle);
+                (self.config.on_selection)(
+                    &self.config.studio.arrangement,
+                    &self.config.studio.selection,
+                );
+                if !toggle {
+                    self.scene_press_axis = self.pointer().x;
+                    self.set_drag(Some(c));
+                }
+            }
             Some(Control::Back) => self.seek_to_frame(frame - second),
             Some(Control::Forward) => self.seek_to_frame(frame + second),
             Some(control @ (Control::Seek | Control::Timeline)) => {
+                if !self.config.studio.selection.is_empty() {
+                    self.config.studio.selection.clear();
+                    self.config.studio.preview_move(0.);
+                    (self.config.on_selection)(
+                        &self.config.studio.arrangement,
+                        &self.config.studio.selection,
+                    );
+                }
                 self.set_drag(Some(control));
                 self.seek_to_cursor();
             }
@@ -798,6 +849,43 @@ impl<'s> App<'s> {
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
+        if let Some(Control::Region(row, col)) = drag {
+            let studio = &mut self.config.studio;
+            if studio.drag_seconds == 0. {
+                // Keep a multiselection intact on mouse-down for group dragging.
+                // A plain click on mouse-up selects only that region.
+                studio.selection.clear();
+                studio.select_region(row, col, false);
+                (self.config.on_selection)(&studio.arrangement, &studio.selection);
+            } else {
+                let mut project = studio.arrangement.clone();
+                let moves = project.move_selected(
+                    &studio.selection,
+                    studio.drag_seconds,
+                    self.config.duration_in_frames as f64 / self.config.fps as f64,
+                );
+                studio.preview_move(0.);
+                if !moves.is_empty() {
+                    match (self.config.save_regions)(&project) {
+                        Ok(()) => {
+                            self.region_save_error = None;
+                            studio.install_edit(project);
+                            (self.config.on_selection)(&studio.arrangement, &studio.selection);
+                            self.scheduler.seek(self.clock.position(), self.looping);
+                            #[cfg(feature = "audio")]
+                            if let Some(audio) = self.audio {
+                                audio.move_regions(moves);
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("could not save region move: {error}");
+                            self.region_save_error = Some(error);
+                        }
+                    }
+                }
+            }
+            self.needs_redraw = true;
+        }
         self.set_drag(None);
         if let Some(control @ Control::Scene(start)) = drag
             && self.control_under_cursor() == Some(control)
@@ -945,7 +1033,13 @@ impl ApplicationHandler<FrameReady> for App<'_> {
                     self.needs_redraw = true;
                 }
             }
-            WindowEvent::Focused(false) => self.set_drag(None),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::Focused(false) => {
+                self.config.studio.preview_move(0.);
+                self.modifiers = Default::default();
+                self.set_drag(None);
+                self.needs_redraw = true;
+            }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor_inside = false;
                 if self.hovered.take().is_some() {
@@ -996,6 +1090,8 @@ mod tests {
         };
         App::new(
             AppConfig {
+                on_selection: &|_, _| {},
+                save_regions: &|_| Ok(()),
                 studio: Studio::new(time, &timeline, None, 0, 1.),
                 title: "test",
                 window_size: LogicalSize::new(640, 480),

@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 use std::fmt;
 
 /// One processing step of a track, see the `AudioTrack` methods with the same names.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
     /// Gain that brings the integrated loudness of the track to `lufs`.
@@ -57,7 +57,7 @@ pub enum Effect {
 /// Massberg and Reiss, 2012) follows the reduction: it holds the peaks with `release`, and
 /// then smooths the result with `attack`. Thus the compressor reacts to peaks, also on short
 /// hits, and a steady tone gets the gain of the static curve at its peak level.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, Serialize)]
 pub struct Compressor {
     /// Level in dBFS above which the compressor reduces the gain. Default `-18.0`.
     pub threshold_db: f32,

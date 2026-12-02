@@ -44,6 +44,7 @@ struct Control {
     /// Next position to mix, in samples since the start of the (possibly looped) playback.
     feed_position: u64,
     shutdown: bool,
+    moves: Vec<fframes::RegionPosition>,
 }
 
 impl Shared {
@@ -70,6 +71,7 @@ impl AudioOutput {
                 looping: false,
                 feed_position: 0,
                 shutdown: false,
+                moves: Vec::new(),
             }),
             feeder_wakeup: Condvar::new(),
             playing: AtomicBool::new(false),
@@ -117,6 +119,11 @@ impl AudioOutput {
         self.shared.feeder_wakeup.notify_all();
     }
 
+    pub(crate) fn move_regions(&self, moves: Vec<fframes::RegionPosition>) {
+        self.shared.lock().moves.extend(moves);
+        self.shared.feeder_wakeup.notify_all();
+    }
+
     pub(crate) fn shutdown(&self) {
         self.shared.lock().shutdown = true;
         self.shared.feeder_wakeup.notify_all();
@@ -154,7 +161,7 @@ impl AudioOutput {
         let capacity = producer.buffer().capacity();
 
         loop {
-            let (position, looping, epoch) = {
+            let (position, looping, epoch, moves) = {
                 let mut control = self.shared.lock();
                 loop {
                     if control.shutdown {
@@ -178,9 +185,13 @@ impl AudioOutput {
                     control.feed_position,
                     control.looping,
                     self.shared.epoch.load(Ordering::Acquire),
+                    std::mem::take(&mut control.moves),
                 )
             };
 
+            if !moves.is_empty() {
+                mixer.move_regions(&moves);
+            }
             let timeline_sample = if looping {
                 position % total_samples
             } else {
