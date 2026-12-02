@@ -29,6 +29,7 @@ pub(crate) enum Control {
     TrackHeaderDivider,
     TrackHeader(usize),
     Region(usize, usize),
+    RegionMarquee,
     FollowPlayhead,
     ToggleSelectedTrackHeight,
     History(crate::edit_history::Direction),

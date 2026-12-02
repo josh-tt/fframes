@@ -373,6 +373,13 @@ impl<'s> App<'s> {
             return;
         }
 
+        if self.drag == Some(Control::RegionMarquee) {
+            if event.logical_key == Key::Named(NamedKey::Escape) {
+                self.set_drag(None);
+                self.needs_redraw = true;
+            }
+            return;
+        }
         if matches!(self.drag, Some(Control::Region(..))) {
             self.config.studio.preview_move(0.);
             self.set_drag(None);
@@ -546,6 +553,9 @@ impl<'s> App<'s> {
     /// A drag along the timeline or the seek slider turns lookahead off: the workers
     /// prepare only the frame under the pointer until the button is released.
     fn set_drag(&mut self, drag: Option<Control>) {
+        if drag != Some(Control::RegionMarquee) {
+            self.config.studio.marquee = None;
+        }
         self.drag = drag;
         self.scheduler
             .set_scrubbing(matches!(drag, Some(Control::Seek | Control::Timeline)));
@@ -704,6 +714,12 @@ impl<'s> App<'s> {
         self.cursor_inside = true;
         self.last_pointer_activity = Instant::now();
 
+        let point = self.pointer();
+        if let Some(gesture) = &mut self.config.studio.marquee {
+            gesture.end = point;
+            gesture.active |= (point - gesture.origin).length() >= 3.;
+            self.needs_redraw = true;
+        }
         if let Some(Control::Region(row, _)) = self.drag
             && let Some(layout) = self.studio_layout()
         {
@@ -759,6 +775,7 @@ impl<'s> App<'s> {
             if let Some(window) = &self.window {
                 window.set_cursor(match hovered {
                     None | Some(Control::Bar) => CursorIcon::Default,
+                    Some(Control::RegionMarquee) => CursorIcon::Crosshair,
                     Some(Control::TrackHeaderDivider) => CursorIcon::EwResize,
                     Some(Control::PreviewTimelineDivider) => CursorIcon::NsResize,
                     Some(Control::Timeline)
@@ -783,6 +800,18 @@ impl<'s> App<'s> {
         {
             window.request_redraw();
         }
+    }
+
+    fn begin_region_marquee(&mut self, pressed_region: Option<(usize, usize)>) {
+        let origin = self.pointer();
+        self.config.studio.marquee = Some(crate::studio::RegionMarquee {
+            origin,
+            end: origin,
+            active: false,
+            additive: self.modifiers.shift_key(),
+            pressed_region,
+        });
+        self.set_drag(Some(Control::RegionMarquee));
     }
 
     fn on_pointer_pressed(&mut self) {
@@ -811,6 +840,12 @@ impl<'s> App<'s> {
             )
         });
         match control {
+            Some(Control::RegionMarquee) => self.begin_region_marquee(None),
+            Some(Control::Region(row, col))
+                if self.modifiers.shift_key() || self.modifiers.alt_key() =>
+            {
+                self.begin_region_marquee(Some((row, col)));
+            }
             Some(c @ Control::Region(row, col)) => {
                 let toggle = self.modifiers.shift_key()
                     || self.modifiers.super_key()
@@ -957,6 +992,25 @@ impl<'s> App<'s> {
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
+        if let Some(gesture) = self.config.studio.marquee.take() {
+            if gesture.active {
+                if let Some(layout) = self.studio_layout() {
+                    let ids = layout.marquee_selection(&self.config.studio, &gesture);
+                    self.config.studio.set_region_selection(ids);
+                }
+            } else if let Some((row, col)) = gesture.pressed_region {
+                self.config.studio.select_region(row, col, gesture.additive);
+            } else {
+                self.config.studio.set_region_selection(Default::default());
+                self.set_drag(Some(Control::Timeline));
+                self.seek_to_cursor();
+            }
+            (self.config.on_selection)(
+                &self.config.studio.arrangement,
+                &self.config.studio.selection,
+            );
+            self.needs_redraw = true;
+        }
         if let Some(Control::Region(row, col)) = drag {
             let studio = &mut self.config.studio;
             if studio.drag_seconds == 0. && studio.drag_tracks == 0 {
@@ -995,7 +1049,8 @@ impl<'s> App<'s> {
             motion: self.motion.sample(Instant::now()),
         };
 
-        if self.config.studio.state.follow_playhead
+        if self.config.studio.marquee.is_none()
+            && self.config.studio.state.follow_playhead
             && self.studio_layout().is_some_and(|layout| !layout.portrait)
             && self
                 .config
@@ -1081,6 +1136,9 @@ impl ApplicationHandler<FrameReady> for App<'_> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if self.config.studio.marquee.is_some() {
+                    self.set_drag(None);
+                }
                 if let Some(Err(err)) = self
                     .presenter
                     .as_mut()
@@ -1097,7 +1155,11 @@ impl ApplicationHandler<FrameReady> for App<'_> {
             }
             WindowEvent::KeyboardInput { event, .. } => self.handle_key(event_loop, event),
             WindowEvent::CursorMoved { position, .. } => self.on_pointer_moved(position),
-            WindowEvent::MouseWheel { delta, .. } if self.studio_open && self.cursor_inside => {
+            WindowEvent::MouseWheel { delta, .. }
+                if self.studio_open
+                    && self.cursor_inside
+                    && self.config.studio.marquee.is_none() =>
+            {
                 let point = self.pointer();
                 let dy = match delta {
                     MouseScrollDelta::LineDelta(_, dy) => f64::from(dy),

@@ -19,10 +19,19 @@ use crate::controls::{
 };
 use crate::edit_history::{Direction, EditHistory};
 
+pub(crate) struct RegionMarquee {
+    pub origin: Point,
+    pub end: Point,
+    pub active: bool,
+    pub additive: bool,
+    pub pressed_region: Option<(usize, usize)>,
+}
+
 pub(crate) struct Studio {
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
     pub selection: std::collections::BTreeSet<String>,
+    pub marquee: Option<RegionMarquee>,
     pub drag_seconds: f64,
     pub drag_tracks: isize,
     pub index: TimelineIndex,
@@ -160,6 +169,7 @@ impl Studio {
             history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
+            marquee: None,
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
@@ -360,6 +370,13 @@ impl Studio {
         }
         self.select_track(row);
         self.timeline_revision += 1;
+    }
+
+    pub fn set_region_selection(&mut self, ids: std::collections::BTreeSet<String>) {
+        if self.selection != ids {
+            self.selection = ids;
+            self.timeline_revision += 1;
+        }
     }
 
     pub fn preview_move(&mut self, delta: f64) {
@@ -1263,6 +1280,46 @@ impl StudioLayout {
             .min(duration.saturating_sub(1))
     }
 
+    fn marquee_rect(&self, gesture: &RegionMarquee) -> Rect {
+        let tracks = self.tracks();
+        let top = tracks.top + RULER + SCENE_HEIGHT + self.film_height + 6.;
+        let x = gesture.end.x.clamp(tracks.left, tracks.right);
+        let y = gesture.end.y.clamp(top.min(tracks.bottom), tracks.bottom);
+        Rect::from_ltrb(
+            x.min(gesture.origin.x),
+            y.min(gesture.origin.y),
+            x.max(gesture.origin.x),
+            y.max(gesture.origin.y),
+        )
+    }
+
+    pub fn marquee_selection(
+        &self,
+        model: &Studio,
+        gesture: &RegionMarquee,
+    ) -> std::collections::BTreeSet<String> {
+        let rect = self.marquee_rect(gesture);
+        let mut ids = if gesture.additive {
+            model.selection.clone()
+        } else {
+            Default::default()
+        };
+        for (row, top, height) in self.visible_rows(model, model.state.scroll.audio) {
+            if rect.bottom < top || rect.top > top + height - 3. {
+                continue;
+            }
+            for clip in &model.lanes()[row].clips {
+                if let Some(region) = &clip.region {
+                    let bounds = self.clip_bounds(clip, model, 0.);
+                    if bounds.start <= rect.right && bounds.end >= rect.left {
+                        ids.insert(region.id.clone());
+                    }
+                }
+            }
+        }
+        ids
+    }
+
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
         if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
             return Some(self.text_button_state(control, model).hit(control));
@@ -1304,6 +1361,11 @@ impl StudioLayout {
                             return Some(Control::Region(row, col));
                         }
                     }
+                }
+                if !model.arrangement.tracks.is_empty()
+                    && point.y >= tracks.top + RULER + SCENE_HEIGHT + self.film_height + 6.
+                {
+                    return Some(Control::RegionMarquee);
                 }
             }
             if in_scenes {
@@ -1370,6 +1432,14 @@ impl StudioLayout {
         self.draw_scene_hover(&ui, state, model);
         self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
+        if let Some(gesture) = model.marquee.as_ref().filter(|g| g.active) {
+            let rect = self.marquee_rect(gesture);
+            ui.fill(rect, TEXT.with_a(32));
+            let mut border = Ink::paint(TEXT.with_a(190));
+            border.set_style(fframes_skia_renderer::skia_safe::paint::Style::Stroke);
+            border.set_stroke_width(1.);
+            canvas.draw_rect(rect, &border);
+        }
     }
 
     /// The rectangle of every thumbnail slot and the rounded strip that clips them.
@@ -2052,6 +2122,7 @@ mod tests {
             history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
+            marquee: None,
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
