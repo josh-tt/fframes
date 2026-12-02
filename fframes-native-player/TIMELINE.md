@@ -9,14 +9,14 @@ The local preview work began at upstream commit `356429f`. The native player use
 | Regions | Displays the project's scheduled regions and waveform slices on fixed instrument lanes. |
 | Tracks | Shows the sample arrangement as one continuous waveform strip per instrument. Silence has an empty waveform, and region boundaries are hidden. It uses the same placements as Regions. |
 | Stems | Displays each named stem's placements on a fixed lane. |
-| Auto | Packs the resolved audio clips into available lanes according to time overlap. This is the default for a project without custom lanes. |
+| Lanes | The packed lanes view draws each clip in the first available row. Clips from different tracks can share a row when their times do not overlap. This is the default for a project without custom lanes. |
 | View selection | The upper-right buttons and V switch views during playback. |
 | Dividers | Drag the horizontal divider to change picture and timeline height. Drag the vertical divider to change track-header width across views. |
 | Timeline viewport | Time −/+ zooms around the visible playhead. Rows −/+ changes global lane height. Pan moves half a visible page. Reset restores the full arrangement and default lane height. The keyboard equivalents are −/+, S/W, A/D and backslash. |
 | Follow | Pages when the playhead crosses the visible edge, including when playback wraps. Manual pan disengages Follow. |
-| Track selection | Click a named track header or a numbered Auto lane header to select its row without seeking. Up/Down moves selection when the track list has focus. Auto remembers the selected row number separately from the active instrument. |
-| Expand | Gives the selected track or Auto lane up to three rows of height in the available space. Switching between Regions and Stems preserves instrument selection. |
-| Normalize | The track view setting `TimelineViewState::track_waveform_display_normalized` appears after Expand and scales each clip’s displayed waveform to its own visible envelope peak in Regions, Tracks, Auto, and Stems. Silent clips stay blank. The setting starts off and applies across view switches for the window session. It only changes drawing. |
+| Track selection | Click a named track header or a numbered packed lane header to select its row without seeking. Up/Down moves selection when the track list has focus. The Lanes view remembers the selected row number separately from the active instrument. |
+| Expand | Gives the selected track or packed lane up to three rows of height in the available space. Switching between Regions and Stems preserves instrument selection. |
+| Normalize | The track view setting `TimelineViewState::track_waveform_display_normalized` appears after Expand and scales each clip’s displayed waveform to its own visible envelope peak in Regions, Tracks, Lanes, and Stems. Silent clips stay blank. The setting starts off and applies across view switches for the window session. It only changes drawing. |
 | Transport | Space toggles playback, R toggles whole-song looping, Esc closes the window. Bare Q leaves it open. |
 
 The landscape timeline provides the zoom toolbar, dividers and track-header interactions. Portrait uses the native player's compact side timeline.
@@ -52,7 +52,7 @@ If more than one preview is open for the same project, add `--pid <preview_pid>`
 
 ### Track mute, solo and lock
 
-Editable track headers show **M**, **S**, and a padlock in the landscape timeline. Mute silences the track. Solo keeps all soloed arrangement tracks audible together, subject to their mute buttons. Muted voices also stop triggering ducking. Playback and export use the same settings. Auto packs multiple instruments into a lane, so use Regions or Tracks to access individual headers.
+Editable track headers show **M**, **S**, and a padlock in the landscape timeline. Mute silences the track. Solo keeps all soloed arrangement tracks audible together, subject to their mute buttons. Muted voices also stop triggering ducking. Playback and export use the same settings. The Lanes view packs multiple instruments into a lane, so use Regions or Tracks to access individual headers.
 
 Lock protects the regions on that track. They remain selectable and inspectable. Moving a group into or out of a locked track or editing a selection containing locked regions leaves the whole group in place. Lock does not affect sound. These buttons save with the arrangement, support Undo/Redo, and leave each region’s gain, pan and processing intact.
 
@@ -60,7 +60,7 @@ Lock protects the regions on that track. They remain selectable and inspectable.
 
 The editable arrangement opens with the Region inspector on the right of the landscape timeline. Click **Inspector** to hide or show it. Drag its left divider to resize it. The panel remembers its width while the window is open and hides automatically below 480 logical pixels.
 
-The first arrangement track is active on open. In Auto, selecting a numbered header shows the lane number, clip count, and a scrollable list of contributing arrangement tracks in project order. Membership follows region ownership, including when multiple tracks use the same sample. The Auto inspector is read-only. Switch back to Regions to inspect the selected regions and active instrument. Editing the arrangement can change which clips occupy that row. The Track section shows the active track’s name and total region count. Click a named track header or an individual region to change the active track. A rectangle selection across tracks, clearing the region selection, or switching to Auto preserves it. With regions selected, the Region section appears above Track and shows their source and gain. Different sources display **Multiple sources** and different gains display **Mixed**. The **−** and **+** buttons change each selected region by 1 dB relative to its own level. Click the gain value, type a number and press Enter to set all selected regions to that level. Escape cancels entry. Each completed gain adjustment updates playback and creates one undo step.
+The first arrangement track is active on open. In Lanes, selecting a numbered header shows the lane number, clip count, and a scrollable list of contributing arrangement tracks in project order. Membership follows region ownership, including when multiple tracks use the same sample. The Lanes inspector is read-only. Switch back to Regions to inspect the selected regions and active instrument. Editing the arrangement can change which clips occupy that row. The Track section shows the active track’s name and total region count. Click a named track header or an individual region to change the active track. A rectangle selection across tracks, clearing the region selection, or switching to Lanes preserves it. With regions selected, the Region section appears above Track and shows their source and gain. Different sources display **Multiple sources** and different gains display **Mixed**. The **−** and **+** buttons change each selected region by 1 dB relative to its own level. Click the gain value, type a number and press Enter to set all selected regions to that level. Escape cancels entry. Each completed gain adjustment updates playback and creates one undo step.
 
 Scroll inside the inspector to edit the selected regions’ properties. Track details stay at the bottom. Click a value, type its replacement, then press Enter. Escape cancels. Each accepted edit is one undo step. Numeric edits set the same absolute value on each selected hit. Setting **Start s** puts them at the same time. Drag the group to preserve its spacing.
 
@@ -90,7 +90,7 @@ Hosts opt in with `Video::sample_arrangement`. Each lane groups regions. Each re
 
 ### Project integration and migration
 
-Implement `Video::preview_region_lanes()` and/or `Video::preview_stem_lanes()`. Existing projects that implement neither use Auto. For projects using the earlier prototype, add a required `track_id` field to each lane literal. Assign the ID once per instrument and reuse it across both views. Display order follows the project's lane list. Labels, filenames and order can change without losing the association.
+Implement `Video::preview_region_lanes()` and/or `Video::preview_stem_lanes()`. Existing projects that implement neither use Lanes. For projects using the earlier prototype, add a required `track_id` field to each lane literal. Assign the ID once per instrument and reuse it across both views. Display order follows the project's lane list. Labels, filenames and order can change without losing the association.
 
 ```rust
 PreviewStemLane { track_id: "foundation".into(), name: "Kick", file: "01 Foundation.flac" }
@@ -100,7 +100,7 @@ Use the same `"foundation".into()` on the corresponding region lane. Duplicate I
 
 ### State and rendering
 
-The app owns the studio session. Its `TimelineViewState` holds selection, mode, Follow, expansion, first visible lane, viewport and divider preferences. Each `TimelineLane` groups an optional track ID, label and displayed clips. Selection survives visiting Auto or a custom view where the instrument is absent. Auto lanes have no instrument ID.
+The app owns the studio session. Its `TimelineViewState` holds selection, mode, Follow, expansion, first visible lane, viewport and divider preferences. Each `TimelineLane` groups an optional track ID, label and displayed clips. Selection survives visiting Lanes or a custom view where the instrument is absent. Packed lanes have no instrument ID.
 
 The app handles keyboard focus and drags. Input updates the shared state, then layout derives screen rectangles from it. The app advances Follow before presentation. The presenter owns window resources and the derived layout; playback owns the playhead and loop bounds.
 

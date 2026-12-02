@@ -176,7 +176,7 @@ const BUTTONS: [Control; 26] = [
     Control::LaneView(crate::studio::TimelineViewMode::Regions),
     Control::LaneView(crate::studio::TimelineViewMode::Tracks),
     Control::LaneView(crate::studio::TimelineViewMode::Stems),
-    Control::LaneView(crate::studio::TimelineViewMode::Packed),
+    Control::LaneView(crate::studio::TimelineViewMode::PackedLanes),
     Control::History(crate::edit_history::Direction::Undo),
     Control::History(crate::edit_history::Direction::Redo),
     Control::Zoom(crate::studio::ViewportAction::In),

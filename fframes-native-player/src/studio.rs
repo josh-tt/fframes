@@ -35,7 +35,7 @@ pub(crate) struct Studio {
     pub choosing_source: bool,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
-    auto_lane_tracks: std::cell::OnceCell<Vec<usize>>,
+    packed_lane_tracks: std::cell::OnceCell<Vec<usize>>,
     inspector_rows: std::cell::OnceCell<Vec<crate::region_inspector::Row>>,
     pub gain_input: Option<String>,
     pub marquee: Option<RegionMarquee>,
@@ -52,7 +52,7 @@ pub(crate) struct Studio {
 }
 
 pub(crate) struct TimelineViewState {
-    selected_auto_lane: Option<usize>,
+    selected_packed_lane: Option<usize>,
     selected_track_id: Option<fframes::PreviewTrackId>,
     pub follow_playhead: bool,
     /// Track view setting: scale each drawn waveform to its own peak.
@@ -70,7 +70,7 @@ pub(crate) struct TimelineViewState {
 impl Default for TimelineViewState {
     fn default() -> Self {
         Self {
-            selected_auto_lane: None,
+            selected_packed_lane: None,
             selected_track_id: None,
             inspector_open: false,
             inspector_width: 232.,
@@ -91,7 +91,7 @@ pub(crate) enum TimelineViewMode {
     Regions,
     Tracks,
     Stems,
-    Packed,
+    PackedLanes,
 }
 
 struct LaneView {
@@ -181,7 +181,7 @@ impl Studio {
             index,
             video_aspect,
             views: vec![LaneView {
-                kind: TimelineViewMode::Packed,
+                kind: TimelineViewMode::PackedLanes,
 
                 lanes: pack_clips(clips)
                     .into_iter()
@@ -198,7 +198,7 @@ impl Studio {
             choosing_source: false,
             available_sources,
             inspector_scroll: 0.,
-            auto_lane_tracks: Default::default(),
+            packed_lane_tracks: Default::default(),
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
@@ -315,7 +315,7 @@ impl Studio {
         let packed = self
             .views
             .iter()
-            .find(|v| v.kind == TimelineViewMode::Packed)
+            .find(|v| v.kind == TimelineViewMode::PackedLanes)
             .unwrap();
         let by_id: std::collections::HashMap<_, _> = packed
             .lanes
@@ -525,20 +525,20 @@ impl Studio {
                     }
                 }
             }
-            if view.kind == TimelineViewMode::Packed {
+            if view.kind == TimelineViewMode::PackedLanes {
                 let clips = view.lanes.drain(..).flat_map(|l| l.clips).collect();
                 view.lanes = pack_clips(clips)
                     .into_iter()
                     .map(TimelineLane::packed)
                     .collect();
-                self.state.selected_auto_lane = self
+                self.state.selected_packed_lane = self
                     .state
-                    .selected_auto_lane
+                    .selected_packed_lane
                     .filter(|&row| row < view.lanes.len());
             }
         }
         self.inspector_rows.take();
-        self.auto_lane_tracks.take();
+        self.packed_lane_tracks.take();
         self.arrangement = project;
         self.preview_move(0.);
     }
@@ -564,18 +564,18 @@ impl Studio {
         self.arrangement.tracks.iter().find(|t| t.id == id.0)
     }
 
-    fn selected_auto_lane(&self) -> Option<(usize, &TimelineLane)> {
-        if self.view().kind != TimelineViewMode::Packed {
+    fn selected_packed_lane(&self) -> Option<(usize, &TimelineLane)> {
+        if self.view().kind != TimelineViewMode::PackedLanes {
             return None;
         }
-        let row = self.state.selected_auto_lane?;
+        let row = self.state.selected_packed_lane?;
         Some((row, self.lanes().get(row)?))
     }
 
-    /// Arrangement-order indices of tracks that own a region on the selected Auto row.
-    fn auto_lane_tracks(&self) -> &[usize] {
-        self.auto_lane_tracks.get_or_init(|| {
-            let Some((_, lane)) = self.selected_auto_lane() else {
+    /// Arrangement-order indices of tracks that own a region on the selected packed lane.
+    fn packed_lane_tracks(&self) -> &[usize] {
+        self.packed_lane_tracks.get_or_init(|| {
+            let Some((_, lane)) = self.selected_packed_lane() else {
                 return Vec::new();
             };
             let regions: std::collections::HashSet<_> = lane
@@ -599,8 +599,8 @@ impl Studio {
     }
 
     pub fn selected_row(&self) -> Option<usize> {
-        if self.view().kind == TimelineViewMode::Packed {
-            return self.selected_auto_lane().map(|(row, _)| row);
+        if self.view().kind == TimelineViewMode::PackedLanes {
+            return self.selected_packed_lane().map(|(row, _)| row);
         }
         let id = self.state.selected_track_id.as_ref()?;
         self.lanes()
@@ -609,11 +609,11 @@ impl Studio {
     }
 
     pub fn select_track(&mut self, row: usize) {
-        if self.view().kind == TimelineViewMode::Packed {
-            if row < self.lanes().len() && self.state.selected_auto_lane != Some(row) {
-                self.auto_lane_tracks.take();
+        if self.view().kind == TimelineViewMode::PackedLanes {
+            if row < self.lanes().len() && self.state.selected_packed_lane != Some(row) {
+                self.packed_lane_tracks.take();
                 self.inspector_scroll = 0.;
-                self.state.selected_auto_lane = Some(row);
+                self.state.selected_packed_lane = Some(row);
             }
             return;
         }
@@ -1409,15 +1409,15 @@ impl StudioLayout {
 
     const PROPERTY_TOP: f32 = 140.;
     const TRACK_FOOTER: f32 = 48.;
-    const AUTO_TRACK_TOP: f32 = 52.;
-    const AUTO_TRACK_HEIGHT: f32 = 22.;
+    const PACKED_LANE_TRACK_TOP: f32 = 52.;
+    const PACKED_LANE_TRACK_HEIGHT: f32 = 22.;
     const PROPERTY_HEIGHT: f32 = 26.;
 
     pub fn inspector_scroll_limit(&self, model: &Studio) -> f32 {
-        if model.view().kind == TimelineViewMode::Packed {
+        if model.view().kind == TimelineViewMode::PackedLanes {
             return self.inspector().map_or(0., |panel| {
-                (Self::AUTO_TRACK_TOP
-                    + model.auto_lane_tracks().len() as f32 * Self::AUTO_TRACK_HEIGHT
+                (Self::PACKED_LANE_TRACK_TOP
+                    + model.packed_lane_tracks().len() as f32 * Self::PACKED_LANE_TRACK_HEIGHT
                     + 6.
                     - panel.height())
                 .max(0.)
@@ -1477,10 +1477,10 @@ impl StudioLayout {
         let panel = self.inspector_content(model, panel);
         let x = panel.left + MARGIN;
         let text_box = Rect::from_ltrb(x, panel.top, panel.right - MARGIN, panel.bottom);
-        if model.view().kind == TimelineViewMode::Packed {
-            let Some((row, lane)) = model.selected_auto_lane() else {
+        if model.view().kind == TimelineViewMode::PackedLanes {
+            let Some((row, lane)) = model.selected_packed_lane() else {
                 ui.clipped_text(
-                    "Select an Auto lane",
+                    "Select a packed lane",
                     visible,
                     visible.top + 18.,
                     12.,
@@ -1493,14 +1493,14 @@ impl StudioLayout {
             let count = lane.clips.len();
             let unit = if count == 1 { "clip" } else { "clips" };
             ui.clipped_text(
-                &format!("Auto lane A{} · {count} {unit}", row + 1),
+                &format!("Packed lane A{} · {count} {unit}", row + 1),
                 bounds,
                 panel.top + 18.,
                 12.,
                 TEXT,
                 true,
             );
-            let tracks = model.auto_lane_tracks();
+            let tracks = model.packed_lane_tracks();
             if !tracks.is_empty() {
                 ui.clipped_text(
                     &format!("Tracks ({})", tracks.len()),
@@ -1512,7 +1512,10 @@ impl StudioLayout {
                 );
             }
             for (i, &index) in tracks.iter().enumerate() {
-                let y = panel.top + Self::AUTO_TRACK_TOP + i as f32 * Self::AUTO_TRACK_HEIGHT + 16.;
+                let y = panel.top
+                    + Self::PACKED_LANE_TRACK_TOP
+                    + i as f32 * Self::PACKED_LANE_TRACK_HEIGHT
+                    + 16.;
                 if y > visible.bottom + 16. {
                     break;
                 }
@@ -1648,7 +1651,7 @@ impl StudioLayout {
         match control {
             Control::ToggleInspector
                 if (model.arrangement.tracks.is_empty()
-                    && model.selected_auto_lane().is_none()
+                    && model.selected_packed_lane().is_none()
                     && !model.state.inspector_open)
                     || self.timeline.width() < 480. =>
             {
@@ -1707,7 +1710,7 @@ impl StudioLayout {
                     TimelineViewMode::Regions => "Regions",
                     TimelineViewMode::Tracks => "Tracks",
                     TimelineViewMode::Stems => "Stems",
-                    TimelineViewMode::Packed => "Auto",
+                    TimelineViewMode::PackedLanes => "Lanes",
                 };
                 (
                     view.kind,
@@ -1836,7 +1839,7 @@ impl StudioLayout {
                 return Some(Control::InspectorDivider);
             }
             if panel.contains(point) {
-                if model.view().kind == TimelineViewMode::Packed
+                if model.view().kind == TimelineViewMode::PackedLanes
                     || model.arrangement.selection_locked(&model.selection, 0)
                 {
                     return Some(Control::Bar);
@@ -1965,7 +1968,7 @@ impl StudioLayout {
         self.draw_playhead(&ui, state);
         let region_panel = self
             .inspector()
-            .filter(|_| model.view().kind != TimelineViewMode::Packed);
+            .filter(|_| model.view().kind != TimelineViewMode::PackedLanes);
         if let (Some(panel), Some(input)) = (region_panel, model.gain_input.as_ref()) {
             let value = Self::gain_controls(self.inspector_content(model, panel))[1].1;
             ui.round(value, AUDIO, 4.);
@@ -2208,7 +2211,7 @@ impl StudioLayout {
             .inspector()
             .into_iter()
             .filter(|_| {
-                model.view().kind != TimelineViewMode::Packed && !model.selection.is_empty()
+                model.view().kind != TimelineViewMode::PackedLanes && !model.selection.is_empty()
             })
             .flat_map(|panel| {
                 Self::gain_controls(self.inspector_content(model, panel))
@@ -2466,7 +2469,7 @@ impl StudioLayout {
             } else {
                 format!("A{}", row + 1)
             };
-            if model.view().kind != TimelineViewMode::Packed {
+            if model.view().kind != TimelineViewMode::PackedLanes {
                 let mut label_end = track.left - 4.;
                 if let Some(t) = lane
                     .track_id
@@ -2578,7 +2581,7 @@ impl StudioLayout {
                         r,
                         if selected {
                             ORANGE
-                        } else if model.view().kind != TimelineViewMode::Packed {
+                        } else if model.view().kind != TimelineViewMode::PackedLanes {
                             Color::from_rgb(138, 194, 168)
                         } else {
                             AUDIO
@@ -2748,7 +2751,7 @@ mod tests {
                     .collect(),
             },
             views: vec![LaneView {
-                kind: TimelineViewMode::Packed,
+                kind: TimelineViewMode::PackedLanes,
 
                 lanes: vec![],
             }],
@@ -2762,7 +2765,7 @@ mod tests {
             choosing_source: false,
             available_sources: Vec::new(),
             inspector_scroll: 0.,
-            auto_lane_tracks: Default::default(),
+            packed_lane_tracks: Default::default(),
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
@@ -2773,7 +2776,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_inspector_follows_region_ownership_after_track_moves() {
+    fn packed_lane_inspector_follows_region_ownership_after_track_moves() {
         let mut model = studio();
         let mut arrangement = fframes::SampleArrangement::default();
         let mut clips = Vec::new();
@@ -2805,13 +2808,13 @@ mod tests {
         clips.reverse();
         model.views[0].lanes.push(TimelineLane::packed(clips));
         let mut model = model.with_arrangement(Some(&arrangement)).unwrap();
-        model.select_lane_view(TimelineViewMode::Packed);
+        model.select_lane_view(TimelineViewMode::PackedLanes);
         model.select_track(0);
-        assert_eq!(model.auto_lane_tracks(), &[0, 1, 2]);
+        assert_eq!(model.packed_lane_tracks(), &[0, 1, 2]);
         let moved = arrangement.tracks[1].regions.pop().unwrap();
         arrangement.tracks[2].regions.push(moved);
         model.install_edit(arrangement, None);
-        assert_eq!(model.auto_lane_tracks(), &[0, 2]);
+        assert_eq!(model.packed_lane_tracks(), &[0, 2]);
     }
 
     #[test]
@@ -2829,7 +2832,7 @@ mod tests {
         assert_eq!(model.active_arrangement_track().unwrap().id, "kick");
         model.select_track(1);
         model.set_region_selection(["kick-hit".into(), "hat-hit".into()].into());
-        model.select_lane_view(TimelineViewMode::Packed);
+        model.select_lane_view(TimelineViewMode::PackedLanes);
         assert_eq!(model.selected_row(), None);
         assert_eq!(model.active_arrangement_track().unwrap().id, "hats");
         model.set_region_selection(Default::default());
@@ -2945,7 +2948,7 @@ mod tests {
         assert_eq!(model.lanes()[0].clips[0].frames, 20..30);
         assert_eq!(model.lanes()[1].clips[0].frames, 0..10);
         model.cycle_lane_view();
-        assert!(model.view().kind == TimelineViewMode::Packed);
+        assert!(model.view().kind == TimelineViewMode::PackedLanes);
         assert_eq!(model.audio_rows(), 1);
         let layout = StudioLayout::new(1000., 720., 24, 1.5).unwrap();
         let (_, y, _) = layout.visible_rows(&model, 0).next().unwrap();
@@ -2955,14 +2958,14 @@ mod tests {
         );
         let previous_track = model.state.selected_track_id.clone();
         model.select_track(0);
-        assert_eq!(model.selected_auto_lane().unwrap().1.clips.len(), 2);
+        assert_eq!(model.selected_packed_lane().unwrap().1.clips.len(), 2);
         assert_eq!(model.state.selected_track_id, previous_track);
         model.state.selected_track_height_expanded = true;
         assert_eq!(layout.visible_rows(&model, 0).next().unwrap().2, 3. * LANE);
         model.cycle_lane_view();
         assert!(model.view().kind == TimelineViewMode::Regions);
-        assert!(model.selected_auto_lane().is_none());
-        model.select_lane_view(TimelineViewMode::Packed);
+        assert!(model.selected_packed_lane().is_none());
+        model.select_lane_view(TimelineViewMode::PackedLanes);
         assert_eq!(model.selected_row(), Some(0));
     }
 
@@ -2992,7 +2995,7 @@ mod tests {
         model.select_track(0);
         model.select_lane_view(TimelineViewMode::Regions);
         assert_eq!(model.selected_row(), None);
-        model.select_lane_view(TimelineViewMode::Packed);
+        model.select_lane_view(TimelineViewMode::PackedLanes);
         assert_eq!(model.selected_row(), None);
         model.select_lane_view(TimelineViewMode::Stems);
         assert_eq!(model.selected_row(), Some(0));
@@ -3031,7 +3034,7 @@ mod tests {
         model.state.viewport.adjust(ViewportAction::In, 1200, 4800);
         for (width, height, mode) in [
             (1200., 720., TimelineViewMode::Stems),
-            (900., 600., TimelineViewMode::Packed),
+            (900., 600., TimelineViewMode::PackedLanes),
             (1000., 680., TimelineViewMode::Stems),
         ] {
             model.select_lane_view(mode);
@@ -3114,7 +3117,7 @@ mod tests {
             layout.header_at(Point::new(20., y + height / 2.), &model, scroll.audio),
             Some(Control::TrackHeader(row))
         );
-        model.select_lane_view(TimelineViewMode::Packed);
+        model.select_lane_view(TimelineViewMode::PackedLanes);
         assert_eq!(model.selected_row(), None);
         model.select_lane_view(TimelineViewMode::Regions);
         assert_eq!(model.selected_row(), Some(0));
@@ -3291,12 +3294,12 @@ mod tests {
         let clip = model.views[0].lanes[0].clips[0].clone();
         let mut modes = studio();
         for kind in [
-            TimelineViewMode::Packed,
+            TimelineViewMode::PackedLanes,
             TimelineViewMode::Regions,
             TimelineViewMode::Stems,
         ] {
             let lanes = vec![TimelineLane::packed(vec![clip.clone()])];
-            if kind == TimelineViewMode::Packed {
+            if kind == TimelineViewMode::PackedLanes {
                 modes.views[0].lanes = lanes;
             } else {
                 modes.views.push(LaneView { kind, lanes });
@@ -3309,7 +3312,7 @@ mod tests {
         for mode in [
             TimelineViewMode::Regions,
             TimelineViewMode::Tracks,
-            TimelineViewMode::Packed,
+            TimelineViewMode::PackedLanes,
             TimelineViewMode::Stems,
         ] {
             modes.select_lane_view(mode);
