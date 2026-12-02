@@ -35,6 +35,7 @@ pub(crate) enum Control {
     PreviewTimelineDivider,
     TrackHeaderDivider,
     InspectorDivider,
+    SetCycleToSelectedRegions,
     ToggleInspector,
     GainDown,
     GainUp,
@@ -52,7 +53,7 @@ pub(crate) enum Control {
     Scene(usize),
     /// The focus view: the video alone, with the dock.
     Focus,
-    Loop,
+    Cycle,
     Fullscreen,
     /// The bar background, swallows clicks so they do not toggle playback.
     Bar,
@@ -65,7 +66,7 @@ pub(crate) struct ControlsState {
     pub fps: usize,
     pub fullscreen: bool,
     /// Where every motion of the chrome is right now: the view, the dock, playback,
-    /// looping, hover and press of every button.
+    /// Cycle state, hover and press of every button.
     pub motion: Sample,
 }
 
@@ -138,7 +139,6 @@ pub(crate) struct Controls {
 struct IconPaths {
     back: Path,
     forward: Path,
-    looping: Path,
     focus: Path,
     expand: Path,
     collapse: Path,
@@ -154,7 +154,7 @@ pub(crate) struct ControlsLayout {
     current_time: Point,
     track: Rect,
     total_time: Point,
-    looping: Rect,
+    cycle_button: Rect,
     fullscreen: Rect,
 }
 
@@ -188,11 +188,11 @@ impl ControlsLayout {
         let play = square(back.right + px(GAP), PRIMARY_BUTTON);
         let forward = square(play.right + px(GAP), BUTTON);
         let fullscreen = square(bar.right - px(BAR_PADDING) - px(BUTTON), BUTTON);
-        let looping = square(fullscreen.left - px(GAP) - px(BUTTON), BUTTON);
+        let cycle_button = square(fullscreen.left - px(GAP) - px(BUTTON), BUTTON);
 
         let baseline = center_y + font.metrics().1.cap_height / 2.;
         let current_time = Point::new(forward.right + px(LABEL_PADDING), baseline);
-        let total_time = Point::new(looping.left - px(LABEL_PADDING) - time_width, baseline);
+        let total_time = Point::new(cycle_button.left - px(LABEL_PADDING) - time_width, baseline);
         let track_left = current_time.x + time_width + px(LABEL_PADDING);
         let track = Rect::from_ltrb(
             track_left,
@@ -210,7 +210,7 @@ impl ControlsLayout {
             current_time,
             track,
             total_time,
-            looping,
+            cycle_button,
             fullscreen,
         }
     }
@@ -228,7 +228,7 @@ impl ControlsLayout {
             (self.back, Control::Back),
             (self.play, Control::PlayPause),
             (self.forward, Control::Forward),
-            (self.looping, Control::Loop),
+            (self.cycle_button, Control::Cycle),
             (self.fullscreen, Control::Fullscreen),
             (track_hit, Control::Seek),
             (self.bar, Control::Bar),
@@ -280,7 +280,6 @@ impl Controls {
             icons: IconPaths {
                 back: icon(icons::BACK),
                 forward: icon(icons::FORWARD),
-                looping: icon(icons::LOOP),
                 focus: icon(icons::FOCUS),
                 expand: icon(icons::EXPAND),
                 collapse: icon(icons::COLLAPSE),
@@ -332,7 +331,7 @@ impl Controls {
             (Control::Back, layout.back),
             (Control::PlayPause, layout.play),
             (Control::Forward, layout.forward),
-            (Control::Loop, layout.looping),
+            (Control::Cycle, layout.cycle_button),
             (Control::Fullscreen, layout.fullscreen),
         ] {
             self.draw_button(canvas, control, rect, state, reveal, scale);
@@ -419,21 +418,21 @@ impl Controls {
                     scale,
                 );
             }
-            Control::Back => &self.icons.back,
-            Control::Forward => &self.icons.forward,
-            Control::Loop => &self.icons.looping,
-            Control::Focus => &self.icons.focus,
+            Control::Back => Some(&self.icons.back),
+            Control::Forward => Some(&self.icons.forward),
+            Control::Cycle => None,
+            Control::Focus => Some(&self.icons.focus),
             Control::Fullscreen => {
                 if state.fullscreen {
-                    &self.icons.collapse
+                    Some(&self.icons.collapse)
                 } else {
-                    &self.icons.expand
+                    Some(&self.icons.expand)
                 }
             }
             _ => return,
         };
-        let on = if control == Control::Loop {
-            motion.looping
+        let on = if control == Control::Cycle {
+            motion.cycle_enabled
         } else {
             0.
         };
@@ -447,7 +446,7 @@ impl Controls {
         &self,
         canvas: &Canvas,
         rect: Rect,
-        icon: &Path,
+        icon: Option<&Path>,
         hover: f32,
         on: f32,
         press: f32,
@@ -467,7 +466,24 @@ impl Controls {
         }
 
         paint.set_color(fade(foreground, reveal));
-        draw_icon(canvas, icon, rect, scale, &paint);
+        if let Some(icon) = icon {
+            draw_icon(canvas, icon, rect, scale, &paint);
+        } else {
+            let font = self
+                .font(true, scale)
+                .with_size(rect.height() * 0.33)
+                .unwrap();
+            let width = font.measure_str("Cycle", None).0;
+            canvas.draw_str(
+                "Cycle",
+                (
+                    rect.center_x() - width / 2.,
+                    rect.center_y() + font.metrics().1.cap_height / 2.,
+                ),
+                &font,
+                &paint,
+            );
+        }
         canvas.restore();
     }
 
@@ -743,7 +759,7 @@ mod tests {
                     studio: false,
                     dock: true,
                     playing: false,
-                    looping: true,
+                    cycle_enabled: true,
                     hovered: None,
                     pressed: None,
                 },
@@ -787,7 +803,7 @@ mod tests {
             (layout.play, Control::PlayPause),
             (layout.forward, Control::Forward),
             (layout.track, Control::Seek),
-            (layout.looping, Control::Loop),
+            (layout.cycle_button, Control::Cycle),
             (layout.fullscreen, Control::Fullscreen),
         ] {
             let (x, y) = center(rect);

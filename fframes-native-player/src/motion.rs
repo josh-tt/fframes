@@ -123,7 +123,7 @@ pub(crate) struct Intent {
     /// The focus dock is shown.
     pub dock: bool,
     pub playing: bool,
-    pub looping: bool,
+    pub cycle_enabled: bool,
     pub hovered: Option<Control>,
     pub pressed: Option<Control>,
 }
@@ -159,7 +159,8 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 26] = [
+const BUTTONS: [Control; 27] = [
+    Control::SetCycleToSelectedRegions,
     Control::ToggleInspector,
     Control::GainDown,
     Control::GainUp,
@@ -170,7 +171,7 @@ const BUTTONS: [Control; 26] = [
     Control::PlayPause,
     Control::Forward,
     Control::Seek,
-    Control::Loop,
+    Control::Cycle,
     Control::Fullscreen,
     Control::Focus,
     Control::LaneView(crate::studio::TimelineViewMode::Regions),
@@ -205,7 +206,7 @@ pub(crate) struct Motion {
     /// The primary glyph: 0 play, 1 pause.
     glyph: Tween,
     /// The loop toggle: 0 off, 1 on.
-    looping: Tween,
+    cycle_enabled: Tween,
     /// The scene under the pointer (by its first frame) and how lit it is.
     scene: Option<usize>,
     scene_hover: Tween,
@@ -222,7 +223,7 @@ impl Motion {
             hover: [Tween::at(0., now); BUTTONS.len()],
             press: [Tween::at(0., now); BUTTONS.len()],
             glyph: on(intent.playing),
-            looping: on(intent.looping),
+            cycle_enabled: on(intent.cycle_enabled),
             scene: None,
             scene_hover: Tween::at(0., now),
             flash: None,
@@ -245,8 +246,8 @@ impl Motion {
         }
         self.glyph
             .go(on(intent.playing), t.glyph, Easing::TRAVEL, now);
-        self.looping
-            .go(on(intent.looping), t.hover, Easing::EASE_OUT, now);
+        self.cycle_enabled
+            .go(on(intent.cycle_enabled), t.hover, Easing::EASE_OUT, now);
 
         for (index, control) in BUTTONS.iter().enumerate() {
             let hovered = intent.hovered == Some(*control);
@@ -294,7 +295,7 @@ impl Motion {
         self.studio.is_moving(now)
             || self.dock.is_moving(now)
             || self.glyph.is_moving(now)
-            || self.looping.is_moving(now)
+            || self.cycle_enabled.is_moving(now)
             || self.scene_hover.is_moving(now)
             || self.hover.iter().any(|t| t.is_moving(now))
             || self.press.iter().any(|t| t.is_moving(now))
@@ -317,7 +318,7 @@ impl Motion {
             hover,
             press,
             glyph: self.glyph.value(now),
-            looping: self.looping.value(now),
+            cycle_enabled: self.cycle_enabled.value(now),
             scene: self
                 .scene
                 .map(|start| (start, self.scene_hover.value(now)))
@@ -342,7 +343,7 @@ pub(crate) struct Sample {
     hover: [f32; BUTTONS.len()],
     press: [f32; BUTTONS.len()],
     pub glyph: f32,
-    pub looping: f32,
+    pub cycle_enabled: f32,
     /// The hovered scene's first frame and how lit it is.
     pub scene: Option<(usize, f32)>,
     /// Progress and the state it announces, while a flash is up.

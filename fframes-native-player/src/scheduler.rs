@@ -1,8 +1,8 @@
 //! Generates `usvgr::Tree`s ahead of the playhead on worker threads.
 //!
 //! Playback is expressed in *positions*: a monotonic frame counter that starts at the
-//! seek target. Without looping a position is the frame index; with looping the frame is
-//! `position % duration`, so frames prefetched across the loop boundary stay ordered.
+//! seek target. Without cycling a position is the frame index; with cycling the frame is
+//! wrapped into the active loop, so frames prefetched across its boundary stay ordered.
 
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -11,6 +11,15 @@ use crate::{app::FrameReady, studio::thumbnail};
 use fframes::{FFramesContext, TextCache, Video, VideoDecodersWorker, usvgr};
 
 pub(crate) const MAX_STAGED_TREES: usize = 4;
+
+/// Wrap a monotonic frame or sample position at an exclusive loop end.
+pub(crate) fn wrap_position(position: u64, start: u64, end: u64) -> u64 {
+    if position < end {
+        position
+    } else {
+        start + (position - start) % (end - start)
+    }
+}
 
 pub(crate) struct Scheduler {
     state: Mutex<State>,
@@ -31,7 +40,8 @@ struct State {
     playhead: u64,
     /// Last position handed to the player, anything at or before it is stale.
     displayed: Option<u64>,
-    looping: bool,
+    cycle_enabled: bool,
+    cycle_range: Option<(u64, u64)>,
     /// A timeline drag is in progress: prepare only the frame under the pointer.
     scrubbing: bool,
     ready: BTreeMap<u64, usvgr::Tree>,
@@ -60,7 +70,7 @@ impl Scheduler {
     pub(crate) fn new(
         duration_in_frames: usize,
         lookahead: usize,
-        looping: bool,
+        cycle_enabled: bool,
         thumbnails: usize,
         software_decode: bool,
     ) -> Self {
@@ -70,7 +80,8 @@ impl Scheduler {
                 next: 0,
                 playhead: 0,
                 displayed: None,
-                looping,
+                cycle_enabled,
+                cycle_range: None,
                 scrubbing: false,
                 ready: BTreeMap::new(),
                 in_flight: 0,
@@ -93,22 +104,39 @@ impl Scheduler {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(crate) fn frame_of(&self, position: u64, looping: bool) -> usize {
-        if looping {
-            (position % self.duration) as usize
+    pub(crate) fn frame_of(&self, position: u64, cycle_enabled: bool) -> usize {
+        self.frame_with_cycle(position, cycle_enabled, self.lock().cycle_range)
+    }
+
+    pub(crate) fn set_cycle(&self, cycle_range: Option<(u64, u64)>) -> bool {
+        let mut state = self.lock();
+        let changed = state.cycle_range != cycle_range;
+        state.cycle_range = cycle_range;
+        changed
+    }
+
+    fn frame_with_cycle(
+        &self,
+        position: u64,
+        cycle_enabled: bool,
+        cycle_range: Option<(u64, u64)>,
+    ) -> usize {
+        if cycle_enabled {
+            let (start, end) = cycle_range.unwrap_or((0, self.duration));
+            wrap_position(position, start, end) as usize
         } else {
             position.min(self.duration - 1) as usize
         }
     }
 
     /// Drops everything that was scheduled and restarts generation at `position`.
-    pub(crate) fn seek(&self, position: u64, looping: bool) {
+    pub(crate) fn seek(&self, position: u64, cycle_enabled: bool) {
         let mut state = self.lock();
         state.epoch += 1;
         state.next = position;
         state.playhead = position;
         state.displayed = None;
-        state.looping = looping;
+        state.cycle_enabled = cycle_enabled;
         // Trees hold video frames. Free them after the workers can continue.
         let stale = std::mem::take(&mut state.ready);
         drop(state);
@@ -117,9 +145,9 @@ impl Scheduler {
     }
 
     /// A forward seek within the finished buffer can show its target immediately.
-    pub(crate) fn seek_buffered(&self, position: u64, looping: bool) -> bool {
+    pub(crate) fn seek_buffered(&self, position: u64, cycle_enabled: bool) -> bool {
         let mut state = self.lock();
-        if state.looping != looping
+        if state.cycle_enabled != cycle_enabled
             || position < state.playhead
             || !state.ready.contains_key(&position)
         {
@@ -198,7 +226,7 @@ impl Scheduler {
         let position = state.next.max(state.playhead);
         let staged = state.ready.len() + state.in_flight;
         if position > state.playhead.saturating_add(lookahead)
-            || (!state.looping && position >= self.duration)
+            || (!state.cycle_enabled && position >= self.duration)
             || (position > state.playhead && staged >= lookahead.max(1) as usize)
         {
             return None;
@@ -211,7 +239,7 @@ impl Scheduler {
         state.next = position + 1;
         state.in_flight += 1;
         Some(Job {
-            frame: self.frame_of(position, state.looping),
+            frame: self.frame_with_cycle(position, state.cycle_enabled, state.cycle_range),
             kind: JobKind::Playback {
                 position,
                 epoch: state.epoch,

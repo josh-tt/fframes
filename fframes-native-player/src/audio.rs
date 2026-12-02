@@ -40,7 +40,8 @@ struct Shared {
 }
 
 struct Control {
-    looping: bool,
+    cycle_enabled: bool,
+    cycle_samples: Option<(u64, u64)>,
     /// Next position to mix, in samples since the start of the (possibly looped) playback.
     feed_position: u64,
     shutdown: bool,
@@ -69,7 +70,8 @@ impl AudioOutput {
 
         let shared = Arc::new(Shared {
             control: Mutex::new(Control {
-                looping: false,
+                cycle_enabled: false,
+                cycle_samples: None,
                 feed_position: 0,
                 shutdown: false,
                 muted: None,
@@ -111,10 +113,23 @@ impl AudioOutput {
     }
 
     /// Restarts the audio at `position` (in frames of the player position space).
-    pub(crate) fn reset(&self, position: u64, fps: usize, playing: bool, looping: bool) {
+    pub(crate) fn reset(
+        &self,
+        position: u64,
+        fps: usize,
+        playing: bool,
+        cycle_enabled: bool,
+        cycle_range: Option<(u64, u64)>,
+    ) {
         let mut control = self.shared.lock();
         control.feed_position = position * self.sample_rate as u64 / fps as u64;
-        control.looping = looping;
+        control.cycle_enabled = cycle_enabled;
+        control.cycle_samples = cycle_range.map(|(a, b)| {
+            (
+                a * self.sample_rate as u64 / fps as u64,
+                b * self.sample_rate as u64 / fps as u64,
+            )
+        });
         self.shared.epoch.fetch_add(1, Ordering::AcqRel);
         self.shared.playing.store(playing, Ordering::Release);
         drop(control);
@@ -170,13 +185,13 @@ impl AudioOutput {
         let capacity = producer.buffer().capacity();
 
         loop {
-            let (position, looping, epoch, edits, muted) = {
+            let (position, cycle_enabled, cycle_range, epoch, edits, muted) = {
                 let mut control = self.shared.lock();
                 loop {
                     if control.shutdown {
                         return;
                     }
-                    let has_more = control.looping || control.feed_position < total_samples;
+                    let has_more = control.cycle_enabled || control.feed_position < total_samples;
                     let queued = capacity - producer.slots();
                     if self.shared.playing.load(Ordering::Acquire)
                         && has_more
@@ -192,7 +207,8 @@ impl AudioOutput {
                 }
                 (
                     control.feed_position,
-                    control.looping,
+                    control.cycle_enabled,
+                    control.cycle_samples,
                     self.shared.epoch.load(Ordering::Acquire),
                     std::mem::take(&mut control.edits),
                     control.muted.take(),
@@ -205,13 +221,17 @@ impl AudioOutput {
             if let Some(muted) = muted {
                 mixer.set_muted_regions(&muted);
             }
-            let timeline_sample = if looping {
-                position % total_samples
+            let (start, end) = cycle_range
+                .filter(|&(a, b)| a < b && a < total_samples)
+                .unwrap_or((0, total_samples));
+            let end = end.min(total_samples);
+            let timeline_sample = if cycle_enabled {
+                crate::scheduler::wrap_position(position, start, end)
             } else {
                 position
             };
-            // Do not mix across the end of the video in one chunk.
-            let len = CHUNK.min((total_samples - timeline_sample) as usize);
+            // End the block at the wrap point, even when it falls inside a device buffer.
+            let len = CHUNK.min((end - timeline_sample) as usize);
 
             // The mixer keeps limiter state between consecutive chunks and resets it on seeks.
             mixer.render(

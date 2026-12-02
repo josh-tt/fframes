@@ -17,9 +17,17 @@ The local preview work began at upstream commit `356429f`. The native player use
 | Track selection | Click a named track header or a numbered packed lane header to select its row without seeking. Up/Down moves selection when the track list has focus. The Lanes view remembers the selected row number separately from the active instrument. |
 | Expand | Gives the selected track or packed lane up to three rows of height in the available space. Switching between Regions and Stems preserves instrument selection. |
 | Normalize | The track view setting `TimelineViewState::track_waveform_display_normalized` appears after Expand and scales each clip’s displayed waveform to its own visible envelope peak in Regions, Tracks, Lanes, and Stems. Silent clips stay blank. The setting starts off and applies across view switches for the window session. It only changes drawing. |
-| Transport | Space toggles playback, R toggles whole-song looping, Esc closes the window. Bare Q leaves it open. |
+| Transport | Space toggles playback, R or the **Cycle** button toggles repeat, Esc closes the window. Bare Q leaves it open. |
 
 The landscape timeline provides the zoom toolbar, dividers and track-header interactions. Portrait uses the native player's compact side timeline.
+
+### Cycle range
+
+Click a colored section header to mark its full range and seek to its start. For a custom range, place the playhead and press **I** for In and **O** for Out. Out is exclusive. Setting In first uses the end of the song until you set Out. **Shift+C** clears the range and turns Cycle off. Toggling Cycle off retains the marks. Enabling Cycle without marks creates a visible whole-song range. A preview configured to start with Cycle enabled also starts with the whole song marked. The ruler shows the marked span, and the window title shows its bounds and repeat status. Paused seeking can go outside the range. Starting playback with repeat enabled outside the marks begins at In. The marks belong to the preview session.
+
+The live session’s `get-session-state` response includes a read-only `cycle` field with start and exclusive end in frames and seconds and a repeat-enabled flag. The field is null when no range is marked.
+
+Select one or more regions and click **Set Cycle to Selection** or press **C**. The cycle spans the earliest selected start through the latest selected end across all tracks, including any gaps. Bounds round outward to preview frames. Setting the range preserves the Cycle toggle. With no selected regions the button is disabled.
 
 ### Metro Contact
 
@@ -110,4 +118,4 @@ The pre-refactor baseline passed 30 native-player tests. All 33 native-player re
 
 ## Planned
 
-Clip dragging and trimming, mute and solo, and looping a section are potential future features.
+Dragging region edges to trim is a potential future feature.

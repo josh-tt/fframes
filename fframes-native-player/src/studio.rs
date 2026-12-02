@@ -41,6 +41,7 @@ pub(crate) struct Studio {
     pub marquee: Option<RegionMarquee>,
     pub drag_seconds: f64,
     pub drag_tracks: isize,
+    pub cycle_range: Option<Range<usize>>,
     pub index: TimelineIndex,
     pub video_aspect: f32,
     views: Vec<LaneView>,
@@ -188,6 +189,7 @@ impl Studio {
                     .map(TimelineLane::packed)
                     .collect(),
             }],
+            cycle_range: None,
             state: TimelineViewState::default(),
             thumbnails: vec![None; thumbnail_count],
             thumbnail_arrivals: vec![None; thumbnail_count],
@@ -382,6 +384,19 @@ impl Studio {
         }
         self.arrangement = arrangement.clone();
         Ok(self)
+    }
+
+    pub fn selected_region_cycle(&self) -> Option<Range<usize>> {
+        let duration = self.index.duration_in_frames;
+        self.arrangement
+            .tracks
+            .iter()
+            .flat_map(|track| &track.regions)
+            .filter(|region| self.selection.contains(&region.id))
+            .map(|region| self.region_frames(region.start, region.duration))
+            .map(|range| range.start..range.end.min(duration))
+            .filter(|range| !range.is_empty())
+            .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
     }
 
     fn region_frames(&self, start: f64, duration: f64) -> Range<usize> {
@@ -833,6 +848,11 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             "Normalize",
             78.,
         ),
+        (
+            Control::SetCycleToSelectedRegions,
+            "Set Cycle to Selection",
+            142.,
+        ),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
@@ -1173,6 +1193,16 @@ impl StudioLayout {
             );
             ui.fill(Rect::from_xywh(film.left - 4., y, 4., 1.), LINE);
         }
+        if let Some(range) = &model.cycle_range {
+            let top = at(range.start).max(track.top);
+            let bottom = at(range.end).min(track.bottom);
+            if bottom > top {
+                ui.fill(
+                    Rect::from_ltrb(film.left - 3., top, film.left, bottom),
+                    ORANGE,
+                );
+            }
+        }
         if !model.thumbnails.is_empty() {
             let h = film.height() / model.thumbnails.len() as f32;
             canvas.save();
@@ -1283,7 +1313,7 @@ impl StudioLayout {
             (Control::Back, button(play.left - gap - size, size, size)),
             (Control::PlayPause, play),
             (Control::Forward, button(play.right + gap, size, size)),
-            (Control::Loop, button(full.left - gap - size, size, size)),
+            (Control::Cycle, button(full.left - gap - size, size, size)),
             (Control::Fullscreen, full),
             (Control::Focus, focus),
         ]
@@ -1658,6 +1688,7 @@ impl StudioLayout {
                 Disabled
             }
             Control::ToggleInspector if model.state.inspector_open => Active,
+            Control::SetCycleToSelectedRegions if model.selection.is_empty() => Disabled,
             Control::History(direction) if !model.history.available(direction) => Disabled,
             Control::Zoom(action)
                 if !self.zoom.can_adjust(action, model.index.duration_in_frames) =>
@@ -2382,6 +2413,17 @@ impl StudioLayout {
             ui.fill(Rect::from_ltrb(x, track.top + 16., x + 1., scene_top), LINE);
         }
 
+        if let Some(range) = &model.cycle_range {
+            let left = self.frame_position(range.start, duration).max(track.left);
+            let right = self.frame_position(range.end, duration).min(track.right);
+            if right > left {
+                ui.fill(
+                    Rect::from_ltrb(left, scene_top - 3., right, scene_top),
+                    ORANGE,
+                );
+            }
+        }
+
         let strip_top = scene_top + SCENE_HEIGHT;
         let mut previous_end = 0;
         for scene in &model.index.scenes {
@@ -2755,6 +2797,7 @@ mod tests {
 
                 lanes: vec![],
             }],
+            cycle_range: None,
             state: TimelineViewState::default(),
             thumbnails: vec![],
             thumbnail_arrivals: vec![],
@@ -2773,6 +2816,34 @@ mod tests {
             drag_tracks: 0,
             timeline_revision: 0,
         }
+    }
+
+    #[test]
+    fn selected_regions_bound_one_cycle_across_tracks() {
+        let mut model = studio();
+        for (id, start, duration) in [
+            ("late", 2.25, 0.125),
+            ("early", 0.5, 0.25),
+            ("unselected", 0., 3.),
+        ] {
+            model.arrangement.tracks.push(fframes::SampleLane {
+                id: id.into(),
+                name: id.into(),
+                state: Default::default(),
+                regions: vec![fframes::SampleRegion {
+                    id: id.into(),
+                    start,
+                    duration,
+                    sample: "same.wav".into(),
+                    mix: Default::default(),
+                }],
+            });
+        }
+        assert_eq!(model.selected_region_cycle(), None);
+        model.selection.insert("late".into());
+        assert_eq!(model.selected_region_cycle(), Some(67..72));
+        model.selection.insert("early".into());
+        assert_eq!(model.selected_region_cycle(), Some(15..72));
     }
 
     #[test]
@@ -3238,7 +3309,7 @@ mod tests {
                     studio: true,
                     dock: false,
                     playing: true,
-                    looping: true,
+                    cycle_enabled: true,
                     hovered: None,
                     pressed: None,
                 },

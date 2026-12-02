@@ -90,7 +90,7 @@ pub(crate) struct AppConfig<'a, 'media> {
     pub fps: usize,
     pub duration_in_frames: usize,
     pub background: fframes::Color,
-    pub looping: bool,
+    pub cycle_enabled: bool,
     pub autoplay: bool,
     pub start_frame: usize,
 }
@@ -109,7 +109,7 @@ pub(crate) struct App<'s, 'media> {
     pub(crate) error: Option<PlayerError>,
 
     clock: Clock,
-    looping: bool,
+    cycle_enabled: bool,
     /// Toggled with `b`.
     controls_enabled: bool,
     controls_visible: bool,
@@ -160,7 +160,7 @@ impl<'s, 'media> App<'s, 'media> {
         };
 
         let mut app = Self {
-            looping: config.looping,
+            cycle_enabled: config.cycle_enabled,
             scheduler,
             #[cfg(feature = "audio")]
             audio,
@@ -177,7 +177,7 @@ impl<'s, 'media> App<'s, 'media> {
                     studio: true,
                     dock: false,
                     playing: config.autoplay,
-                    looping: config.looping,
+                    cycle_enabled: config.cycle_enabled,
                     hovered: None,
                     pressed: None,
                 },
@@ -207,6 +207,9 @@ impl<'s, 'media> App<'s, 'media> {
             config,
         };
 
+        if app.cycle_enabled {
+            app.config.studio.cycle_range = Some(0..app.config.duration_in_frames);
+        }
         let start = app.config.start_frame.min(app.last_frame()) as u64;
         app.seek_to(start, app.config.autoplay);
         app
@@ -222,14 +225,57 @@ impl<'s, 'media> App<'s, 'media> {
             .as_ref()
             .map_or_else(|| self.clock.position(), |(position, _)| *position);
 
-        self.scheduler.frame_of(position, self.looping)
+        self.scheduler.frame_of(position, self.cycle_enabled)
+    }
+
+    fn active_cycle(&self, playing: bool) -> Option<(u64, u64)> {
+        self.config
+            .studio
+            .cycle_range
+            .as_ref()
+            .filter(|_| playing && self.cycle_enabled)
+            .map(|r| (r.start as u64, r.end as u64))
+    }
+
+    fn set_cycle_to_selected_regions(&mut self) {
+        if let Some(range) = self.config.studio.selected_region_cycle() {
+            self.mark_cycle(Some(range), self.playhead());
+        }
+    }
+
+    fn toggle_cycle(&mut self) {
+        let frame = self.playhead();
+        self.cycle_enabled = !self.cycle_enabled;
+        let range = self
+            .config
+            .studio
+            .cycle_range
+            .clone()
+            .unwrap_or(0..self.config.duration_in_frames);
+        self.mark_cycle(Some(range), frame);
+    }
+
+    fn mark_cycle(&mut self, range: Option<std::ops::Range<usize>>, frame: usize) {
+        if range.is_none() {
+            self.cycle_enabled = false;
+        }
+        self.config.studio.cycle_range = range;
+        self.config.studio.timeline_revision += 1;
+        self.seek_to(frame as u64, self.clock.is_playing());
+        self.needs_redraw = true;
     }
 
     /// Seeks to `position`, reusing prepared scenes when possible.
     fn seek_to(&mut self, position: u64, playing: bool) {
         self.scrub_target = None;
-        if !self.scheduler.seek_buffered(position, self.looping) {
-            self.scheduler.seek(position, self.looping);
+        let cycle = self.active_cycle(playing);
+        let position = cycle
+            .filter(|&(a, b)| position < a || position >= b)
+            .map_or(position, |(a, _)| a);
+        if self.scheduler.set_cycle(cycle)
+            || !self.scheduler.seek_buffered(position, self.cycle_enabled)
+        {
+            self.scheduler.seek(position, self.cycle_enabled);
         }
         self.set_playback(position, playing);
     }
@@ -238,7 +284,13 @@ impl<'s, 'media> App<'s, 'media> {
         self.clock.set(position, playing);
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
-            audio.reset(position, self.config.fps, playing, self.looping);
+            audio.reset(
+                position,
+                self.config.fps,
+                playing,
+                self.cycle_enabled,
+                self.active_cycle(playing),
+            );
         }
     }
 
@@ -255,10 +307,12 @@ impl<'s, 'media> App<'s, 'media> {
         let frame = self.playhead();
         let playing = !self.clock.is_playing();
         let position = self.clock.position();
-        if playing && !self.looping && frame >= self.last_frame() {
+        if self.cycle_enabled && self.config.studio.cycle_range.is_some() {
+            self.seek_to(frame as u64, playing);
+        } else if playing && !self.cycle_enabled && frame >= self.last_frame() {
             self.seek_to(0, true);
         } else if self.scrub_target.is_none()
-            && self.scheduler.frame_of(position, self.looping) == frame
+            && self.scheduler.frame_of(position, self.cycle_enabled) == frame
         {
             // The workers have already prepared frames ahead of this position.
             self.set_playback(position, playing);
@@ -271,7 +325,7 @@ impl<'s, 'media> App<'s, 'media> {
     fn tick(&mut self) {
         let mut position = self.clock.position();
 
-        if !self.looping && position >= self.last_frame() as u64 {
+        if !self.cycle_enabled && position >= self.last_frame() as u64 {
             position = self.last_frame() as u64;
             if self.clock.is_playing() {
                 self.clock.set(position, false);
@@ -279,7 +333,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
 
         if let Some(frame) = self.scheduler.take(position) {
-            let next_frame = self.scheduler.frame_of(frame.0, self.looping);
+            let next_frame = self.scheduler.frame_of(frame.0, self.cycle_enabled);
             self.current = Some(frame);
             self.needs_redraw = true;
             self.finish_scrub(next_frame);
@@ -324,7 +378,7 @@ impl<'s, 'media> App<'s, 'media> {
             FrameReady::Failed { position, epoch }
                 if self.scheduler.is_current_seek(position, epoch) =>
             {
-                self.finish_scrub(self.scheduler.frame_of(position, self.looping));
+                self.finish_scrub(self.scheduler.frame_of(position, self.cycle_enabled));
             }
             FrameReady::Playback | FrameReady::Failed { .. } => {}
         }
@@ -361,8 +415,14 @@ impl<'s, 'media> App<'s, 'media> {
         } else {
             title += " | paused";
         }
-        if self.looping {
-            title += " | loop";
+        if let Some(range) = &self.config.studio.cycle_range {
+            let _ = write!(
+                title,
+                " | Cycle {:.2}–{:.2}s ({})",
+                range.start as f64 / fps as f64,
+                range.end as f64 / fps as f64,
+                if self.cycle_enabled { "on" } else { "off" }
+            );
         }
         if self.presenter.as_ref().is_some_and(|p| !p.is_gpu()) {
             title += " | cpu";
@@ -503,11 +563,22 @@ impl<'s, 'media> App<'s, 'media> {
             Key::Named(NamedKey::End) | Key::Character("G") => {
                 self.seek_to_frame(self.last_frame() as i64);
             }
-            Key::Character("r") => {
-                self.looping = !self.looping;
-                let playing = self.clock.is_playing();
-                self.seek_to(frame as u64, playing);
+            Key::Character("c") if !command && self.studio_open => {
+                self.set_cycle_to_selected_regions()
             }
+            Key::Character(key @ ("i" | "o" | "C")) if !command && self.studio_open => {
+                let here = frame as usize;
+                let end = self.last_frame() + 1;
+                let old = self.config.studio.cycle_range.clone().unwrap_or(0..end);
+                let range = match key {
+                    "i" => Some(here..if old.end > here { old.end } else { end }),
+                    "o" if here > 0 => Some((if old.start < here { old.start } else { 0 })..here),
+                    "o" => return,
+                    _ => None,
+                };
+                self.mark_cycle(range, here);
+            }
+            Key::Character("r") => self.toggle_cycle(),
             Key::Character("b") => {
                 self.controls_enabled = !self.controls_enabled;
                 self.needs_redraw = true;
@@ -649,7 +720,7 @@ impl<'s, 'media> App<'s, 'media> {
             studio: self.studio_open,
             dock: self.controls_visible && !self.studio_open,
             playing: self.clock.is_playing(),
-            looping: self.looping,
+            cycle_enabled: self.cycle_enabled,
             // A slider drag keeps its thumb lit when the pointer leaves the track
             hovered: if self.drag == Some(Control::Seek) {
                 Some(Control::Seek)
@@ -908,11 +979,12 @@ impl<'s, 'media> App<'s, 'media> {
                 Control::Back
                     | Control::PlayPause
                     | Control::Forward
-                    | Control::Loop
+                    | Control::Cycle
                     | Control::Fullscreen
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
                     | Control::ToggleTrackWaveformDisplayNormalization
+                    | Control::SetCycleToSelectedRegions
                     | Control::ToggleInspector
                     | Control::GainDown
                     | Control::GainUp
@@ -923,6 +995,7 @@ impl<'s, 'media> App<'s, 'media> {
             )
         });
         match control {
+            Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
             Some(Control::ToggleInspector) => {
                 self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
                 self.refresh_lane_view();
@@ -996,11 +1069,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.set_drag(Some(control));
             }
             Some(Control::Focus) => self.toggle_studio(),
-            Some(Control::Loop) => {
-                self.looping = !self.looping;
-                let playing = self.clock.is_playing();
-                self.seek_to(frame as u64, playing);
-            }
+            Some(Control::Cycle) => self.toggle_cycle(),
             Some(Control::Fullscreen) => self.toggle_fullscreen(),
             Some(Control::TrackButton(index, button)) => {
                 use crate::controls::TrackButton::*;
@@ -1204,6 +1273,8 @@ impl<'s, 'media> App<'s, 'media> {
                 let frame = self.playhead();
                 Ok(
                     json!({"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
+                    "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":r.start,"end_frame":r.end,
+                        "start_seconds":r.start as f64/self.config.fps as f64,"end_seconds":r.end as f64/self.config.fps as f64,"enabled":self.cycle_enabled})),
                     "playing":self.clock.is_playing(),"playhead_frame":frame,"playhead_seconds":frame as f64/self.config.fps as f64,
                     "tracks":studio.arrangement.tracks.iter().map(|t|json!({"id":t.id,"name":t.name,"state":t.state})).collect::<Vec<_>>() }),
                 )
@@ -1246,7 +1317,8 @@ impl<'s, 'media> App<'s, 'media> {
             studio.install_edit(project, self.config.media);
         }
         (self.config.on_selection)(&studio.arrangement, &studio.selection);
-        self.scheduler.seek(self.clock.position(), self.looping);
+        self.scheduler
+            .seek(self.clock.position(), self.cycle_enabled);
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
             let ids: std::collections::HashSet<_> = moves.iter().map(|p| p.id.as_str()).collect();
@@ -1306,7 +1378,20 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(control @ Control::Scene(start)) = drag
             && self.control_under_cursor() == Some(control)
         {
-            self.step(start as i64);
+            if let Some(scene) = self
+                .config
+                .studio
+                .index
+                .scenes
+                .iter()
+                .rev()
+                .find(|s| s.frames.start == start)
+            {
+                let end = scene.frames.end.min(self.last_frame() + 1);
+                if end > start {
+                    self.mark_cycle(Some(start..end), start);
+                }
+            }
         }
         self.follow_motion();
         if let Some(window) = &self.window {
@@ -1556,7 +1641,7 @@ mod tests {
                 fps: time.fps,
                 duration_in_frames: timeline.duration_in_frames,
                 background: fframes::Color::BLACK,
-                looping: false,
+                cycle_enabled: false,
                 autoplay: false,
                 start_frame: 0,
             },
@@ -1564,6 +1649,44 @@ mod tests {
             #[cfg(feature = "audio")]
             None,
         )
+    }
+
+    #[test]
+    fn cycle_is_addressable_when_disabled_and_wraps_only_during_playback() {
+        use crate::session::SessionCommand::GetSessionState;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        assert!(app.session_command(GetSessionState).unwrap()["cycle"].is_null());
+        app.mark_cycle(Some(30..60), 75);
+        let cycle = app.session_command(GetSessionState).unwrap()["cycle"].clone();
+        assert_eq!(
+            cycle,
+            serde_json::json!({"start_frame":30,"end_frame":60,
+            "start_seconds":1.0,"end_seconds":2.0,"enabled":false})
+        );
+        app.toggle_cycle();
+        app.toggle_play();
+        assert_eq!(app.clock.position(), 30);
+        for (position, frame) in [(59, 59), (60, 30), (61, 31), (90, 30)] {
+            assert_eq!(scheduler.frame_of(position, true), frame);
+        }
+        app.seek_to(75, false);
+        assert_eq!(app.playhead(), 75);
+        assert_eq!(
+            app.session_command(GetSessionState).unwrap()["cycle"]["enabled"],
+            true
+        );
+        app.mark_cycle(None, 75);
+        assert!(!app.cycle_enabled);
+        app.toggle_cycle();
+        assert!(app.cycle_enabled);
+        assert_eq!(app.config.studio.cycle_range, Some(0..100));
+        app.mark_cycle(Some(20..35), 25);
+        app.toggle_cycle();
+        assert!(!app.cycle_enabled);
+        assert_eq!(app.config.studio.cycle_range, Some(20..35));
+        app.mark_cycle(None, 25);
+        assert!(app.session_command(GetSessionState).unwrap()["cycle"].is_null());
     }
 
     #[test]
