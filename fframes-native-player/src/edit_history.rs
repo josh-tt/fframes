@@ -20,7 +20,7 @@ struct SavedPlacement {
 }
 
 impl ArrangementEdit {
-    pub fn moved(
+    pub fn capture(
         before: &SampleArrangement,
         after: &SampleArrangement,
         selected: &BTreeSet<String>,
@@ -128,21 +128,22 @@ mod tests {
         let lane = |id: &str| SampleLane {
             id: id.into(),
             name: id.into(),
-            sample: format!("{id}.wav"),
-            mix: Default::default(),
             regions: vec![],
         };
         let mut before = SampleArrangement {
             tracks: vec![lane("kick"), lane("hat"), lane("snare")],
         };
-        before.tracks[0].mix = kick_mix.clone();
         for (lane, id, start) in [(0, "a", 1.), (0, "b", 1.5), (1, "c", 2.)] {
             before.tracks[lane].regions.push(SampleRegion {
                 id: id.into(),
                 start,
                 duration: 0.25,
-                sample: None,
-                mix: None,
+                sample: if lane == 0 { "kick.wav" } else { "hat.wav" }.into(),
+                mix: if lane == 0 {
+                    kick_mix.clone()
+                } else {
+                    Default::default()
+                },
             });
         }
         let selection = ["a".into(), "c".into()].into();
@@ -153,26 +154,28 @@ mod tests {
             (
                 kick.id.as_str(),
                 kick.start,
-                kick.sample.as_deref(),
-                kick.mix.as_ref()
+                kick.sample.as_str(),
+                &kick.mix
             ),
-            ("a", 1.375, Some("kick.wav"), Some(&kick_mix))
+            ("a", 1.375, "kick.wav", &kick_mix)
         );
-        assert_eq!(
-            after.tracks[2].regions[0].sample.as_deref(),
-            Some("hat.wav")
-        );
-        let edit = ArrangementEdit::moved(&before, &after, &selection);
+        assert_eq!(after.tracks[2].regions[0].sample.as_str(), "hat.wav");
+        let edit = ArrangementEdit::capture(&before, &after, &selection);
         let (restored, _) = edit.replay(&after, Direction::Undo);
         let kick = &restored.tracks[0].regions[0];
         assert_eq!(
-            (kick.id.as_str(), kick.start, &kick.sample, &kick.mix),
-            ("a", 1., &None, &None)
+            (
+                kick.id.as_str(),
+                kick.start,
+                kick.sample.as_str(),
+                &kick.mix
+            ),
+            ("a", 1., "kick.wav", &kick_mix)
         );
         assert_eq!(restored.tracks[0].regions[1].id, "b");
         assert_eq!(restored.tracks[1].regions[0].start, 2.);
         let (redone, _) = edit.replay(&restored, Direction::Redo);
-        assert_eq!(redone.tracks[1].regions[0].mix, Some(kick_mix));
+        assert_eq!(redone.tracks[1].regions[0].mix, kick_mix);
         assert_eq!(redone.tracks[1].regions[0].start, 1.375);
     }
 }

@@ -45,6 +45,7 @@ struct Control {
     feed_position: u64,
     shutdown: bool,
     moves: Vec<fframes::RegionPosition>,
+    gains: std::collections::HashMap<String, f32>,
 }
 
 impl Shared {
@@ -72,6 +73,7 @@ impl AudioOutput {
                 feed_position: 0,
                 shutdown: false,
                 moves: Vec::new(),
+                gains: Default::default(),
             }),
             feeder_wakeup: Condvar::new(),
             playing: AtomicBool::new(false),
@@ -119,8 +121,15 @@ impl AudioOutput {
         self.shared.feeder_wakeup.notify_all();
     }
 
-    pub(crate) fn move_regions(&self, moves: Vec<fframes::RegionPosition>) {
-        self.shared.lock().moves.extend(moves);
+    pub(crate) fn edit_regions(
+        &self,
+        moves: Vec<fframes::RegionPosition>,
+        gains: std::collections::HashMap<String, f32>,
+    ) {
+        let mut control = self.shared.lock();
+        control.moves.extend(moves);
+        control.gains.extend(gains);
+        drop(control);
         self.shared.feeder_wakeup.notify_all();
     }
 
@@ -161,7 +170,7 @@ impl AudioOutput {
         let capacity = producer.buffer().capacity();
 
         loop {
-            let (position, looping, epoch, moves) = {
+            let (position, looping, epoch, moves, gains) = {
                 let mut control = self.shared.lock();
                 loop {
                     if control.shutdown {
@@ -186,11 +195,13 @@ impl AudioOutput {
                     control.looping,
                     self.shared.epoch.load(Ordering::Acquire),
                     std::mem::take(&mut control.moves),
+                    std::mem::take(&mut control.gains),
                 )
             };
 
             if !moves.is_empty() {
                 mixer.move_regions(&moves);
+                mixer.set_region_gains(&gains);
             }
             let timeline_sample = if looping {
                 position % total_samples

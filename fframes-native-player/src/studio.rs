@@ -2065,8 +2065,6 @@ mod tests {
             tracks: vec![fframes::SampleLane {
                 id: "kick".into(),
                 name: "Kick".into(),
-                sample: "kick.wav".into(),
-                mix: Default::default(),
                 regions: vec![],
             }],
         };

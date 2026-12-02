@@ -409,6 +409,17 @@ impl<'s> App<'s> {
                 self.seek_to_frame(frame + second);
             }
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
+                if self.modifiers.alt_key()
+                    && self.studio_open
+                    && !self.config.studio.selection.is_empty() =>
+            {
+                let studio = &self.config.studio;
+                let mut project = studio.arrangement.clone();
+                let delta = if key == NamedKey::ArrowUp { 1. } else { -1. };
+                let changes = project.adjust_selected_gain(&studio.selection, delta);
+                self.record_region_edit(project, changes);
+            }
+            Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
                 if self.track_list_focused
                     && self.studio_open
                     && self.config.studio.selected_row().is_some() =>
@@ -880,8 +891,17 @@ impl<'s> App<'s> {
             self.config.duration_in_frames as f64 / self.config.fps as f64,
             shift,
         );
+        self.record_region_edit(project, moves);
+    }
+
+    fn record_region_edit(
+        &mut self,
+        project: fframes::SampleArrangement,
+        moves: Vec<fframes::RegionPosition>,
+    ) {
+        let studio = &self.config.studio;
         if !moves.is_empty() {
-            let edit = ArrangementEdit::moved(&studio.arrangement, &project, &studio.selection);
+            let edit = ArrangementEdit::capture(&studio.arrangement, &project, &studio.selection);
             if self.commit_arrangement(project, moves) {
                 self.config.studio.history.record(edit);
             }
@@ -918,7 +938,16 @@ impl<'s> App<'s> {
         self.scheduler.seek(self.clock.position(), self.looping);
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
-            audio.move_regions(moves);
+            let ids: std::collections::HashSet<_> = moves.iter().map(|p| p.id.as_str()).collect();
+            let gains = studio
+                .arrangement
+                .tracks
+                .iter()
+                .flat_map(|t| &t.regions)
+                .filter(|r| ids.contains(r.id.as_str()))
+                .map(|r| (r.id.clone(), r.mix.gain_db))
+                .collect();
+            audio.edit_regions(moves, gains);
         }
         #[cfg(not(feature = "audio"))]
         let _ = moves;
@@ -1186,14 +1215,12 @@ mod tests {
         app.config.studio.arrangement.tracks.push(SampleLane {
             id: "kick".into(),
             name: "Kick".into(),
-            sample: "kick.wav".into(),
-            mix: Default::default(),
             regions: vec![SampleRegion {
                 id: "a".into(),
                 start: 0.25,
                 duration: 0.1,
-                sample: None,
-                mix: None,
+                sample: "kick.wav".into(),
+                mix: Default::default(),
             }],
         });
         app.config.studio.selection.insert("a".into());

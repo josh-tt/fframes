@@ -9,13 +9,10 @@ pub struct SampleArrangement {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "StoredLane")]
 pub struct SampleLane {
     pub id: String,
     pub name: String,
-    /// Media-provider key. A host can resolve this through its own library.
-    pub sample: String,
-    #[serde(default)]
-    pub mix: TrackMix,
     pub regions: Vec<SampleRegion>,
 }
 
@@ -25,12 +22,56 @@ pub struct SampleRegion {
     pub id: String,
     pub start: f64,
     pub duration: f64,
-    /// Overrides the lane's source for this hit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sample: Option<String>,
-    /// Complete per-hit mix override. Omit it to inherit the lane mix.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mix: Option<TrackMix>,
+    /// Media-provider key for this placement.
+    pub sample: String,
+    #[serde(default)]
+    pub mix: TrackMix,
+}
+
+// Older arrangements stored a shared sample and mix on each lane.
+#[derive(Deserialize)]
+struct StoredLane {
+    id: String,
+    name: String,
+    sample: Option<String>,
+    #[serde(default)]
+    mix: TrackMix,
+    regions: Vec<StoredRegion>,
+}
+
+#[derive(Deserialize)]
+struct StoredRegion {
+    id: String,
+    start: f64,
+    duration: f64,
+    sample: Option<String>,
+    mix: Option<TrackMix>,
+}
+
+impl TryFrom<StoredLane> for SampleLane {
+    type Error = String;
+
+    fn try_from(lane: StoredLane) -> Result<Self, Self::Error> {
+        let mut regions = Vec::with_capacity(lane.regions.len());
+        for stored in lane.regions {
+            let sample = stored
+                .sample
+                .or_else(|| lane.sample.clone())
+                .ok_or_else(|| format!("missing sample for region {}", stored.id))?;
+            regions.push(SampleRegion {
+                id: stored.id,
+                start: stored.start,
+                duration: stored.duration,
+                sample,
+                mix: stored.mix.unwrap_or_else(|| lane.mix.clone()),
+            });
+        }
+        Ok(Self {
+            id: lane.id,
+            name: lane.name,
+            regions,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -51,8 +92,8 @@ impl SampleArrangement {
                 if region.id.is_empty() || !ids.insert(&region.id) {
                     return Err(format!("invalid or duplicate region ID {:?}", region.id));
                 }
-                let source = region.sample.as_ref().unwrap_or(&track.sample);
-                let mix = region.mix.as_ref().unwrap_or(&track.mix);
+                let source = &region.sample;
+                let mix = &region.mix;
                 if source.is_empty()
                     || !mix.rate.is_finite()
                     || mix.rate <= 0.
@@ -81,11 +122,11 @@ impl SampleArrangement {
         for lane in &self.tracks {
             for region in &lane.regions {
                 let mut placement = AudioTrack::new(
-                    region.sample.as_deref().unwrap_or(&lane.sample),
+                    &region.sample,
                     AudioTimestamp::ExactSecond(region.start)
                         ..AudioTimestamp::ExactSecond(region.start + region.duration),
                 );
-                placement.mix = region.mix.as_ref().unwrap_or(&lane.mix).clone();
+                placement.mix = region.mix.clone();
                 placement.region_id = Some(&region.id);
                 audio.0.get_or_insert_with(Vec::new).push(placement);
             }
@@ -111,8 +152,37 @@ impl SampleArrangement {
         requested.clamp(-(first as isize), (self.tracks.len() - 1 - last) as isize)
     }
 
-    /// Move selected hits in time and between tracks as one edit. An inherited source
-    /// or mix becomes explicit if the destination's default would change its sound.
+    /// Adjust each selected region relative to its own gain. Reject stale selections atomically.
+    pub fn adjust_selected_gain(
+        &mut self,
+        selected: &BTreeSet<String>,
+        db: f32,
+    ) -> Vec<RegionPosition> {
+        let regions: Vec<_> = self
+            .tracks
+            .iter_mut()
+            .flat_map(|lane| &mut lane.regions)
+            .filter(|r| selected.contains(&r.id))
+            .collect();
+        if regions.len() != selected.len()
+            || db == 0.
+            || regions.iter().any(|r| !(r.mix.gain_db + db).is_finite())
+        {
+            return Vec::new();
+        }
+        regions
+            .into_iter()
+            .map(|region| {
+                region.mix.gain_db += db;
+                RegionPosition {
+                    id: region.id.clone(),
+                    start: region.start,
+                }
+            })
+            .collect()
+    }
+
+    /// Move selected hits in time and between tracks as one edit.
     pub fn move_selected_across(
         &mut self,
         selected: &BTreeSet<String>,
@@ -168,22 +238,14 @@ impl SampleArrangement {
             for mut region in std::mem::take(&mut lane.regions) {
                 if selected.contains(&region.id) {
                     region.start += delta;
-                    let sample = lane.sample.clone();
-                    let mix = lane.mix.clone();
-                    transfers.push((index.saturating_add_signed(shift), region, sample, mix));
+                    transfers.push((index.saturating_add_signed(shift), region));
                 } else {
                     lane.regions.push(region);
                 }
             }
         }
-        for (index, mut region, sample, mix) in transfers {
+        for (index, region) in transfers {
             let lane = &mut self.tracks[index];
-            if region.sample.is_none() && sample != lane.sample {
-                region.sample = Some(sample);
-            }
-            if region.mix.is_none() && mix != lane.mix {
-                region.mix = Some(mix);
-            }
             positions.push(RegionPosition {
                 id: region.id.clone(),
                 start: region.start,
@@ -207,21 +269,53 @@ impl SampleArrangement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "cli")]
+    #[test]
+    fn legacy_defaults_become_independent_region_properties() {
+        let json = r#"{"tracks":[
+            {"id":"drums","name":"Drums","sample":"kick","mix":{"gain_db":-6,"pan":0.5},"regions":[
+                {"id":"a","start":0,"duration":1},
+                {"id":"b","start":1,"duration":1,"sample":"hat","mix":{"gain_db":-3}}]},
+            {"id":"bass","name":"Bass","regions":[
+                {"id":"c","start":0,"duration":1,"sample":"bass"}]}]}"#;
+        let mut project: SampleArrangement = serde_json::from_str(json).unwrap();
+        assert_eq!(project.tracks[0].regions[0].sample, "kick");
+        assert_eq!(project.tracks[0].regions[0].mix.pan, 0.5);
+        assert_eq!(project.tracks[0].regions[1].mix.pan, 0.);
+        let ids = ["a".into(), "c".into()].into();
+        assert_eq!(project.adjust_selected_gain(&ids, -2.).len(), 2);
+        assert!(
+            project
+                .adjust_selected_gain(&["a".into(), "missing".into()].into(), 10.)
+                .is_empty()
+        );
+        let saved = serde_json::to_value(&project).unwrap();
+        for lane in saved["tracks"].as_array().unwrap() {
+            assert!(lane.get("sample").is_none() && lane.get("mix").is_none());
+        }
+        let restored: SampleArrangement = serde_json::from_value(saved).unwrap();
+        let gains: Vec<_> = restored
+            .tracks
+            .iter()
+            .flat_map(|lane| &lane.regions)
+            .map(|r| r.mix.gain_db)
+            .collect();
+        assert_eq!(gains, [-8., -3., -2.]);
+    }
+
     #[test]
     fn group_moves_preserve_spacing_and_reject_stale_targets() {
         let mut p = SampleArrangement {
             tracks: vec![SampleLane {
                 id: "track".into(),
                 name: "Track".into(),
-                sample: "one.wav".into(),
-                mix: Default::default(),
                 regions: [("a", 0.5), ("b", 1.5)]
                     .map(|(id, start)| SampleRegion {
                         id: id.into(),
                         start,
                         duration: 0.25,
-                        sample: None,
-                        mix: None,
+                        sample: "one.wav".into(),
+                        mix: Default::default(),
                     })
                     .to_vec(),
             }],

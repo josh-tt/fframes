@@ -126,7 +126,7 @@ impl Video for Song {
             for region in track.regions.iter().filter(|r| ids.contains(&r.id)) {
                 regions.push(serde_json::json!({
                     "region_id": region.id, "track_id": track.id, "track_name": track.name,
-                    "source": region.sample.as_ref().unwrap_or(&track.sample),
+                    "source": region.sample, "mix": region.mix,
                     "start_seconds": region.start, "duration_seconds": region.duration
                 }));
             }
@@ -168,7 +168,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let media = folder.process_media_source()?;
     for lane in &project.tracks {
         for r in &lane.regions {
-            let file = r.sample.as_deref().unwrap_or(&lane.sample);
+            let file = r.sample.as_str();
             if media.resolve_audio(file).is_none() {
                 return Err(format!("missing sample {file}").into());
             }

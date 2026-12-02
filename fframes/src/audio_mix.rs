@@ -612,6 +612,21 @@ impl<'m> AudioMixer<'m> {
         self.next_raw = None;
     }
 
+    /// Apply committed placement gains to prepared audio on the mixer thread.
+    pub fn set_region_gains(&mut self, gains: &std::collections::HashMap<String, f32>) {
+        for track in &mut self.tracks {
+            if let Some(db) = track
+                .region_id
+                .as_ref()
+                .and_then(|id| gains.get(id.as_str()))
+            {
+                track.mix.gain_db = *db;
+                track.gain = db_to_gain(*db);
+            }
+        }
+        self.next_raw = None;
+    }
+
     pub fn sample_rate(&self) -> usize {
         self.sample_rate
     }
@@ -859,29 +874,28 @@ mod tests {
             ("kick".into(), audio(vec![0.5; 1200], RATE as u32)),
             ("other".into(), audio(vec![0.25; 1200], RATE as u32)),
         ]));
+        let mix = AudioTrack::new("kick", Second(0.)..Eof)
+            .lowpass(6000.)
+            .offset(0.001)
+            .fade_out(0.002)
+            .mix;
         let lane = SampleLane {
             id: "drums".into(),
             name: "Drums".into(),
-            sample: "kick".into(),
-            mix: AudioTrack::new("kick", Second(0.)..Eof)
-                .lowpass(6000.)
-                .offset(0.001)
-                .fade_out(0.002)
-                .mix,
             regions: vec![
                 SampleRegion {
                     id: "a".into(),
                     start: 0.01,
                     duration: 0.02,
-                    sample: None,
-                    mix: None,
+                    sample: "kick".into(),
+                    mix: mix.clone(),
                 },
                 SampleRegion {
                     id: "b".into(),
                     start: 0.08,
                     duration: 0.02,
-                    sample: Some("other".into()),
-                    mix: None,
+                    sample: "other".into(),
+                    mix,
                 },
             ],
         };
@@ -899,6 +913,14 @@ mod tests {
         assert!(before[600] > 0.4 && moved[600] == 0.);
         assert!(moved[2000] > 0.4 && before[2000] == 0.);
         assert_eq!(&before[3500..], &moved[3500..]);
+        project.adjust_selected_gain(&["a".into(), "b".into()].into(), -3.);
+        live.set_region_gains(&HashMap::from([("a".into(), -3.), ("b".into(), -3.)]));
+        let fresh = resolve(project.append_to(AudioMap::none()), &media);
+        let mut reopened =
+            AudioMixer::new(Some(&fresh), Some(&media), RATE, 0..RATE, RATE, no_master());
+        let quieter = live.render_all().0;
+        assert_eq!(quieter, reopened.render_all().0);
+        assert!(quieter[2000] < moved[2000]);
     }
 
     #[test]
