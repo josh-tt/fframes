@@ -136,6 +136,9 @@ impl SincResampler {
 
     /// Value of `samples` at the fractional position `t`.
     fn sample(&self, samples: &[f32], t: f64) -> f32 {
+        if t >= samples.len() as f64 + self.half as f64 {
+            return 0.;
+        }
         let base = t.floor();
         let frac = t - base;
         let base = base as isize;
@@ -270,6 +273,7 @@ fn read_sample(resampler: Option<&SincResampler>, channel: &[f32], position: f64
 }
 
 struct PreparedTrack<'m> {
+    muted: bool,
     region_id: Option<String>,
     file: String,
     left: &'m [f32],
@@ -429,7 +433,7 @@ impl<'m> AudioMixer<'m> {
 
         let voices: Vec<Range<f64>> = resolved
             .iter()
-            .filter(|t| t.mix.voice)
+            .filter(|t| t.mix.voice && !t.muted)
             .map(|t| {
                 to_output(t.range.start.as_usize()) as f64..to_output(t.range.end.as_usize()) as f64
             })
@@ -537,6 +541,7 @@ impl<'m> AudioMixer<'m> {
             };
 
             tracks.push(PreparedTrack {
+                muted: track.muted,
                 region_id: track.region_id.clone(),
                 file: track.file.clone(),
                 left: audio.samples.as_ref(),
@@ -589,25 +594,94 @@ impl<'m> AudioMixer<'m> {
             }
         }
         if moved_voice {
-            let voices: Vec<_> = self
+            self.refresh_ducking();
+        }
+        self.next_raw = None;
+    }
+
+    fn refresh_ducking(&mut self) {
+        let voices: Vec<_> = self
+            .tracks
+            .iter()
+            .filter(|t| t.mix.voice && !t.muted)
+            .map(|t| t.range.start as f64..t.range.end as f64)
+            .collect();
+        for track in &mut self.tracks {
+            if let Some(duck) = track.mix.duck {
+                let own = track.range.start as f64..track.range.end as f64;
+                track.duck_under = merge_ranges(
+                    voices
+                        .iter()
+                        .filter(|r| !track.mix.voice || **r != own)
+                        .cloned()
+                        .collect(),
+                    f64::from(duck.merge_gap) * self.sample_rate as f64,
+                );
+            }
+        }
+    }
+
+    /// Update prepared regions by stable ID. Simple moves and level changes reuse DSP buffers.
+    pub fn update_regions(
+        &mut self,
+        edits: &std::collections::HashMap<String, crate::SampleRegion>,
+        media: Option<&'m dyn MediaProvider<'m>>,
+    ) {
+        let mut rebuild = Vec::new();
+        let mut indices = Vec::new();
+        let mut refresh_ducking = false;
+        for (index, track) in self.tracks.iter_mut().enumerate() {
+            let Some(region) = track.region_id.as_ref().and_then(|id| edits.get(id)) else {
+                continue;
+            };
+            let at = |s: f64| (s * self.sample_rate as f64).round() as usize;
+            let range = at(region.start)..at(region.start + region.duration);
+            refresh_ducking |= track.mix.voice || region.mix.voice || region.mix.duck.is_some();
+            track.mix.gain_db = region.mix.gain_db;
+            if track.file == region.sample
+                && track.mix == region.mix
+                && track.range.len() == range.len()
+            {
+                track.range = range;
+                track.gain = db_to_gain(region.mix.gain_db);
+            } else {
+                indices.push(index);
+                rebuild.push(crate::ResolvedAudioTrack {
+                    muted: track.muted,
+                    file: region.sample.clone(),
+                    mix: region.mix.clone(),
+                    region_id: Some(region.id.clone()),
+                    range: AudioTimelineSamples::from_usize(range.start)
+                        ..AudioTimelineSamples::from_usize(range.end),
+                });
+            }
+        }
+        if !rebuild.is_empty() {
+            let prepared = Self::new(
+                Some(&ResolvedAudioMap(rebuild)),
+                media,
+                self.sample_rate,
+                self.output_range.clone(),
+                self.total_samples,
+                AudioMixOptions {
+                    limiter: None,
+                    declick: self.declick,
+                    ..Default::default()
+                },
+            );
+            let mut by_id: std::collections::HashMap<_, _> = prepared
                 .tracks
-                .iter()
-                .filter(|t| t.mix.voice)
-                .map(|t| t.range.start as f64..t.range.end as f64)
+                .into_iter()
+                .map(|t| (t.region_id.clone(), t))
                 .collect();
-            for track in &mut self.tracks {
-                if let Some(duck) = track.mix.duck {
-                    let own = track.range.start as f64..track.range.end as f64;
-                    track.duck_under = merge_ranges(
-                        voices
-                            .iter()
-                            .filter(|r| !track.mix.voice || **r != own)
-                            .cloned()
-                            .collect(),
-                        f64::from(duck.merge_gap) * self.sample_rate as f64,
-                    );
+            for index in indices {
+                if let Some(track) = by_id.remove(&self.tracks[index].region_id) {
+                    self.tracks[index] = track;
                 }
             }
+        }
+        if refresh_ducking {
+            self.refresh_ducking();
         }
         self.next_raw = None;
     }
@@ -627,6 +701,22 @@ impl<'m> AudioMixer<'m> {
         self.next_raw = None;
     }
 
+    /// Gate arrangement audio and voice triggers without rebuilding prepared clips.
+    pub fn set_muted_regions(&mut self, muted: &std::collections::HashSet<String>) {
+        let mut changed_voice = false;
+        for track in &mut self.tracks {
+            if let Some(id) = &track.region_id {
+                let next = muted.contains(id);
+                changed_voice |= track.mix.voice && next != track.muted;
+                track.muted = next;
+            }
+        }
+        if changed_voice {
+            self.refresh_ducking();
+        }
+        self.next_raw = None;
+    }
+
     pub fn sample_rate(&self) -> usize {
         self.sample_rate
     }
@@ -639,6 +729,9 @@ impl<'m> AudioMixer<'m> {
         let rate = self.sample_rate as f64;
 
         for track in &self.tracks {
+            if track.muted {
+                continue;
+            }
             let from = track.range.start.max(start);
             let to = track.range.end.min(end);
             if from >= to {
@@ -751,7 +844,7 @@ impl<'m> AudioMixer<'m> {
         let rate = self.sample_rate as f64;
         self.tracks
             .iter()
-            .filter(|t| t.range.contains(&sample))
+            .filter(|t| !t.muted && t.range.contains(&sample))
             .map(|t| {
                 let position = t.source_start + (sample - t.range.start) as f64 * t.ratio;
                 let source_rate = t.ratio * rate / f64::from(t.mix.rate);
@@ -882,6 +975,7 @@ mod tests {
         let lane = SampleLane {
             id: "drums".into(),
             name: "Drums".into(),
+            state: Default::default(),
             regions: vec![
                 SampleRegion {
                     id: "a".into(),
@@ -921,6 +1015,78 @@ mod tests {
         let quieter = live.render_all().0;
         assert_eq!(quieter, reopened.render_all().0);
         assert!(quieter[2000] < moved[2000]);
+        let hits = &mut project.tracks[0].regions;
+        hits[0].sample = "other".into();
+        hits[0].duration = 0.025;
+        hits[0].mix.rate = 0.75;
+        hits[0].mix.pan = 0.4;
+        hits[0].mix.voice = true;
+        hits[1].start = hits[0].start;
+        hits[1].mix.duck = Some(Default::default());
+        hits[1]
+            .mix
+            .effects
+            .push(crate::Effect::Width { width: 1.5 });
+        let edits = hits.iter().map(|r| (r.id.clone(), r.clone())).collect();
+        live.update_regions(&edits, Some(&media));
+        let fresh = resolve(project.append_to(AudioMap::none()), &media);
+        let mut reopened =
+            AudioMixer::new(Some(&fresh), Some(&media), RATE, 0..RATE, RATE, no_master());
+        assert_eq!(live.render_all(), reopened.render_all());
+    }
+
+    #[test]
+    fn track_solo_mute_and_lock_preserve_regions_and_live_export_parity() {
+        use crate::{SampleArrangement, SampleLane, SampleRegion};
+        let media = Media(HashMap::from([(
+            "sample".into(),
+            audio(vec![0.25; 1200], RATE as u32),
+        )]));
+        let lane = |id: &str| SampleLane {
+            id: id.into(),
+            name: id.into(),
+            state: Default::default(),
+            regions: vec![SampleRegion {
+                id: id.into(),
+                start: 0.,
+                duration: 0.02,
+                sample: "sample".into(),
+                mix: Default::default(),
+            }],
+        };
+        let mut project = SampleArrangement {
+            tracks: vec![lane("a"), lane("b")],
+        };
+        let map = resolve(project.append_to(AudioMap::none()), &media);
+        let mut live = AudioMixer::new(Some(&map), Some(&media), RATE, 0..RATE, RATE, no_master());
+        for (solo_a, solo_b, mute_a, expected) in [
+            (false, false, false, 0.5),
+            (true, false, false, 0.25),
+            (true, true, false, 0.5),
+            (true, false, true, 0.),
+            (false, false, true, 0.25),
+        ] {
+            project.tracks[0].state.solo = solo_a;
+            project.tracks[1].state.solo = solo_b;
+            project.tracks[0].state.muted = mute_a;
+            live.set_muted_regions(&project.muted_regions());
+            let map = resolve(project.append_to(AudioMap::none()), &media);
+            let mut reopened =
+                AudioMixer::new(Some(&map), Some(&media), RATE, 0..RATE, RATE, no_master());
+            let pcm = live.render_all();
+            assert_eq!(pcm.0[100], expected);
+            assert_eq!(pcm, reopened.render_all());
+        }
+        project.tracks[1].state.locked = true;
+        assert!(
+            project
+                .move_selected_across(&["a".into()].into(), 0.1, 1., 1)
+                .is_empty()
+        );
+        let both = ["a".into(), "b".into()].into();
+        assert!(project.move_selected(&both, 0.1, 1.).is_empty());
+        assert!(project.adjust_selected_gain(&both, -1.).is_empty());
+        assert_eq!(project.tracks[0].regions[0].mix.gain_db, 0.);
     }
 
     #[test]

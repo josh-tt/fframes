@@ -41,6 +41,7 @@ mod icons;
 mod motion;
 mod options;
 mod presenter;
+mod region_inspector;
 mod scheduler;
 mod studio;
 
@@ -163,6 +164,7 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
     };
     let mut app = App::new(
         AppConfig {
+            media: options.media,
             title: options.title,
             window_size,
             fit_portrait_to_screen: aspect < 1. && options.window_size.is_none(),

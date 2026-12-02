@@ -8,11 +8,27 @@ pub struct SampleArrangement {
     pub tracks: Vec<SampleLane>,
 }
 
+/// Persistent controls on the arrangement track, independent of region processing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SampleTrackState {
+    pub muted: bool,
+    pub solo: bool,
+    pub locked: bool,
+}
+
+impl SampleTrackState {
+    pub fn audible(self, any_solo: bool) -> bool {
+        !self.muted && (!any_solo || self.solo)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "StoredLane")]
 pub struct SampleLane {
     pub id: String,
     pub name: String,
+    pub state: SampleTrackState,
     pub regions: Vec<SampleRegion>,
 }
 
@@ -36,6 +52,8 @@ struct StoredLane {
     sample: Option<String>,
     #[serde(default)]
     mix: TrackMix,
+    #[serde(default)]
+    state: SampleTrackState,
     regions: Vec<StoredRegion>,
 }
 
@@ -69,6 +87,7 @@ impl TryFrom<StoredLane> for SampleLane {
         Ok(Self {
             id: lane.id,
             name: lane.name,
+            state: lane.state,
             regions,
         })
     }
@@ -118,7 +137,29 @@ impl SampleArrangement {
         Ok(())
     }
 
+    /// Editing a group is atomic, including when any source or destination track is locked.
+    pub fn selection_locked(&self, selected: &BTreeSet<String>, shift: isize) -> bool {
+        self.tracks.iter().enumerate().any(|(i, lane)| {
+            (lane.state.locked
+                || self
+                    .tracks
+                    .get(i.saturating_add_signed(shift))
+                    .is_some_and(|t| t.state.locked))
+                && lane.regions.iter().any(|r| selected.contains(&r.id))
+        })
+    }
+
+    pub fn muted_regions(&self) -> HashSet<String> {
+        let any_solo = self.tracks.iter().any(|t| t.state.solo);
+        self.tracks
+            .iter()
+            .filter(|t| !t.state.audible(any_solo))
+            .flat_map(|t| t.regions.iter().map(|r| r.id.clone()))
+            .collect()
+    }
+
     pub fn append_to<'a>(&'a self, mut audio: AudioMap<'a>) -> AudioMap<'a> {
+        let any_solo = self.tracks.iter().any(|t| t.state.solo);
         for lane in &self.tracks {
             for region in &lane.regions {
                 let mut placement = AudioTrack::new(
@@ -126,6 +167,7 @@ impl SampleArrangement {
                     AudioTimestamp::ExactSecond(region.start)
                         ..AudioTimestamp::ExactSecond(region.start + region.duration),
                 );
+                placement.muted = !lane.state.audible(any_solo);
                 placement.mix = region.mix.clone();
                 placement.region_id = Some(&region.id);
                 audio.0.get_or_insert_with(Vec::new).push(placement);
@@ -175,6 +217,9 @@ impl SampleArrangement {
         selected: &BTreeSet<String>,
         update: impl Fn(f32) -> f32,
     ) -> Vec<RegionPosition> {
+        if self.selection_locked(selected, 0) {
+            return Vec::new();
+        }
         let regions: Vec<_> = self
             .tracks
             .iter_mut()
@@ -210,6 +255,9 @@ impl SampleArrangement {
         track_shift: isize,
     ) -> Vec<RegionPosition> {
         let shift = self.track_shift(selected, track_shift);
+        if self.selection_locked(selected, shift) {
+            return Vec::new();
+        }
         let regions: Vec<_> = self
             .tracks
             .iter()
@@ -328,6 +376,7 @@ mod tests {
             tracks: vec![SampleLane {
                 id: "track".into(),
                 name: "Track".into(),
+                state: Default::default(),
                 regions: [("a", 0.5), ("b", 1.5)]
                     .map(|(id, start)| SampleRegion {
                         id: id.into(),

@@ -9,6 +9,7 @@ pub(crate) enum Direction {
 }
 
 pub(crate) struct ArrangementEdit {
+    track_state: Option<(String, fframes::SampleTrackState, fframes::SampleTrackState)>,
     before: Vec<SavedPlacement>,
     after: Vec<SavedPlacement>,
 }
@@ -41,8 +42,21 @@ impl ArrangementEdit {
             placements
         };
         Self {
+            track_state: None,
             before: capture(before),
             after: capture(after),
+        }
+    }
+
+    pub fn track_state(
+        id: String,
+        before: fframes::SampleTrackState,
+        after: fframes::SampleTrackState,
+    ) -> Self {
+        Self {
+            track_state: Some((id, before, after)),
+            before: Vec::new(),
+            after: Vec::new(),
         }
     }
 
@@ -57,6 +71,15 @@ impl ArrangementEdit {
         };
         let ids: BTreeSet<_> = placements.iter().map(|p| p.region.id.as_str()).collect();
         let mut project = current.clone();
+        if let Some((id, before, after)) = &self.track_state {
+            if let Some(track) = project.tracks.iter_mut().find(|t| t.id == *id) {
+                track.state = match direction {
+                    Direction::Undo => *before,
+                    Direction::Redo => *after,
+                };
+            }
+            return (project, Vec::new());
+        }
         let mut positions = Vec::with_capacity(ids.len());
         for lane in &mut project.tracks {
             lane.regions.retain(|r| !ids.contains(r.id.as_str()));
@@ -128,6 +151,7 @@ mod tests {
         let lane = |id: &str| SampleLane {
             id: id.into(),
             name: id.into(),
+            state: Default::default(),
             regions: vec![],
         };
         let mut before = SampleArrangement {

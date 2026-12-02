@@ -32,17 +32,35 @@ Keep one Metro Contact preview window open for the user. Use the installed launc
 
 A completed region drag, including a multi-region move, creates one undo step. Undo and Redo appear immediately before Time −. Unavailable toolbar actions have dimmed labels and ignore clicks. Zoom and pan disable at their limits, Reset disables at the default viewport, and Expand requires a selected track in the current view. On macOS use Command-Z and Shift-Command-Z. On Windows and Linux use Ctrl-Z and Ctrl-Shift-Z (or Ctrl-Y). Undo and redo save the arrangement and update playback through the same path as a drag. A new committed edit clears redo. Selection, navigation and unsuccessful saves leave history intact. Each preview window starts with empty history.
 
+### Track mute, solo and lock
+
+Editable track headers show **M**, **S**, and a padlock in the landscape timeline. Mute silences the track. Solo keeps all soloed arrangement tracks audible together, subject to their mute buttons. Muted voices also stop triggering ducking. Playback and export use the same settings. Auto packs multiple instruments into a lane, so use Regions or Tracks to access individual headers.
+
+Lock protects the regions on that track. They remain selectable and inspectable. Moving a group into or out of a locked track or editing a selection containing locked regions leaves the whole group in place. Lock does not affect sound. These buttons save with the arrangement, support Undo/Redo, and leave each region’s gain, pan and processing intact.
+
 ### Region inspector
 
 The editable arrangement opens with the Region inspector on the right of the landscape timeline. Click **Inspector** to hide or show it. Drag its left divider to resize it. The panel remembers its width while the window is open and hides automatically below 480 logical pixels.
 
 The first arrangement track is active on open. The Track section shows the active track’s name and total region count. Click a track header or an individual region to change the active track. A rectangle selection across tracks, clearing the region selection, or switching to Auto preserves it. With regions selected, the Region section appears above Track and shows their source and gain. Different sources display **Multiple sources** and different gains display **Mixed**. The **−** and **+** buttons change each selected region by 1 dB relative to its own level. Click the gain value, type a number and press Enter to set all selected regions to that level. Escape cancels entry. Each completed gain adjustment updates playback and creates one undo step.
 
+Scroll inside the inspector to edit the selected regions’ properties. Track details stay at the bottom. Click a value, type its replacement, then press Enter. Escape cancels. Each accepted edit is one undo step. Numeric edits set the same absolute value on each selected hit. Setting **Start s** puts them at the same time. Drag the group to preserve its spacing.
+
+| Region setting | Inspector behavior |
+| --- | --- |
+| Sample | Choose a loaded project sample or enter its exact media key. |
+| Placement | Edit start, duration, source offset (seconds), and tape-style playback rate. The region’s duration stays explicit. |
+| Stereo and fades | Edit pan (−1 to 1), fade-in and fade-out seconds. Click Fade curve to cycle the four shapes. |
+| Voice and ducking | Toggle voice or ducking. Enabling ducking across the selection exposes depth, attack, hold, release, and merge gap. |
+| Ordered effects | Click **+** beside stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, or LUFS normalization. Each numbered instance exposes its parameters, order, and removal. With a mixed selection, a slot exposes parameters when every selected region has the same effect type at that position. Adding always appends to each region’s own chain. |
+
+The feeder applies edits as it mixes subsequent playback blocks. Source, trim and rate changes update the source waveform in the arrange views. The waveform depicts the source interval before effects. Processing-heavy changes can take time to prepare.
+
 ### Selecting and moving samples
 
 In landscape Regions view, click a hit to select it. Shift-click, Command-click or Control-click toggles individual hits, including hits on different tracks. The selection is highlighted and its size appears in the window title. Drag a selected hit horizontally to change its start time, or onto another instrument row to move it between tracks. A vertical-only drag keeps the original time. A group retains its relative track spacing and stops at the first or last track. Each hit keeps its effective sample and processing. Undo and Redo restore the exact track, start time, order and region properties for every moved hit. Option/Alt + Up or Down adjusts every selected hit by +1 or −1 dB, preserving their relative levels. Undo reverses the whole adjustment. Dropping commits the move and preserves the spacing between hits. Dragging clamps the group at the project edges. Clicking empty arrange space clears selection and seeks on release. Drag from empty arrange space to select every region the rectangle touches across visible tracks. Shift-drag adds to the selection and can start on a region. Option/Alt-drag starts a fresh rectangle even on a region. Escape cancels a rectangle. The ruler still supports scrubbing.
 
-The demo saves each completed move to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
+The demo saves each completed edit to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
 
 ## Internal model
 
@@ -50,7 +68,7 @@ A track identifies an instrument, a lane is a display row, and a stem is a rende
 
 Hosts opt in with `Video::sample_arrangement`. Each lane groups regions. Each region owns its media-provider key and its own `TrackMix`, including source offset, playback rate, fades, gain, pan and ordered effects. Preview and export resolve the same placements alongside ordinary project and scene audio. A future library can map user-selected assets onto these source keys. The stable region ID survives changing the source.
 
-`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the move before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. Sample swaps, effect controls and AI command execution are future UI work.
+`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the edit before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. The inspector edits the same region properties exposed to the host. AI command execution is future UI work.
 
 ### Project integration and migration
 

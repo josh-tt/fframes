@@ -58,7 +58,7 @@ pub(crate) struct Presenter {
 impl Presenter {
     pub(crate) fn new(
         window: Rc<Window>,
-        config: &crate::app::AppConfig<'_>,
+        config: &crate::app::AppConfig<'_, '_>,
     ) -> PlayerResult<Self> {
         let target = create_target(&window, config.backend, config.vsync)?;
         let duration_label = crate::controls::format_time(config.duration_in_frames, config.fps);

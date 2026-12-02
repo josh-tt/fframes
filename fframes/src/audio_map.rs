@@ -305,6 +305,7 @@ impl Default for TrackMix {
 pub struct AudioTrack<'a> {
     /// Stable edit target when this placement comes from a sample arrangement.
     pub region_id: Option<&'a str>,
+    pub muted: bool,
     pub file: &'a str,
     pub range: AudioDuration<'a>,
     pub mix: TrackMix,
@@ -314,6 +315,7 @@ impl<'a> AudioTrack<'a> {
     pub fn new(file: &'a str, range: AudioDuration<'a>) -> Self {
         Self {
             region_id: None,
+            muted: false,
             file,
             range,
             mix: TrackMix::default(),
@@ -490,6 +492,7 @@ pub struct AudioMap<'a>(pub Option<Vec<AudioTrack<'a>>>);
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedAudioTrack<TUnit: AudioTimelineUnit> {
     pub region_id: Option<String>,
+    pub muted: bool,
     pub file: String,
     pub range: Range<TUnit>,
     pub mix: TrackMix,
@@ -599,6 +602,7 @@ impl<'a> AudioMap<'a> {
                              range,
                              mix,
                              region_id,
+                             muted,
                          }| {
                             let start = range.start.to_seconds(
                                 file,
@@ -618,6 +622,7 @@ impl<'a> AudioMap<'a> {
                             )?;
 
                             Ok(ResolvedAudioTrack {
+                                muted: *muted,
                                 region_id: region_id.map(str::to_owned),
                                 file: file.to_string(),
                                 range: TUnit::from_seconds(start + offset, tb)

@@ -44,8 +44,8 @@ struct Control {
     /// Next position to mix, in samples since the start of the (possibly looped) playback.
     feed_position: u64,
     shutdown: bool,
-    moves: Vec<fframes::RegionPosition>,
-    gains: std::collections::HashMap<String, f32>,
+    muted: Option<std::collections::HashSet<String>>,
+    edits: std::collections::HashMap<String, fframes::SampleRegion>,
 }
 
 impl Shared {
@@ -72,8 +72,8 @@ impl AudioOutput {
                 looping: false,
                 feed_position: 0,
                 shutdown: false,
-                moves: Vec::new(),
-                gains: Default::default(),
+                muted: None,
+                edits: Default::default(),
             }),
             feeder_wakeup: Condvar::new(),
             playing: AtomicBool::new(false),
@@ -123,12 +123,12 @@ impl AudioOutput {
 
     pub(crate) fn edit_regions(
         &self,
-        moves: Vec<fframes::RegionPosition>,
-        gains: std::collections::HashMap<String, f32>,
+        regions: impl Iterator<Item = fframes::SampleRegion>,
+        muted: std::collections::HashSet<String>,
     ) {
         let mut control = self.shared.lock();
-        control.moves.extend(moves);
-        control.gains.extend(gains);
+        control.muted = Some(muted);
+        control.edits.extend(regions.map(|r| (r.id.clone(), r)));
         drop(control);
         self.shared.feeder_wakeup.notify_all();
     }
@@ -170,7 +170,7 @@ impl AudioOutput {
         let capacity = producer.buffer().capacity();
 
         loop {
-            let (position, looping, epoch, moves, gains) = {
+            let (position, looping, epoch, edits, muted) = {
                 let mut control = self.shared.lock();
                 loop {
                     if control.shutdown {
@@ -194,14 +194,16 @@ impl AudioOutput {
                     control.feed_position,
                     control.looping,
                     self.shared.epoch.load(Ordering::Acquire),
-                    std::mem::take(&mut control.moves),
-                    std::mem::take(&mut control.gains),
+                    std::mem::take(&mut control.edits),
+                    control.muted.take(),
                 )
             };
 
-            if !moves.is_empty() {
-                mixer.move_regions(&moves);
-                mixer.set_region_gains(&gains);
+            if !edits.is_empty() {
+                mixer.update_regions(&edits, ctx.media_source);
+            }
+            if let Some(muted) = muted {
+                mixer.set_muted_regions(&muted);
             }
             let timeline_sample = if looping {
                 position % total_samples

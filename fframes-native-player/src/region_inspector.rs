@@ -1,0 +1,436 @@
+//! Region inspector rows and their edits. All actions operate on a staged arrangement.
+use fframes::{Compressor, Ducking, Effect, FadeCurve, SampleRegion};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Property {
+    Source,
+    ChooseSource,
+    UseSource,
+    Start,
+    Duration,
+    Offset,
+    Pan,
+    FadeIn,
+    FadeOut,
+    Curve,
+    Rate,
+    Voice,
+    Duck,
+    DuckParam(&'static str),
+    EffectParam(usize, &'static str),
+    Add(usize),
+    Remove(usize),
+    Earlier(usize),
+    Later(usize),
+}
+
+pub(crate) struct Row {
+    pub label: String,
+    pub value: String,
+    pub property: Option<Property>,
+}
+
+const EFFECTS: [(&str, Effect); 8] = [
+    ("Stereo width", Effect::Width { width: 1. }),
+    ("High-pass", Effect::Highpass { hz: 80., q: 0.707 }),
+    (
+        "Low-pass",
+        Effect::Lowpass {
+            hz: 8000.,
+            q: 0.707,
+        },
+    ),
+    ("Low shelf", Effect::LowShelf { hz: 150., db: 0. }),
+    ("High shelf", Effect::HighShelf { hz: 8000., db: 0. }),
+    (
+        "Bell EQ",
+        Effect::Peak {
+            hz: 1000.,
+            db: 0.,
+            q: 1.,
+        },
+    ),
+    (
+        "Compressor",
+        Effect::Compress(Compressor {
+            threshold_db: -18.,
+            ratio: 3.,
+            attack: 0.01,
+            release: 0.15,
+            knee_db: 6.,
+            makeup_db: 0.,
+        }),
+    ),
+    ("Normalize", Effect::NormalizeLufs { lufs: -16. }),
+];
+const DUCK_PARAMS: [&str; 5] = ["Depth dB", "Attack s", "Hold s", "Release s", "Merge gap s"];
+
+fn duck_param<'a>(duck: &'a mut Ducking, name: &str) -> Option<&'a mut f32> {
+    Some(match name {
+        "Depth dB" => &mut duck.depth_db,
+        "Attack s" => &mut duck.attack,
+        "Hold s" => &mut duck.hold,
+        "Release s" => &mut duck.release,
+        "Merge gap s" => &mut duck.merge_gap,
+        _ => return None,
+    })
+}
+
+fn effect_info(effect: &Effect) -> (&'static str, &'static [&'static str]) {
+    match effect {
+        Effect::Width { .. } => ("Stereo width", &["Width"]),
+        Effect::Highpass { .. } => ("High-pass", &["Frequency Hz", "Q"]),
+        Effect::Lowpass { .. } => ("Low-pass", &["Frequency Hz", "Q"]),
+        Effect::LowShelf { .. } => ("Low shelf", &["Frequency Hz", "Level dB"]),
+        Effect::HighShelf { .. } => ("High shelf", &["Frequency Hz", "Level dB"]),
+        Effect::Peak { .. } => ("Bell EQ", &["Frequency Hz", "Level dB", "Q"]),
+        Effect::NormalizeLufs { .. } => ("Normalize", &["Target LUFS"]),
+        Effect::Compress(_) => (
+            "Compressor",
+            &[
+                "Threshold dB",
+                "Ratio",
+                "Attack s",
+                "Release s",
+                "Knee dB",
+                "Makeup dB",
+            ],
+        ),
+    }
+}
+
+fn effect_param<'a>(effect: &'a mut Effect, name: &str) -> Option<&'a mut f32> {
+    use Effect::*;
+    Some(match (effect, name) {
+        (Width { width }, "Width") => width,
+        (NormalizeLufs { lufs }, "Target LUFS") => lufs,
+        (
+            Highpass { hz, .. }
+            | Lowpass { hz, .. }
+            | LowShelf { hz, .. }
+            | HighShelf { hz, .. }
+            | Peak { hz, .. },
+            "Frequency Hz",
+        ) => hz,
+        (Highpass { q, .. } | Lowpass { q, .. } | Peak { q, .. }, "Q") => q,
+        (LowShelf { db, .. } | HighShelf { db, .. } | Peak { db, .. }, "Level dB") => db,
+        (Compress(c), "Threshold dB") => &mut c.threshold_db,
+        (Compress(c), "Ratio") => &mut c.ratio,
+        (Compress(c), "Attack s") => &mut c.attack,
+        (Compress(c), "Release s") => &mut c.release,
+        (Compress(c), "Knee dB") => &mut c.knee_db,
+        (Compress(c), "Makeup dB") => &mut c.makeup_db,
+        _ => return None,
+    })
+}
+
+impl Property {
+    pub fn takes_input(self) -> bool {
+        use Property::*;
+        matches!(
+            self,
+            Source
+                | Start
+                | Duration
+                | Offset
+                | Pan
+                | FadeIn
+                | FadeOut
+                | Rate
+                | DuckParam(_)
+                | EffectParam(..)
+        )
+    }
+
+    fn value(self, r: &SampleRegion) -> String {
+        use Property::*;
+        match self {
+            Source => r.sample.clone(),
+            ChooseSource => "Choose…".into(),
+            UseSource => "Use".into(),
+            Start => r.start.to_string(),
+            Duration => r.duration.to_string(),
+            Offset => r.mix.offset.to_string(),
+            Pan => r.mix.pan.to_string(),
+            FadeIn => r.mix.fade_in.to_string(),
+            FadeOut => r.mix.fade_out.to_string(),
+            Rate => r.mix.rate.to_string(),
+            Curve => format!("{:?}", r.mix.fade_curve),
+            Voice => on_off(r.mix.voice),
+            Duck => on_off(r.mix.duck.is_some()),
+            DuckParam(name) => r
+                .mix
+                .duck
+                .and_then(|mut d| duck_param(&mut d, name).map(|v| v.to_string()))
+                .unwrap_or_default(),
+            EffectParam(i, name) => r
+                .mix
+                .effects
+                .get(i)
+                .copied()
+                .and_then(|mut e| effect_param(&mut e, name).map(|v| v.to_string()))
+                .unwrap_or_default(),
+            Add(_) => "+".into(),
+            Remove(_) => "Remove".into(),
+            Earlier(_) => "Earlier".into(),
+            Later(_) => "Later".into(),
+        }
+    }
+
+    pub fn apply(
+        self,
+        r: &mut SampleRegion,
+        input: &str,
+        current: &str,
+        song_seconds: f64,
+    ) -> Result<(), String> {
+        use Property::*;
+        let number = |lo: f64, hi: f64| {
+            input
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite() && (lo..=hi).contains(n))
+                .ok_or_else(|| format!("Enter a number between {lo} and {hi}"))
+        };
+        let param = |name: &str| -> Result<f32, String> {
+            let (lo, hi) = match name {
+                "Q" => (0.01, 100.),
+                "Frequency Hz" => (1., 96000.),
+                "Depth dB" | "Target LUFS" | "Threshold dB" => (-120., 0.),
+                "Level dB" | "Makeup dB" => (-96., 48.),
+                "Ratio" => (1., 100.),
+                "Width" => (0., 8.),
+                "Knee dB" => (0., 96.),
+                _ => (0., 3600.),
+            };
+            Ok(number(lo, hi)? as f32)
+        };
+        match self {
+            Source | UseSource => r.sample = input.to_owned(),
+            ChooseSource => return Err("Select a sample".into()),
+            Start => r.start = number(0., song_seconds - r.duration)?,
+            Duration => r.duration = number(0.0001, song_seconds - r.start)?,
+            Offset => r.mix.offset = number(0., f32::MAX as f64)? as f32,
+            Pan => r.mix.pan = number(-1., 1.)? as f32,
+            FadeIn => r.mix.fade_in = number(0., song_seconds)? as f32,
+            FadeOut => r.mix.fade_out = number(0., song_seconds)? as f32,
+            Rate => r.mix.rate = number(0.01, 64.)? as f32,
+            Voice => r.mix.voice = current != "On",
+            Duck => {
+                if current == "On" {
+                    r.mix.duck = None;
+                } else {
+                    r.mix.duck.get_or_insert_with(Default::default);
+                }
+            }
+            Curve => {
+                r.mix.fade_curve = match current {
+                    "Linear" => FadeCurve::EqualPower,
+                    "EqualPower" => FadeCurve::SCurve,
+                    "SCurve" => FadeCurve::Exponential,
+                    _ => FadeCurve::Linear,
+                }
+            }
+            DuckParam(name) => {
+                *r.mix
+                    .duck
+                    .as_mut()
+                    .and_then(|d| duck_param(d, name))
+                    .ok_or("Enable ducking first")? = param(name)?
+            }
+            EffectParam(i, name) => {
+                *r.mix
+                    .effects
+                    .get_mut(i)
+                    .and_then(|e| effect_param(e, name))
+                    .ok_or("Effect selection changed")? = param(name)?
+            }
+            Add(i) => r.mix.effects.push(EFFECTS[i].1),
+            Remove(i) => {
+                r.mix.effects.remove(i);
+            }
+            Earlier(i) => r.mix.effects.swap(i - 1, i),
+            Later(i) => r.mix.effects.swap(i, i + 1),
+        }
+        Ok(())
+    }
+}
+fn on_off(value: bool) -> String {
+    if value { "On" } else { "Off" }.into()
+}
+
+pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Vec<Row> {
+    use Property::*;
+    if regions.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    fn heading(rows: &mut Vec<Row>, label: String) {
+        rows.push(Row {
+            label,
+            value: String::new(),
+            property: None,
+        });
+    }
+    let field = |rows: &mut Vec<Row>, label: &str, p: Property| {
+        let mut value = p.value(regions[0]);
+        if regions[1..].iter().any(|r| p.value(r) != value) {
+            value = "Mixed".into();
+        }
+        rows.push(Row {
+            label: label.into(),
+            value,
+            property: Some(p),
+        });
+    };
+    heading(&mut rows, "Placement".into());
+    field(&mut rows, "Sample key", Source);
+    if !sources.is_empty() {
+        rows.push(Row {
+            label: "Load sample".into(),
+            value: if choosing { "Close" } else { "Choose…" }.into(),
+            property: Some(ChooseSource),
+        });
+        if choosing {
+            for source in sources {
+                rows.push(Row {
+                    label: source.clone(),
+                    value: "Use".into(),
+                    property: Some(UseSource),
+                });
+            }
+        }
+    }
+    for (label, p) in [
+        ("Start s", Start),
+        ("Duration s", Duration),
+        ("Offset s", Offset),
+        ("Rate ×", Rate),
+        ("Pan", Pan),
+        ("Fade in s", FadeIn),
+        ("Fade out s", FadeOut),
+        ("Fade curve", Curve),
+        ("Voice", Voice),
+        ("Ducking", Duck),
+    ] {
+        field(&mut rows, label, p);
+    }
+    if regions.iter().all(|r| r.mix.duck.is_some()) {
+        for name in DUCK_PARAMS {
+            field(&mut rows, name, DuckParam(name));
+        }
+    }
+    let min_len = regions
+        .iter()
+        .map(|r| r.mix.effects.len())
+        .min()
+        .unwrap_or(0);
+    let max_len = regions
+        .iter()
+        .map(|r| r.mix.effects.len())
+        .max()
+        .unwrap_or(0);
+    for i in 0..max_len {
+        let (name, params) = regions
+            .iter()
+            .find_map(|r| r.mix.effects.get(i))
+            .map(effect_info)
+            .unwrap();
+        let same = i < min_len
+            && regions
+                .iter()
+                .all(|r| effect_info(&r.mix.effects[i]).0 == name);
+        heading(
+            &mut rows,
+            format!("{}. {}", i + 1, if same { name } else { "Mixed effects" }),
+        );
+        if same {
+            for param in params {
+                field(&mut rows, param, EffectParam(i, param));
+            }
+        }
+        if i < min_len {
+            if i > 0 {
+                field(&mut rows, "Move effect", Earlier(i));
+            }
+            if i + 1 < min_len {
+                field(&mut rows, "Move effect", Later(i));
+            }
+            field(&mut rows, "Effect", Remove(i));
+        }
+    }
+    heading(&mut rows, "Add effect".into());
+    for (i, (label, _)) in EFFECTS.iter().enumerate() {
+        field(&mut rows, label, Add(i));
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit() -> SampleRegion {
+        SampleRegion {
+            id: "a".into(),
+            start: 0.,
+            duration: 0.5,
+            sample: "kick.wav".into(),
+            mix: Default::default(),
+        }
+    }
+
+    #[test]
+    fn every_effect_parameter_can_be_read_and_edited_in_order() {
+        let mut hit = hit();
+        for (i, (_, effect)) in EFFECTS.iter().enumerate() {
+            Property::Add(i).apply(&mut hit, "", "", 10.).unwrap();
+            for parameter in effect_info(effect).1 {
+                let p = Property::EffectParam(i, parameter);
+                let input = match *parameter {
+                    "Frequency Hz" => "425",
+                    "Target LUFS" | "Threshold dB" => "-21",
+                    _ => "2",
+                };
+                p.apply(&mut hit, input, "", 10.).unwrap();
+                assert_eq!(p.value(&hit), input);
+            }
+        }
+        Property::Earlier(7).apply(&mut hit, "", "", 10.).unwrap();
+        assert!(matches!(
+            hit.mix.effects[6],
+            Effect::NormalizeLufs { lufs: -21. }
+        ));
+        Property::Later(6).apply(&mut hit, "", "", 10.).unwrap();
+        Property::Remove(7).apply(&mut hit, "", "", 10.).unwrap();
+        assert_eq!(hit.mix.effects.len(), 7);
+    }
+
+    #[test]
+    fn mixed_selection_only_exposes_shared_effect_parameters() {
+        let mut a = hit();
+        let mut b = hit();
+        a.mix.effects.push(EFFECTS[1].1);
+        b.mix.effects.push(EFFECTS[0].1);
+        a.mix.pan = -0.5;
+        let rows = rows(&[&a, &b], &[], false);
+        assert!(
+            rows.iter()
+                .any(|r| r.property == Some(Property::Pan) && r.value == "Mixed")
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| matches!(r.property, Some(Property::EffectParam(..))))
+        );
+        assert!(rows.iter().any(|r| r.property == Some(Property::Remove(0))));
+        assert!(Property::Start.apply(&mut a, "10", "", 10.).is_err());
+        assert!(Property::Rate.apply(&mut a, "NaN", "", 10.).is_err());
+        Property::Duck.apply(&mut a, "", "Mixed", 10.).unwrap();
+        Property::DuckParam("Attack s")
+            .apply(&mut a, "0.08", "", 10.)
+            .unwrap();
+        assert_eq!(a.mix.duck.unwrap().attack, 0.08);
+    }
+}

@@ -18,6 +18,13 @@ use crate::motion::{Easing, Sample};
 
 /// What a click on the bar does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TrackButton {
+    Mute,
+    Solo,
+    Lock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
     Back,
     PlayPause,
@@ -32,7 +39,9 @@ pub(crate) enum Control {
     GainDown,
     GainUp,
     EnterGain,
+    RegionProperty(usize),
     TrackHeader(usize),
+    TrackButton(usize, TrackButton),
     Region(usize, usize),
     RegionMarquee,
     FollowPlayhead,

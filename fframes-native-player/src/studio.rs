@@ -31,6 +31,11 @@ pub(crate) struct Studio {
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
     pub selection: std::collections::BTreeSet<String>,
+    pub property_input: Option<(usize, String)>,
+    pub choosing_source: bool,
+    available_sources: Vec<String>,
+    pub inspector_scroll: f32,
+    inspector_rows: std::cell::OnceCell<Vec<crate::region_inspector::Row>>,
     pub gain_input: Option<String>,
     pub marquee: Option<RegionMarquee>,
     pub drag_seconds: f64,
@@ -42,7 +47,7 @@ pub(crate) struct Studio {
     thumbnails: Vec<Option<Image>>,
     /// When each thumbnail arrived, so it can fade in instead of popping.
     thumbnail_arrivals: Vec<Option<Instant>>,
-    timeline_revision: u64,
+    pub(crate) timeline_revision: u64,
 }
 
 pub(crate) struct TimelineViewState {
@@ -157,6 +162,15 @@ impl Studio {
                 });
             }
         }
+        let mut available_sources: Vec<_> = media
+            .into_iter()
+            .flat_map(|m| m.get_all_audio_data())
+            .filter_map(|(data, name)| {
+                matches!(data, AudioData::Preloaded(_)).then(|| name.to_owned())
+            })
+            .collect();
+        available_sources.sort();
+        available_sources.dedup();
         Self {
             index,
             video_aspect,
@@ -174,6 +188,11 @@ impl Studio {
             history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
+            property_input: None,
+            choosing_source: false,
+            available_sources,
+            inspector_scroll: 0.,
+            inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
             drag_seconds: 0.,
@@ -351,6 +370,9 @@ impl Studio {
         self.state.preview_height_fraction.get_or_insert(0.35);
         self.state.selected_track_id = arrangement.tracks.first().map(|t| t.id.as_str().into());
         self.state.inspector_open = !arrangement.tracks.is_empty();
+        if self.state.inspector_open {
+            self.state.track_header_width = 218.;
+        }
         self.arrangement = arrangement.clone();
         Ok(self)
     }
@@ -358,6 +380,25 @@ impl Studio {
     fn region_frames(&self, start: f64, duration: f64) -> Range<usize> {
         let fps = self.index.fps as f64;
         (start * fps).floor() as usize..((start + duration) * fps).ceil() as usize
+    }
+
+    pub fn set_choosing_source(&mut self, open: bool) {
+        self.choosing_source = open;
+        self.inspector_rows.take();
+        self.timeline_revision += 1;
+    }
+
+    pub fn property_rows(&self) -> &[crate::region_inspector::Row] {
+        self.inspector_rows.get_or_init(|| {
+            let selected = self
+                .arrangement
+                .tracks
+                .iter()
+                .flat_map(|t| &t.regions)
+                .filter(|r| self.selection.contains(&r.id))
+                .collect::<Vec<_>>();
+            crate::region_inspector::rows(&selected, &self.available_sources, self.choosing_source)
+        })
     }
 
     pub fn select_region(&mut self, row: usize, col: usize, toggle: bool) {
@@ -376,12 +417,16 @@ impl Studio {
             self.selection.clear();
             self.selection.insert(id);
         }
+        self.inspector_rows.take();
+        self.inspector_scroll = 0.;
         self.select_track(row);
         self.timeline_revision += 1;
     }
 
     pub fn set_region_selection(&mut self, ids: std::collections::BTreeSet<String>) {
         if self.selection != ids {
+            self.inspector_rows.take();
+            self.inspector_scroll = 0.;
             self.selection = ids;
             self.timeline_revision += 1;
         }
@@ -393,7 +438,18 @@ impl Studio {
         self.timeline_revision += 1;
     }
 
-    pub fn install_edit(&mut self, project: fframes::SampleArrangement) {
+    pub fn install_edit<'m>(
+        &mut self,
+        project: fframes::SampleArrangement,
+        media: Option<&'m dyn MediaProvider<'m>>,
+    ) {
+        let old: std::collections::HashMap<_, _> = self
+            .arrangement
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .map(|r| (&r.id, r))
+            .collect();
         let frames: std::collections::HashMap<_, _> = project
             .tracks
             .iter()
@@ -402,6 +458,13 @@ impl Studio {
                 (
                     &r.id,
                     (
+                        r,
+                        old.get(&r.id).is_some_and(|prev| {
+                            prev.duration != r.duration
+                                || prev.sample != r.sample
+                                || prev.mix.rate != r.mix.rate
+                                || prev.mix.offset != r.mix.offset
+                        }),
                         self.region_frames(r.start, r.duration),
                         r.start..r.start + r.duration,
                     ),
@@ -411,8 +474,19 @@ impl Studio {
         for view in &mut self.views {
             for clip in view.lanes.iter_mut().flat_map(|l| &mut l.clips) {
                 if let Some(region) = &mut clip.region
-                    && let Some((range, seconds)) = frames.get(&region.id)
+                    && let Some((r, source_changed, range, seconds)) = frames.get(&region.id)
                 {
+                    if *source_changed {
+                        clip.name = r.sample.clone();
+                        clip.waveform = match media.and_then(|m| m.resolve_audio(&r.sample)) {
+                            Some(AudioData::Preloaded(data)) => Some(waveform(
+                                data,
+                                r.mix.offset.into(),
+                                r.duration * f64::from(r.mix.rate),
+                            )),
+                            _ => None,
+                        };
+                    }
                     clip.frames = range.clone();
                     region.seconds = seconds.clone();
                 }
@@ -452,6 +526,7 @@ impl Studio {
                     .collect();
             }
         }
+        self.inspector_rows.take();
         self.arrangement = project;
         self.preview_move(0.);
     }
@@ -1180,6 +1255,24 @@ impl StudioLayout {
         }
     }
 
+    fn header_buttons(&self, top: f32, height: f32) -> [(crate::controls::TrackButton, Rect); 3] {
+        use crate::controls::TrackButton::*;
+        let width = ((self.track_header_width - 8.) / 3.).clamp(10., 24.);
+        let size = (height - 4.).clamp(10., 22.);
+        let left = self.track_header_width - 6. - 3. * width;
+        [Mute, Solo, Lock].map(|button| {
+            let offset = match button {
+                Mute => 0.,
+                Solo => 1.,
+                Lock => 2.,
+            };
+            (
+                button,
+                Rect::from_xywh(left + offset * width, top + 2., width - 2., size),
+            )
+        })
+    }
+
     pub fn header_at(&self, point: Point, model: &Studio, scroll: usize) -> Option<Control> {
         if self.portrait
             || model.view().kind == TimelineViewMode::Packed
@@ -1190,10 +1283,23 @@ impl StudioLayout {
         }
         self.visible_rows(model, scroll)
             .find(|(_, y, h)| (*y..*y + *h).contains(&point.y))
-            .map(|(i, _, _)| Control::TrackHeader(i))
+            .map(|(i, top, height)| {
+                if let Some(track) = model.lanes()[i]
+                    .track_id
+                    .as_ref()
+                    .and_then(|id| model.arrangement.tracks.iter().position(|t| t.id == id.0))
+                    && let Some((button, _)) = self
+                        .header_buttons(top, height)
+                        .into_iter()
+                        .find(|(_, rect)| rect.contains(point))
+                {
+                    return Control::TrackButton(track, button);
+                }
+                Control::TrackHeader(i)
+            })
     }
 
-    fn inspector(&self) -> Option<Rect> {
+    pub fn inspector(&self) -> Option<Rect> {
         (self.inspector_width > 0.).then(|| {
             Rect::from_ltrb(
                 self.timeline.right - self.inspector_width,
@@ -1202,6 +1308,39 @@ impl StudioLayout {
                 self.timeline.bottom,
             )
         })
+    }
+
+    const PROPERTY_TOP: f32 = 140.;
+    const TRACK_FOOTER: f32 = 48.;
+    const PROPERTY_HEIGHT: f32 = 26.;
+
+    pub fn inspector_scroll_limit(&self, model: &Studio) -> f32 {
+        self.inspector()
+            .filter(|_| !model.selection.is_empty())
+            .map_or(0., |panel| {
+                (Self::PROPERTY_TOP
+                    + model.property_rows().len() as f32 * Self::PROPERTY_HEIGHT
+                    + Self::TRACK_FOOTER
+                    + 8.
+                    - panel.height())
+                .max(0.)
+            })
+    }
+
+    fn inspector_content(&self, model: &Studio, mut panel: Rect) -> Rect {
+        panel.top -= model
+            .inspector_scroll
+            .min(self.inspector_scroll_limit(model));
+        panel
+    }
+
+    fn property_rect(panel: Rect, index: usize) -> Rect {
+        Rect::from_xywh(
+            panel.left + MARGIN,
+            panel.top + Self::PROPERTY_TOP + index as f32 * Self::PROPERTY_HEIGHT,
+            panel.width() - 2. * MARGIN,
+            Self::PROPERTY_HEIGHT - 2.,
+        )
     }
 
     fn gain_controls(panel: Rect) -> [(Control, Rect); 3] {
@@ -1226,13 +1365,15 @@ impl StudioLayout {
             Rect::from_xywh(panel.left, panel.top, 1., panel.height()),
             LINE,
         );
+        let visible = panel;
+        let panel = self.inspector_content(model, panel);
         let x = panel.left + MARGIN;
         let text_box = Rect::from_ltrb(x, panel.top, panel.right - MARGIN, panel.bottom);
         if let Some(track) = model.active_arrangement_track() {
             let top = if model.selection.is_empty() {
                 panel.top
             } else {
-                let top = Self::gain_controls(panel)[0].1.bottom + 12.;
+                let top = visible.bottom - Self::TRACK_FOOTER;
                 ui.fill(Rect::from_ltrb(x, top, text_box.right, top + 1.), LINE);
                 top
             };
@@ -1258,6 +1399,17 @@ impl StudioLayout {
         if model.selection.is_empty() {
             return;
         }
+        ui.canvas.save();
+        ui.canvas.clip_rect(
+            Rect::from_ltrb(
+                visible.left,
+                visible.top,
+                visible.right,
+                visible.bottom - Self::TRACK_FOOTER,
+            ),
+            None,
+            false,
+        );
         let mut regions = model
             .arrangement
             .tracks
@@ -1265,11 +1417,17 @@ impl StudioLayout {
             .flat_map(|t| &t.regions)
             .filter(|r| model.selection.contains(&r.id));
         let Some(first) = regions.next() else {
+            ui.canvas.restore();
             return;
         };
         let header = match model.selection.len() {
             1 => format!("Region · {}", first.id),
             count => format!("Regions · {count} selected"),
+        };
+        let header = if model.arrangement.selection_locked(&model.selection, 0) {
+            format!("{header} · Locked")
+        } else {
+            header
         };
         ui.clipped_text(&header, text_box, panel.top + 18., 12., TEXT, true);
         let mut source = first.sample.as_str();
@@ -1289,6 +1447,40 @@ impl StudioLayout {
         ui.round(value, CANVAS, 4.);
         let label = gain.map_or_else(|| "Mixed".to_string(), |db| format!("{db} dB"));
         ui.clipped_text(&label, value, value.top + 16., 12., TEXT, false);
+        for (i, row) in model.property_rows().iter().enumerate() {
+            let rect = Self::property_rect(panel, i);
+            if rect.bottom <= visible.top || rect.top >= visible.bottom {
+                continue;
+            }
+            if row.property.is_none() {
+                ui.clipped_text(&row.label, rect, rect.top + 17., 12., TEXT, true);
+            } else {
+                let split = rect.left + rect.width() * 0.51;
+                let label = Rect::from_ltrb(rect.left, rect.top, split - 2., rect.bottom);
+                let value = Rect::from_ltrb(split, rect.top, rect.right, rect.bottom);
+                ui.clipped_text(&row.label, label, rect.top + 16., 11., QUIET, false);
+                ui.round(value, CANVAS, 4.);
+                let text =
+                    Rect::from_ltrb(value.left + 4., value.top, value.right - 2., value.bottom);
+                ui.clipped_text(&row.value, text, rect.top + 16., 12., TEXT, false);
+            }
+        }
+        let limit = self.inspector_scroll_limit(model);
+        if limit > 0. {
+            let height = (visible.height() - Self::TRACK_FOOTER).max(1.);
+            let thumb = (height * height / (height + limit)).clamp(12., height.max(12.));
+            ui.round(
+                Rect::from_xywh(
+                    visible.right - 5.,
+                    visible.top + (height - thumb) * model.inspector_scroll.min(limit) / limit,
+                    3.,
+                    thumb,
+                ),
+                QUIET,
+                1.5,
+            );
+        }
+        ui.canvas.restore();
     }
 
     fn text_button_state(&self, control: Control, model: &Studio) -> TextButtonState {
@@ -1476,8 +1668,29 @@ impl StudioLayout {
                 return Some(Control::InspectorDivider);
             }
             if panel.contains(point) {
+                if model.arrangement.selection_locked(&model.selection, 0) {
+                    return Some(Control::Bar);
+                }
+                if !model.selection.is_empty() && point.y >= panel.bottom - Self::TRACK_FOOTER {
+                    return Some(Control::Bar);
+                }
+                let content = self.inspector_content(model, panel);
+                if !model.selection.is_empty() {
+                    let y = point.y - content.top - Self::PROPERTY_TOP;
+                    if y >= 0. {
+                        let i = (y / Self::PROPERTY_HEIGHT) as usize;
+                        if model
+                            .property_rows()
+                            .get(i)
+                            .is_some_and(|r| r.property.is_some())
+                            && Self::property_rect(content, i).contains(point)
+                        {
+                            return Some(Control::RegionProperty(i));
+                        }
+                    }
+                }
                 return Some(
-                    Self::gain_controls(panel)
+                    Self::gain_controls(content)
                         .into_iter()
                         .find(|(_, r)| !model.selection.is_empty() && r.contains(point))
                         .map_or(Control::Bar, |(c, _)| c),
@@ -1581,7 +1794,7 @@ impl StudioLayout {
         self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
         if let (Some(panel), Some(input)) = (self.inspector(), model.gain_input.as_ref()) {
-            let value = Self::gain_controls(panel)[1].1;
+            let value = Self::gain_controls(self.inspector_content(model, panel))[1].1;
             ui.round(value, AUDIO, 4.);
             ui.clipped_text(
                 &format!("{input}│"),
@@ -1591,6 +1804,23 @@ impl StudioLayout {
                 TEXT,
                 true,
             );
+        }
+        if let (Some(panel), Some((i, input))) = (self.inspector(), model.property_input.as_ref()) {
+            let rect = Self::property_rect(self.inspector_content(model, panel), *i);
+            canvas.save();
+            canvas.clip_rect(
+                Rect::from_ltrb(
+                    panel.left,
+                    panel.top,
+                    panel.right,
+                    panel.bottom - Self::TRACK_FOOTER,
+                ),
+                None,
+                false,
+            );
+            ui.round(rect, AUDIO, 4.);
+            ui.clipped_text(&format!("{input}│"), rect, rect.top + 16., 12., TEXT, true);
+            canvas.restore();
         }
         if let Some(gesture) = model.marquee.as_ref().filter(|g| g.active) {
             let rect = self.marquee_rect(gesture);
@@ -1805,7 +2035,13 @@ impl StudioLayout {
             .inspector()
             .into_iter()
             .filter(|_| !model.selection.is_empty())
-            .flat_map(Self::gain_controls)
+            .flat_map(|panel| {
+                Self::gain_controls(self.inspector_content(model, panel))
+                    .into_iter()
+                    .filter(move |(_, r)| {
+                        r.top >= panel.top && r.bottom <= panel.bottom - Self::TRACK_FOOTER
+                    })
+            })
             .filter_map(|(c, r)| match c {
                 Control::GainDown => Some((c, "−", r)),
                 Control::GainUp => Some((c, "+", r)),
@@ -2051,9 +2287,53 @@ impl StudioLayout {
                 format!("A{}", row + 1)
             };
             if model.view().kind != TimelineViewMode::Packed {
+                let mut label_end = track.left - 4.;
+                if let Some(t) = lane
+                    .track_id
+                    .as_ref()
+                    .and_then(|id| model.arrangement.tracks.iter().find(|t| t.id == id.0))
+                {
+                    use crate::controls::TrackButton::*;
+                    let buttons = self.header_buttons(top, height);
+                    label_end = buttons[0].1.left - 2.;
+                    for (button, rect) in buttons {
+                        let (label, on) = match button {
+                            Mute => ("M", t.state.muted),
+                            Solo => ("S", t.state.solo),
+                            Lock => ("L", t.state.locked),
+                        };
+                        ui.round(rect, if on { TEXT } else { AUDIO }, 4.);
+                        if button == Lock {
+                            let color = if on { CANVAS } else { QUIET };
+                            let mut pen = Ink::paint(color);
+                            pen.set_style(fframes_skia_renderer::skia_safe::paint::Style::Stroke);
+                            pen.set_stroke_width(1.4);
+                            let x = rect.center_x();
+                            let y = rect.center_y();
+                            canvas.draw_round_rect(
+                                Rect::from_xywh(x - 2.6, y - 5., 5.2, 7.),
+                                2.6,
+                                2.6,
+                                &pen,
+                            );
+                            ui.round(Rect::from_xywh(x - 4.4, y - 1., 8.8, 6.5), color, 1.6);
+                            continue;
+                        }
+                        let font = ui.medium.with_size(11.).unwrap();
+                        let width = font.measure_str(label, None).0;
+                        ui.text(
+                            label,
+                            rect.center_x() - width / 2.,
+                            rect.center_y() + font.metrics().1.cap_height / 2.,
+                            11.,
+                            if on { CANVAS } else { QUIET },
+                            true,
+                        );
+                    }
+                }
                 ui.clipped_text(
                     &lane.label,
-                    Rect::from_ltrb(MARGIN, top, track.left - 4., top + height),
+                    Rect::from_ltrb(MARGIN, top, label_end.max(MARGIN), top + height),
                     top + 14.,
                     12.,
                     TEXT,
@@ -2141,7 +2421,10 @@ impl StudioLayout {
             canvas.restore();
         }
         if let Some(panel) = self.inspector() {
+            canvas.save();
+            canvas.clip_rect(panel, None, false);
             self.draw_inspector(ui, model, panel);
+            canvas.restore();
         }
     }
 
@@ -2295,6 +2578,11 @@ mod tests {
             history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
+            property_input: None,
+            choosing_source: false,
+            available_sources: Vec::new(),
+            inspector_scroll: 0.,
+            inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
             drag_seconds: 0.,
@@ -2308,6 +2596,7 @@ mod tests {
         let lane = |id: &str| fframes::SampleLane {
             id: id.into(),
             name: id.into(),
+            state: Default::default(),
             regions: vec![],
         };
         let arrangement = fframes::SampleArrangement {
@@ -2338,6 +2627,7 @@ mod tests {
             tracks: vec![fframes::SampleLane {
                 id: "kick".into(),
                 name: "Kick".into(),
+                state: Default::default(),
                 regions: vec![],
             }],
         };

@@ -1,3 +1,4 @@
+use fframes_skia_renderer::skia_safe::Contains;
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -68,7 +69,8 @@ impl Clock {
     }
 }
 
-pub(crate) struct AppConfig<'a> {
+pub(crate) struct AppConfig<'a, 'media> {
+    pub media: Option<&'media dyn fframes::MediaProvider<'media>>,
     pub studio: Studio,
     pub save_regions: &'a dyn Fn(&fframes::SampleArrangement) -> Result<(), String>,
     pub on_selection: &'a dyn Fn(&fframes::SampleArrangement, &std::collections::BTreeSet<String>),
@@ -85,8 +87,8 @@ pub(crate) struct AppConfig<'a> {
     pub start_frame: usize,
 }
 
-pub(crate) struct App<'s> {
-    config: AppConfig<'s>,
+pub(crate) struct App<'s, 'media> {
+    config: AppConfig<'s, 'media>,
     scheduler: &'s Scheduler,
     #[cfg(feature = "audio")]
     audio: Option<&'s crate::audio::AudioOutput>,
@@ -136,9 +138,9 @@ pub(crate) struct App<'s> {
     title_updated_at: Instant,
 }
 
-impl<'s> App<'s> {
+impl<'s, 'media> App<'s, 'media> {
     pub(crate) fn new(
-        config: AppConfig<'s>,
+        config: AppConfig<'s, 'media>,
         scheduler: &'s Scheduler,
         #[cfg(feature = "audio")] audio: Option<&'s crate::audio::AudioOutput>,
     ) -> Self {
@@ -373,6 +375,31 @@ impl<'s> App<'s> {
             return;
         }
 
+        if let Some((i, input)) = self.config.studio.property_input.as_mut() {
+            match event.logical_key.as_ref() {
+                Key::Named(NamedKey::Enter) => {
+                    let (index, value) = (*i, input.clone());
+                    if self.apply_property(index, &value) {
+                        self.config.studio.property_input = None;
+                    }
+                }
+                Key::Named(NamedKey::Escape) => self.config.studio.property_input = None,
+                Key::Named(NamedKey::Backspace) => {
+                    input.pop();
+                }
+                Key::Named(NamedKey::Space) => input.push(' '),
+                Key::Character(text)
+                    if input.len() < 1024
+                        && !self.modifiers.super_key()
+                        && !self.modifiers.control_key() =>
+                {
+                    input.push_str(text)
+                }
+                _ => {}
+            }
+            self.needs_redraw = true;
+            return;
+        }
         if let Some(input) = self.config.studio.gain_input.as_mut() {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Enter) => {
@@ -753,6 +780,15 @@ impl<'s> App<'s> {
                 0.
             };
             let shift = layout.drag_track_shift(&self.config.studio, row, self.pointer());
+            let studio = &mut self.config.studio;
+            if studio
+                .arrangement
+                .selection_locked(&studio.selection, shift)
+            {
+                studio.preview_move(0.);
+                self.needs_redraw = true;
+                return;
+            }
             self.config.studio.preview_move(delta);
             self.config.studio.drag_tracks = shift;
             self.needs_redraw = true;
@@ -852,6 +888,7 @@ impl<'s> App<'s> {
         let second = self.config.fps as i64;
 
         let control = self.control_under_cursor();
+        self.config.studio.property_input = None;
         self.config.studio.gain_input = None;
         self.track_list_focused = matches!(
             control,
@@ -883,6 +920,31 @@ impl<'s> App<'s> {
             }
             Some(Control::GainDown) => self.edit_region_gain(-1., false),
             Some(Control::GainUp) => self.edit_region_gain(1., false),
+            Some(Control::RegionProperty(i)) => {
+                if let Some(field) = self
+                    .config
+                    .studio
+                    .property_rows()
+                    .get(i)
+                    .and_then(|r| r.property)
+                {
+                    if field == crate::region_inspector::Property::ChooseSource {
+                        let studio = &mut self.config.studio;
+                        studio.set_choosing_source(!studio.choosing_source);
+                    } else if field == crate::region_inspector::Property::UseSource {
+                        let source = self.config.studio.property_rows()[i].label.clone();
+                        if self.apply_property(i, &source) {
+                            let studio = &mut self.config.studio;
+                            studio.set_choosing_source(false);
+                            studio.inspector_scroll = 0.;
+                        }
+                    } else if field.takes_input() {
+                        self.config.studio.property_input = Some((i, String::new()));
+                    } else {
+                        self.apply_property(i, "");
+                    }
+                }
+            }
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
             Some(Control::Region(row, col))
@@ -931,6 +993,21 @@ impl<'s> App<'s> {
                 self.seek_to(frame as u64, playing);
             }
             Some(Control::Fullscreen) => self.toggle_fullscreen(),
+            Some(Control::TrackButton(index, button)) => {
+                use crate::controls::TrackButton::*;
+                let mut project = self.config.studio.arrangement.clone();
+                let track = &mut project.tracks[index];
+                let before = track.state;
+                match button {
+                    Mute => track.state.muted ^= true,
+                    Solo => track.state.solo ^= true,
+                    Lock => track.state.locked ^= true,
+                }
+                let edit = ArrangementEdit::track_state(track.id.clone(), before, track.state);
+                if self.commit_arrangement(project, Vec::new()) {
+                    self.config.studio.history.record(edit);
+                }
+            }
             Some(Control::TrackHeader(row)) => self.select_track(row),
             Some(Control::FollowPlayhead) => {
                 self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
@@ -961,6 +1038,59 @@ impl<'s> App<'s> {
         }
         self.follow_motion();
         self.needs_redraw = true;
+    }
+
+    fn apply_property(&mut self, index: usize, input: &str) -> bool {
+        let studio = &self.config.studio;
+        if studio.arrangement.selection_locked(&studio.selection, 0) {
+            self.region_save_error = Some("Selection includes a locked track".into());
+            return false;
+        }
+        let Some(row) = studio.property_rows().get(index) else {
+            return false;
+        };
+        let Some(property) = row.property else {
+            return false;
+        };
+        if matches!(
+            property,
+            crate::region_inspector::Property::Source
+                | crate::region_inspector::Property::UseSource
+        ) && !matches!(
+            self.config.media.and_then(|m| m.resolve_audio(input)),
+            Some(fframes::AudioData::Preloaded(_))
+        ) {
+            self.region_save_error = Some(format!("Unknown sample: {}", input));
+            return false;
+        }
+        let duration = self.config.duration_in_frames as f64 / self.config.fps as f64;
+        let mut project = studio.arrangement.clone();
+        let mut changes = Vec::new();
+        for r in project
+            .tracks
+            .iter_mut()
+            .flat_map(|t| &mut t.regions)
+            .filter(|r| studio.selection.contains(&r.id))
+        {
+            let before = r.clone();
+            if let Err(error) = property.apply(r, input, &row.value, duration) {
+                self.region_save_error = Some(error);
+                return false;
+            }
+            if before.start != r.start
+                || before.duration != r.duration
+                || before.sample != r.sample
+                || before.mix != r.mix
+            {
+                changes.push(fframes::RegionPosition {
+                    id: r.id.clone(),
+                    start: r.start,
+                });
+            }
+        }
+        self.region_save_error = None;
+        self.record_region_edit(project, changes);
+        self.region_save_error.is_none()
     }
 
     fn edit_region_gain(&mut self, db: f32, absolute: bool) {
@@ -1025,21 +1155,25 @@ impl<'s> App<'s> {
         }
         self.region_save_error = None;
         let studio = &mut self.config.studio;
-        studio.install_edit(project);
+        if moves.is_empty() {
+            studio.arrangement = project;
+            studio.timeline_revision += 1;
+        } else {
+            studio.install_edit(project, self.config.media);
+        }
         (self.config.on_selection)(&studio.arrangement, &studio.selection);
         self.scheduler.seek(self.clock.position(), self.looping);
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
             let ids: std::collections::HashSet<_> = moves.iter().map(|p| p.id.as_str()).collect();
-            let gains = studio
+            let regions = studio
                 .arrangement
                 .tracks
                 .iter()
                 .flat_map(|t| &t.regions)
                 .filter(|r| ids.contains(r.id.as_str()))
-                .map(|r| (r.id.clone(), r.mix.gain_db))
-                .collect();
-            audio.edit_regions(moves, gains);
+                .cloned();
+            audio.edit_regions(regions, studio.arrangement.muted_regions());
         }
         #[cfg(not(feature = "audio"))]
         let _ = moves;
@@ -1142,7 +1276,7 @@ impl<'s> App<'s> {
     }
 }
 
-impl ApplicationHandler<FrameReady> for App<'_> {
+impl ApplicationHandler<FrameReady> for App<'_, '_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -1193,6 +1327,7 @@ impl ApplicationHandler<FrameReady> for App<'_> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.config.studio.property_input = None;
                 self.config.studio.gain_input = None;
                 if self.config.studio.marquee.is_some() {
                     self.set_drag(None);
@@ -1228,6 +1363,27 @@ impl ApplicationHandler<FrameReady> for App<'_> {
                     .as_ref()
                     .and_then(|p| p.studio_layout.as_ref())
                 {
+                    if ui.inspector().is_some_and(|p| p.contains(point)) {
+                        let limit = ui.inspector_scroll_limit(&self.config.studio);
+                        let distance = match delta {
+                            MouseScrollDelta::LineDelta(_, y) => y * 26.,
+                            MouseScrollDelta::PixelDelta(d) => {
+                                d.y as f32
+                                    / self.window.as_ref().map_or(1., |w| w.scale_factor() as f32)
+                            }
+                        };
+                        let studio = &mut self.config.studio;
+                        studio.inspector_scroll =
+                            (studio.inspector_scroll.min(limit) - distance).clamp(0., limit);
+                        studio.timeline_revision += 1;
+                        studio.gain_input = None;
+                        studio.property_input = None;
+                        self.needs_redraw = true;
+                        if let Some(w) = &self.window {
+                            w.request_redraw();
+                        }
+                        return;
+                    }
                     let mut scroll = self.config.studio.state.scroll;
                     ui.scroll(
                         &self.config.studio,
@@ -1242,6 +1398,7 @@ impl ApplicationHandler<FrameReady> for App<'_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.config.studio.property_input = None;
                 self.config.studio.gain_input = None;
                 self.config.studio.preview_move(0.);
                 self.modifiers = Default::default();
@@ -1286,7 +1443,7 @@ impl ApplicationHandler<FrameReady> for App<'_> {
 mod tests {
     use super::*;
 
-    fn paused_app(scheduler: &Scheduler) -> App<'_> {
+    fn paused_app(scheduler: &Scheduler) -> App<'_, '_> {
         let timeline = fframes::ResolvedRenderingTimeline {
             audio_map: None,
             scenes: None,
@@ -1298,6 +1455,7 @@ mod tests {
         };
         App::new(
             AppConfig {
+                media: None,
                 on_selection: &|_, _| {},
                 save_regions: &|_| Ok(()),
                 studio: Studio::new(time, &timeline, None, 0, 1.),
@@ -1336,6 +1494,7 @@ mod tests {
         app.config.studio.arrangement.tracks.push(SampleLane {
             id: "kick".into(),
             name: "Kick".into(),
+            state: Default::default(),
             regions: vec![SampleRegion {
                 id: "a".into(),
                 start: 0.25,
@@ -1345,7 +1504,7 @@ mod tests {
             }],
         });
         app.config.studio.selection.insert("a".into());
-        let start = |app: &App<'_>| app.config.studio.arrangement.tracks[0].regions[0].start;
+        let start = |app: &App<'_, '_>| app.config.studio.arrangement.tracks[0].regions[0].start;
         app.move_selected_regions(0.5, 0);
         fail.set(true);
         app.apply_history(Direction::Undo);
