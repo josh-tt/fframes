@@ -5,6 +5,8 @@ use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SampleArrangement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<crate::MusicalGrid>,
     pub tracks: Vec<SampleLane>,
 }
 
@@ -101,6 +103,9 @@ pub struct RegionPosition {
 
 impl SampleArrangement {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(grid) = self.music {
+            grid.validate()?;
+        }
         let mut lanes = HashSet::new();
         let mut ids = HashSet::new();
         for track in &self.tracks {
@@ -373,6 +378,7 @@ mod tests {
     #[test]
     fn group_moves_preserve_spacing_and_reject_stale_targets() {
         let mut p = SampleArrangement {
+            music: None,
             tracks: vec![SampleLane {
                 id: "track".into(),
                 name: "Track".into(),

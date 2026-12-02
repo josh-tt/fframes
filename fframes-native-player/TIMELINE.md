@@ -21,13 +21,21 @@ The local preview work began at upstream commit `356429f`. The native player use
 
 The landscape timeline provides the zoom toolbar, dividers and track-header interactions. Portrait uses the native player's compact side timeline.
 
+### Musical time
+
+Editable arrangements can save a fixed `music` grid with quarter-note `bpm`, `numerator`, and `denominator`. Metro Contact opens at 120 BPM in 4/4. A project without a grid opens in Time. Click **Set tempo / meter** (or the existing BPM and meter), type both values such as `137.25 7/8`, then press Enter. Changes use the project save path. Existing placements, source trims, song duration, and marked time ranges keep their times.
+
+**Ruler** switches between Time and Bars & Beats. **Snap** cycles through Off, Bar, Beat, 1/8, 1/16, 1/32, and 1/8 Triplet. Both controls are available after setting a grid. Snap starts off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. Inspector times remain exact seconds. I and O follow Snap, while marking sections or selected regions uses their actual edges.
+
+The session reports `music`, `ruler`, `snap`, and musical positions for the playhead and marked bounds. Bars and denominator beats start at 1; ticks start at 0 with 960 ticks per quarter. An inclusive request for bars 9–12 spans 9.1 through 13.1 exclusive. Cycle seconds are authoritative. Its frame fields round outward for picture coverage.
+
 ### Cycle range
 
 Click a colored section header to mark its full range and seek to its start. For a custom range, place the playhead and press **I** for In and **O** for Out. Out is exclusive. Setting In first uses the end of the song until you set Out. **Shift+C** clears the range and turns Cycle off. Toggling Cycle off retains the marks. Enabling Cycle without marks creates a visible whole-song range. A preview configured to start with Cycle enabled also starts with the whole song marked. The ruler shows the marked span, and the window title shows its bounds and repeat status. Paused seeking can go outside the range. Starting playback with repeat enabled outside the marks begins at In. The marks belong to the preview session.
 
 The live session’s `get-session-state` response includes a read-only `cycle` field with start and exclusive end in frames and seconds and a repeat-enabled flag. The field is null when no range is marked.
 
-Select one or more regions and click **Set Cycle to Selection** or press **C**. The cycle spans the earliest selected start through the latest selected end across all tracks, including any gaps. Bounds round outward to preview frames. Setting the range preserves the Cycle toggle. With no selected regions the button is disabled.
+Select one or more regions and click **Set Cycle to Selection** or press **C**. The cycle spans the earliest selected start through the latest selected end across all tracks, including any gaps. The audio feeder wraps at the nearest output sample to each bound. The picture follows the same fractional-frame period. Setting the range preserves the Cycle toggle. With no selected regions the button is disabled.
 
 ### Metro Contact
 
@@ -56,7 +64,11 @@ cd "$HOME/Music/Metro Contact - 120 BPM/Editable Arrangement"
 
 **Set track state** takes one or more explicit boolean values. Omitting `--track-id` targets the active arrangement track when the window handles the request. A successful reply includes the resolved track ID, resulting flags, and `changed`. All supplied flags form one saved, undoable edit through the header controls’ edit path. Repeating the same values returns `changed: false` and adds no history entry. Use `--locked false` to unlock explicitly. Region edits still respect track locks.
 
-If more than one preview is open for the same project, add `--pid <preview_pid>` to the session command. The client ignores descriptors left by terminated processes. Hosts opt in through `PlayerOptions::session_dir` or `cli_preview_with_session`. The preview creates a temporary session directory beside the arrangement and handles authenticated loopback requests on the window’s event queue. Direct region editing and transport control remain UI operations.
+If more than one preview is open for the same project, add `--pid <preview_pid>` to the session command. The client ignores descriptors left by terminated processes. Hosts opt in through `PlayerOptions::session_dir` or `cli_preview_with_session`. The preview creates a temporary session directory beside the arrangement and handles authenticated loopback requests on the window’s event queue. The executable and the session server share one command definition. Run `session --help` for the full inventory and `session <command> --help` for arguments. Commands run on the preview window thread.
+
+For example, `session set-grid 120 4 4` saves the tempo and meter. `session set-ruler bars_beats` and `session set-snap 1/16` set independent view preferences. `session set-cycle-bars 9 12` marks bars 9 through 12 inclusive, and `session set-cycle-enabled true` enables repeat. `session set-cycle-range 43 71` uses exact seconds.
+
+Use `list-regions --track-id ID` to find region IDs, `select-regions ID ...` to replace the selection, and `get-region-properties` to read the actual regions and inspector actions. To apply a row, pass its index and label to `set-region-property`. Use `move-regions ANCHOR_ID SECONDS --snap` for a snapped group move. Region edits use the live save, lock and undo paths. The session also supports transport, section marks, track flags, history, view selection, zoom, inspector, and panel dimensions.
 
 ### Track mute, solo and lock
 

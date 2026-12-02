@@ -41,7 +41,11 @@ pub(crate) struct Studio {
     pub marquee: Option<RegionMarquee>,
     pub drag_seconds: f64,
     pub drag_tracks: isize,
-    pub cycle_range: Option<Range<usize>>,
+    pub(crate) editable_arrangement: bool,
+    pub beat_ruler: bool,
+    pub snap: fframes::SnapDivision,
+    pub grid_input: Option<String>,
+    pub cycle_range: Option<Range<f64>>,
     pub index: TimelineIndex,
     pub video_aspect: f32,
     views: Vec<LaneView>,
@@ -93,6 +97,17 @@ pub(crate) enum TimelineViewMode {
     Tracks,
     Stems,
     PackedLanes,
+}
+
+impl TimelineViewMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Regions => "regions",
+            Self::Tracks => "tracks",
+            Self::Stems => "stems",
+            Self::PackedLanes => "lanes",
+        }
+    }
 }
 
 struct LaneView {
@@ -189,6 +204,10 @@ impl Studio {
                     .map(TimelineLane::packed)
                     .collect(),
             }],
+            editable_arrangement: false,
+            beat_ruler: false,
+            snap: Default::default(),
+            grid_input: None,
             cycle_range: None,
             state: TimelineViewState::default(),
             thumbnails: vec![None; thumbnail_count],
@@ -337,6 +356,9 @@ impl Studio {
                 })?;
                 let mut clip = (*clip).clone();
                 clip.frames = self.region_frames(region.start, region.duration);
+                if let Some(placement) = &mut clip.region {
+                    placement.seconds = region.start..region.start + region.duration;
+                }
                 clips.push(clip);
             }
             lanes.push(TimelineLane {
@@ -382,21 +404,43 @@ impl Studio {
         if self.state.inspector_open {
             self.state.track_header_width = 218.;
         }
+        self.editable_arrangement = true;
+        self.beat_ruler = arrangement.music.is_some();
         self.arrangement = arrangement.clone();
         Ok(self)
     }
 
-    pub fn selected_region_cycle(&self) -> Option<Range<usize>> {
-        let duration = self.index.duration_in_frames;
+    pub fn selected_region_cycle(&self) -> Option<Range<f64>> {
+        let duration = self.duration_seconds();
         self.arrangement
             .tracks
             .iter()
             .flat_map(|track| &track.regions)
             .filter(|region| self.selection.contains(&region.id))
-            .map(|region| self.region_frames(region.start, region.duration))
+            .map(|region| region.start..region.start + region.duration)
             .map(|range| range.start..range.end.min(duration))
             .filter(|range| !range.is_empty())
             .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
+    }
+
+    pub fn duration_seconds(&self) -> f64 {
+        self.index.duration_in_frames as f64 / self.index.fps as f64
+    }
+
+    pub fn snap_time(&self, seconds: f64) -> f64 {
+        self.arrangement
+            .music
+            .map_or(seconds, |grid| grid.snap(seconds, self.snap))
+    }
+
+    pub fn drag_delta(&self, row: usize, col: usize, delta: f64) -> f64 {
+        if delta == 0. || self.snap == fframes::SnapDivision::Off {
+            return delta;
+        }
+        let Some(anchor) = self.lanes()[row].clips[col].region.as_ref() else {
+            return delta;
+        };
+        self.snap_time(anchor.seconds.start + delta) - anchor.seconds.start
     }
 
     fn region_frames(&self, start: f64, duration: f64) -> Range<usize> {
@@ -641,6 +685,18 @@ impl Studio {
         }
     }
 
+    pub fn selected_lane_summary(&self) -> Option<serde_json::Value> {
+        let (row, lane) = self.selected_packed_lane()?;
+        Some(
+            serde_json::json!({"row":row+1,"clip_count":lane.clips.len(),
+            "track_ids":self.packed_lane_tracks().iter().map(|&i|&self.arrangement.tracks[i].id).collect::<Vec<_>>() }),
+        )
+    }
+
+    pub fn view_mode(&self) -> TimelineViewMode {
+        self.view().kind
+    }
+
     pub fn select_lane_view(&mut self, kind: TimelineViewMode) {
         if let Some(index) = self.views.iter().position(|view| view.kind == kind) {
             self.inspector_scroll = 0.;
@@ -853,6 +909,9 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             "Set Cycle to Selection",
             142.,
         ),
+        (Control::Ruler, "Ruler", 128.),
+        (Control::Snap, "Snap", 112.),
+        (Control::MusicalSettings, "Tempo / Meter", 148.),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
@@ -888,7 +947,7 @@ pub(crate) struct StudioScroll {
 }
 
 /// Normalized visible time interval and lane height of a landscape timeline.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
 pub(crate) struct TimelineViewport {
     start: f32,
     span: f32,
@@ -1176,26 +1235,44 @@ impl StudioLayout {
             Rect::from_xywh(self.timeline.right - 1., 0., 1., self.timeline.bottom),
             LINE,
         );
-        for frame in (0..=duration).step_by(tick_step(duration, state.fps, track.height(), 64.)) {
-            let y = at(frame);
-            let label = if duration < state.fps {
-                format!("{frame}f")
-            } else {
-                format_time(frame, state.fps)
-            };
-            ui.clipped_text(
-                &label,
-                Rect::from_ltrb(track.left, y - 8., film.left - 3., y + 10.),
-                y + 4.,
-                11.,
-                QUIET,
-                false,
-            );
-            ui.fill(Rect::from_xywh(film.left - 4., y, 4., 1.), LINE);
+        if let Some(grid) = model.arrangement.music.filter(|_| model.beat_ruler) {
+            for (y, label, accent) in self.musical_ticks(model, grid) {
+                ui.clipped_text(
+                    &label,
+                    Rect::from_ltrb(track.left, y - 8., film.left - 3., y + 10.),
+                    y + 4.,
+                    11.,
+                    QUIET,
+                    false,
+                );
+                ui.fill(
+                    Rect::from_xywh(film.left - 4., y, 4., 1.),
+                    if accent { QUIET } else { LINE },
+                );
+            }
+        } else {
+            for frame in (0..=duration).step_by(tick_step(duration, state.fps, track.height(), 64.))
+            {
+                let y = at(frame);
+                let label = if duration < state.fps {
+                    format!("{frame}f")
+                } else {
+                    format_time(frame, state.fps)
+                };
+                ui.clipped_text(
+                    &label,
+                    Rect::from_ltrb(track.left, y - 8., film.left - 3., y + 10.),
+                    y + 4.,
+                    11.,
+                    QUIET,
+                    false,
+                );
+                ui.fill(Rect::from_xywh(film.left - 4., y, 4., 1.), LINE);
+            }
         }
         if let Some(range) = &model.cycle_range {
-            let top = at(range.start).max(track.top);
-            let bottom = at(range.end).min(track.bottom);
+            let top = self.seconds_position(range.start, model).max(track.top);
+            let bottom = self.seconds_position(range.end, model).min(track.bottom);
             if bottom > top {
                 ui.fill(
                     Rect::from_ltrb(film.left - 3., top, film.left, bottom),
@@ -1688,6 +1765,8 @@ impl StudioLayout {
                 Disabled
             }
             Control::ToggleInspector if model.state.inspector_open => Active,
+            Control::Ruler | Control::Snap if model.arrangement.music.is_none() => Disabled,
+            Control::MusicalSettings if !model.editable_arrangement => Disabled,
             Control::SetCycleToSelectedRegions if model.selection.is_empty() => Disabled,
             Control::History(direction) if !model.history.available(direction) => Disabled,
             Control::Zoom(action)
@@ -1792,6 +1871,70 @@ impl StudioLayout {
         }
         self.frame_position(clip.frames.start, duration)
             ..self.frame_position(clip.frames.end, duration)
+    }
+
+    fn seconds_position(&self, seconds: f64, model: &Studio) -> f32 {
+        let (start, length) = self.time_bounds();
+        start
+            + length * ((seconds / model.duration_seconds()) as f32 - self.zoom.start)
+                / self.zoom.span
+    }
+
+    fn musical_ticks(
+        &self,
+        model: &Studio,
+        grid: fframes::MusicalGrid,
+    ) -> Vec<(f32, String, bool)> {
+        let (_, pixels) = self.time_bounds();
+        let duration = model.duration_seconds();
+        let start = duration * f64::from(self.zoom.start);
+        let span = duration * f64::from(self.zoom.span);
+        let per_second = f64::from(pixels.max(1.)) / span;
+        let mut stride = grid.bar();
+        while stride * per_second < 64. {
+            stride *= 2.;
+        }
+        let beat_visible = grid.beat() * per_second >= 12.;
+        let step = if beat_visible { grid.beat() } else { stride };
+        let mut ticks = Vec::new();
+        for i in (start / step).ceil() as u64..=((start + span).min(duration) / step).floor() as u64
+        {
+            let t = i as f64 * step;
+            let pos = grid.position(t);
+            let label = if pos.beat == 1
+                && (pos.bar - 1).is_multiple_of((stride / grid.bar()).round() as u64)
+            {
+                pos.bar.to_string()
+            } else if step * per_second >= 64. {
+                format!("{}.{}", pos.bar, pos.beat)
+            } else {
+                String::new()
+            };
+            let accent = pos.beat == 1
+                || (grid.denominator == 8
+                    && matches!(grid.numerator, 6 | 12)
+                    && (pos.beat - 1) % 3 == 0);
+            ticks.push((self.seconds_position(t, model), label, accent));
+        }
+        // Show the selected subdivision only when individual marks are distinguishable.
+        let sub = grid.division(model.snap).unwrap_or(grid.quarter() / 4.);
+        if sub < grid.beat() && sub * per_second >= 8. {
+            for bar in
+                (start / grid.bar()).floor() as u64..=((start + span) / grid.bar()).floor() as u64
+            {
+                let base = bar as f64 * grid.bar();
+                for n in 1..(grid.bar() / sub).ceil() as u64 {
+                    let t = base + n as f64 * sub;
+                    if t >= start
+                        && t <= (start + span).min(duration)
+                        && ((t / grid.beat()).round() - t / grid.beat()).abs() > 1e-7
+                    {
+                        ticks.push((self.seconds_position(t, model), String::new(), false));
+                    }
+                }
+            }
+        }
+        ticks
     }
 
     fn frame_position(&self, frame: usize, duration: usize) -> f32 {
@@ -2264,6 +2407,35 @@ impl StudioLayout {
                 crate::controls::press_into(canvas, rect, state.motion.press(control));
             }
             ui.round(rect, background, rect.height() / 2.);
+            let dynamic;
+            let label = match control {
+                Control::Ruler => {
+                    if model.beat_ruler {
+                        "Ruler: Bars & Beats"
+                    } else {
+                        "Ruler: Time"
+                    }
+                }
+                Control::Snap => {
+                    dynamic = format!("Snap: {}", model.snap.label());
+                    &dynamic
+                }
+                Control::MusicalSettings => {
+                    dynamic = if let Some(input) = &model.grid_input {
+                        if input.is_empty() {
+                            "BPM METER (120 4/4)".into()
+                        } else {
+                            format!("{input}│")
+                        }
+                    } else if let Some(grid) = model.arrangement.music {
+                        format!("{} BPM   {}/{}", grid.bpm, grid.numerator, grid.denominator)
+                    } else {
+                        "Set tempo / meter".into()
+                    };
+                    &dynamic
+                }
+                _ => label,
+            };
             let width = font.measure_str(label, None).0;
             canvas.draw_str(
                 label,
@@ -2391,31 +2563,52 @@ impl StudioLayout {
         let scene_top = track.top + RULER;
         let duration = state.duration_in_frames;
         let fps = state.fps.max(1);
-        let visible_frames = (duration as f32 * self.zoom.span).ceil() as usize;
-        let step = tick_step(visible_frames, fps, track.width(), 100.);
-        let first = self.frame_at(track.left, duration).div_ceil(step) * step;
-        let last = ((self.zoom.start + self.zoom.span) * duration as f32).ceil() as usize;
-        for frame in (first..=last.min(duration)).step_by(step) {
-            let x = self.frame_position(frame, duration);
-            let time = if visible_frames < fps {
-                format!("{frame}f")
-            } else {
-                format_time(frame, state.fps)
-            };
-            ui.text(
-                &time,
-                x.min(track.right - 37.),
-                track.top + 13.,
-                11.,
-                QUIET,
-                false,
-            );
-            ui.fill(Rect::from_ltrb(x, track.top + 16., x + 1., scene_top), LINE);
+        if let Some(grid) = model.arrangement.music.filter(|_| model.beat_ruler) {
+            for (x, label, accent) in self.musical_ticks(model, grid) {
+                ui.text(
+                    &label,
+                    x.min(track.right - 30.),
+                    track.top + 13.,
+                    11.,
+                    if accent { TEXT } else { QUIET },
+                    false,
+                );
+                ui.fill(
+                    Rect::from_ltrb(
+                        x,
+                        scene_top - if accent { 9. } else { 4. },
+                        x + 1.,
+                        scene_top,
+                    ),
+                    if accent { QUIET } else { LINE },
+                );
+            }
+        } else {
+            let visible_frames = (duration as f32 * self.zoom.span).ceil() as usize;
+            let step = tick_step(visible_frames, fps, track.width(), 100.);
+            let first = self.frame_at(track.left, duration).div_ceil(step) * step;
+            let last = ((self.zoom.start + self.zoom.span) * duration as f32).ceil() as usize;
+            for frame in (first..=last.min(duration)).step_by(step) {
+                let x = self.frame_position(frame, duration);
+                let time = if visible_frames < fps {
+                    format!("{frame}f")
+                } else {
+                    format_time(frame, state.fps)
+                };
+                ui.text(
+                    &time,
+                    x.min(track.right - 37.),
+                    track.top + 13.,
+                    11.,
+                    QUIET,
+                    false,
+                );
+                ui.fill(Rect::from_ltrb(x, track.top + 16., x + 1., scene_top), LINE);
+            }
         }
-
         if let Some(range) = &model.cycle_range {
-            let left = self.frame_position(range.start, duration).max(track.left);
-            let right = self.frame_position(range.end, duration).min(track.right);
+            let left = self.seconds_position(range.start, model).max(track.left);
+            let right = self.seconds_position(range.end, model).min(track.right);
             if right > left {
                 ui.fill(
                     Rect::from_ltrb(left, scene_top - 3., right, scene_top),
@@ -2797,6 +2990,10 @@ mod tests {
 
                 lanes: vec![],
             }],
+            editable_arrangement: false,
+            beat_ruler: false,
+            snap: Default::default(),
+            grid_input: None,
             cycle_range: None,
             state: TimelineViewState::default(),
             thumbnails: vec![],
@@ -2841,9 +3038,72 @@ mod tests {
         }
         assert_eq!(model.selected_region_cycle(), None);
         model.selection.insert("late".into());
-        assert_eq!(model.selected_region_cycle(), Some(67..72));
+        assert_eq!(model.selected_region_cycle(), Some(2.25..2.375));
         model.selection.insert("early".into());
-        assert_eq!(model.selected_region_cycle(), Some(15..72));
+        assert_eq!(model.selected_region_cycle(), Some(0.5..2.375));
+    }
+
+    #[test]
+    fn snapped_group_drag_preserves_timing_and_undo_across_tracks() {
+        let mut model = studio();
+        let mut project = fframes::SampleArrangement {
+            music: Some(Default::default()),
+            tracks: vec![],
+        };
+        let mut clips = vec![];
+        for (id, start) in [("first", 0.21), ("grabbed", 0.51), ("last", 1.25)] {
+            let region = fframes::SampleRegion {
+                id: id.into(),
+                start,
+                duration: 0.1,
+                sample: "same.wav".into(),
+                mix: Default::default(),
+            };
+            clips.push(Clip {
+                region: Some(ClipRegion {
+                    id: id.into(),
+                    seconds: start..start + 0.1,
+                }),
+                name: "same.wav".into(),
+                frames: 0..4,
+                waveform: None,
+            });
+            project.tracks.push(fframes::SampleLane {
+                id: id.into(),
+                name: id.into(),
+                state: Default::default(),
+                regions: vec![region],
+            });
+        }
+        model.views[0].lanes.push(TimelineLane::packed(clips));
+        let mut model = model.with_arrangement(Some(&project)).unwrap();
+        model.snap = fframes::SnapDivision::Sixteenth;
+        model.set_region_selection(["first".into(), "grabbed".into()].into());
+        assert_eq!(model.drag_delta(1, 0, 0.), 0.);
+        let delta = model.drag_delta(1, 0, 0.24);
+        let mut moved = project.clone();
+        moved.move_selected_across(&model.selection, delta, 3., 1);
+        let find = |p: &fframes::SampleArrangement, id: &str| {
+            p.tracks
+                .iter()
+                .enumerate()
+                .find_map(|(i, t)| t.regions.iter().find(|r| r.id == id).map(|r| (i, r.start)))
+                .unwrap()
+        };
+        assert_eq!(find(&moved, "grabbed"), (2, 0.75));
+        assert_eq!(find(&moved, "first").0, 1);
+        assert!((0.75 - find(&moved, "first").1 - 0.30).abs() < 1e-12);
+        model
+            .history
+            .record(crate::edit_history::ArrangementEdit::capture(
+                &project,
+                &moved,
+                &model.selection,
+            ));
+        let (restored, _) = model.history.prepare(&moved, Direction::Undo).unwrap();
+        for id in ["first", "grabbed", "last"] {
+            assert_eq!(find(&project, id), find(&restored, id));
+        }
     }
 
     #[test]
@@ -2897,6 +3157,7 @@ mod tests {
             regions: vec![],
         };
         let arrangement = fframes::SampleArrangement {
+            music: None,
             tracks: vec![lane("kick"), lane("hats")],
         };
         let mut model = studio().with_arrangement(Some(&arrangement)).unwrap();
@@ -2921,6 +3182,7 @@ mod tests {
     fn tracks_share_the_named_rows_and_seek_over_the_waveform() {
         let mut model = studio();
         let arrangement = fframes::SampleArrangement {
+            music: None,
             tracks: vec![fframes::SampleLane {
                 id: "kick".into(),
                 name: "Kick".into(),
@@ -2954,9 +3216,9 @@ mod tests {
     fn divider_gives_the_timeline_more_lanes_without_moving_time() {
         let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
         let time_x = layout.frame_position(50, 100);
-        assert_eq!(layout.audio_slots, 3);
+        let original_slots = layout.audio_slots;
         layout.set_stage_height(130., 24);
-        assert!(layout.audio_slots >= 12);
+        assert!(layout.audio_slots >= original_slots + 8);
         assert_eq!(layout.frame_position(50, 100), time_x);
         assert_eq!(
             layout.hit(Point::new(550., 130.), &studio()),

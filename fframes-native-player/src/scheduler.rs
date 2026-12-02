@@ -21,6 +21,25 @@ pub(crate) fn wrap_position(position: u64, start: u64, end: u64) -> u64 {
     }
 }
 
+/// Fractional frame boundaries preserve visual phase across subframe audio loops.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FrameCycle {
+    pub start: f64,
+    pub end: f64,
+    pub offset: f64,
+}
+
+impl FrameCycle {
+    fn at(self, position: f64) -> f64 {
+        let p = position + self.offset;
+        if p < self.end {
+            p
+        } else {
+            self.start + (p - self.start).rem_euclid(self.end - self.start)
+        }
+    }
+}
+
 pub(crate) struct Scheduler {
     state: Mutex<State>,
     workers_wakeup: Condvar,
@@ -41,7 +60,7 @@ struct State {
     /// Last position handed to the player, anything at or before it is stale.
     displayed: Option<u64>,
     cycle_enabled: bool,
-    cycle_range: Option<(u64, u64)>,
+    cycle_range: Option<FrameCycle>,
     /// A timeline drag is in progress: prepare only the frame under the pointer.
     scrubbing: bool,
     ready: BTreeMap<u64, usvgr::Tree>,
@@ -108,7 +127,17 @@ impl Scheduler {
         self.frame_with_cycle(position, cycle_enabled, self.lock().cycle_range)
     }
 
-    pub(crate) fn set_cycle(&self, cycle_range: Option<(u64, u64)>) -> bool {
+    pub(crate) fn transport_frame(&self, position: f64, cycling: bool) -> f64 {
+        if cycling {
+            self.lock()
+                .cycle_range
+                .map_or_else(|| position % self.duration as f64, |r| r.at(position))
+        } else {
+            position.min(self.duration as f64)
+        }
+    }
+
+    pub(crate) fn set_cycle(&self, cycle_range: Option<FrameCycle>) -> bool {
         let mut state = self.lock();
         let changed = state.cycle_range != cycle_range;
         state.cycle_range = cycle_range;
@@ -119,11 +148,14 @@ impl Scheduler {
         &self,
         position: u64,
         cycle_enabled: bool,
-        cycle_range: Option<(u64, u64)>,
+        cycle_range: Option<FrameCycle>,
     ) -> usize {
         if cycle_enabled {
-            let (start, end) = cycle_range.unwrap_or((0, self.duration));
-            wrap_position(position, start, end) as usize
+            if let Some(range) = cycle_range {
+                return (range.at(position as f64).floor() as usize)
+                    .min(self.duration as usize - 1);
+            }
+            (position % self.duration) as usize
         } else {
             position.min(self.duration - 1) as usize
         }

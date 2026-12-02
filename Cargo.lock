@@ -1309,6 +1309,7 @@ dependencies = [
 name = "fframes_native_player"
 version = "1.4.1"
 dependencies = [
+ "clap",
  "core-graphics-types 0.2.0",
  "cpal",
  "fframes",

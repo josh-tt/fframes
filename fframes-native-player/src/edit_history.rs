@@ -155,6 +155,7 @@ mod tests {
             regions: vec![],
         };
         let mut before = SampleArrangement {
+            music: None,
             tracks: vec![lane("kick"), lane("hat"), lane("snare")],
         };
         for (lane, id, start) in [(0, "a", 1.), (0, "b", 1.5), (1, "c", 2.)] {

@@ -20,21 +20,153 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::app::PlayerEvent;
 
-#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, clap::Args)]
 #[serde(deny_unknown_fields)]
 pub struct TrackPatch {
+    #[arg(long)]
     pub muted: Option<bool>,
+    #[arg(long)]
     pub solo: Option<bool>,
+    #[arg(long)]
     pub locked: Option<bool>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
+    /// Read transport, selection, track flags, grid, and sections.
     GetSessionState,
+    /// Save quarter-note BPM and the numerator and denominator of the meter.
+    SetGrid {
+        bpm: f64,
+        numerator: u8,
+        denominator: u8,
+    },
+    /// Choose time or bars_beats without changing any placement.
+    SetRuler {
+        #[arg(value_parser=["time","bars_beats"])]
+        ruler: String,
+    },
+    /// Choose Off, Bar, Beat, 1/8, 1/16, 1/32, or "1/8 Triplet".
+    SetSnap {
+        division: String,
+    },
+    /// Mark an exact half-open range in seconds.
+    SetCycleRange {
+        start: f64,
+        end: f64,
+    },
+    /// Mark whole bars. Both bar numbers are inclusive and one-based.
+    SetCycleBars {
+        first: u32,
+        last: u32,
+    },
+    SetCycleSection {
+        name: String,
+    },
+    SetCycleToSelection,
+    MarkIn,
+    MarkOut,
+    ClearCycle,
+    SetCycleEnabled {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    Seek {
+        seconds: f64,
+    },
+    SetPlaying {
+        #[arg(action=clap::ArgAction::Set)]
+        playing: bool,
+    },
+    /// Replace the selection with these region IDs; no IDs clears it.
+    SelectRegions {
+        ids: Vec<String>,
+    },
+    /// Move the selected group using a selected anchor and a timeline target in seconds.
+    MoveRegions {
+        anchor: String,
+        seconds: f64,
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
+        track_shift: isize,
+        #[arg(long)]
+        snap: bool,
+    },
+    /// List project region IDs, track IDs, sources and times, optionally by track.
+    ListRegions {
+        #[arg(long)]
+        track_id: Option<String>,
+    },
+    GetRegionProperties,
+    /// Apply the current inspector row. Label must match the returned row.
+    SetRegionProperty {
+        index: usize,
+        label: String,
+        #[arg(default_value = "", allow_hyphen_values = true)]
+        value: String,
+    },
+    SetRegionGain {
+        #[arg(allow_hyphen_values = true)]
+        db: f32,
+    },
+    Undo,
+    Redo,
+    /// Select Regions, Tracks, Stems, or Lanes.
+    SetView {
+        #[arg(value_parser=["regions","tracks","stems","lanes"])]
+        view: String,
+    },
+    /// Select a one-based header row in the current view.
+    SelectRow {
+        row: usize,
+    },
+    SetFollow {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    SetExpand {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    SetNormalizeDisplay {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    SetInspector {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    /// Set panel sizes in logical pixels and the picture height as a window fraction.
+    SetLayout {
+        #[arg(long)]
+        header_width: Option<f32>,
+        #[arg(long)]
+        inspector_width: Option<f32>,
+        #[arg(long)]
+        picture_fraction: Option<f32>,
+    },
+    SetFullscreen {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    SetFocusView {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    SetControlsVisible {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    Zoom {
+        #[arg(value_parser=["in","out","taller","shorter","earlier","later","reset"])]
+        action: String,
+    },
+
     SetTrackState {
         /// When omitted, resolve the active track when the window handles this command.
+        #[arg(long)]
         track_id: Option<String>,
+        #[command(flatten)]
         patch: TrackPatch,
     },
 }
@@ -134,7 +266,7 @@ fn serve(
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut line = Vec::new();
     BufReader::new(&mut *stream)
-        .take(16384)
+        .take(2 * 1024 * 1024)
         .read_until(b'\n', &mut line)?;
     if line.last() != Some(&b'\n') {
         return Err(io_error("Incomplete or oversized session request"));

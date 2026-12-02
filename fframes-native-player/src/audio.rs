@@ -57,6 +57,12 @@ impl Shared {
     }
 }
 
+fn cycle_samples((start, end): (f64, f64), rate: usize) -> (u64, u64) {
+    let start = (start * rate as f64).round() as u64;
+    let end = (end * rate as f64).round() as u64;
+    (start, end.max(start + 1))
+}
+
 impl AudioOutput {
     pub(crate) fn new() -> Result<Self, String> {
         let device = cpal::default_host()
@@ -119,17 +125,15 @@ impl AudioOutput {
         fps: usize,
         playing: bool,
         cycle_enabled: bool,
-        cycle_range: Option<(u64, u64)>,
+        cycle_range: Option<(f64, f64)>,
     ) {
         let mut control = self.shared.lock();
         control.feed_position = position * self.sample_rate as u64 / fps as u64;
         control.cycle_enabled = cycle_enabled;
-        control.cycle_samples = cycle_range.map(|(a, b)| {
-            (
-                a * self.sample_rate as u64 / fps as u64,
-                b * self.sample_rate as u64 / fps as u64,
-            )
-        });
+        control.cycle_samples = cycle_range.map(|bounds| cycle_samples(bounds, self.sample_rate));
+        if let Some((start, _)) = control.cycle_samples {
+            control.feed_position = control.feed_position.max(start);
+        }
         self.shared.epoch.fetch_add(1, Ordering::AcqRel);
         self.shared.playing.store(playing, Ordering::Release);
         drop(control);
@@ -304,4 +308,24 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod cycle_tests {
+    use super::*;
+    #[test]
+    fn sixteenth_wraps_at_sample_boundaries_inside_device_blocks() {
+        let (start, end) = cycle_samples((0.010, 0.135), 48000);
+        assert_eq!((start, end), (480, 6480));
+        let mut pos = start;
+        let mut wraps = 0;
+        while wraps < 1000 {
+            let sample = crate::scheduler::wrap_position(pos, start, end);
+            if sample == start {
+                assert_eq!(pos - start, wraps * 6000);
+                wraps += 1;
+            }
+            pos += (end - sample).min(CHUNK as u64);
+        }
+    }
 }

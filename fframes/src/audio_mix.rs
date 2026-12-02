@@ -993,7 +993,10 @@ mod tests {
                 },
             ],
         };
-        let mut project = SampleArrangement { tracks: vec![lane] };
+        let mut project = SampleArrangement {
+            music: None,
+            tracks: vec![lane],
+        };
         let map = resolve(project.append_to(AudioMap::none()), &media);
         let mut live = AudioMixer::new(Some(&map), Some(&media), RATE, 0..RATE, RATE, no_master());
         let before = live.render_all().0;
@@ -1055,6 +1058,7 @@ mod tests {
             }],
         };
         let mut project = SampleArrangement {
+            music: None,
             tracks: vec![lane("a"), lane("b")],
         };
         let map = resolve(project.append_to(AudioMap::none()), &media);

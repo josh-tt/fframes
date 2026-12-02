@@ -1,4 +1,7 @@
+mod session_controls;
+
 use fframes_skia_renderer::skia_safe::Contains;
+
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -208,7 +211,7 @@ impl<'s, 'media> App<'s, 'media> {
         };
 
         if app.cycle_enabled {
-            app.config.studio.cycle_range = Some(0..app.config.duration_in_frames);
+            app.config.studio.cycle_range = Some(0.0..app.config.studio.duration_seconds());
         }
         let start = app.config.start_frame.min(app.last_frame()) as u64;
         app.seek_to(start, app.config.autoplay);
@@ -228,13 +231,13 @@ impl<'s, 'media> App<'s, 'media> {
         self.scheduler.frame_of(position, self.cycle_enabled)
     }
 
-    fn active_cycle(&self, playing: bool) -> Option<(u64, u64)> {
+    fn active_cycle(&self, playing: bool) -> Option<(f64, f64)> {
         self.config
             .studio
             .cycle_range
             .as_ref()
             .filter(|_| playing && self.cycle_enabled)
-            .map(|r| (r.start as u64, r.end as u64))
+            .map(|r| (r.start, r.end))
     }
 
     fn set_cycle_to_selected_regions(&mut self) {
@@ -251,11 +254,30 @@ impl<'s, 'media> App<'s, 'media> {
             .studio
             .cycle_range
             .clone()
-            .unwrap_or(0..self.config.duration_in_frames);
+            .unwrap_or(0.0..self.config.studio.duration_seconds());
         self.mark_cycle(Some(range), frame);
     }
 
-    fn mark_cycle(&mut self, range: Option<std::ops::Range<usize>>, frame: usize) {
+    fn mark_cycle_edge(&mut self, mark_in: bool) -> Result<(), String> {
+        let end = self.config.studio.duration_seconds();
+        let here = self
+            .config
+            .studio
+            .snap_time(self.transport_seconds())
+            .clamp(0., end);
+        let old = self.config.studio.cycle_range.clone().unwrap_or(0.0..end);
+        let range = if mark_in && here < end {
+            here..if old.end > here { old.end } else { end }
+        } else if !mark_in && here > 0. {
+            (if old.start < here { old.start } else { 0. })..here
+        } else {
+            return Err("Cycle must have positive duration".into());
+        };
+        self.mark_cycle(Some(range), self.playhead());
+        Ok(())
+    }
+
+    fn mark_cycle(&mut self, range: Option<std::ops::Range<f64>>, frame: usize) {
         if range.is_none() {
             self.cycle_enabled = false;
         }
@@ -269,10 +291,16 @@ impl<'s, 'media> App<'s, 'media> {
     fn seek_to(&mut self, position: u64, playing: bool) {
         self.scrub_target = None;
         let cycle = self.active_cycle(playing);
-        let position = cycle
-            .filter(|&(a, b)| position < a || position >= b)
-            .map_or(position, |(a, _)| a);
-        if self.scheduler.set_cycle(cycle)
+        let fps = self.config.fps as f64;
+        let seconds = position as f64 / fps;
+        let restart = cycle.filter(|&(a, b)| seconds < a || seconds >= b);
+        let position = restart.map_or(position, |(a, _)| (a * fps).floor() as u64);
+        let frame_cycle = cycle.map(|(a, b)| crate::scheduler::FrameCycle {
+            start: a * fps,
+            end: b * fps,
+            offset: restart.map_or(0., |(start, _)| start * fps - position as f64),
+        });
+        if self.scheduler.set_cycle(frame_cycle)
             || !self.scheduler.seek_buffered(position, self.cycle_enabled)
         {
             self.scheduler.seek(position, self.cycle_enabled);
@@ -296,6 +324,15 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn playhead(&self) -> usize {
         self.scrub_target.unwrap_or_else(|| self.current_frame())
+    }
+
+    fn transport_seconds(&self) -> f64 {
+        if !self.clock.is_playing() {
+            return self.playhead() as f64 / self.config.fps as f64;
+        }
+        self.scheduler
+            .transport_frame(self.clock.exact_position(), self.cycle_enabled)
+            / self.config.fps as f64
     }
 
     fn seek_to_frame(&mut self, frame: i64) {
@@ -419,8 +456,8 @@ impl<'s, 'media> App<'s, 'media> {
             let _ = write!(
                 title,
                 " | Cycle {:.2}–{:.2}s ({})",
-                range.start as f64 / fps as f64,
-                range.end as f64 / fps as f64,
+                range.start,
+                range.end,
                 if self.cycle_enabled { "on" } else { "off" }
             );
         }
@@ -443,6 +480,37 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        if let Some(input) = self.config.studio.grid_input.as_mut() {
+            match event.logical_key.as_ref() {
+                Key::Named(NamedKey::Escape) => self.config.studio.grid_input = None,
+                Key::Named(NamedKey::Backspace) => {
+                    input.pop();
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let value = input.clone();
+                    match parse_grid(&value) {
+                        Ok(grid) => {
+                            let mut project = self.config.studio.arrangement.clone();
+                            project.music = Some(grid);
+                            if self.commit_arrangement(project, Vec::new()) {
+                                self.config.studio.grid_input = None;
+                            }
+                        }
+                        Err(msg) => self.region_save_error = Some(msg),
+                    }
+                }
+                Key::Named(NamedKey::Space) => input.push(' '),
+                Key::Character(t)
+                    if input.len() < 32
+                        && t.chars().all(|c| c.is_ascii_digit() || "./ ".contains(c)) =>
+                {
+                    input.push_str(t)
+                }
+                _ => {}
+            }
+            self.needs_redraw = true;
+            return;
+        }
         if let Some((i, input)) = self.config.studio.property_input.as_mut() {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Enter) => {
@@ -567,16 +635,11 @@ impl<'s, 'media> App<'s, 'media> {
                 self.set_cycle_to_selected_regions()
             }
             Key::Character(key @ ("i" | "o" | "C")) if !command && self.studio_open => {
-                let here = frame as usize;
-                let end = self.last_frame() + 1;
-                let old = self.config.studio.cycle_range.clone().unwrap_or(0..end);
-                let range = match key {
-                    "i" => Some(here..if old.end > here { old.end } else { end }),
-                    "o" if here > 0 => Some((if old.start < here { old.start } else { 0 })..here),
-                    "o" => return,
-                    _ => None,
-                };
-                self.mark_cycle(range, here);
+                if key == "C" {
+                    self.mark_cycle(None, frame as usize);
+                } else {
+                    let _ = self.mark_cycle_edge(key == "i");
+                }
             }
             Key::Character("r") => self.toggle_cycle(),
             Key::Character("b") => {
@@ -849,12 +912,16 @@ impl<'s, 'media> App<'s, 'media> {
             gesture.active |= (point - gesture.origin).length() >= 3.;
             self.needs_redraw = true;
         }
-        if let Some(Control::Region(row, _)) = self.drag
+        if let Some(Control::Region(row, col)) = self.drag
             && let Some(layout) = self.studio_layout()
         {
             let dx = self.pointer().x - self.scene_press_axis;
             let delta = if dx.abs() >= 3. {
-                layout.seconds_delta(dx, &self.config.studio)
+                self.config.studio.drag_delta(
+                    row,
+                    col,
+                    layout.seconds_delta(dx, &self.config.studio),
+                )
             } else {
                 0.
             };
@@ -969,6 +1036,7 @@ impl<'s, 'media> App<'s, 'media> {
         let control = self.control_under_cursor();
         self.config.studio.property_input = None;
         self.config.studio.gain_input = None;
+        self.config.studio.grid_input = None;
         self.track_list_focused = matches!(
             control,
             Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
@@ -984,6 +1052,9 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
                     | Control::ToggleTrackWaveformDisplayNormalization
+                    | Control::Ruler
+                    | Control::Snap
+                    | Control::MusicalSettings
                     | Control::SetCycleToSelectedRegions
                     | Control::ToggleInspector
                     | Control::GainDown
@@ -1027,6 +1098,18 @@ impl<'s, 'media> App<'s, 'media> {
                     }
                 }
             }
+            Some(Control::Ruler) => {
+                self.config.studio.beat_ruler = !self.config.studio.beat_ruler;
+                self.config.studio.timeline_revision += 1;
+            }
+            Some(Control::Snap) => {
+                let choices = fframes::SnapDivision::ALL;
+                let studio = &mut self.config.studio;
+                let i = choices.iter().position(|v| *v == studio.snap).unwrap();
+                studio.snap = choices[(i + 1) % choices.len()];
+                studio.timeline_revision += 1;
+            }
+            Some(Control::MusicalSettings) => self.config.studio.grid_input = Some(String::new()),
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
             Some(Control::Region(row, col))
@@ -1260,43 +1343,6 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(true)
     }
 
-    fn session_command(
-        &mut self,
-        command: crate::session::SessionCommand,
-    ) -> crate::session::Reply {
-        use crate::session::SessionCommand::*;
-        use serde_json::json;
-        let studio = &self.config.studio;
-        let active = studio.active_arrangement_track().map(|t| t.id.as_str());
-        match command {
-            GetSessionState => {
-                let frame = self.playhead();
-                Ok(
-                    json!({"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
-                    "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":r.start,"end_frame":r.end,
-                        "start_seconds":r.start as f64/self.config.fps as f64,"end_seconds":r.end as f64/self.config.fps as f64,"enabled":self.cycle_enabled})),
-                    "playing":self.clock.is_playing(),"playhead_frame":frame,"playhead_seconds":frame as f64/self.config.fps as f64,
-                    "tracks":studio.arrangement.tracks.iter().map(|t|json!({"id":t.id,"name":t.name,"state":t.state})).collect::<Vec<_>>() }),
-                )
-            }
-            SetTrackState { track_id, patch } => {
-                let id = track_id
-                    .or_else(|| active.map(str::to_owned))
-                    .ok_or("No active arrangement track")?;
-                let changed = self.set_track_state(&id, patch)?;
-                let track = self
-                    .config
-                    .studio
-                    .arrangement
-                    .tracks
-                    .iter()
-                    .find(|t| t.id == id)
-                    .expect("validated track ID");
-                Ok(json!({"track_id":id,"state":track.state,"changed":changed}))
-            }
-        }
-    }
-
     fn commit_arrangement(
         &mut self,
         project: fframes::SampleArrangement,
@@ -1389,7 +1435,8 @@ impl<'s, 'media> App<'s, 'media> {
             {
                 let end = scene.frames.end.min(self.last_frame() + 1);
                 if end > start {
-                    self.mark_cycle(Some(start..end), start);
+                    let fps = self.config.fps as f64;
+                    self.mark_cycle(Some(start as f64 / fps..end as f64 / fps), start);
                 }
             }
         }
@@ -1572,6 +1619,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.config.studio.grid_input = None;
                 self.config.studio.property_input = None;
                 self.config.studio.gain_input = None;
                 self.config.studio.preview_move(0.);
@@ -1611,6 +1659,26 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             (None, None) => ControlFlow::Wait,
         });
     }
+}
+
+fn parse_grid(text: &str) -> Result<fframes::MusicalGrid, String> {
+    let hint = || "Enter tempo and meter, for example 120 4/4".to_owned();
+    let mut words = text.split_whitespace();
+    let bpm = words.next().ok_or_else(hint)?.parse().map_err(|_| hint())?;
+    let (n, d) = words
+        .next()
+        .and_then(|s| s.split_once('/'))
+        .ok_or_else(hint)?;
+    if words.next().is_some() {
+        return Err(hint());
+    }
+    let grid = fframes::MusicalGrid {
+        bpm,
+        numerator: n.parse().map_err(|_| hint())?,
+        denominator: d.parse().map_err(|_| hint())?,
+    };
+    grid.validate()?;
+    Ok(grid)
 }
 
 #[cfg(test)]
@@ -1657,12 +1725,12 @@ mod tests {
         let scheduler = Scheduler::new(100, 3, false, 0, false);
         let mut app = paused_app(&scheduler);
         assert!(app.session_command(GetSessionState).unwrap()["cycle"].is_null());
-        app.mark_cycle(Some(30..60), 75);
+        app.mark_cycle(Some(1.0..2.0), 75);
         let cycle = app.session_command(GetSessionState).unwrap()["cycle"].clone();
         assert_eq!(
             cycle,
             serde_json::json!({"start_frame":30,"end_frame":60,
-            "start_seconds":1.0,"end_seconds":2.0,"enabled":false})
+            "start_musical":null,"end_musical":null,"start_seconds":1.0,"end_seconds":2.0,"enabled":false})
         );
         app.toggle_cycle();
         app.toggle_play();
@@ -1680,13 +1748,62 @@ mod tests {
         assert!(!app.cycle_enabled);
         app.toggle_cycle();
         assert!(app.cycle_enabled);
-        assert_eq!(app.config.studio.cycle_range, Some(0..100));
-        app.mark_cycle(Some(20..35), 25);
+        assert_eq!(app.config.studio.cycle_range, Some(0.0..100. / 30.));
+        app.mark_cycle(Some(0.7..1.2), 25);
         app.toggle_cycle();
         assert!(!app.cycle_enabled);
-        assert_eq!(app.config.studio.cycle_range, Some(20..35));
+        assert_eq!(app.config.studio.cycle_range, Some(0.7..1.2));
         app.mark_cycle(None, 25);
         assert!(app.session_command(GetSessionState).unwrap()["cycle"].is_null());
+    }
+
+    #[test]
+    fn session_musical_controls_use_saved_grid_and_preserve_exact_ranges() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.config.studio.editable_arrangement = true;
+        assert!(
+            app.session_command(SetRuler {
+                ruler: "bars_beats".into()
+            })
+            .is_err()
+        );
+        app.session_command(SetGrid {
+            bpm: 120.,
+            numerator: 3,
+            denominator: 4,
+        })
+        .unwrap();
+        app.session_command(SetRuler {
+            ruler: "bars_beats".into(),
+        })
+        .unwrap();
+        app.session_command(SetSnap {
+            division: "1/16".into(),
+        })
+        .unwrap();
+        let result = app
+            .session_command(SetCycleBars { first: 2, last: 2 })
+            .unwrap();
+        assert_eq!(result["cycle"]["start_seconds"], 1.5);
+        assert_eq!(result["cycle"]["end_seconds"], 3.);
+        assert!(
+            app.session_command(SetCycleRange { start: 2., end: 1. })
+                .is_err()
+        );
+        app.session_command(SetCycleRange {
+            start: 0.01,
+            end: 0.135,
+        })
+        .unwrap();
+        let result = app
+            .session_command(SetRuler {
+                ruler: "time".into(),
+            })
+            .unwrap();
+        assert_eq!(result["cycle"]["start_seconds"], 0.01);
+        assert_eq!(result["snap"], "1/16");
     }
 
     #[test]

@@ -74,7 +74,7 @@ struct Song {
     root: PathBuf,
     loaded: SampleArrangement,
     saved: Mutex<Vec<u8>>,
-    paths: RwLock<Vec<String>>,
+    paths: RwLock<(Vec<String>, MusicalGrid)>,
 }
 impl Song {
     // Each open preview owns its selection, including when two windows show the same song.
@@ -117,7 +117,7 @@ impl Video for Song {
         let bytes = serde_json::to_vec_pretty(project).map_err(|e| e.to_string())?;
         atomic_write(&path, &bytes).map_err(|e| e.to_string())?;
         *previous = bytes;
-        *self.paths.write().unwrap() = overview(project);
+        *self.paths.write().unwrap() = (overview(project), project.music.unwrap_or_default());
         Ok(())
     }
     fn region_selection_changed(&self, project: &SampleArrangement, ids: &BTreeSet<String>) {
@@ -139,7 +139,15 @@ impl Video for Song {
         }
     }
     fn render_frame<'a>(&'a self, frame: Frame, _: &FFramesContext<'a, '_>) -> Svgr<'a> {
-        let paths = self.paths.read().unwrap();
+        let overview = self.paths.read().unwrap();
+        let (paths, grid) = &*overview;
+        let timing = format!(
+            "{} BPM   /   {}/{}   /   {} bars",
+            grid.bpm,
+            grid.numerator,
+            grid.denominator,
+            (360. / grid.bar() * 100.).round() / 100.
+        );
         let rows = self.loaded.tracks.iter().enumerate().map(|(i,t)| {
             let y=97.+i as f32*12.5;
             let label=format!("{:02}  {}",i+1,t.name);
@@ -153,31 +161,15 @@ impl Video for Song {
         }).collect::<Vec<_>>();
         svgr!(<svg viewBox="0 0 1200 700" width="1200" height="700"><rect width="1200" height="700" fill="#14201f"/>
         <g font-family="Helvetica"><text x="28" y="42" fill="#f1eee6" font-size="29">"Metro Contact"</text>
-        <text x="246" y="40" fill="#a2c2ba" font-size="17">"120 BPM   /   4:4   /   180 bars"</text>{rows}{markers}</g>
+        <text x="246" y="40" fill="#a2c2ba" font-size="17">{timing}</text>{rows}{markers}</g>
         <rect x={214.+frame.seconds()*(960./360.)} y="64" width="2" height="624" fill="#fff"/></svg>)
     }
 }
 
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     use fframes::cli::clap::{self, CommandFactory, FromArgMatches, Subcommand};
-    use fframes_native_player::session::{SessionCommand, TrackPatch};
-    #[derive(Subcommand)]
-    enum Live {
-        /// Read the transport, active track, region selection and track states.
-        GetSessionState,
-        /// Set the supplied flags in one undo step. Defaults to the active track.
-        SetTrackState {
-            #[arg(long)]
-            track_id: Option<String>,
-            #[arg(long)]
-            muted: Option<bool>,
-            #[arg(long)]
-            solo: Option<bool>,
-            #[arg(long)]
-            locked: Option<bool>,
-        },
-    }
-    let session = Live::augment_subcommands(
+    use fframes_native_player::session::SessionCommand;
+    let session = SessionCommand::augment_subcommands(
         clap::Command::new("session")
             .about("Control an open Metro Contact preview")
             .subcommand_required(true)
@@ -193,22 +185,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         .get_matches();
     let root = std::env::current_exe()?.parent().unwrap().to_owned();
     if let Some(live) = matches.subcommand_matches("session") {
-        let command = match Live::from_arg_matches(live)? {
-            Live::GetSessionState => SessionCommand::GetSessionState,
-            Live::SetTrackState {
-                track_id,
-                muted,
-                solo,
-                locked,
-            } => SessionCommand::SetTrackState {
-                track_id,
-                patch: TrackPatch {
-                    muted,
-                    solo,
-                    locked,
-                },
-            },
-        };
+        let command = SessionCommand::from_arg_matches(live)?;
         let result = fframes_native_player::session::request(
             &root,
             live.get_one::<u32>("pid").copied(),
@@ -219,7 +196,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     let args = cli::Cli::<cli::NoArgs>::from_arg_matches(&matches)?;
     let bytes = fs::read(root.join("Arrangement.json"))?;
-    let project: SampleArrangement = serde_json::from_slice(&bytes)?;
+    let mut project: SampleArrangement = serde_json::from_slice(&bytes)?;
+    project.music.get_or_insert_with(Default::default);
     project.validate()?;
     let folder = MediaDirectory::read_folder(root.join("Samples"))?;
     let media = folder.process_media_source()?;
@@ -233,7 +211,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     let song = Song {
         root,
-        paths: RwLock::new(overview(&project)),
+        paths: RwLock::new((overview(&project), project.music.unwrap_or_default())),
         loaded: project,
         saved: Mutex::new(bytes),
     };
