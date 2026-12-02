@@ -13,6 +13,14 @@ fframes is a Rust-based video generation framework that renders videos from SVG-
 - **WASM:** wasm-bindgen, wasm-pack for browser preview
 - **Graphics:** `svgr!` SVG trees rendered by the built-in CPU backend (tiny-skia) or the optional Skia GPU backend; FFmpeg for encoding/decoding
 
+## Live AI access to native preview controls
+
+Ship each new or changed arrangement, transport, or view control with its UI, AI readback, and direct live session command. An agent must be able to inspect the current value or selection, apply the same action to the running preview, and read back the result without simulating clicks or reopening the project.
+
+Use the same validation, track locks, playback updates, persistence, and undo behavior as the UI. Expose the command through `session --help` and document it in [the native timeline guide](fframes-native-player/TIMELINE.md).
+
+Before calling a control complete, exercise it in the UI and through the live session. Verify both directions: a UI change appears in session readback, and a session change appears in the open UI. For audio edits, verify playback picks up the change. Test writes on a disposable project copy.
+
 ## Build & Development Commands
 
 ### Task Runner: Just (justfile)
