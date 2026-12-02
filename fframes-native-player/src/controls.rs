@@ -31,6 +31,7 @@ pub(crate) enum Control {
     Region(usize, usize),
     FollowPlayhead,
     ToggleSelectedTrackHeight,
+    History(crate::edit_history::Direction),
     Zoom(crate::studio::ViewportAction),
     Scene(usize),
     /// The focus view: the video alone, with the dock.
@@ -541,6 +542,28 @@ pub(crate) fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// Shrinks what is drawn next around the middle of `rect` by how far it is pressed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextButtonState {
+    Disabled,
+    Normal,
+    Active,
+}
+impl TextButtonState {
+    pub fn hit(self, control: Control) -> Control {
+        if self == Self::Disabled {
+            Control::Bar
+        } else {
+            control
+        }
+    }
+    pub fn colors(self, hover: f32) -> (Color, Color) {
+        if self == Self::Disabled {
+            return (TRANSPARENT, fade(TEXT_SECONDARY, 0.42));
+        }
+        ghost_colors(hover, f32::from(self == Self::Active))
+    }
+}
+
 pub(crate) fn ghost_colors(hover: f32, on: f32) -> (Color, Color) {
     let background = mix(
         mix(TRANSPARENT, GHOST_HOVER, hover),

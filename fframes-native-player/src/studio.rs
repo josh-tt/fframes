@@ -14,13 +14,17 @@ use fframes_skia_renderer::skia_safe::{
 };
 
 use crate::controls::{
-    Control, Controls, ControlsState, draw_tabular, fade, format_time, tabular_width,
+    Control, Controls, ControlsState, TextButtonState, draw_tabular, fade, format_time,
+    tabular_width,
 };
+use crate::edit_history::{Direction, EditHistory};
 
 pub(crate) struct Studio {
+    pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
     pub selection: std::collections::BTreeSet<String>,
     pub drag_seconds: f64,
+    pub drag_tracks: isize,
     pub index: TimelineIndex,
     pub video_aspect: f32,
     views: Vec<LaneView>,
@@ -60,6 +64,7 @@ impl Default for TimelineViewState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimelineViewMode {
     Regions,
+    Tracks,
     Stems,
     Packed,
 }
@@ -152,9 +157,11 @@ impl Studio {
             state: TimelineViewState::default(),
             thumbnails: vec![None; thumbnail_count],
             thumbnail_arrivals: vec![None; thumbnail_count],
+            history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
             drag_seconds: 0.,
+            drag_tracks: 0,
             timeline_revision: 0,
         }
     }
@@ -186,7 +193,7 @@ impl Studio {
         let fps = self.index.fps as f64;
         let duration = self.index.duration_in_frames as f64 / fps;
         if !stems.is_empty() {
-            let packed = &self.view().lanes;
+            let packed = self.lanes();
             let stem_view = LaneView {
                 kind: TimelineViewMode::Stems,
                 lanes: stems
@@ -315,6 +322,16 @@ impl Studio {
                 },
             );
         }
+        if !arrangement.tracks.is_empty() {
+            // Tracks paints the Regions lanes continuously. Keep a single set of placements.
+            self.views.insert(
+                1,
+                LaneView {
+                    kind: TimelineViewMode::Tracks,
+                    lanes: Vec::new(),
+                },
+            );
+        }
         self.state.preview_height_fraction.get_or_insert(0.35);
         self.arrangement = arrangement.clone();
         Ok(self)
@@ -326,7 +343,7 @@ impl Studio {
     }
 
     pub fn select_region(&mut self, row: usize, col: usize, toggle: bool) {
-        let Some(id) = self.view().lanes[row].clips[col]
+        let Some(id) = self.lanes()[row].clips[col]
             .region
             .as_ref()
             .map(|r| r.id.clone())
@@ -347,6 +364,7 @@ impl Studio {
 
     pub fn preview_move(&mut self, delta: f64) {
         self.drag_seconds = delta;
+        self.drag_tracks = 0;
         self.timeline_revision += 1;
     }
 
@@ -374,6 +392,33 @@ impl Studio {
                     region.seconds = seconds.clone();
                 }
             }
+            if view.kind == TimelineViewMode::Regions {
+                // Reuse prepared waveform paths while moving clips between instrument lanes.
+                let mut by_id = std::collections::HashMap::new();
+                for lane in &mut view.lanes {
+                    if project
+                        .tracks
+                        .iter()
+                        .any(|t| lane.track_id.as_ref().is_some_and(|id| id.0 == t.id))
+                    {
+                        for clip in lane.clips.drain(..) {
+                            if let Some(region) = &clip.region {
+                                by_id.insert(region.id.clone(), clip);
+                            }
+                        }
+                    }
+                }
+                for lane in &mut view.lanes {
+                    if let Some(track) = project
+                        .tracks
+                        .iter()
+                        .find(|t| lane.track_id.as_ref().is_some_and(|id| id.0 == t.id))
+                    {
+                        lane.clips
+                            .extend(track.regions.iter().filter_map(|r| by_id.remove(&r.id)));
+                    }
+                }
+            }
             if view.kind == TimelineViewMode::Packed {
                 let clips = view.lanes.drain(..).flat_map(|l| l.clips).collect();
                 view.lanes = pack_clips(clips)
@@ -390,18 +435,28 @@ impl Studio {
         &self.views[self.state.active_view]
     }
 
+    fn lanes(&self) -> &[TimelineLane] {
+        if self.view().kind == TimelineViewMode::Tracks {
+            return &self
+                .views
+                .iter()
+                .find(|v| v.kind == TimelineViewMode::Regions)
+                .expect("tracks share region lanes")
+                .lanes;
+        }
+        &self.view().lanes
+    }
+
     pub fn selected_row(&self) -> Option<usize> {
         let id = self.state.selected_track_id.as_ref()?;
-        self.view()
-            .lanes
+        self.lanes()
             .iter()
             .position(|lane| lane.track_id.as_ref() == Some(id))
     }
 
     pub fn select_track(&mut self, row: usize) {
         if let Some(id) = self
-            .view()
-            .lanes
+            .lanes()
             .get(row)
             .and_then(|lane| lane.track_id.as_ref())
         {
@@ -473,7 +528,7 @@ impl Studio {
     }
 
     pub fn audio_rows(&self) -> usize {
-        self.view().lanes.len()
+        self.lanes().len()
     }
 }
 
@@ -559,12 +614,34 @@ const SCENE_COLORS: [Color; 6] = [
 ];
 const AUDIO: Color = Color::from_rgb(45, 45, 45);
 const ZOOM_BAR: f32 = 28.;
+fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'static str, Rect)> {
+    use ViewportAction::*;
+    let items = [
+        (Control::History(Direction::Undo), "Undo", 50.),
+        (Control::History(Direction::Redo), "Redo", 50.),
+        (Control::Zoom(Out), "Time −", 60.),
+        (Control::Zoom(In), "Time +", 60.),
+        (Control::Zoom(Shorter), "Rows −", 60.),
+        (Control::Zoom(Taller), "Rows +", 60.),
+        (Control::Zoom(PanEarlier), "Pan ‹", 54.),
+        (Control::Zoom(PanLater), "Pan ›", 54.),
+        (Control::Zoom(Reset), "Reset", 54.),
+        (Control::FollowPlayhead, "Follow", 56.),
+        (Control::ToggleSelectedTrackHeight, "Expand", 60.),
+    ];
+    let (mut x, mut y) = (4., top + 1.);
+    items.into_iter().map(move |(control, label, w)| {
+        if x > 4. && x + w > width - 4. {
+            x = 4.;
+            y += ZOOM_BAR;
+        }
+        let rect = Rect::from_xywh(x, y, w - 1., ZOOM_BAR - 2.);
+        x += w;
+        (control, label, rect)
+    })
+}
 fn toolbar_height(width: f32) -> f32 {
-    if width < 530. {
-        2. * ZOOM_BAR
-    } else {
-        ZOOM_BAR
-    }
+    toolbar_buttons(width, 0.).last().unwrap().2.bottom + 1.
 }
 const TRANSPORT: f32 = 50.;
 const RULER: f32 = 22.;
@@ -579,7 +656,7 @@ pub(crate) struct StudioScroll {
 }
 
 /// Normalized visible time interval and lane height of a landscape timeline.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TimelineViewport {
     start: f32,
     span: f32,
@@ -608,6 +685,12 @@ pub(crate) enum ViewportAction {
 }
 
 impl TimelineViewport {
+    fn can_adjust(self, action: ViewportAction, duration: usize) -> bool {
+        let mut next = self;
+        next.adjust(action, 0, duration);
+        next != self
+    }
+
     pub fn page_to(&mut self, frame: usize, duration: usize) -> bool {
         let at = frame as f32 / duration.max(1) as f32;
         if at >= self.start && at < self.start + self.span {
@@ -635,7 +718,11 @@ impl TimelineViewport {
                     self.start + self.span * 0.5
                 };
                 let relative = (anchor - self.start) / self.span;
-                self.span = (self.span / factor).clamp(1. / (duration.max(1).min(128) as f32), 1.);
+                let span = (self.span / factor).clamp(1. / (duration.max(1).min(128) as f32), 1.);
+                if span == self.span {
+                    return;
+                }
+                self.span = span;
                 self.start = (anchor - relative * self.span).clamp(0., 1. - self.span);
             }
             ViewportAction::Taller => self.lane = (self.lane * 1.25).min(128.),
@@ -907,8 +994,7 @@ impl StudioLayout {
             .audio
             .min(model.audio_rows().saturating_sub(self.audio_slots));
         for (i, lane) in model
-            .view()
-            .lanes
+            .lanes()
             .iter()
             .skip(first)
             .take(self.audio_slots)
@@ -923,6 +1009,13 @@ impl StudioLayout {
                 QUIET,
                 false,
             );
+            let continuous = model.view().kind == TimelineViewMode::Tracks;
+            if continuous {
+                ui.fill(
+                    Rect::from_ltrb(x, track.top, x + lane_width - 3., track.bottom),
+                    AUDIO,
+                );
+            }
             for clip in &lane.clips {
                 let r = Rect::from_ltrb(
                     x,
@@ -930,7 +1023,9 @@ impl StudioLayout {
                     x + lane_width - 3.,
                     at(clip.frames.end),
                 );
-                ui.round(r, AUDIO, 3.);
+                if !continuous {
+                    ui.round(r, AUDIO, 3.);
+                }
                 if let Some(path) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.right - 1., r.top));
@@ -939,7 +1034,7 @@ impl StudioLayout {
                     canvas.draw_path(path, &Ink::paint(Color::from_rgb(86, 86, 86)));
                     canvas.restore();
                 }
-                if r.width() >= 55. && r.height() >= 17. {
+                if !continuous && r.width() >= 55. && r.height() >= 17. {
                     let label = Rect::from_ltrb(r.left + 5., r.top, r.right - 3., r.bottom);
                     ui.clipped_text(&clip.name, label, r.top + 13., 11., TEXT, false);
                 }
@@ -1020,6 +1115,23 @@ impl StudioLayout {
         }
     }
 
+    pub fn drag_track_shift(&self, model: &Studio, origin: usize, point: Point) -> isize {
+        let track_index = |row: usize| {
+            let id = model.lanes().get(row)?.track_id.as_ref()?;
+            model.arrangement.tracks.iter().position(|t| t.id == id.0)
+        };
+        let target = self
+            .visible_rows(model, model.state.scroll.audio)
+            .find(|(_, top, height)| (*top..*top + *height).contains(&point.y))
+            .and_then(|(row, _, _)| track_index(row));
+        match (track_index(origin), target) {
+            (Some(a), Some(b)) => model
+                .arrangement
+                .track_shift(&model.selection, b as isize - a as isize),
+            _ => 0,
+        }
+    }
+
     pub fn header_at(&self, point: Point, model: &Studio, scroll: usize) -> Option<Control> {
         if self.portrait
             || model.view().kind == TimelineViewMode::Packed
@@ -1033,70 +1145,26 @@ impl StudioLayout {
             .map(|(i, _, _)| Control::TrackHeader(i))
     }
 
-    fn track_buttons(&self) -> impl Iterator<Item = (Control, &'static str, Rect)> {
-        let narrow = self.transport.width() < 530.;
-        let left = if narrow {
-            4.
-        } else {
-            4. + 7. * self.zoom_button_width()
-        };
-        [
-            (Control::FollowPlayhead, "Follow", 56.),
-            (Control::ToggleSelectedTrackHeight, "Expand selected", 104.),
-        ]
-        .into_iter()
-        .scan(left, move |x, (control, label, width)| {
-            let rect = Rect::from_xywh(
-                *x,
-                self.transport.bottom + 1. + if narrow { ZOOM_BAR } else { 0. },
-                width - 1.,
-                ZOOM_BAR - 2.,
-            );
-            *x += width;
-            Some((control, label, rect))
-        })
-        .filter(|_| !self.portrait)
+    fn text_button_state(&self, control: Control, model: &Studio) -> TextButtonState {
+        use TextButtonState::*;
+        match control {
+            Control::History(direction) if !model.history.available(direction) => Disabled,
+            Control::Zoom(action)
+                if !self.zoom.can_adjust(action, model.index.duration_in_frames) =>
+            {
+                Disabled
+            }
+            Control::ToggleSelectedTrackHeight if model.selected_row().is_none() => Disabled,
+            Control::ToggleSelectedTrackHeight if model.state.selected_track_height_expanded => {
+                Active
+            }
+            Control::FollowPlayhead if model.state.follow_playhead => Active,
+            Control::LaneView(mode) if mode == model.view().kind => Active,
+            _ => Normal,
+        }
     }
-
-    fn zoom_button_width(&self) -> f32 {
-        ((self.transport.width()
-            - if self.transport.width() < 530. {
-                8.
-            } else {
-                168.
-            })
-            / 7.)
-            .min(64.)
-    }
-
-    fn zoom_buttons(&self) -> impl Iterator<Item = (ViewportAction, &'static str, Rect)> {
-        use ViewportAction::*;
-        let items = [
-            (Out, "Time −"),
-            (In, "Time +"),
-            (Shorter, "Rows −"),
-            (Taller, "Rows +"),
-            (PanEarlier, "Pan ‹"),
-            (PanLater, "Pan ›"),
-            (Reset, "Reset"),
-        ];
-        let width = self.zoom_button_width();
-        items
-            .into_iter()
-            .enumerate()
-            .filter(|_| !self.portrait)
-            .map(move |(i, (action, label))| {
-                (
-                    action,
-                    label,
-                    Rect::from_xywh(
-                        4. + i as f32 * width,
-                        self.transport.bottom + 1.,
-                        width - 1.,
-                        ZOOM_BAR - 2.,
-                    ),
-                )
-            })
+    fn toolbar(&self) -> impl Iterator<Item = (Control, &'static str, Rect)> + '_ {
+        toolbar_buttons(self.transport.width(), self.transport.bottom).filter(|_| !self.portrait)
     }
 
     fn lane_buttons<'a>(
@@ -1125,6 +1193,7 @@ impl StudioLayout {
             .map(move |(i, view)| {
                 let label = match view.kind {
                     TimelineViewMode::Regions => "Regions",
+                    TimelineViewMode::Tracks => "Tracks",
                     TimelineViewMode::Stems => "Stems",
                     TimelineViewMode::Packed => "Auto",
                 };
@@ -1195,11 +1264,8 @@ impl StudioLayout {
     }
 
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
-        if let Some((control, _, _)) = self.track_buttons().find(|(_, _, r)| r.contains(point)) {
-            return Some(control);
-        }
-        if let Some((action, _, _)) = self.zoom_buttons().find(|(_, _, r)| r.contains(point)) {
-            return Some(Control::Zoom(action));
+        if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
+            return Some(self.text_button_state(control, model).hit(control));
         }
         if let Some((kind, _, _)) = self
             .lane_buttons(model)
@@ -1231,7 +1297,7 @@ impl StudioLayout {
                     if !(top..top + height - 3.).contains(&point.y) {
                         continue;
                     }
-                    for (col, clip) in model.view().lanes[row].clips.iter().enumerate().rev() {
+                    for (col, clip) in model.lanes()[row].clips.iter().enumerate().rev() {
                         if clip.region.is_some()
                             && self.clip_bounds(clip, model, 0.).contains(&point.x)
                         {
@@ -1502,37 +1568,16 @@ impl StudioLayout {
         );
 
         let font = ui.medium.with_size(12.).unwrap();
-        let views = self.lane_buttons(model).map(|(kind, label, rect)| {
-            (
-                Control::LaneView(kind),
-                label,
-                rect,
-                kind == model.view().kind,
-            )
-        });
-        let zoom = self
-            .zoom_buttons()
-            .map(|(action, label, rect)| (Control::Zoom(action), label, rect, false));
-        let tracks = self.track_buttons().map(|(control, label, rect)| {
-            (
-                control,
-                label,
-                rect,
-                match control {
-                    Control::FollowPlayhead => model.state.follow_playhead,
-                    Control::ToggleSelectedTrackHeight => {
-                        model.state.selected_track_height_expanded
-                            && model.view().kind != TimelineViewMode::Packed
-                    }
-                    _ => false,
-                },
-            )
-        });
-        for (control, label, rect, active) in views.chain(zoom).chain(tracks) {
-            let (background, foreground) =
-                crate::controls::ghost_colors(state.motion.hover(control), f32::from(active));
+        let views = self
+            .lane_buttons(model)
+            .map(|(mode, label, rect)| (Control::LaneView(mode), label, rect));
+        for (control, label, rect) in views.chain(self.toolbar()) {
+            let button = self.text_button_state(control, model);
+            let (background, foreground) = button.colors(state.motion.hover(control));
             canvas.save();
-            crate::controls::press_into(canvas, rect, state.motion.press(control));
+            if button != TextButtonState::Disabled {
+                crate::controls::press_into(canvas, rect, state.motion.press(control));
+            }
             ui.round(rect, background, rect.height() / 2.);
             let width = font.measure_str(label, None).0;
             canvas.draw_str(
@@ -1753,7 +1798,7 @@ impl StudioLayout {
             canvas.restore();
         }
         for (row, top, height) in self.visible_rows(model, scroll.audio) {
-            let lane = &model.view().lanes[row];
+            let lane = &model.lanes()[row];
             if model.selected_row() == Some(row) {
                 ui.fill(
                     Rect::from_ltrb(0., top, track.right, top + height - 2.),
@@ -1779,7 +1824,45 @@ impl StudioLayout {
             }
             canvas.save();
             canvas.clip_rect(track, None, false);
-            for clip in &lane.clips {
+            let continuous = model.view().kind == TimelineViewMode::Tracks;
+            if continuous {
+                ui.fill(
+                    Rect::from_ltrb(track.left, top, track.right, top + height - 3.),
+                    Color::from_rgb(138, 194, 168),
+                );
+            }
+            let shifted = model.drag_tracks != 0 && model.view().kind == TimelineViewMode::Regions;
+            let is_selected = |c: &Clip| {
+                c.region
+                    .as_ref()
+                    .is_some_and(|r| model.selection.contains(&r.id))
+            };
+            let incoming = if shifted {
+                lane.track_id
+                    .as_ref()
+                    .and_then(|id| model.arrangement.tracks.iter().position(|t| t.id == id.0))
+                    .and_then(|i| i.checked_add_signed(-model.drag_tracks))
+                    .and_then(|i| model.arrangement.tracks.get(i))
+                    .and_then(|t| {
+                        model
+                            .lanes()
+                            .iter()
+                            .find(|l| l.track_id.as_ref().is_some_and(|id| id.0 == t.id))
+                    })
+            } else {
+                None
+            };
+            for clip in lane
+                .clips
+                .iter()
+                .filter(|c| !shifted || !is_selected(c))
+                .chain(
+                    incoming
+                        .into_iter()
+                        .flat_map(|l| &l.clips)
+                        .filter(|c| is_selected(c)),
+                )
+            {
                 let selected = clip
                     .region
                     .as_ref()
@@ -1790,17 +1873,19 @@ impl StudioLayout {
                 if r.right <= track.left || r.left >= track.right {
                     continue;
                 }
-                ui.round(
-                    r,
-                    if selected {
-                        ORANGE
-                    } else if model.view().kind != TimelineViewMode::Packed {
-                        Color::from_rgb(138, 194, 168)
-                    } else {
-                        AUDIO
-                    },
-                    4.,
-                );
+                if !continuous {
+                    ui.round(
+                        r,
+                        if selected {
+                            ORANGE
+                        } else if model.view().kind != TimelineViewMode::Packed {
+                            Color::from_rgb(138, 194, 168)
+                        } else {
+                            AUDIO
+                        },
+                        4.,
+                    );
+                }
                 if let Some(path) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.left, r.top + 2.));
@@ -1808,7 +1893,7 @@ impl StudioLayout {
                     canvas.draw_path(path, &Ink::paint(Color::from_rgb(86, 86, 86)));
                     canvas.restore();
                 }
-                if r.width() > 20. {
+                if !continuous && r.width() > 20. {
                     let label = Rect::from_ltrb(r.left + 5., r.top, r.right - 2., r.bottom);
                     ui.clipped_text(&clip.name, label, r.top + 13., 11., TEXT, true);
                 }
@@ -1964,11 +2049,47 @@ mod tests {
             state: TimelineViewState::default(),
             thumbnails: vec![],
             thumbnail_arrivals: vec![],
+            history: Default::default(),
             arrangement: Default::default(),
             selection: Default::default(),
             drag_seconds: 0.,
+            drag_tracks: 0,
             timeline_revision: 0,
         }
+    }
+
+    #[test]
+    fn tracks_share_the_named_rows_and_seek_over_the_waveform() {
+        let mut model = studio();
+        let arrangement = fframes::SampleArrangement {
+            tracks: vec![fframes::SampleLane {
+                id: "kick".into(),
+                name: "Kick".into(),
+                sample: "kick.wav".into(),
+                mix: Default::default(),
+                regions: vec![],
+            }],
+        };
+        model = model.with_arrangement(Some(&arrangement)).unwrap();
+        let rows = model.lanes().as_ptr();
+        model.select_track(0);
+        model.select_lane_view(TimelineViewMode::Tracks);
+        assert_eq!(model.lanes().as_ptr(), rows);
+        assert_eq!(model.selected_row(), Some(0));
+        let layout = StudioLayout::new(1200., 720., model.audio_rows(), 16. / 9.).unwrap();
+        let (_, top, height) = layout.visible_rows(&model, 0).next().unwrap();
+        assert_eq!(
+            layout.hit(
+                Point::new(layout.tracks().center_x(), top + height / 2.),
+                &model
+            ),
+            Some(Control::Timeline)
+        );
+        assert!(
+            layout
+                .lane_buttons(&model)
+                .any(|(mode, label, _)| mode == TimelineViewMode::Tracks && label == "Tracks")
+        );
     }
 
     #[test]
@@ -2031,15 +2152,14 @@ mod tests {
         model.cycle_lane_view();
         assert_eq!(
             model
-                .view()
-                .lanes
+                .lanes()
                 .iter()
                 .map(|l| l.label.as_str())
                 .collect::<Vec<_>>(),
             ["Bass", "Kick"]
         );
-        assert_eq!(model.view().lanes[0].clips[0].frames, 20..30);
-        assert_eq!(model.view().lanes[1].clips[0].frames, 0..10);
+        assert_eq!(model.lanes()[0].clips[0].frames, 20..30);
+        assert_eq!(model.lanes()[1].clips[0].frames, 0..10);
         model.cycle_lane_view();
         assert!(model.view().kind == TimelineViewMode::Packed);
         assert_eq!(model.audio_rows(), 1);
@@ -2225,13 +2345,22 @@ mod tests {
     fn zoom_toolbar_actions_have_hit_targets_above_the_ruler() {
         for width in [320., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
-            assert_eq!(layout.zoom_buttons().count(), 7);
-            for (action, _, rect) in layout.zoom_buttons() {
-                assert!(rect.bottom <= layout.tracks().top);
-                assert_eq!(
-                    layout.hit(rect.center(), &studio()),
-                    Some(Control::Zoom(action))
-                );
+            let model = studio();
+            let buttons = layout.toolbar().collect::<Vec<_>>();
+            assert_eq!(
+                [buttons[0].1, buttons[1].1, buttons[2].1],
+                ["Undo", "Redo", "Time −"]
+            );
+            for (control, _, rect) in buttons {
+                assert!(rect.bottom <= layout.tracks().top && rect.right <= width);
+                let expected = match control {
+                    Control::Zoom(
+                        ViewportAction::In | ViewportAction::Taller | ViewportAction::Shorter,
+                    )
+                    | Control::FollowPlayhead => control,
+                    _ => Control::Bar,
+                };
+                assert_eq!(layout.hit(rect.center(), &model), Some(expected));
             }
         }
     }

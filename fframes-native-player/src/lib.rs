@@ -35,6 +35,7 @@ mod app;
 #[cfg(feature = "audio")]
 mod audio;
 mod controls;
+mod edit_history;
 mod error;
 mod icons;
 mod motion;

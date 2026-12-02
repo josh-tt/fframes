@@ -10,6 +10,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 use crate::controls::{Control, ControlsState, format_time};
+use crate::edit_history::{ArrangementEdit, Direction};
 use crate::error::PlayerError;
 use crate::motion::{Intent, Motion, Timing};
 use crate::options::PlayerBackend;
@@ -362,7 +363,7 @@ impl<'s> App<'s> {
             let _ = write!(title, " | {selected} selected");
         }
         if let Some(error) = &self.region_save_error {
-            let _ = write!(title, " | Move unsaved: {error}");
+            let _ = write!(title, " | Edit unsaved: {error}");
         }
         window.set_title(&title);
     }
@@ -375,6 +376,26 @@ impl<'s> App<'s> {
         if matches!(self.drag, Some(Control::Region(..))) {
             self.config.studio.preview_move(0.);
             self.set_drag(None);
+        }
+        let command = if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.control_key()
+        };
+        if command && !self.modifiers.alt_key() {
+            use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+            let direction = match event.key_without_modifiers().as_ref() {
+                Key::Character("z" | "Z") if self.modifiers.shift_key() => Some(Direction::Redo),
+                Key::Character("z" | "Z") => Some(Direction::Undo),
+                Key::Character("y" | "Y") if !cfg!(target_os = "macos") => Some(Direction::Redo),
+                _ => None,
+            };
+            if let Some(direction) = direction {
+                if !event.repeat {
+                    self.apply_history(direction);
+                }
+                return;
+            }
         }
         let frame = self.playhead() as i64;
         let second = self.config.fps as i64;
@@ -672,7 +693,7 @@ impl<'s> App<'s> {
         self.cursor_inside = true;
         self.last_pointer_activity = Instant::now();
 
-        if matches!(self.drag, Some(Control::Region(..)))
+        if let Some(Control::Region(row, _)) = self.drag
             && let Some(layout) = self.studio_layout()
         {
             let dx = self.pointer().x - self.scene_press_axis;
@@ -681,7 +702,9 @@ impl<'s> App<'s> {
             } else {
                 0.
             };
+            let shift = layout.drag_track_shift(&self.config.studio, row, self.pointer());
             self.config.studio.preview_move(delta);
+            self.config.studio.drag_tracks = shift;
             self.needs_redraw = true;
         }
         if self.drag == Some(Control::TrackHeaderDivider) {
@@ -770,6 +793,7 @@ impl<'s> App<'s> {
                     | Control::Fullscreen
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
+                    | Control::History(_)
                     | Control::Zoom(_)
                     | Control::LaneView(_)
                     | Control::Focus
@@ -829,6 +853,7 @@ impl<'s> App<'s> {
                 self.select_track(self.config.studio.selected_row().unwrap());
             }
             Some(Control::ToggleSelectedTrackHeight) => {}
+            Some(Control::History(direction)) => self.apply_history(direction),
             Some(Control::Zoom(action)) => self.apply_zoom(action),
             Some(Control::LaneView(kind)) => {
                 self.config.studio.select_lane_view(kind);
@@ -846,43 +871,76 @@ impl<'s> App<'s> {
         self.needs_redraw = true;
     }
 
+    fn move_selected_regions(&mut self, delta: f64, shift: isize) {
+        let studio = &self.config.studio;
+        let mut project = studio.arrangement.clone();
+        let moves = project.move_selected_across(
+            &studio.selection,
+            delta,
+            self.config.duration_in_frames as f64 / self.config.fps as f64,
+            shift,
+        );
+        if !moves.is_empty() {
+            let edit = ArrangementEdit::moved(&studio.arrangement, &project, &studio.selection);
+            if self.commit_arrangement(project, moves) {
+                self.config.studio.history.record(edit);
+            }
+        }
+    }
+
+    fn apply_history(&mut self, direction: Direction) {
+        if let Some((project, moves)) = self
+            .config
+            .studio
+            .history
+            .prepare(&self.config.studio.arrangement, direction)
+            && self.commit_arrangement(project, moves)
+        {
+            self.config.studio.history.did_apply(direction);
+        }
+    }
+
+    fn commit_arrangement(
+        &mut self,
+        project: fframes::SampleArrangement,
+        moves: Vec<fframes::RegionPosition>,
+    ) -> bool {
+        self.needs_redraw = true;
+        if let Err(error) = (self.config.save_regions)(&project) {
+            eprintln!("could not save arrangement edit: {error}");
+            self.region_save_error = Some(error);
+            return false;
+        }
+        self.region_save_error = None;
+        let studio = &mut self.config.studio;
+        studio.install_edit(project);
+        (self.config.on_selection)(&studio.arrangement, &studio.selection);
+        self.scheduler.seek(self.clock.position(), self.looping);
+        #[cfg(feature = "audio")]
+        if let Some(audio) = self.audio {
+            audio.move_regions(moves);
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = moves;
+        true
+    }
+
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
         if let Some(Control::Region(row, col)) = drag {
             let studio = &mut self.config.studio;
-            if studio.drag_seconds == 0. {
+            if studio.drag_seconds == 0. && studio.drag_tracks == 0 {
                 // Keep a multiselection intact on mouse-down for group dragging.
                 // A plain click on mouse-up selects only that region.
                 studio.selection.clear();
                 studio.select_region(row, col, false);
                 (self.config.on_selection)(&studio.arrangement, &studio.selection);
             } else {
-                let mut project = studio.arrangement.clone();
-                let moves = project.move_selected(
-                    &studio.selection,
-                    studio.drag_seconds,
-                    self.config.duration_in_frames as f64 / self.config.fps as f64,
-                );
+                let delta = studio.drag_seconds;
+                let shift = studio.drag_tracks;
                 studio.preview_move(0.);
-                if !moves.is_empty() {
-                    match (self.config.save_regions)(&project) {
-                        Ok(()) => {
-                            self.region_save_error = None;
-                            studio.install_edit(project);
-                            (self.config.on_selection)(&studio.arrangement, &studio.selection);
-                            self.scheduler.seek(self.clock.position(), self.looping);
-                            #[cfg(feature = "audio")]
-                            if let Some(audio) = self.audio {
-                                audio.move_regions(moves);
-                            }
-                        }
-                        Err(error) => {
-                            eprintln!("could not save region move: {error}");
-                            self.region_save_error = Some(error);
-                        }
-                    }
-                }
+                self.move_selected_regions(delta, shift);
             }
             self.needs_redraw = true;
         }
@@ -1109,6 +1167,56 @@ mod tests {
             #[cfg(feature = "audio")]
             None,
         )
+    }
+
+    #[test]
+    fn history_survives_failed_saves_and_branches_only_on_committed_changes() {
+        use fframes::{SampleLane, SampleRegion};
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let fail = std::cell::Cell::new(false);
+        let save = |_: &fframes::SampleArrangement| {
+            if fail.get() {
+                Err("conflict".into())
+            } else {
+                Ok(())
+            }
+        };
+        let mut app = paused_app(&scheduler);
+        app.config.save_regions = &save;
+        app.config.studio.arrangement.tracks.push(SampleLane {
+            id: "kick".into(),
+            name: "Kick".into(),
+            sample: "kick.wav".into(),
+            mix: Default::default(),
+            regions: vec![SampleRegion {
+                id: "a".into(),
+                start: 0.25,
+                duration: 0.1,
+                sample: None,
+                mix: None,
+            }],
+        });
+        app.config.studio.selection.insert("a".into());
+        let start = |app: &App<'_>| app.config.studio.arrangement.tracks[0].regions[0].start;
+        app.move_selected_regions(0.5, 0);
+        fail.set(true);
+        app.apply_history(Direction::Undo);
+        assert_eq!(start(&app), 0.75);
+        fail.set(false);
+        app.apply_history(Direction::Undo);
+        assert_eq!(start(&app), 0.25);
+        fail.set(true);
+        app.move_selected_regions(0.125, 0);
+        fail.set(false);
+        app.move_selected_regions(0., 0);
+        app.config.studio.selection.clear();
+        app.apply_history(Direction::Redo);
+        assert_eq!(start(&app), 0.75);
+        app.apply_history(Direction::Undo);
+        app.config.studio.selection.insert("a".into());
+        app.move_selected_regions(0.125, 0);
+        app.apply_history(Direction::Redo);
+        assert_eq!(start(&app), 0.375);
     }
 
     #[test]

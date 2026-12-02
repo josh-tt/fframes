@@ -159,7 +159,7 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 19] = [
+const BUTTONS: [Control; 22] = [
     Control::FollowPlayhead,
     Control::ToggleSelectedTrackHeight,
     Control::Back,
@@ -170,8 +170,11 @@ const BUTTONS: [Control; 19] = [
     Control::Fullscreen,
     Control::Focus,
     Control::LaneView(crate::studio::TimelineViewMode::Regions),
+    Control::LaneView(crate::studio::TimelineViewMode::Tracks),
     Control::LaneView(crate::studio::TimelineViewMode::Stems),
     Control::LaneView(crate::studio::TimelineViewMode::Packed),
+    Control::History(crate::edit_history::Direction::Undo),
+    Control::History(crate::edit_history::Direction::Redo),
     Control::Zoom(crate::studio::ViewportAction::In),
     Control::Zoom(crate::studio::ViewportAction::Out),
     Control::Zoom(crate::studio::ViewportAction::PanEarlier),

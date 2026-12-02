@@ -1,7 +1,7 @@
 //! Project-owned, nondestructive sample placements shared by preview, export and edit tools.
 use crate::{AudioMap, AudioTimestamp, AudioTrack, TrackMix};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SampleArrangement {
@@ -93,17 +93,38 @@ impl SampleArrangement {
         audio
     }
 
-    /// Move a selection together, retaining inter-hit timing and clamping at song boundaries.
-    pub fn move_selected(
+    /// Clamp a group drag to the first and last editable tracks, preserving track spacing.
+    pub fn track_shift(&self, selected: &BTreeSet<String>, requested: isize) -> isize {
+        if requested == 0 {
+            return 0;
+        }
+        let mut occupied = self.tracks.iter().enumerate().filter_map(|(index, lane)| {
+            lane.regions
+                .iter()
+                .any(|r| selected.contains(&r.id))
+                .then_some(index)
+        });
+        let Some(first) = occupied.next() else {
+            return 0;
+        };
+        let last = occupied.next_back().unwrap_or(first);
+        requested.clamp(-(first as isize), (self.tracks.len() - 1 - last) as isize)
+    }
+
+    /// Move selected hits in time and between tracks as one edit. An inherited source
+    /// or mix becomes explicit if the destination's default would change its sound.
+    pub fn move_selected_across(
         &mut self,
-        selected: &std::collections::BTreeSet<String>,
+        selected: &BTreeSet<String>,
         delta: f64,
         duration: f64,
+        track_shift: isize,
     ) -> Vec<RegionPosition> {
-        let mut regions: Vec<_> = self
+        let shift = self.track_shift(selected, track_shift);
+        let regions: Vec<_> = self
             .tracks
-            .iter_mut()
-            .flat_map(|lane| &mut lane.regions)
+            .iter()
+            .flat_map(|lane| &lane.regions)
             .filter(|region| selected.contains(&region.id))
             .collect();
         let start = regions
@@ -123,19 +144,63 @@ impl SampleArrangement {
             return Vec::new();
         }
         let delta = delta.clamp(-start, duration - end);
-        if delta == 0. {
+        if shift == 0 && delta == 0. {
             return Vec::new();
         }
-        regions
-            .iter_mut()
-            .map(|r| {
-                r.start += delta;
-                RegionPosition {
-                    id: r.id.clone(),
-                    start: r.start,
+        let mut positions = Vec::with_capacity(selected.len());
+        if shift == 0 {
+            for region in self
+                .tracks
+                .iter_mut()
+                .flat_map(|t| &mut t.regions)
+                .filter(|r| selected.contains(&r.id))
+            {
+                region.start += delta;
+                positions.push(RegionPosition {
+                    id: region.id.clone(),
+                    start: region.start,
+                });
+            }
+            return positions;
+        }
+        let mut transfers = Vec::with_capacity(selected.len());
+        for (index, lane) in self.tracks.iter_mut().enumerate() {
+            for mut region in std::mem::take(&mut lane.regions) {
+                if selected.contains(&region.id) {
+                    region.start += delta;
+                    let sample = lane.sample.clone();
+                    let mix = lane.mix.clone();
+                    transfers.push((index.saturating_add_signed(shift), region, sample, mix));
+                } else {
+                    lane.regions.push(region);
                 }
-            })
-            .collect()
+            }
+        }
+        for (index, mut region, sample, mix) in transfers {
+            let lane = &mut self.tracks[index];
+            if region.sample.is_none() && sample != lane.sample {
+                region.sample = Some(sample);
+            }
+            if region.mix.is_none() && mix != lane.mix {
+                region.mix = Some(mix);
+            }
+            positions.push(RegionPosition {
+                id: region.id.clone(),
+                start: region.start,
+            });
+            lane.regions.push(region);
+        }
+        positions
+    }
+
+    /// Move a selection together, retaining inter-hit timing and clamping at song boundaries.
+    pub fn move_selected(
+        &mut self,
+        selected: &std::collections::BTreeSet<String>,
+        delta: f64,
+        duration: f64,
+    ) -> Vec<RegionPosition> {
+        self.move_selected_across(selected, delta, duration, 0)
     }
 }
 

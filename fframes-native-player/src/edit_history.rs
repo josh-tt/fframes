@@ -1,0 +1,178 @@
+//! Session history for committed arrangement edits. One entry can affect many regions.
+use fframes::{RegionPosition, SampleArrangement, SampleRegion};
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Undo,
+    Redo,
+}
+
+pub(crate) struct ArrangementEdit {
+    before: Vec<SavedPlacement>,
+    after: Vec<SavedPlacement>,
+}
+
+struct SavedPlacement {
+    track_id: String,
+    index: usize,
+    region: SampleRegion,
+}
+
+impl ArrangementEdit {
+    pub fn moved(
+        before: &SampleArrangement,
+        after: &SampleArrangement,
+        selected: &BTreeSet<String>,
+    ) -> Self {
+        let capture = |project: &SampleArrangement| {
+            let mut placements = Vec::with_capacity(selected.len());
+            for lane in &project.tracks {
+                for (index, region) in lane.regions.iter().enumerate() {
+                    if selected.contains(&region.id) {
+                        placements.push(SavedPlacement {
+                            track_id: lane.id.clone(),
+                            index,
+                            region: region.clone(),
+                        });
+                    }
+                }
+            }
+            placements
+        };
+        Self {
+            before: capture(before),
+            after: capture(after),
+        }
+    }
+
+    fn replay(
+        &self,
+        current: &SampleArrangement,
+        direction: Direction,
+    ) -> (SampleArrangement, Vec<RegionPosition>) {
+        let placements = match direction {
+            Direction::Undo => &self.before,
+            Direction::Redo => &self.after,
+        };
+        let ids: BTreeSet<_> = placements.iter().map(|p| p.region.id.as_str()).collect();
+        let mut project = current.clone();
+        let mut positions = Vec::with_capacity(ids.len());
+        for lane in &mut project.tracks {
+            lane.regions.retain(|r| !ids.contains(r.id.as_str()));
+            for p in placements.iter().filter(|p| p.track_id == lane.id) {
+                lane.regions.insert(p.index, p.region.clone());
+                positions.push(RegionPosition {
+                    id: p.region.id.clone(),
+                    start: p.region.start,
+                });
+            }
+        }
+        (project, positions)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct EditHistory {
+    entries: Vec<ArrangementEdit>,
+    applied: usize,
+}
+
+impl EditHistory {
+    pub fn record(&mut self, edit: ArrangementEdit) {
+        self.entries.truncate(self.applied);
+        self.entries.push(edit);
+        self.applied += 1;
+    }
+
+    fn next_cursor(&self, direction: Direction) -> Option<usize> {
+        match direction {
+            Direction::Undo => self.applied.checked_sub(1),
+            Direction::Redo => (self.applied < self.entries.len()).then_some(self.applied + 1),
+        }
+    }
+
+    pub fn available(&self, direction: Direction) -> bool {
+        self.next_cursor(direction).is_some()
+    }
+
+    pub fn prepare(
+        &self,
+        project: &SampleArrangement,
+        direction: Direction,
+    ) -> Option<(SampleArrangement, Vec<RegionPosition>)> {
+        let next = self.next_cursor(direction)?;
+        Some(self.entries[self.applied.min(next)].replay(project, direction))
+    }
+
+    pub fn did_apply(&mut self, direction: Direction) {
+        self.applied = self.next_cursor(direction).expect("prepared history entry");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fframes::{SampleLane, TrackMix};
+
+    #[test]
+    fn cross_track_move_preserves_effective_sound_and_undo_restores_inheritance_and_order() {
+        let kick_mix = TrackMix {
+            gain_db: -6.,
+            offset: 0.12,
+            pan: -0.3,
+            fade_out: 0.02,
+            rate: 1.25,
+            ..Default::default()
+        };
+        let lane = |id: &str| SampleLane {
+            id: id.into(),
+            name: id.into(),
+            sample: format!("{id}.wav"),
+            mix: Default::default(),
+            regions: vec![],
+        };
+        let mut before = SampleArrangement {
+            tracks: vec![lane("kick"), lane("hat"), lane("snare")],
+        };
+        before.tracks[0].mix = kick_mix.clone();
+        for (lane, id, start) in [(0, "a", 1.), (0, "b", 1.5), (1, "c", 2.)] {
+            before.tracks[lane].regions.push(SampleRegion {
+                id: id.into(),
+                start,
+                duration: 0.25,
+                sample: None,
+                mix: None,
+            });
+        }
+        let selection = ["a".into(), "c".into()].into();
+        let mut after = before.clone();
+        after.move_selected_across(&selection, 0.375, 4., 2);
+        let kick = &after.tracks[1].regions[0];
+        assert_eq!(
+            (
+                kick.id.as_str(),
+                kick.start,
+                kick.sample.as_deref(),
+                kick.mix.as_ref()
+            ),
+            ("a", 1.375, Some("kick.wav"), Some(&kick_mix))
+        );
+        assert_eq!(
+            after.tracks[2].regions[0].sample.as_deref(),
+            Some("hat.wav")
+        );
+        let edit = ArrangementEdit::moved(&before, &after, &selection);
+        let (restored, _) = edit.replay(&after, Direction::Undo);
+        let kick = &restored.tracks[0].regions[0];
+        assert_eq!(
+            (kick.id.as_str(), kick.start, &kick.sample, &kick.mix),
+            ("a", 1., &None, &None)
+        );
+        assert_eq!(restored.tracks[0].regions[1].id, "b");
+        assert_eq!(restored.tracks[1].regions[0].start, 2.);
+        let (redone, _) = edit.replay(&restored, Direction::Redo);
+        assert_eq!(redone.tracks[1].regions[0].mix, Some(kick_mix));
+        assert_eq!(redone.tracks[1].regions[0].start, 1.375);
+    }
+}

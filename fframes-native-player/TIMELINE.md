@@ -7,6 +7,7 @@ The local preview work began at upstream commit `356429f`. The native player use
 | Feature | Behavior |
 | --- | --- |
 | Regions | Displays the project's scheduled regions and waveform slices on fixed instrument lanes. |
+| Tracks | Shows the sample arrangement as one continuous waveform strip per instrument. Silence has an empty waveform, and region boundaries are hidden. It uses the same placements as Regions. |
 | Stems | Displays each named stem's placements on a fixed lane. |
 | Auto | Packs the resolved audio clips into available lanes according to time overlap. This is the default for a project without custom lanes. |
 | View selection | The upper-right buttons and V switch views during playback. |
@@ -14,7 +15,7 @@ The local preview work began at upstream commit `356429f`. The native player use
 | Timeline viewport | Time −/+ zooms around the visible playhead. Rows −/+ changes global lane height. Pan moves half a visible page. Reset restores the full arrangement and default lane height. The keyboard equivalents are −/+, S/W, A/D and backslash. |
 | Follow | Pages when the playhead crosses the visible edge, including when playback wraps. Manual pan disengages Follow. |
 | Track selection | Click a named track header to select it without seeking. Up/Down moves selection when the track list has focus. Auto lanes can combine instruments. |
-| Expand selected | Gives the selected track up to three rows of height in the available space. Switching between Regions and Stems preserves instrument selection. |
+| Expand | Gives the selected track up to three rows of height in the available space. Switching between Regions and Stems preserves instrument selection. |
 | Transport | Space toggles playback, R toggles whole-song looping, Esc closes the window. Bare Q leaves it open. |
 
 The landscape timeline provides the zoom toolbar, dividers and track-header interactions. Portrait uses the native player's compact side timeline.
@@ -23,9 +24,13 @@ The landscape timeline provides the zoom toolbar, dividers and track-header inte
 
 Metro Contact has 48 tracks, 4,194 regions and 11 sections across 180 bars at 120 BPM. The original preview plays 48 full-length stems. The editable edition schedules 87 short stereo samples using the same mixer for preview and export. Its initial six-minute float WAV matched the original preview's float WAV byte for byte. The existing processing is in the sound of those short samples. Additional processing can be specified on a lane or individual hit.
 
+### Undo and redo
+
+A completed region drag, including a multi-region move, creates one undo step. Undo and Redo appear immediately before Time −. Unavailable toolbar actions have dimmed labels and ignore clicks. Zoom and pan disable at their limits, Reset disables at the default viewport, and Expand requires a selected track in the current view. On macOS use Command-Z and Shift-Command-Z. On Windows and Linux use Ctrl-Z and Ctrl-Shift-Z (or Ctrl-Y). Undo and redo save the arrangement and update playback through the same path as a drag. A new committed edit clears redo. Selection, navigation and unsuccessful saves leave history intact. Each preview window starts with empty history.
+
 ### Selecting and moving samples
 
-In landscape Regions view, click a hit to select it. Shift-click, Command-click or Control-click toggles individual hits, including hits on different tracks. The selection is highlighted and its size appears in the window title. Drag a selected hit horizontally to move the group. Dropping commits the move and preserves the spacing between hits. Dragging clamps the group at the project edges. Clicking empty timeline space clears the selection and uses the usual seek control.
+In landscape Regions view, click a hit to select it. Shift-click, Command-click or Control-click toggles individual hits, including hits on different tracks. The selection is highlighted and its size appears in the window title. Drag a selected hit horizontally to change its start time, or onto another instrument row to move it between tracks. A vertical-only drag keeps the original time. A group retains its relative track spacing and stops at the first or last track. Each hit keeps its effective sample and processing. Undo and Redo restore the exact track, start time, order and overrides for every moved hit. Dropping commits the move and preserves the spacing between hits. Dragging clamps the group at the project edges. Clicking empty timeline space clears the selection and uses the usual seek control.
 
 The demo saves each completed move to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
 
@@ -35,7 +40,7 @@ A track identifies an instrument, a lane is a display row, and a stem is a rende
 
 Hosts opt in with `Video::sample_arrangement`. Each `SampleLane` provides a default media-provider key and mix settings. An individual region can override the sample and supply a complete `TrackMix`, including source offset, playback rate, fades, gain, pan and ordered effects. Preview and export resolve the same placements alongside ordinary project and scene audio. A future library can map user-selected assets onto these source keys. The stable region ID survives changing the source.
 
-`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the move before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The current interactive gesture edits time on the same track. Sample swaps, effect controls and AI command execution are future UI work.
+`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the move before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. Sample swaps, effect controls and AI command execution are future UI work.
 
 ### Project integration and migration
 
