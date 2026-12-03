@@ -113,6 +113,8 @@ pub(crate) struct App<'s, 'media> {
 
     clock: Clock,
     cycle_enabled: bool,
+    /// Whether this playback pass can still cross Cycle Out.
+    cycle_wrap_active: bool,
     /// Toggled with `b`.
     controls_enabled: bool,
     controls_visible: bool,
@@ -164,6 +166,7 @@ impl<'s, 'media> App<'s, 'media> {
 
         let mut app = Self {
             cycle_enabled: config.cycle_enabled,
+            cycle_wrap_active: false,
             scheduler,
             #[cfg(feature = "audio")]
             audio,
@@ -228,7 +231,7 @@ impl<'s, 'media> App<'s, 'media> {
             .as_ref()
             .map_or_else(|| self.clock.position(), |(position, _)| *position);
 
-        self.scheduler.frame_of(position, self.cycle_enabled)
+        self.scheduler.frame_of(position, self.cycle_wrap_active)
     }
 
     fn active_cycle(&self, playing: bool) -> Option<(f64, f64)> {
@@ -315,8 +318,9 @@ impl<'s, 'media> App<'s, 'media> {
         let cycle = self.active_cycle(playing);
         let fps = self.config.fps as f64;
 
-        let restart = cycle.filter(|&(a, b)| seconds < a || seconds >= b);
-        let seconds = restart.map_or(seconds, |(start, _)| start);
+        self.clear_pending_indicator();
+        let cycle = cycle.filter(|&(_, end)| seconds < end);
+        self.cycle_wrap_active = cycle.is_some();
         let exact = seconds * fps;
         let position = exact.floor() as u64;
         let frame_cycle = cycle.map(|(a, b)| crate::scheduler::FrameCycle {
@@ -325,9 +329,11 @@ impl<'s, 'media> App<'s, 'media> {
             offset: 0.,
         });
         if self.scheduler.set_cycle(frame_cycle)
-            || !self.scheduler.seek_buffered(position, self.cycle_enabled)
+            || !self
+                .scheduler
+                .seek_buffered(position, self.cycle_wrap_active)
         {
-            self.scheduler.seek(position, self.cycle_enabled);
+            self.scheduler.seek(position, self.cycle_wrap_active);
         }
         self.set_playback(exact, playing);
     }
@@ -340,8 +346,9 @@ impl<'s, 'media> App<'s, 'media> {
                 position,
                 self.config.fps,
                 playing,
-                self.cycle_enabled,
-                self.active_cycle(playing),
+                self.cycle_wrap_active,
+                self.active_cycle(playing)
+                    .filter(|_| self.cycle_wrap_active),
             );
         }
     }
@@ -356,7 +363,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         self.scheduler.transport_frame(
             self.clock.exact_position(),
-            self.cycle_enabled && self.clock.is_playing(),
+            self.cycle_wrap_active && self.clock.is_playing(),
         ) / self.config.fps as f64
     }
 
@@ -365,14 +372,127 @@ impl<'s, 'media> App<'s, 'media> {
         self.seek_to(frame, self.clock.is_playing());
     }
 
+    fn clear_pending_indicator(&mut self) {
+        if self.config.studio.pending_launch.take().is_some() {
+            self.config.studio.timeline_revision += 1;
+            self.needs_redraw = true;
+        }
+    }
+
+    fn cancel_section_launch(&mut self) {
+        if self.config.studio.pending_launch.is_some() {
+            // Reset the audio feeder too, including any prefetched destination samples.
+            self.seek_seconds(self.transport_seconds(), self.clock.is_playing());
+        }
+    }
+
+    fn set_launch_quantization(
+        &mut self,
+        value: crate::SectionLaunchQuantization,
+    ) -> Result<(), String> {
+        if value != crate::SectionLaunchQuantization::Immediate
+            && self.config.studio.arrangement.music.is_none()
+        {
+            return Err("Set the musical grid first".into());
+        }
+        if self.config.studio.launch_quantization != value {
+            self.cancel_section_launch();
+            self.config.studio.launch_quantization = value;
+            self.config.studio.timeline_revision += 1;
+            self.needs_redraw = true;
+        }
+        Ok(())
+    }
+
+    fn launch_section(&mut self, id: &str) -> Result<(), String> {
+        use crate::SectionLaunchQuantization::*;
+        let studio = &self.config.studio;
+        let destination = studio
+            .arrangement
+            .sections
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or("Unknown section ID")?
+            .start;
+        let step = studio
+            .arrangement
+            .music
+            .and_then(|grid| match studio.launch_quantization {
+                Beat => Some(grid.beat()),
+                Bar => Some(grid.bar()),
+                Immediate => None,
+            });
+        let Some(step) = step.filter(|_| self.clock.is_playing()) else {
+            self.seek_seconds(destination, self.clock.is_playing());
+            return Ok(());
+        };
+        let fps = self.clock.fps;
+        let now = self.clock.exact_position();
+        let here = self.scheduler.transport_frame(now, self.cycle_wrap_active) / fps;
+        let wait = ((here / step).floor() + 1.) * step - here;
+        let deadline = now / fps + wait;
+        let launch = crate::studio::PendingSectionLaunch {
+            section_id: id.into(),
+            destination,
+            deadline,
+        };
+        #[cfg(feature = "audio")]
+        if let Some(audio) = self.audio {
+            let reachable = self.cycle_wrap_active || deadline <= studio.duration_seconds();
+            audio.schedule_launch(
+                now / fps,
+                reachable.then_some(&launch),
+                self.active_cycle(true),
+                self.cycle_wrap_active,
+                studio.pending_launch.is_some(),
+            );
+        }
+        self.config.studio.pending_launch = Some(launch);
+        self.config.studio.timeline_revision += 1;
+        self.needs_redraw = true;
+        Ok(())
+    }
+
+    fn advance_section_launch(&mut self) {
+        let Some(p) = self.config.studio.pending_launch.as_ref() else {
+            return;
+        };
+        let now = self.clock.exact_position() / self.clock.fps;
+        if !self.cycle_wrap_active && p.deadline > self.config.studio.duration_seconds() {
+            if now >= self.config.studio.duration_seconds() {
+                self.clear_pending_indicator();
+            }
+            return;
+        }
+        if now < p.deadline {
+            return;
+        }
+        let dest = p.destination;
+        let position = dest + (now - p.deadline);
+        self.clear_pending_indicator();
+        let fps = self.clock.fps;
+        let cycle = self.active_cycle(true).filter(|&(_, end)| dest < end);
+        self.cycle_wrap_active = cycle.is_some();
+        self.scheduler
+            .set_cycle(cycle.map(|(a, b)| crate::scheduler::FrameCycle {
+                start: a * fps,
+                end: b * fps,
+                offset: 0.,
+            }));
+        self.scheduler
+            .seek((position * fps) as u64, self.cycle_wrap_active);
+        // The audio feeder splits at the scheduled sample independently of window ticks.
+        self.clock.set(position * fps, true);
+    }
+
     fn toggle_play(&mut self) {
+        self.cancel_section_launch();
         let playing = !self.clock.is_playing();
         let seconds = self.transport_seconds();
         let frame_position = seconds * self.config.fps as f64;
         if playing
-            && !self.cycle_enabled
-            && frame_position >= self.last_frame() as f64
-            && frame_position.fract() == 0.
+            && (frame_position >= self.config.duration_in_frames as f64
+                || (!self.cycle_enabled && frame_position == self.last_frame() as f64))
         {
             self.seek_to(0, true);
         } else if !self.cycle_enabled && self.scrub_target.is_none() {
@@ -421,9 +541,10 @@ impl<'s, 'media> App<'s, 'media> {
 
     /// Advances the clock and picks up the frame that should be on screen now.
     fn tick(&mut self) {
+        self.advance_section_launch();
         let mut position = self.clock.position();
 
-        if !self.cycle_enabled && position >= self.last_frame() as u64 {
+        if !self.cycle_wrap_active && position >= self.last_frame() as u64 {
             position = self.last_frame() as u64;
             if self.clock.is_playing()
                 && self.clock.position() >= self.config.duration_in_frames as u64
@@ -433,7 +554,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
 
         if let Some(frame) = self.scheduler.take(position) {
-            let next_frame = self.scheduler.frame_of(frame.0, self.cycle_enabled);
+            let next_frame = self.scheduler.frame_of(frame.0, self.cycle_wrap_active);
             self.current = Some(frame);
             self.needs_redraw = true;
             self.finish_scrub(next_frame);
@@ -478,7 +599,7 @@ impl<'s, 'media> App<'s, 'media> {
             FrameReady::Failed { position, epoch }
                 if self.scheduler.is_current_seek(position, epoch) =>
             {
-                self.finish_scrub(self.scheduler.frame_of(position, self.cycle_enabled));
+                self.finish_scrub(self.scheduler.frame_of(position, self.cycle_wrap_active));
             }
             FrameReady::Playback | FrameReady::Failed { .. } => {}
         }
@@ -684,6 +805,9 @@ impl<'s, 'media> App<'s, 'media> {
 
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_play_with_flash(),
+            Key::Named(NamedKey::Escape) if self.config.studio.pending_launch.is_some() => {
+                self.cancel_section_launch()
+            }
             Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Named(NamedKey::ArrowLeft) | Key::Character("h") => {
                 let _ = self.navigate("back_second");
@@ -1110,6 +1234,7 @@ impl<'s, 'media> App<'s, 'media> {
                     }
                     Some(Control::CycleRuler(CycleDragMode::Move)) => CursorIcon::Grab,
                     Some(Control::CycleRuler(CycleDragMode::Create)) => CursorIcon::Crosshair,
+                    Some(Control::ArrangeSeek) => CursorIcon::Crosshair,
                     Some(Control::RegionMarquee) => CursorIcon::Crosshair,
                     Some(Control::TrackHeaderDivider | Control::InspectorDivider) => {
                         CursorIcon::EwResize
@@ -1179,6 +1304,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::ToggleSelectedTrackHeight
                     | Control::ToggleTrackWaveformDisplayNormalization
                     | Control::Ruler
+                    | Control::SectionLaunch
                     | Control::Snap
                     | Control::MusicalSettings
                     | Control::SetCycleToSelectedRegions
@@ -1228,6 +1354,9 @@ impl<'s, 'media> App<'s, 'media> {
                 self.config.studio.beat_ruler = !self.config.studio.beat_ruler;
                 self.config.studio.timeline_revision += 1;
             }
+            Some(Control::SectionLaunch) => {
+                let _ = self.set_launch_quantization(self.config.studio.launch_quantization.next());
+            }
             Some(Control::Snap) => {
                 let choices = fframes::SnapDivision::ALL;
                 let studio = &mut self.config.studio;
@@ -1237,6 +1366,7 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Some(Control::MusicalSettings) => self.config.studio.grid_input = Some(String::new()),
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
+            Some(Control::ArrangeSeek) => self.set_drag(Some(Control::ArrangeSeek)),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
             Some(Control::Region(row, col))
                 if self.modifiers.shift_key() || self.modifiers.alt_key() =>
@@ -1556,6 +1686,16 @@ impl<'s, 'media> App<'s, 'media> {
             return false;
         }
         self.region_save_error = None;
+        if self.config.studio.arrangement.music != project.music
+            || self.config.studio.pending_launch.as_ref().is_some_and(|p| {
+                !project
+                    .sections
+                    .iter()
+                    .any(|s| s.id == p.section_id && s.start == p.destination)
+            })
+        {
+            self.cancel_section_launch();
+        }
         let studio = &mut self.config.studio;
         if moves.is_empty() {
             studio.arrangement = project;
@@ -1566,7 +1706,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         (self.config.on_selection)(&studio.arrangement, &studio.selection);
         self.scheduler
-            .seek(self.clock.position(), self.cycle_enabled);
+            .seek(self.clock.position(), self.cycle_wrap_active);
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
             let ids: std::collections::HashSet<_> = moves.iter().map(|p| p.id.as_str()).collect();
@@ -1588,14 +1728,26 @@ impl<'s, 'media> App<'s, 'media> {
         self.pressed = None;
         let drag = self.drag;
         if let Some(edit) = self.config.studio.cycle_drag.take() {
-            if !edit.active {
-                self.seek_seconds(edit.anchor_seconds, self.clock.is_playing());
-            } else if let Some(range) = edit.pending
+            if edit.active
+                && let Some(range) = edit.pending
                 && self.config.studio.cycle_range.as_ref() != Some(&range)
             {
                 self.mark_cycle_at(Some(range), self.transport_seconds());
             }
             self.needs_redraw = true;
+        }
+        if drag == Some(Control::ArrangeSeek) && self.control_under_cursor() == drag {
+            self.config.studio.set_region_selection(Default::default());
+            (self.config.on_selection)(
+                &self.config.studio.arrangement,
+                &self.config.studio.selection,
+            );
+            if let Some(ui) = self.studio_layout() {
+                self.seek_seconds(
+                    ui.pointer_seconds(self.pointer(), &self.config.studio),
+                    self.clock.is_playing(),
+                );
+            }
         }
         if let Some(gesture) = self.config.studio.marquee.take() {
             if gesture.active {
@@ -1607,8 +1759,12 @@ impl<'s, 'media> App<'s, 'media> {
                 self.config.studio.select_region(row, col, gesture.additive);
             } else {
                 self.config.studio.set_region_selection(Default::default());
-                self.set_drag(Some(Control::Timeline));
-                self.seek_to_cursor();
+                if let Some(ui) = self.studio_layout() {
+                    self.seek_seconds(
+                        ui.pointer_seconds(self.pointer(), &self.config.studio),
+                        self.clock.is_playing(),
+                    );
+                }
             }
             (self.config.on_selection)(
                 &self.config.studio.arrangement,
@@ -1637,13 +1793,13 @@ impl<'s, 'media> App<'s, 'media> {
             && self.control_under_cursor() == Some(control)
         {
             let studio = &mut self.config.studio;
-            let range = studio.section_bounds(i);
+            let id = studio.arrangement.sections[i].id.clone();
             if self.modifiers.alt_key() {
                 studio.selected_section = Some(studio.arrangement.sections[i].id.clone());
                 studio.state.inspector_open = true;
                 self.refresh_lane_view();
             } else {
-                self.mark_cycle_at(Some(range.clone()), range.start);
+                let _ = self.launch_section(&id);
             }
         }
         if let Some(control @ Control::Scene(start)) = drag
@@ -1771,6 +1927,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        self.advance_section_launch();
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
@@ -1961,7 +2118,10 @@ mod tests {
         );
         app.toggle_cycle();
         app.toggle_play();
-        assert_eq!(app.clock.position(), 30);
+        assert_eq!(app.clock.position(), 75);
+        assert!(!app.cycle_wrap_active);
+        app.seek_to(20, true);
+        assert_eq!(app.clock.position(), 20);
         for (position, frame) in [(59, 59), (60, 30), (61, 31), (90, 30)] {
             assert_eq!(scheduler.frame_of(position, true), frame);
         }
@@ -2197,11 +2357,159 @@ mod tests {
     }
 
     #[test]
+    fn queued_launch_uses_denominator_beats_across_short_cycles() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        let grid = fframes::MusicalGrid {
+            bpm: 123.5,
+            numerator: 6,
+            denominator: 8,
+        };
+        app.config.studio.arrangement.music = Some(grid);
+        app.config
+            .studio
+            .arrangement
+            .sections
+            .push(fframes::ArrangementSection {
+                id: "b".into(),
+                name: "B".into(),
+                start: 1.013,
+            });
+        app.mark_cycle_at(Some(0.01..0.035), 0.012);
+        app.toggle_cycle();
+        app.toggle_play();
+        for (quant, length) in [
+            (crate::SectionLaunchQuantization::Bar, grid.bar()),
+            (crate::SectionLaunchQuantization::Beat, grid.beat()),
+        ] {
+            app.set_launch_quantization(quant).unwrap();
+            app.launch_section("b").unwrap();
+            let pending = app.config.studio.pending_launch.as_ref().unwrap();
+            assert!((pending.deadline - length).abs() < 0.001);
+        }
+        let boundary = app.config.studio.pending_launch.as_ref().unwrap().deadline;
+        app.clock.set((boundary + 0.004) * 30., true);
+        app.advance_section_launch();
+        assert!((app.transport_seconds() - 1.017).abs() < 0.001);
+        assert!(
+            app.cycle_enabled
+                && !app.cycle_wrap_active
+                && app.config.studio.pending_launch.is_none()
+        );
+        app.launch_section("b").unwrap();
+        app.session_command(Seek {
+            seconds: None,
+            bar: Some(2),
+            beat: Some(2),
+            section: None,
+        })
+        .unwrap();
+        assert!(app.config.studio.pending_launch.is_none());
+        assert!((app.transport_seconds() - grid.bar() - grid.beat()).abs() < 0.001);
+        app.toggle_play();
+        app.launch_section("b").unwrap();
+        assert_eq!(app.transport_seconds(), 1.013);
+        assert!(!app.clock.is_playing());
+    }
+
+    #[test]
+    fn launch_replacement_pause_grid_change_and_song_end() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        let studio = &mut app.config.studio;
+        studio.arrangement.music = Some(Default::default());
+        studio.editable_arrangement = true;
+        studio.arrangement.sections = vec![
+            fframes::ArrangementSection {
+                id: "a".into(),
+                name: "A".into(),
+                start: 0.,
+            },
+            fframes::ArrangementSection {
+                id: "b".into(),
+                name: "B".into(),
+                start: 1.,
+            },
+        ];
+        app.set_launch_quantization(crate::SectionLaunchQuantization::Bar)
+            .unwrap();
+        app.seek_seconds(0.2, true);
+        app.launch_section("a").unwrap();
+        app.launch_section("b").unwrap();
+        assert_eq!(
+            app.config
+                .studio
+                .pending_launch
+                .as_ref()
+                .unwrap()
+                .section_id,
+            "b"
+        );
+        app.toggle_play();
+        assert!(app.config.studio.pending_launch.is_none());
+        app.toggle_play();
+        app.launch_section("a").unwrap();
+        app.session_command(SetGrid {
+            bpm: 121.,
+            numerator: 4,
+            denominator: 4,
+        })
+        .unwrap();
+        assert!(app.config.studio.pending_launch.is_none());
+        app.seek_seconds(3.1, true);
+        app.launch_section("a").unwrap();
+        app.clock.set(101., true);
+        app.tick();
+        assert!(app.config.studio.pending_launch.is_none());
+        assert!(!app.clock.is_playing());
+        assert_eq!(app.transport_seconds(), 100. / 30.);
+    }
+
+    #[test]
+    fn cycle_strip_click_preserves_playback_and_range() {
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.mark_cycle_at(Some(1.0..2.0), 0.25);
+        app.toggle_cycle();
+        for playing in [false, true] {
+            app.seek_seconds(0.25, playing);
+            let anchor = app.clock.anchor_instant;
+            for mode in [
+                CycleDragMode::Create,
+                CycleDragMode::Move,
+                CycleDragMode::In,
+                CycleDragMode::Out,
+            ] {
+                app.set_drag(Some(Control::CycleRuler(mode)));
+                app.config.studio.cycle_drag = Some(CycleDrag {
+                    mode,
+                    anchor_seconds: 1.5,
+                    active: false,
+                    pending: None,
+                });
+                app.on_pointer_released();
+                assert_eq!(app.clock.anchor_position, 7.5);
+                assert_eq!(app.clock.anchor_instant, anchor);
+                assert_eq!(app.config.studio.cycle_range, Some(1.0..2.0));
+                assert!(app.cycle_enabled);
+            }
+        }
+    }
+
+    #[test]
     fn paused_seek_and_cycle_mark_keep_subframe_time() {
         use crate::session::SessionCommand::*;
         let scheduler = Scheduler::new(100, 3, false, 0, false);
         let mut app = paused_app(&scheduler);
-        app.session_command(Seek { seconds: 1.01 }).unwrap();
+        app.session_command(Seek {
+            seconds: Some(1.01),
+            bar: None,
+            beat: None,
+            section: None,
+        })
+        .unwrap();
         assert_eq!(app.clock.position(), 30);
         assert_eq!(app.transport_seconds(), 1.01);
         app.session_command(MarkIn).unwrap();

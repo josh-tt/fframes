@@ -167,8 +167,27 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
+    /// Seek immediately without changing play/pause or Cycle.
     Seek {
-        seconds: f64,
+        #[arg(conflicts_with_all=["bar","beat","section"],required_unless_present_any=["bar","section"])]
+        seconds: Option<f64>,
+        #[arg(long, requires = "beat", conflicts_with = "section")]
+        bar: Option<u64>,
+        #[arg(long, requires = "bar")]
+        beat: Option<u64>,
+        #[arg(long)]
+        section: Option<String>,
+    },
+    /// Locate or launch a song section by stable ID.
+    LaunchSection {
+        id: String,
+    },
+    /// Discard the queued launch.
+    CancelSectionLaunch,
+    /// Set the musical boundary for section launches while playing.
+    SetSectionLaunchQuantization {
+        #[arg(value_enum)]
+        quantization: crate::SectionLaunchQuantization,
     },
     SetPlaying {
         #[arg(action=clap::ArgAction::Set)]

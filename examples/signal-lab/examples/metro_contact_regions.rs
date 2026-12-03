@@ -242,7 +242,13 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     )
     .args(args)
     .preview(|video, options, request| {
-        fframes_native_player::cli_preview_with_session(video, options, request, Some(&song.root))
+        fframes_native_player::cli_preview_with_launch_quantization(
+            video,
+            options,
+            request,
+            Some(&song.root),
+            fframes_native_player::SectionLaunchQuantization::Bar,
+        )
     })
     .renderers(SkiaRenderers::default())
     .run();

@@ -1,5 +1,35 @@
 use fframes::MediaProvider;
 
+/// Timing of named arrangement section launches during playback.
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    clap::ValueEnum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionLaunchQuantization {
+    #[default]
+    Immediate,
+    Beat,
+    Bar,
+}
+
+impl SectionLaunchQuantization {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Immediate => Self::Beat,
+            Self::Beat => Self::Bar,
+            Self::Bar => Self::Immediate,
+        }
+    }
+}
+
 /// Which Skia backend draws the frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlayerBackend {
@@ -20,6 +50,8 @@ pub enum PlayerBackend {
 pub struct PlayerOptions<'a, 'media> {
     /// Project directory for opt-in local live commands.
     pub session_dir: Option<&'a std::path::Path>,
+    /// Initial session-only preference for section launches.
+    pub section_launch_quantization: SectionLaunchQuantization,
     pub media: Option<&'media dyn MediaProvider<'media>>,
     /// See `RenderOptions::load_system_fonts`.
     pub load_system_fonts: bool,
@@ -63,6 +95,7 @@ impl Default for PlayerOptions<'_, '_> {
         Self {
             media: None,
             session_dir: None,
+            section_launch_quantization: Default::default(),
             load_system_fonts: false,
             default_font: "Arial",
             title: "fframes",

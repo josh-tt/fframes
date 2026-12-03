@@ -26,6 +26,7 @@ struct Sample {
     left: f32,
     right: f32,
     epoch: u64,
+    position: u64,
 }
 
 struct Shared {
@@ -35,8 +36,17 @@ struct Shared {
     playing: AtomicBool,
     /// Bumped on every seek. The callback discards samples of earlier epochs.
     epoch: AtomicU64,
+    /// A late launch can keep samples from the immediately preceding epoch up to this boundary.
+    previous_until: AtomicU64,
     /// How many mixed samples to keep queued (~100ms).
     target_len: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SampleLaunch {
+    boundary: u64,
+    destination: u64,
+    cycle: Option<(u64, u64)>,
 }
 
 struct Control {
@@ -44,6 +54,10 @@ struct Control {
     cycle_samples: Option<(u64, u64)>,
     /// Next position to mix, in samples since the start of the (possibly looped) playback.
     feed_position: u64,
+    launch: Option<SampleLaunch>,
+    launch_prefetched: bool,
+    /// Refill behind stale samples without waiting for the callback to discard them.
+    refill: usize,
     shutdown: bool,
     muted: Option<std::collections::HashSet<String>>,
     edits: std::collections::HashMap<String, fframes::SampleRegion>,
@@ -63,6 +77,31 @@ fn cycle_samples((start, end): (f64, f64), rate: usize) -> (u64, u64) {
     (start, end.max(start + 1))
 }
 
+/// Contiguous song samples up to the earliest launch, wrap, or song end.
+fn sample_block(
+    position: u64,
+    total_samples: u64,
+    cycle_enabled: bool,
+    cycle_range: Option<(u64, u64)>,
+    boundary: Option<u64>,
+) -> (u64, usize) {
+    let (start, end) = cycle_range
+        .filter(|&(a, b)| a < b && a < total_samples)
+        .unwrap_or((0, total_samples));
+    let end = end.min(total_samples);
+    let timeline_sample = if cycle_enabled {
+        crate::scheduler::wrap_position(position, start, end)
+    } else {
+        position
+    };
+    // End the block at the wrap point, even when it falls inside a device buffer.
+    let len = CHUNK
+        .min((end - timeline_sample) as usize)
+        .min(boundary.map_or(usize::MAX, |b| (b - position) as usize));
+
+    (timeline_sample, len)
+}
+
 impl AudioOutput {
     pub(crate) fn new() -> Result<Self, String> {
         let device = cpal::default_host()
@@ -79,6 +118,9 @@ impl AudioOutput {
                 cycle_enabled: false,
                 cycle_samples: None,
                 feed_position: 0,
+                launch: None,
+                launch_prefetched: false,
+                refill: 0,
                 shutdown: false,
                 muted: None,
                 edits: Default::default(),
@@ -86,6 +128,7 @@ impl AudioOutput {
             feeder_wakeup: Condvar::new(),
             playing: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
+            previous_until: AtomicU64::new(0),
             target_len,
         });
         // Room for the samples of the current playback plus the ones of the playback
@@ -131,12 +174,52 @@ impl AudioOutput {
         control.feed_position = (position * self.sample_rate as f64 / fps as f64).round() as u64;
         control.cycle_enabled = cycle_enabled;
         control.cycle_samples = cycle_range.map(|bounds| cycle_samples(bounds, self.sample_rate));
-        if let Some((start, _)) = control.cycle_samples {
-            control.feed_position = control.feed_position.max(start);
-        }
+        control.launch = None;
+        control.launch_prefetched = false;
+        control.refill = self.shared.target_len;
+        self.shared.previous_until.store(0, Ordering::Release);
         self.shared.epoch.fetch_add(1, Ordering::AcqRel);
         self.shared.playing.store(playing, Ordering::Release);
         drop(control);
+        self.shared.feeder_wakeup.notify_all();
+    }
+
+    /// Program the feeder in its monotonic sample coordinates. Only invalidate
+    /// prefetched audio if the requested change falls inside that lookahead.
+    pub(crate) fn schedule_launch(
+        &self,
+        now: f64,
+        launch: Option<&crate::studio::PendingSectionLaunch>,
+        cycle: Option<(f64, f64)>,
+        wrapping: bool,
+        replacing: bool,
+    ) {
+        let sample = |s: f64| (s * self.sample_rate as f64).round() as u64;
+        let mut c = self.shared.lock();
+        let boundary = launch.map_or(u64::MAX, |l| sample(l.deadline));
+        let rebase = (replacing && c.launch_prefetched) || (!replacing && c.launch.is_some());
+        if rebase || c.feed_position > boundary {
+            // Preserve the queued prefix when the new jump falls inside lookahead.
+            // A replacement after a prior splice has two coordinate systems, so re-anchor.
+            c.refill = self.shared.target_len;
+            let cut = if rebase { 0 } else { boundary };
+            self.shared.previous_until.store(cut, Ordering::Release);
+            c.feed_position = if rebase { sample(now) } else { boundary };
+            c.cycle_enabled = wrapping;
+            c.cycle_samples = cycle
+                .filter(|_| wrapping)
+                .map(|r| cycle_samples(r, self.sample_rate));
+            self.shared.epoch.fetch_add(1, Ordering::AcqRel);
+        }
+        c.launch_prefetched = false;
+        c.launch = launch.map(|l| SampleLaunch {
+            boundary,
+            destination: sample(l.destination),
+            cycle: cycle
+                .filter(|&(_, end)| l.destination < end)
+                .map(|r| cycle_samples(r, self.sample_rate)),
+        });
+        drop(c);
         self.shared.feeder_wakeup.notify_all();
     }
 
@@ -189,17 +272,27 @@ impl AudioOutput {
         let capacity = producer.buffer().capacity();
 
         loop {
-            let (position, cycle_enabled, cycle_range, epoch, edits, muted) = {
+            let (position, cycle_enabled, cycle_range, boundary, epoch, edits, muted) = {
                 let mut control = self.shared.lock();
                 loop {
                     if control.shutdown {
                         return;
                     }
+                    if let Some(launch) = control.launch
+                        && control.feed_position >= launch.boundary
+                    {
+                        control.feed_position = launch.destination;
+                        control.cycle_samples = launch.cycle;
+                        control.cycle_enabled = launch.cycle.is_some();
+                        control.launch = None;
+                        control.launch_prefetched = true;
+                    }
                     let has_more = control.cycle_enabled || control.feed_position < total_samples;
                     let queued = capacity - producer.slots();
                     if self.shared.playing.load(Ordering::Acquire)
                         && has_more
-                        && queued < self.shared.target_len
+                        && producer.slots() >= CHUNK
+                        && (queued < self.shared.target_len || control.refill > 0)
                     {
                         break;
                     }
@@ -213,6 +306,7 @@ impl AudioOutput {
                     control.feed_position,
                     control.cycle_enabled,
                     control.cycle_samples,
+                    control.launch.map(|l| l.boundary),
                     self.shared.epoch.load(Ordering::Acquire),
                     std::mem::take(&mut control.edits),
                     control.muted.take(),
@@ -225,17 +319,13 @@ impl AudioOutput {
             if let Some(muted) = muted {
                 mixer.set_muted_regions(&muted);
             }
-            let (start, end) = cycle_range
-                .filter(|&(a, b)| a < b && a < total_samples)
-                .unwrap_or((0, total_samples));
-            let end = end.min(total_samples);
-            let timeline_sample = if cycle_enabled {
-                crate::scheduler::wrap_position(position, start, end)
-            } else {
-                position
-            };
-            // End the block at the wrap point, even when it falls inside a device buffer.
-            let len = CHUNK.min((end - timeline_sample) as usize);
+            let (timeline_sample, len) = sample_block(
+                position,
+                total_samples,
+                cycle_enabled,
+                cycle_range,
+                boundary,
+            );
 
             // The mixer keeps limiter state between consecutive chunks and resets it on seeks.
             mixer.render(
@@ -247,13 +337,20 @@ impl AudioOutput {
             let mut control = self.shared.lock();
             // The wait above leaves at least a chunk of room in the ring.
             if self.shared.epoch.load(Ordering::Acquire) == epoch
+                && control.launch.map(|l| l.boundary) == boundary
                 && let Ok(chunk) = producer.write_chunk_uninit(len)
             {
-                let samples = left[..len]
-                    .iter()
-                    .zip(&right[..len])
-                    .map(|(&left, &right)| Sample { left, right, epoch });
-                control.feed_position += chunk.fill_from_iter(samples) as u64;
+                let samples = left[..len].iter().zip(&right[..len]).enumerate().map(
+                    |(i, (&left, &right))| Sample {
+                        left,
+                        right,
+                        epoch,
+                        position: position + i as u64,
+                    },
+                );
+                let count = chunk.fill_from_iter(samples);
+                control.feed_position += count as u64;
+                control.refill = control.refill.saturating_sub(count);
             }
         }
     }
@@ -275,19 +372,24 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
                 let epoch = shared.epoch.load(Ordering::Acquire);
                 let playing = shared.playing.load(Ordering::Acquire);
+                let cut = shared.previous_until.load(Ordering::Acquire);
 
                 for frame in data.chunks_mut(channels) {
                     // Samples mixed before the last seek are discarded, also while paused.
-                    while consumer.peek().is_ok_and(|sample| sample.epoch != epoch) {
+                    while consumer.peek().is_ok_and(|sample| {
+                        sample.epoch < epoch
+                            && !(sample.epoch + 1 == epoch && sample.position < cut)
+                    }) {
                         let _ = consumer.pop();
                     }
-                    let (left, right) = if playing {
-                        consumer
-                            .pop()
-                            .map_or((0.0, 0.0), |sample| (sample.left, sample.right))
-                    } else {
-                        (0.0, 0.0)
-                    };
+                    let (left, right) =
+                        if playing && consumer.peek().is_ok_and(|s| s.epoch <= epoch) {
+                            consumer
+                                .pop()
+                                .map_or((0.0, 0.0), |sample| (sample.left, sample.right))
+                        } else {
+                            (0.0, 0.0)
+                        };
                     match frame {
                         [mono] => *mono = T::from_sample(f32::midpoint(left, right)),
                         [l, r, rest @ ..] => {
@@ -313,6 +415,26 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod cycle_tests {
     use super::*;
+    #[test]
+    fn launch_blocks_end_at_exact_sample_even_across_wraps() {
+        let cycle = Some((480, 6480));
+        assert_eq!(
+            sample_block(6200, 48000, true, cycle, Some(6500)),
+            (6200, 280)
+        );
+        assert_eq!(
+            sample_block(6480, 48000, true, cycle, Some(6500)),
+            (480, 20)
+        );
+        assert_eq!(
+            sample_block(6200, 48000, true, cycle, Some(6480)),
+            (6200, 280)
+        );
+        assert_eq!(
+            sample_block(27204, 48000, false, None, None),
+            (27204, CHUNK)
+        );
+    }
     #[test]
     fn sixteenth_wraps_at_sample_boundaries_inside_device_blocks() {
         let (start, end) = cycle_samples((0.010, 0.135), 48000);

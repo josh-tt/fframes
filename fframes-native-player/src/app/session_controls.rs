@@ -7,6 +7,7 @@ impl App<'_, '_> {
     ) -> crate::session::Reply {
         use crate::session::SessionCommand::*;
         use serde_json::json;
+        self.advance_section_launch();
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
         let interaction = || {
@@ -165,6 +166,8 @@ impl App<'_, '_> {
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
                     "layout":{"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
                     "video_scenes":scenes,"arrangement_sections":sections,"sections":if sections.is_empty(){scenes}else{sections},
+                    "section_launch_quantization":studio.launch_quantization,
+                    "pending_section_launch":studio.pending_launch.as_ref().map(|p|json!({"section_id":p.section_id,"destination_seconds":p.destination,"remaining_seconds":(p.deadline-self.clock.exact_position()/self.clock.fps).max(0.)})),
                     "playing":self.clock.is_playing(),"playhead_frame":frame,"displayed_frame":self.playhead(),"playhead_seconds":seconds,
                     "tracks":tracks }),
                 );
@@ -294,7 +297,40 @@ impl App<'_, '_> {
                     self.toggle_play();
                 }
             }
-            Seek { seconds } => {
+            LaunchSection { id } => self.launch_section(&id)?,
+            CancelSectionLaunch => self.cancel_section_launch(),
+            SetSectionLaunchQuantization { quantization } => {
+                self.set_launch_quantization(quantization)?
+            }
+            Seek {
+                seconds,
+                bar,
+                beat,
+                section,
+            } => {
+                let seconds = match (seconds, bar, beat, section) {
+                    (Some(s), None, None, None) => s,
+                    (None, None, None, Some(id)) => {
+                        studio
+                            .arrangement
+                            .sections
+                            .iter()
+                            .find(|s| s.id == id)
+                            .ok_or("Unknown section ID")?
+                            .start
+                    }
+                    (None, Some(bar), Some(beat), None) => {
+                        let g = studio
+                            .arrangement
+                            .music
+                            .ok_or("Set the musical grid first")?;
+                        if bar < 1 || !(1..=u64::from(g.numerator)).contains(&beat) {
+                            return Err("Invalid bar or beat".into());
+                        }
+                        (bar - 1) as f64 * g.bar() + (beat - 1) as f64 * g.beat()
+                    }
+                    _ => return Err("Specify seconds, --bar and --beat, or --section".into()),
+                };
                 if !seconds.is_finite() || !(0.0..=studio.duration_seconds()).contains(&seconds) {
                     return Err("Seek is outside the timeline".into());
                 }

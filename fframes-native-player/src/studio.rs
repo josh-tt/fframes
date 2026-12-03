@@ -59,6 +59,8 @@ pub(crate) struct Studio {
     pub drag_tracks: isize,
     pub(crate) editable_arrangement: bool,
     pub beat_ruler: bool,
+    pub launch_quantization: crate::SectionLaunchQuantization,
+    pub pending_launch: Option<PendingSectionLaunch>,
     pub snap: fframes::SnapDivision,
     pub grid_input: Option<String>,
     pub cycle_drag: Option<CycleDrag>,
@@ -75,6 +77,14 @@ pub(crate) struct Studio {
     /// When each thumbnail arrived, so it can fade in instead of popping.
     thumbnail_arrivals: Vec<Option<Instant>>,
     pub(crate) timeline_revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PendingSectionLaunch {
+    pub section_id: String,
+    pub destination: f64,
+    /// Monotonic transport clock position in seconds, independent of Cycle wrapping.
+    pub deadline: f64,
 }
 
 pub(crate) struct TimelineViewState {
@@ -229,6 +239,8 @@ impl Studio {
             }],
             editable_arrangement: false,
             beat_ruler: false,
+            launch_quantization: Default::default(),
+            pending_launch: None,
             snap: Default::default(),
             grid_input: None,
             selected_section: None,
@@ -475,6 +487,16 @@ impl Studio {
                 lane.label.clone_from(&track.name);
             }
         }
+    }
+
+    pub(crate) fn with_launch_quantization(
+        mut self,
+        value: crate::SectionLaunchQuantization,
+    ) -> Self {
+        if self.arrangement.music.is_some() {
+            self.launch_quantization = value;
+        }
+        self
     }
 
     pub fn section_bounds(&self, i: usize) -> Range<f64> {
@@ -1022,6 +1044,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         ),
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
+        (Control::SectionLaunch, "Section Launch", 164.),
         (Control::MusicalSettings, "Tempo / Meter", 148.),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
@@ -1416,7 +1439,27 @@ impl StudioLayout {
             let active = scene.frames.contains(&state.frame);
             let color = SCENE_COLORS[scene.index % SCENE_COLORS.len()];
             let band = Rect::from_ltrb(scenes.left, top, scenes.right, (bottom - 1.).max(top));
-            ui.fill(band, color.with_a(if active { 34 } else { 15 }));
+            let queued = !model.show_video_scenes
+                && model
+                    .arrangement
+                    .sections
+                    .get(scene.index)
+                    .is_some_and(|s| {
+                        model
+                            .pending_launch
+                            .as_ref()
+                            .is_some_and(|p| p.section_id == s.id)
+                    });
+            ui.fill(
+                band,
+                color.with_a(if queued {
+                    120
+                } else if active {
+                    34
+                } else {
+                    15
+                }),
+            );
             ui.fill(
                 Rect::from_ltrb(band.left, top, band.left + 3., band.bottom),
                 color,
@@ -1920,7 +1963,11 @@ impl StudioLayout {
                 Disabled
             }
             Control::ToggleInspector if model.state.inspector_open => Active,
-            Control::Ruler | Control::Snap if model.arrangement.music.is_none() => Disabled,
+            Control::Ruler | Control::Snap | Control::SectionLaunch
+                if model.arrangement.music.is_none() =>
+            {
+                Disabled
+            }
             Control::MusicalSettings if !model.editable_arrangement => Disabled,
             Control::SetCycleToSelectedRegions if model.selection.is_empty() => Disabled,
             Control::History(direction) if !model.history.available(direction) => Disabled,
@@ -2336,6 +2383,11 @@ impl StudioLayout {
                     return Some(Control::Scene(scene.frames.start));
                 }
             }
+            if !self.portrait
+                && point.y >= tracks.top + RULER + SCENE_HEIGHT + self.film_height + 6.
+            {
+                return Some(Control::ArrangeSeek);
+            }
             return Some(Control::Timeline);
         }
         (!self.stage.contains(point)).then_some(Control::Bar)
@@ -2692,6 +2744,10 @@ impl StudioLayout {
                         "Ruler: Time"
                     }
                 }
+                Control::SectionLaunch => {
+                    dynamic = format!("Section Launch: {:?}", model.launch_quantization);
+                    &dynamic
+                }
                 Control::Snap => {
                     dynamic = format!("Snap: {}", model.snap.label());
                     &dynamic
@@ -2999,6 +3055,17 @@ impl StudioLayout {
                 Rect::from_ltrb(rail, scene_top, right, scene_top + 3.),
                 color,
             );
+            let queued = use_sections
+                && model
+                    .pending_launch
+                    .as_ref()
+                    .is_some_and(|p| p.section_id == model.arrangement.sections[scene.index].id);
+            if queued {
+                ui.fill(
+                    Rect::from_ltrb(rail, scene_top + 3., right, strip_top),
+                    color.with_a(120),
+                );
+            }
             let notch = (right - rail).min(9.);
             let mut marker = PathBuilder::new();
             marker.move_to((right - notch, scene_top));
@@ -3012,8 +3079,15 @@ impl StudioLayout {
                 } else {
                     QUIET
                 };
+                let queued_label;
+                let label = if queued {
+                    queued_label = format!("› {}", scene.name);
+                    &queued_label
+                } else {
+                    &scene.name
+                };
                 ui.clipped_text(
-                    &scene.name,
+                    label,
                     Rect::from_ltrb(rail + 3., scene_top, right - 2., strip_top),
                     scene_top + 16.,
                     11.,
@@ -3350,6 +3424,8 @@ mod tests {
             }],
             editable_arrangement: false,
             beat_ruler: false,
+            launch_quantization: Default::default(),
+            pending_launch: None,
             snap: Default::default(),
             grid_input: None,
             selected_section: None,
@@ -3597,7 +3673,7 @@ mod tests {
                 Point::new(layout.tracks().center_x(), top + height / 2.),
                 &model
             ),
-            Some(Control::Timeline)
+            Some(Control::ArrangeSeek)
         );
         assert!(
             layout

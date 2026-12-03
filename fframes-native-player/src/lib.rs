@@ -188,7 +188,8 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
                 video.preview_region_lanes(),
                 options.media,
             )?
-            .with_arrangement(video.sample_arrangement())?,
+            .with_arrangement(video.sample_arrangement())?
+            .with_launch_quantization(options.section_launch_quantization),
             save_regions: &save,
             on_selection: &select,
             fps: TVideo::FPS,
@@ -261,6 +262,17 @@ pub fn cli_preview_with_session<'a, 'media: 'a, TVideo: Video + Sync>(
     request: &fframes::PreviewRequest,
     session_dir: Option<&std::path::Path>,
 ) -> Result<(), String> {
+    cli_preview_with_launch_quantization(video, options, request, session_dir, Default::default())
+}
+
+/// Open a CLI preview with a project-specific section launch preference.
+pub fn cli_preview_with_launch_quantization<'a, 'media: 'a, TVideo: Video + Sync>(
+    video: &'a TVideo,
+    options: &fframes::RenderOptions<'a, 'media>,
+    request: &fframes::PreviewRequest,
+    session_dir: Option<&std::path::Path>,
+    section_launch_quantization: SectionLaunchQuantization,
+) -> Result<(), String> {
     let backend = match request.backend.as_str() {
         "auto" => PlayerBackend::Auto,
         "cpu" => PlayerBackend::Cpu,
@@ -295,6 +307,7 @@ pub fn cli_preview_with_session<'a, 'media: 'a, TVideo: Video + Sync>(
         video,
         &PlayerOptions {
             session_dir,
+            section_launch_quantization,
             media: options.media,
             load_system_fonts: options.load_system_fonts,
             default_font: options.default_font,
