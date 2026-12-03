@@ -2185,10 +2185,6 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     && self.config.studio.marquee.is_none() =>
             {
                 let point = self.pointer();
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, dy) => f64::from(dy),
-                    MouseScrollDelta::PixelDelta(delta) => delta.y,
-                };
                 if let Some(ui) = self
                     .presenter
                     .as_ref()
@@ -2238,14 +2234,20 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                         }
                         return;
                     }
-                    let mut scroll = self.config.studio.state.scroll;
-                    ui.scroll(
-                        &self.config.studio,
-                        &mut scroll,
-                        point,
-                        isize::from(dy < 0.) - isize::from(dy > 0.),
-                    );
+                    let (dx, dy, lines) = match delta {
+                        MouseScrollDelta::LineDelta(x, y) => (x, y, true),
+                        MouseScrollDelta::PixelDelta(p) => {
+                            let scale = self.window.as_ref().map_or(1., |w| w.scale_factor());
+                            ((p.x / scale) as f32, (p.y / scale) as f32, false)
+                        }
+                    };
+                    let (scroll, viewport) = ui.scroll(&self.config.studio, point, dx, dy, lines);
                     self.config.studio.state.scroll = scroll;
+                    if viewport != self.config.studio.state.viewport {
+                        self.config.studio.state.viewport = viewport;
+                        self.config.studio.state.follow_playhead = false;
+                        self.refresh_lane_view();
+                    }
                     self.hovered = self.control_under_cursor();
                     self.needs_redraw = true;
                 }

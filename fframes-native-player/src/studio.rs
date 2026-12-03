@@ -1082,6 +1082,26 @@ pub(crate) const PORTRAIT_SIDEBAR_WIDTH: f32 = 360.;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StudioScroll {
     pub audio: usize,
+    partial_rows: f32,
+}
+
+impl StudioScroll {
+    pub fn set_first(&mut self, row: usize) {
+        self.audio = row;
+        self.partial_rows = 0.;
+    }
+
+    fn advance_rows(&mut self, delta: f32, max: usize) {
+        let distance = self.partial_rows + delta;
+        let steps = distance.trunc() as isize;
+        self.audio = self.audio.saturating_add_signed(steps).min(max);
+        self.partial_rows =
+            if (self.audio == 0 && distance < 0.) || (self.audio == max && distance > 0.) {
+                0.
+            } else {
+                distance.fract()
+            };
+    }
 }
 
 /// Normalized visible time interval and lane height of a landscape timeline.
@@ -2477,17 +2497,36 @@ impl StudioLayout {
         (!self.stage.contains(point)).then_some(Control::Bar)
     }
 
-    pub fn scroll(&self, model: &Studio, scroll: &mut StudioScroll, point: Point, steps: isize) {
-        if self.tracks().contains(point) {
-            scroll.audio = scroll
-                .audio
-                .saturating_add_signed(steps)
-                .min(if self.portrait {
-                    model.audio_rows().saturating_sub(self.audio_slots)
-                } else {
-                    self.max_scroll(model)
-                });
+    /// Plain scrolling uses system scroll deltas, independently of zoom gestures.
+    pub fn scroll(
+        &self,
+        model: &Studio,
+        point: Point,
+        dx: f32,
+        dy: f32,
+        lines: bool,
+    ) -> (StudioScroll, TimelineViewport) {
+        let mut scroll = model.state.scroll;
+        let mut viewport = model.state.viewport;
+        let tracks = self.tracks();
+        let mut rows_and_headers = tracks;
+        if !self.portrait {
+            rows_and_headers.left = 0.;
         }
+        if rows_and_headers.contains(point) {
+            let max = if self.portrait {
+                model.audio_rows().saturating_sub(self.audio_slots)
+            } else {
+                self.max_scroll(model)
+            };
+            scroll.advance_rows(if lines { -dy } else { -dy / self.zoom.lane }, max);
+            if !self.portrait && tracks.contains(point) {
+                let pixels = if lines { dx * self.zoom.lane } else { dx };
+                viewport.start = (viewport.start - pixels * viewport.span / tracks.width().max(1.))
+                    .clamp(0., 1. - viewport.span);
+            }
+        }
+        (scroll, viewport)
     }
 
     pub fn focus_hit(&self, point: Point) -> bool {
@@ -4324,6 +4363,20 @@ mod tests {
             scroll.audio = 0;
             model.thumbnails[0] = None;
         }
+    }
+
+    #[test]
+    fn plain_scroll_accumulates_small_deltas_without_sticking_at_edges() {
+        let mut scroll = StudioScroll::default();
+        scroll.advance_rows(-10., 3);
+        for _ in 0..4 {
+            scroll.advance_rows(0.25, 3);
+        }
+        assert_eq!(scroll.audio, 1);
+        scroll.advance_rows(10.5, 3);
+        assert_eq!(scroll.audio, 3);
+        scroll.advance_rows(-1., 3);
+        assert_eq!(scroll.audio, 2);
     }
 
     #[test]

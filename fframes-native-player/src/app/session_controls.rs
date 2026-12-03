@@ -98,7 +98,7 @@ impl App<'_, '_> {
                 let max = layout.max_scroll(studio);
                 let limit = layout.inspector_scroll_limit(studio);
                 if let Some(n) = first_row {
-                    self.config.studio.state.scroll.audio = (n - 1).min(max);
+                    self.config.studio.state.scroll.set_first((n - 1).min(max));
                 }
                 if let Some(n) = inspector {
                     self.config.studio.inspector_scroll = n.clamp(0., limit);
