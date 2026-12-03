@@ -1133,10 +1133,30 @@ pub(crate) enum ViewportAction {
     Reset,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) enum ZoomInput {
+    #[default]
+    Step,
+    Scroll {
+        anchor: f32,
+        magnitude: f32,
+    },
+}
+
+impl ZoomInput {
+    fn scale(self, step: f32) -> f32 {
+        match self {
+            Self::Step => step,
+            Self::Scroll { magnitude, .. } if step < 1. => 1. / magnitude,
+            Self::Scroll { magnitude, .. } => magnitude,
+        }
+    }
+}
+
 impl TimelineViewport {
     fn can_adjust(self, action: ViewportAction, duration: usize) -> bool {
         let mut next = self;
-        next.adjust(action, 0, duration);
+        next.adjust(action, 0, duration, ZoomInput::Step);
         next != self
     }
 
@@ -1153,7 +1173,7 @@ impl TimelineViewport {
     }
 
     /// Scale time around a horizontal fraction of the visible timeline.
-    pub fn zoom_at(&mut self, relative: f32, factor: f32, duration: usize) -> bool {
+    fn zoom_at(&mut self, relative: f32, factor: f32, duration: usize) -> bool {
         let span = (self.span / factor).clamp(1. / duration.clamp(1, 128) as f32, 1.);
         if span == self.span {
             return false;
@@ -1163,14 +1183,20 @@ impl TimelineViewport {
         true
     }
 
-    pub fn scale_rows(&mut self, factor: f32) -> bool {
+    fn scale_rows(&mut self, factor: f32) -> bool {
         let next = (self.lane * factor).clamp(18., 128.);
         let changed = self.lane != next;
         self.lane = next;
         changed
     }
 
-    pub fn adjust(&mut self, action: ViewportAction, frame: usize, duration: usize) {
+    pub fn adjust(
+        &mut self,
+        action: ViewportAction,
+        frame: usize,
+        duration: usize,
+        input: ZoomInput,
+    ) {
         match action {
             ViewportAction::In | ViewportAction::Out => {
                 let factor = if action == ViewportAction::In {
@@ -1185,13 +1211,17 @@ impl TimelineViewport {
                     self.start + self.span * 0.5
                 };
                 let relative = (anchor - self.start) / self.span;
-                self.zoom_at(relative, factor, duration);
+                let relative = match input {
+                    ZoomInput::Scroll { anchor, .. } => anchor,
+                    ZoomInput::Step => relative,
+                };
+                self.zoom_at(relative, input.scale(factor), duration);
             }
             ViewportAction::Taller => {
-                self.scale_rows(1.25);
+                self.scale_rows(input.scale(1.25));
             }
             ViewportAction::Shorter => {
-                self.scale_rows(0.8);
+                self.scale_rows(input.scale(0.8));
             }
             ViewportAction::PanEarlier | ViewportAction::PanLater => {
                 let amount = if action == ViewportAction::PanEarlier {
@@ -3994,7 +4024,10 @@ mod tests {
         model.state.selected_track_height_expanded = true;
         model.state.track_header_width = 203.;
         model.state.preview_height_fraction = Some(0.4);
-        model.state.viewport.adjust(ViewportAction::In, 1200, 4800);
+        model
+            .state
+            .viewport
+            .adjust(ViewportAction::In, 1200, 4800, ZoomInput::Step);
         for (width, height, mode) in [
             (1200., 720., TimelineViewMode::Stems),
             (900., 600., TimelineViewMode::PackedLanes),
@@ -4091,17 +4124,25 @@ mod tests {
         let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
         let duration = 4800;
         let anchor = layout.frame_position(1200, duration);
-        layout.zoom.adjust(ViewportAction::In, 1200, duration);
+        layout
+            .zoom
+            .adjust(ViewportAction::In, 1200, duration, ZoomInput::Step);
         assert_eq!(layout.frame_position(1200, duration), anchor);
         assert_eq!(layout.frame_at(anchor, duration), 1200);
-        layout.zoom.adjust(ViewportAction::PanLater, 1200, duration);
+        layout
+            .zoom
+            .adjust(ViewportAction::PanLater, 1200, duration, ZoomInput::Step);
         assert_eq!(layout.frame_at(anchor, duration), 2400);
         layout.set_stage_height(160., 24);
         let slots = layout.audio_slots;
-        layout.zoom.adjust(ViewportAction::Taller, 1200, duration);
+        layout
+            .zoom
+            .adjust(ViewportAction::Taller, 1200, duration, ZoomInput::Step);
         layout.set_stage_height(160., 24);
         assert!(layout.audio_slots < slots);
-        layout.zoom.adjust(ViewportAction::Reset, 1200, duration);
+        layout
+            .zoom
+            .adjust(ViewportAction::Reset, 1200, duration, ZoomInput::Step);
         assert_eq!(layout.zoom.lane, LANE);
         assert_eq!(layout.frame_position(1200, duration), anchor);
     }
@@ -4238,7 +4279,9 @@ mod tests {
         };
         // A zoomed stem extends off-screen. Its waveform must stay out of the header.
         let mut clipped = StudioLayout::new(800., 800., 4, 1.6).unwrap();
-        clipped.zoom.adjust(ViewportAction::In, 50, 100);
+        clipped
+            .zoom
+            .adjust(ViewportAction::In, 50, 100, ZoomInput::Step);
         let before = draw(&mut clipped, &state, &model, &scroll, 1., false);
         let mut path = PathBuilder::new();
         path.move_to((0., 0.))
@@ -4382,9 +4425,22 @@ mod tests {
     #[test]
     fn scroll_zoom_keeps_pointer_time_and_respects_limits() {
         let mut v = TimelineViewport::default();
-        for factor in [1.01, 1.27, 2., 1000., 0.9, 0.001] {
+        for factor in [1.01_f32, 1.27, 2., 1000., 0.9, 0.001] {
             let anchor = v.start + 0.73 * v.span;
-            v.zoom_at(0.73, factor, 4800);
+            let (action, magnitude) = if factor >= 1. {
+                (ViewportAction::In, factor)
+            } else {
+                (ViewportAction::Out, factor.recip())
+            };
+            v.adjust(
+                action,
+                0,
+                4800,
+                ZoomInput::Scroll {
+                    anchor: 0.73,
+                    magnitude,
+                },
+            );
             assert!((v.start + 0.73 * v.span - anchor).abs() < 1e-6);
             assert!((1. / 128. ..=1.).contains(&v.span));
             assert_eq!(v.lane, LANE);

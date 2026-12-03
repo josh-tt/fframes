@@ -21,7 +21,7 @@ use crate::musical_controls::{GridEdit, GridField};
 use crate::options::PlayerBackend;
 use crate::presenter::Presenter;
 use crate::scheduler::Scheduler;
-use crate::studio::{CycleDrag, CycleDragMode, Studio, StudioLayout};
+use crate::studio::{CycleDrag, CycleDragMode, Studio, StudioLayout, ZoomInput};
 use fframes_skia_renderer::skia_safe::Point;
 
 fn scroll_zoom_delta(delta: MouseScrollDelta, scale: f64) -> (f32, f32) {
@@ -1007,27 +1007,11 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw = true;
     }
 
-    fn zoom_at(&mut self, anchor: f32, factor: f32) -> Result<(), String> {
-        if !(0. ..=1.).contains(&anchor) || !factor.is_finite() || factor <= 0. {
-            return Err(
-                "Expected a viewport fraction from 0 to 1 and a positive finite zoom factor".into(),
-            );
-        }
-        if !self.studio_open || !self.studio_layout().is_some_and(|l| !l.portrait) {
-            return Err("Open the landscape arrange view to zoom".into());
-        }
-        let state = &mut self.config.studio.state;
-        if state
-            .viewport
-            .zoom_at(anchor, factor, self.config.duration_in_frames)
-        {
-            state.follow_playhead = false;
-            self.refresh_lane_view();
-        }
-        Ok(())
+    fn apply_zoom(&mut self, action: crate::studio::ViewportAction) {
+        self.apply_viewport_action(action, ZoomInput::Step);
     }
 
-    fn apply_zoom(&mut self, action: crate::studio::ViewportAction) {
+    fn apply_viewport_action(&mut self, action: crate::studio::ViewportAction, input: ZoomInput) {
         if matches!(
             action,
             crate::studio::ViewportAction::PanEarlier | crate::studio::ViewportAction::PanLater
@@ -1036,11 +1020,22 @@ impl<'s, 'media> App<'s, 'media> {
         }
         let frame = self.playhead() as usize;
         if self.studio_layout().is_some_and(|l| !l.portrait) {
-            self.config
-                .studio
-                .state
+            let state = &mut self.config.studio.state;
+            let previous = state.viewport;
+            state
                 .viewport
-                .adjust(action, frame, self.config.duration_in_frames);
+                .adjust(action, frame, self.config.duration_in_frames, input);
+            if previous == state.viewport {
+                return;
+            }
+            if matches!(input, ZoomInput::Scroll { .. })
+                && matches!(
+                    action,
+                    crate::studio::ViewportAction::In | crate::studio::ViewportAction::Out
+                )
+            {
+                state.follow_playhead = false;
+            }
             self.refresh_lane_view();
             self.needs_redraw = true;
         }
@@ -2220,17 +2215,19 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                                 delta,
                                 self.window.as_ref().map_or(1., |w| w.scale_factor()),
                             );
-                            if x.abs() > y.abs() {
-                                let _ = self.zoom_at(anchor, x.clamp(-7., 7.).exp2());
-                            } else if self
-                                .config
-                                .studio
-                                .state
-                                .viewport
-                                .scale_rows(y.clamp(-7., 7.).exp2())
-                            {
-                                self.refresh_lane_view();
-                            }
+                            use crate::studio::ViewportAction::*;
+                            let (action, amount) = if x.abs() > y.abs() {
+                                (if x > 0. { In } else { Out }, x)
+                            } else {
+                                (if y > 0. { Taller } else { Shorter }, y)
+                            };
+                            self.apply_viewport_action(
+                                action,
+                                ZoomInput::Scroll {
+                                    anchor,
+                                    magnitude: amount.abs().min(7.).exp2(),
+                                },
+                            );
                         }
                         return;
                     }
