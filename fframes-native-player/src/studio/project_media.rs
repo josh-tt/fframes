@@ -201,14 +201,20 @@ impl StudioLayout {
                 if grid { 53. } else { 38. },
             );
             ui.round(icon, AUDIO, 7.);
-            ui.text(
-                "♪",
-                icon.center_x() - 6.,
-                icon.center_y() + 6.,
-                18.,
-                QUIET,
-                false,
-            );
+            // Draw the audio waveform as geometry so it also works without symbol fonts.
+            let scale = if grid { 1.25 } else { 1. };
+            for (i, height) in [6., 14., 22., 11., 5.].into_iter().enumerate() {
+                ui.round(
+                    Rect::from_xywh(
+                        icon.center_x() + ((i as f32 - 2.) * 4.5 - 1.25) * scale,
+                        icon.center_y() - height * scale / 2.,
+                        2.5 * scale,
+                        height * scale,
+                    ),
+                    TEXT,
+                    1.25 * scale,
+                );
+            }
             let x = if grid { r.left + 3. } else { icon.right + 9. };
             let bounds = Rect::from_ltrb(x, r.top, r.right, r.bottom);
             let baseline = r.top + if grid { 72. } else { 16. };
