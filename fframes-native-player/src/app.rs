@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", windows))]
+mod native_menu;
 pub(crate) mod project_controls;
 mod session_controls;
 
@@ -54,6 +56,8 @@ pub(crate) enum FrameReady {
 }
 
 pub(crate) enum PlayerEvent {
+    #[cfg(any(target_os = "macos", windows))]
+    NativeMenu(muda::MenuId),
     Frame(u64, FrameReady),
     Session(
         u64,
@@ -120,6 +124,8 @@ pub(crate) struct AppConfig<'a, 'media> {
 
 pub(crate) struct App<'s, 'media> {
     pub(crate) generation: u64,
+    #[cfg(any(target_os = "macos", windows))]
+    native_menu: Option<native_menu::NativeMenu>,
     config: AppConfig<'s, 'media>,
     scheduler: &'s Scheduler,
     #[cfg(feature = "audio")]
@@ -189,6 +195,8 @@ impl<'s, 'media> App<'s, 'media> {
 
         let mut app = Self {
             generation: 0,
+            #[cfg(any(target_os = "macos", windows))]
+            native_menu: None,
             cycle_enabled: config.cycle_enabled,
             cycle_wrap_active: false,
             scheduler,
@@ -2286,6 +2294,13 @@ impl<'s, 'media> App<'s, 'media> {
 
     pub(crate) fn attach_window(&mut self, window: Rc<Window>) -> crate::PlayerResult<()> {
         window.set_title(self.config.title);
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(w) = &self.config.studio.workspace {
+            self.native_menu = Some(native_menu::NativeMenu::install(
+                &window,
+                &w.lock().unwrap(),
+            )?);
+        }
         self.presenter = Some(Presenter::new(window.clone(), &self.config)?);
         self.window = Some(window);
         self.needs_redraw = true;
@@ -2337,6 +2352,12 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     }
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerEvent) {
         match event {
+            #[cfg(any(target_os = "macos", windows))]
+            PlayerEvent::NativeMenu(id) => {
+                if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {
+                    self.project_menu_action(a);
+                }
+            }
             PlayerEvent::Frame(g, frame) if g == self.generation => self.frame_ready(frame),
             PlayerEvent::Frame(..) => return,
             PlayerEvent::Session(g, session, command, reply) => {

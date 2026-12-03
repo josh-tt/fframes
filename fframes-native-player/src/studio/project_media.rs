@@ -13,7 +13,7 @@ pub(crate) struct ProjectMedia {
 pub(crate) struct MediaEntry {
     pub key: String,
     asset_id: Option<String>,
-    missing: bool,
+    pub(crate) missing: bool,
     duration_seconds: Option<f32>,
     sample_rate: Option<u32>,
     pub tracks: Vec<Usage>,
@@ -217,14 +217,6 @@ impl StudioLayout {
         (!self.portrait && self.stage.left > 0.)
             .then(|| Rect::from_ltrb(0., 0., self.stage.left, self.stage.bottom))
     }
-    fn media_content_panel(&self, model: &Studio) -> Option<Rect> {
-        self.media_panel().map(|mut p| {
-            if model.workspace.is_some() {
-                p.bottom = (p.bottom - 29.).max(0.);
-            }
-            p
-        })
-    }
     fn media_layout_buttons(panel: Rect) -> [(bool, Rect); 2] {
         [false, true].map(|grid| {
             (
@@ -235,7 +227,7 @@ impl StudioLayout {
     }
     pub fn media_hit(&self, point: Point, model: &Studio) -> Option<Control> {
         let panel = self
-            .media_content_panel(model)
+            .media_panel()
             .filter(|p| p.contains(point) && point.y < p.bottom - 6.)?;
         let entries = model.project_media.entries(&model.arrangement);
         if point.y < 40. && Self::auto_rect(panel, model.media_detail.is_some()).contains(point) {
@@ -291,7 +283,7 @@ impl StudioLayout {
     }
     pub fn visible_media_rows(&self, model: &Studio) -> Vec<serde_json::Value> {
         let mut rows = Vec::new();
-        if let Some(p) = self.media_content_panel(model) {
+        if let Some(p) = self.media_panel() {
             if let Some(key) = &model.media_detail {
                 if let Some(entry) = model
                     .project_media
@@ -429,7 +421,7 @@ impl StudioLayout {
         (top - panel.height()).max(0.)
     }
     pub fn reveal_media_sample(&self, model: &Studio, index: usize, scroll: f32) -> f32 {
-        let Some(panel) = self.media_content_panel(model) else {
+        let Some(panel) = self.media_panel() else {
             return scroll;
         };
         let mut next = scroll;
@@ -447,7 +439,7 @@ impl StudioLayout {
         next.clamp(0., limit)
     }
     pub fn media_scroll_limit(&self, model: &Studio) -> f32 {
-        self.media_content_panel(model).map_or(0., |p| {
+        self.media_panel().map_or(0., |p| {
             if let Some(key) = &model.media_detail {
                 model
                     .project_media
@@ -461,7 +453,7 @@ impl StudioLayout {
         })
     }
     pub(super) fn draw_project_media(&self, ui: &Ink, model: &Studio) {
-        let Some(panel) = self.media_content_panel(model) else {
+        let Some(panel) = self.media_panel() else {
             return;
         };
         ui.canvas.save();
@@ -512,7 +504,17 @@ impl StudioLayout {
                 Self::play_icon(ui, Point::new(25., 58.), playing, e.missing);
                 ui.clipped_text(
                     key,
-                    Rect::from_ltrb(49., 42., panel.right - 5., 76.),
+                    Rect::from_ltrb(
+                        49.,
+                        42.,
+                        panel.right
+                            - if model.workspace.is_some() {
+                                if e.missing { 96. } else { 37. }
+                            } else {
+                                5.
+                            },
+                        76.,
+                    ),
                     62.,
                     13.,
                     TEXT,
@@ -619,7 +621,16 @@ impl StudioLayout {
         }
         ui.clipped_text(
             "Project Media",
-            Rect::from_ltrb(10., 0., auto.left, 40.),
+            Rect::from_ltrb(
+                10.,
+                0.,
+                if model.workspace.is_some() {
+                    (panel.right - 118.).min(112.)
+                } else {
+                    auto.left
+                },
+                40.,
+            ),
             24.,
             14.,
             TEXT,

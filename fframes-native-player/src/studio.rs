@@ -2681,6 +2681,10 @@ impl StudioLayout {
         scroll: &StudioScroll,
     ) {
         let ui = Ink::new(canvas, controls);
+        if model.file_menu && model.workspace.is_some() {
+            self.draw_project_menu(&ui, model);
+            return;
+        }
         self.draw_cached_timeline(&ui, state, model, scroll);
         if !self.portrait
             && model
@@ -3748,6 +3752,55 @@ mod tests {
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
+        }
+    }
+
+    #[test]
+    fn recent_project_rows_open_or_forget_independently() {
+        use crate::projects::{MenuAction, Recent, Workspace};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::new(tmp.path().to_owned()).unwrap();
+        for (i, name) in ["Metro Contact", "Glass Hours", "Percussion Studies"]
+            .iter()
+            .enumerate()
+        {
+            let path = tmp.path().join(name).join("Project.json");
+            if i < 2 {
+                std::fs::create_dir(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, b"{}").unwrap();
+            }
+            ws.recents.push(Recent {
+                id: i.to_string(),
+                title: name.to_string(),
+                path,
+            });
+        }
+        let mut m = studio();
+        m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(ws)));
+        m.file_menu = true;
+        let l = StudioLayout::new(840., 520., 2, 1.6).unwrap();
+        let controls = Controls::new();
+        let info = ImageInfo::new_n32_premul((840, 520), None);
+        let mut surface = surfaces::raster(&info, None, None).unwrap();
+        l.draw_project_menu(&Ink::new(surface.canvas(), &controls), &m);
+        for (i, a) in [
+            MenuAction::Recent(0),
+            MenuAction::Forget(0),
+            MenuAction::Recent(2),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let point = Point::new(
+                if i == 1 { 700. } else { 210. },
+                if i == 2 { 289. } else { 182. },
+            );
+            assert_eq!(l.project_hit(point, &m), Some(Control::ProjectAction(*a)));
+        }
+        if let Some(path) = std::env::var_os("FFRAMES_CHOOSER_TEST_PIXELS") {
+            let mut pixels = vec![0; 840 * 520 * 4];
+            assert!(surface.read_pixels(&info, &mut pixels, 840 * 4, (0, 0)));
+            std::fs::write(path, pixels).unwrap();
         }
     }
 

@@ -1,79 +1,140 @@
 use super::*;
 use crate::projects::MenuAction;
-impl StudioLayout {
-    fn file_button(&self) -> Rect {
-        Rect::from_xywh(self.stage.left + 6., self.stage.bottom - 34., 48., 26.)
+
+// All chooser geometry is shared between painting and hit testing.
+struct Chooser {
+    left: f32,
+    right: f32,
+    top: f32,
+    row: f32,
+}
+impl Chooser {
+    fn new(width: f32, height: f32, count: usize) -> Self {
+        let inset = (width * 0.06).clamp(12., 48.);
+        let span = (width - inset * 2.).clamp(1., 630.);
+        let row = ((height - 170.) / count.max(1) as f32).clamp(20., 54.);
+        let top = ((height - 155. - row * count.max(1) as f32) * 0.26).clamp(12., 98.);
+        Self {
+            left: (width - span) / 2.,
+            right: (width + span) / 2.,
+            top,
+            row,
+        }
     }
+    fn recent(&self, i: usize) -> Rect {
+        Rect::from_xywh(
+            self.left,
+            self.top + 100. + self.row * i as f32,
+            self.right - self.left,
+            self.row,
+        )
+    }
+}
+
+impl StudioLayout {
     fn project_widgets(&self, m: &Studio) -> Vec<(MenuAction, String, Rect)> {
         use MenuAction::*;
-        let Some(w) = &m.workspace else { return vec![] };
-        let w = w.lock().unwrap();
-        let mut out = vec![(Menu, "File".into(), self.file_button())];
+        let Some(host) = &m.workspace else {
+            return vec![];
+        };
+        let mut out = Vec::new();
         if !m.file_menu {
-            if w.current.is_some()
-                && let Some(p) = self.media_panel()
-            {
-                let mut actions = vec![(Import, "Import"), (AddTrack, "+ Track")];
-                if m.media_detail.is_some() || m.media_highlight.is_some() {
-                    actions.extend([(Place, "Place"), (Relink, "Relink")]);
-                }
-                let width = (p.width() - 8.) / actions.len() as f32;
-                for (i, (a, s)) in actions.into_iter().enumerate() {
+            #[cfg(not(any(target_os = "macos", windows)))]
+            out.push((
+                Menu,
+                "File".into(),
+                Rect::from_xywh(self.stage.left + 6., self.stage.bottom - 34., 48., 26.),
+            ));
+            if let Some(p) = self.media_panel() {
+                if let Some(key) = m.media_detail.as_ref() {
+                    let missing = m
+                        .project_media
+                        .entries(&m.arrangement)
+                        .iter()
+                        .any(|e| &e.key == key && e.missing);
+                    #[cfg(any(target_os = "macos", windows))]
                     out.push((
-                        a,
-                        s.into(),
-                        Rect::from_xywh(4. + i as f32 * width, p.bottom - 27., width - 2., 23.),
+                        SampleActions,
+                        "…".into(),
+                        Rect::from_xywh(p.right - 34., 46., 26., 24.),
+                    ));
+                    #[cfg(not(any(target_os = "macos", windows)))]
+                    out.push((
+                        Place,
+                        "Place".into(),
+                        Rect::from_xywh(p.right - 100., 46., 48., 24.),
+                    ));
+                    if missing || cfg!(not(any(target_os = "macos", windows))) {
+                        out.push((
+                            Relink,
+                            "Relink…".into(),
+                            Rect::from_xywh(
+                                p.right
+                                    - if cfg!(any(target_os = "macos", windows)) {
+                                        93.
+                                    } else {
+                                        53.
+                                    },
+                                46.,
+                                51.,
+                                24.,
+                            ),
+                        ));
+                    }
+                } else {
+                    out.push((
+                        Import,
+                        "+".into(),
+                        Rect::from_xywh((p.right - 118.).min(112.), 8., 24., 24.),
                     ));
                 }
             }
             return out;
         }
-        out.clear();
-        let width = (self.timeline.width() - 20.).min(550.);
-        let left = (self.timeline.width() - width) * 0.5;
-        let mut y = 42.;
-        let height = ((self.timeline.bottom - 48.) / (4 + w.recents.len()) as f32).clamp(15., 32.);
-        for (action, label) in [
-            (New, "New Project…"),
-            (Open, "Open Project…"),
-            (SaveAs, "Save As…"),
-            (Dismiss, "Back to song"),
+        let w = host.lock().unwrap();
+        let g = Chooser::new(self.timeline.width(), self.timeline.bottom, w.recents.len());
+        for (a, label, x, width) in [
+            (New, "New Project…", g.left, 102.),
+            (Open, "Open…", g.left + 110., 71.),
         ] {
-            if w.current.is_none() && matches!(action, SaveAs | Dismiss) {
-                continue;
-            }
-            out.push((
-                action,
-                label.into(),
-                Rect::from_xywh(left, y, width, height - 1.),
-            ));
-            y += height;
+            out.push((a, label.into(), Rect::from_xywh(x, g.top + 32., width, 28.)));
         }
-        y += 3.;
+        if w.current.is_some() {
+            out.push((
+                Dismiss,
+                "Back to song".into(),
+                Rect::from_xywh(g.right - 84., g.top + 32., 84., 28.),
+            ));
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if w.current.is_some() {
+            out.push((
+                SaveAs,
+                "Save As…".into(),
+                Rect::from_xywh(g.left + 186., g.top + 32., 74., 28.),
+            ));
+            out.push((
+                AddTrack,
+                "+ Track".into(),
+                Rect::from_xywh(g.left + 264., g.top + 32., 64., 28.),
+            ));
+        }
         for (i, r) in w.recents.iter().enumerate() {
+            let row = g.recent(i);
             out.push((
                 Recent(i),
-                format!(
-                    "{}{}   ·   {}",
-                    if r.path.is_file() { "" } else { "Locate…  " },
-                    r.title,
-                    r.path.parent().unwrap_or(&r.path).display()
-                ),
-                Rect::from_xywh(left, y, width - 68., height - 1.),
+                r.title.clone(),
+                Rect::from_ltrb(row.left, row.top, row.right - 62., row.bottom),
             ));
             out.push((
                 Forget(i),
                 "Remove".into(),
-                Rect::from_xywh(left + width - 66., y, 66., height - 1.),
+                Rect::from_ltrb(row.right - 62., row.top, row.right, row.bottom),
             ));
-            y += height;
         }
         out
     }
     pub(super) fn project_hit(&self, p: Point, m: &Studio) -> Option<Control> {
-        if m.workspace.is_none() {
-            return None;
-        }
         self.project_widgets(m)
             .into_iter()
             .rev()
@@ -82,23 +143,93 @@ impl StudioLayout {
             .or_else(|| m.file_menu.then_some(Control::Bar))
     }
     pub(super) fn draw_project_menu(&self, ui: &Ink, m: &Studio) {
-        if m.workspace.is_none() {
-            return;
-        }
+        let Some(host) = &m.workspace else { return };
+        let widgets = self.project_widgets(m);
         if m.file_menu {
+            let w = host.lock().unwrap();
+            let g = Chooser::new(self.timeline.width(), self.timeline.bottom, w.recents.len());
             ui.fill(
                 Rect::from_ltrb(0., 0., self.timeline.right, self.timeline.bottom),
                 SURFACE,
             );
-            ui.text("Projects   /   Recent Projects", 12., 26., 16., TEXT, true);
+            ui.text("Projects", g.left, g.top + 19., 23., TEXT, true);
+            ui.text("Recent projects", g.left, g.top + 89., 13., QUIET, true);
+            if w.recents.is_empty() {
+                let r = g.recent(0);
+                ui.round(r, CANVAS, 6.);
+                ui.text(
+                    "Recently opened songs will appear here.",
+                    r.left + 14.,
+                    r.center_y() + 4.,
+                    12.,
+                    QUIET,
+                    false,
+                );
+            }
+            for (i, recent) in w.recents.iter().enumerate() {
+                let r = g.recent(i);
+                ui.fill(Rect::from_xywh(r.left, r.top, r.width(), 1.), LINE);
+                let dir = recent.path.parent().unwrap_or(&recent.path);
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let path = home
+                    .as_ref()
+                    .and_then(|h| dir.strip_prefix(h).ok())
+                    .map_or_else(
+                        || dir.display().to_string(),
+                        |p| format!("~/{}", p.display()),
+                    );
+                let missing = !recent.path.is_file();
+                let title = if missing {
+                    format!("{}   ·   Locate…", recent.title)
+                } else {
+                    recent.title.clone()
+                };
+                let b = Rect::from_ltrb(r.left + 9., r.top, r.right - 66., r.bottom);
+                let two = r.height() >= 38.;
+                ui.clipped_text(
+                    &title,
+                    b,
+                    r.center_y() + if two { -2. } else { 4. },
+                    14.,
+                    TEXT,
+                    true,
+                );
+                if two {
+                    ui.clipped_text(&path, b, r.center_y() + 15., 11., QUIET, false);
+                }
+            }
         }
-        for (a, label, r) in self.project_widgets(m) {
-            if m.file_menu && a == MenuAction::Menu {
+        for (a, label, r) in widgets {
+            use MenuAction::*;
+            if matches!(a, Recent(_)) {
                 continue;
             }
-            ui.round(r, LINE, 4.);
-            let b = Rect::from_ltrb(r.left + 4., r.top, r.right - 2., r.bottom);
-            ui.clipped_text(&label, b, r.center_y() + 4., 12., TEXT, false);
+            let quiet = matches!(a, Forget(_) | Dismiss);
+            if !quiet {
+                ui.round(r, if a == New { LINE } else { AUDIO }, 5.);
+            }
+            let mut f = ui.font.clone();
+            let size = if a == Import || label == "…" {
+                17.
+            } else {
+                12.
+            };
+            f.set_size(size);
+            let width = f.measure_str(&label, None).0;
+            let b = Rect::from_ltrb(
+                (r.center_x() - width * 0.5).max(r.left),
+                r.top,
+                r.right,
+                r.bottom,
+            );
+            ui.clipped_text(
+                &label,
+                b,
+                r.center_y() + size * 0.34,
+                size,
+                if quiet { QUIET } else { TEXT },
+                false,
+            );
         }
     }
 }

@@ -243,6 +243,13 @@ impl ProjectWindow {
         let identity = workspace
             .as_ref()
             .map(|w| w.lock().unwrap().session.clone());
+        #[cfg(any(target_os = "macos", windows))]
+        if workspace.is_some() && generation == 1 {
+            let proxy = event_loop.create_proxy();
+            muda::MenuEvent::set_event_handler(Some(move |e: muda::MenuEvent| {
+                let _ = proxy.send_event(PlayerEvent::NativeMenu(e.id));
+            }));
+        }
         app.set_workspace(workspace.clone(), self.resume.take());
         if let Some(window) = self.window.take() {
             app.attach_window(window)?;

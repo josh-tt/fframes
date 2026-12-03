@@ -249,6 +249,8 @@ pub(crate) enum MenuAction {
     Open,
     SaveAs,
     Import,
+    #[cfg(any(target_os = "macos", windows))]
+    SampleActions,
     Relink,
     AddTrack,
     Place,

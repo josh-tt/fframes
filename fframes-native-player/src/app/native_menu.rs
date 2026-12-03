@@ -1,0 +1,140 @@
+//! Platform menu lifetime follows the attached project window.
+use super::*;
+use crate::projects::MenuAction;
+use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem as Standard, Submenu};
+use std::collections::HashMap;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+pub(crate) struct NativeMenu {
+    root: Menu,
+    recent: Submenu,
+    actions: HashMap<muda::MenuId, MenuAction>,
+    recent_ids: Vec<muda::MenuId>,
+    #[cfg(windows)]
+    hwnd: isize,
+}
+
+impl NativeMenu {
+    pub(super) fn install(
+        window: &Window,
+        w: &crate::projects::Workspace,
+    ) -> crate::PlayerResult<Self> {
+        let root = muda::Menu::new();
+        let file = Submenu::new("File", true);
+        let recent = Submenu::new("Open Recent", true);
+        let track = Submenu::new("Track", true);
+        #[cfg(target_os = "macos")]
+        {
+            let app = Submenu::new("fframes Projects", true);
+            app.append_items(&[
+                &Standard::hide(None),
+                &Standard::separator(),
+                &Standard::quit(None),
+            ])
+            .unwrap();
+            root.append(&app).unwrap();
+        }
+        let mut actions = HashMap::new();
+        let mut add = |sub: &Submenu, label: &str, on: bool, a| {
+            let item = MenuItem::new(label, on, None);
+            actions.insert(item.id().clone(), a);
+            sub.append(&item).unwrap();
+        };
+        use MenuAction::*;
+        let open = w.current.is_some();
+        add(&file, "New Project…", true, New);
+        add(&file, "Open Project…", true, Open);
+        file.append(&recent).unwrap();
+        add(&file, "Project Chooser…", true, Menu);
+        file.append(&Standard::separator()).unwrap();
+        add(&file, "Save As…", open, SaveAs);
+        add(&file, "Import Audio…", open, Import);
+        add(&track, "Add Audio Track", open, AddTrack);
+        root.append_items(&[&file, &track]).unwrap();
+        #[cfg(windows)]
+        let hwnd = {
+            let RawWindowHandle::Win32(h) = window.window_handle()?.as_raw() else {
+                return Err(PlayerError::Window("Expected Win32 window".into()));
+            };
+            let hwnd = h.hwnd.get();
+            unsafe { root.init_for_hwnd(hwnd) }.map_err(|e| PlayerError::Window(e.to_string()))?;
+            hwnd
+        };
+        #[cfg(target_os = "macos")]
+        {
+            let _ = window;
+            root.init_for_nsapp();
+        }
+        let mut menu = Self {
+            root,
+            recent,
+            actions,
+            recent_ids: Vec::new(),
+            #[cfg(windows)]
+            hwnd,
+        };
+        menu.update_recent(w);
+        Ok(menu)
+    }
+    pub(super) fn update_recent(&mut self, w: &crate::projects::Workspace) {
+        while self.recent.remove_at(0).is_some() {}
+        for id in self.recent_ids.drain(..) {
+            self.actions.remove(&id);
+        }
+        self.recent.set_enabled(!w.recents.is_empty());
+        for (i, r) in w.recents.iter().enumerate() {
+            let label = if r.path.is_file() {
+                r.title.clone()
+            } else {
+                format!("Locate {}…", r.title)
+            };
+            let item = MenuItem::new(label, true, None);
+            self.actions
+                .insert(item.id().clone(), MenuAction::Recent(i));
+            self.recent_ids.push(item.id().clone());
+            self.recent.append(&item).unwrap();
+        }
+    }
+    pub(super) fn action(&self, id: &muda::MenuId) -> Option<MenuAction> {
+        self.actions.get(id).copied().or(match id.0.as_str() {
+            "sample-place" => Some(MenuAction::Place),
+            "sample-relink" => Some(MenuAction::Relink),
+            _ => None,
+        })
+    }
+    pub(super) fn sample(window: &Window, place: bool) {
+        let menu = Menu::new();
+        let a = MenuItem::with_id(
+            "sample-place",
+            "Place on Selected Track at Playhead",
+            place,
+            None,
+        );
+        let b = MenuItem::with_id("sample-relink", "Relink File…", true, None);
+        menu.append_items(&[&a, &b]).unwrap();
+        let Ok(h) = window.window_handle() else {
+            return;
+        };
+        match h.as_raw() {
+            #[cfg(target_os = "macos")]
+            RawWindowHandle::AppKit(h) => unsafe {
+                menu.show_context_menu_for_nsview(h.ns_view.as_ptr(), None);
+            },
+            #[cfg(windows)]
+            RawWindowHandle::Win32(h) => unsafe {
+                menu.show_context_menu_for_hwnd(h.hwnd.get(), None);
+            },
+            _ => {}
+        }
+    }
+}
+impl Drop for NativeMenu {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            let _ = self.root.remove_for_hwnd(self.hwnd);
+        }
+        #[cfg(target_os = "macos")]
+        self.root.remove_for_nsapp();
+    }
+}

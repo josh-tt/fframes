@@ -169,7 +169,13 @@ impl App<'_, '_> {
                 let song = document::save_as(w.song()?, &folder)?;
                 w.open(song)?;
             }
-            RemoveRecentProject { id } => w.remove_recent(&id)?,
+            RemoveRecentProject { id } => {
+                w.remove_recent(&id)?;
+                #[cfg(any(target_os = "macos", windows))]
+                if let Some(menu) = self.native_menu.as_mut() {
+                    menu.update_recent(&w);
+                }
+            }
             LocateRecentProject { id, path } => w.locate_recent(&id, &path)?,
             ImportAudio { path } => created = Some(w.import(&path, None)?),
             RelinkAsset { asset_id, path } => created = Some(w.import(&path, Some(&asset_id))?),
@@ -209,9 +215,7 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
-            Menu | Dismiss => Some(C::SetFileMenu {
-                open: a == Menu && !self.config.studio.file_menu,
-            }),
+            Menu | Dismiss => Some(C::SetFileMenu { open: a == Menu }),
             New => dest().map(|folder| C::NewProject { folder }),
             Open => chooser().pick_file().map(|path| C::OpenProject { path }),
             SaveAs => dest().map(|folder| C::SaveProjectAs { folder }),
@@ -231,6 +235,25 @@ impl App<'_, '_> {
                             .map(|path| C::LocateRecentProject { id: r.id, path })
                     }
                 })
+            }
+            #[cfg(any(target_os = "macos", windows))]
+            SampleActions => {
+                let s = &self.config.studio;
+                let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
+                let available = s
+                    .project_media
+                    .entries(&s.arrangement)
+                    .iter()
+                    .any(|e| Some(&e.key) == key && !e.missing);
+                if let Some(win) = &self.window {
+                    super::native_menu::NativeMenu::sample(
+                        win,
+                        available
+                            && s.active_arrangement_track()
+                                .is_some_and(|t| !t.state.locked),
+                    );
+                }
+                None
             }
             Place | Relink => {
                 let s = &self.config.studio;
