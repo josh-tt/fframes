@@ -157,6 +157,11 @@ impl App<'_, '_> {
         let mut created = None;
         use crate::projects::library::{Source, parse};
         match cmd {
+            RollRegions {
+                track,
+                entire_track,
+                region,
+            } => return w.roll(&track, entire_track, &region),
             RegisterLibrary { path } => {
                 created = Some(w.start_scan(&path)?);
                 w.refresh_browser()?;
@@ -195,7 +200,7 @@ impl App<'_, '_> {
                 return Err("Audio unavailable".into());
                 #[cfg(feature = "audio")]
                 {
-                    let audio = self.audio.ok_or("Audio unavailable")?;
+                    let audio = self.audition_output.ok_or("Audio unavailable")?;
                     if let Some(key) = sample {
                         let source = Source::parse(&key)?;
                         let scopes = parse(&scope)?;
@@ -282,6 +287,31 @@ impl App<'_, '_> {
                 }
             }
 
+            SetRollMenu { track } => {
+                if let Some(id) = track {
+                    let s = &self.config.studio;
+                    if !matches!(
+                        s.view_mode(),
+                        crate::studio::TimelineViewMode::Regions
+                            | crate::studio::TimelineViewMode::Tracks
+                    ) || s.file_menu
+                        || w.browser.is_some()
+                    {
+                        return Err("Open the Regions or Tracks view to show a track menu".into());
+                    }
+                    let row = s.row_for_track(&id).ok_or("Unknown track")?;
+                    let index = s
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .position(|t| t.id == id)
+                        .ok_or("Unknown track")?;
+                    self.select_track(row);
+                    self.config.studio.roll_menu = Some(index);
+                } else {
+                    self.config.studio.roll_menu = None;
+                }
+            }
             GetProject => {}
             SetFileMenu { open } => {
                 if open {
@@ -324,6 +354,13 @@ impl App<'_, '_> {
         let mut value = w.info();
         value["library_audition"] = json!(w.auditioning);
         value["library_browser"] = json!(w.browser);
+        value["roll_menu_track"] = json!(
+            self.config
+                .studio
+                .roll_menu
+                .and_then(|i| self.config.studio.arrangement.tracks.get(i))
+                .map(|t| &t.id)
+        );
         value["file_menu_open"] = json!(self.config.studio.file_menu);
         value["created_id"] = json!(created);
         Ok(value)
@@ -352,6 +389,39 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            HeaderDice(i) | RollAll(i) | RollSelected(i) | HeaderLibraries(i)
+            | HeaderRollMenu(i) => {
+                let s = &self.config.studio;
+                let Some(track) = s.arrangement.tracks.get(i) else {
+                    return;
+                };
+                let id = track.id.clone();
+                let selected: Vec<_> = track
+                    .regions
+                    .iter()
+                    .filter(|r| s.selection.contains(&r.id))
+                    .map(|r| r.id.clone())
+                    .collect();
+                match a {
+                    HeaderLibraries(_) => Some(C::SetLibraryBrowser {
+                        open: true,
+                        track: Some(id),
+                        query: String::new(),
+                        offset: 0,
+                        scope: vec![],
+                    }),
+                    HeaderRollMenu(_) => Some(C::SetRollMenu { track: Some(id) }),
+                    _ => {
+                        let entire = matches!(a, RollAll(_))
+                            || (matches!(a, HeaderDice(_)) && selected.is_empty());
+                        Some(C::RollRegions {
+                            track: id,
+                            entire_track: entire,
+                            region: if entire { vec![] } else { selected },
+                        })
+                    }
+                }
+            }
             SongLibraries | TrackLibraries => {
                 let track = if a == TrackLibraries {
                     self.config

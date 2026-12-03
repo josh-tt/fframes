@@ -46,7 +46,7 @@ fn safe(path: &str) -> bool {
             .split('/')
             .all(|s| !s.is_empty() && s != "." && s != ".." && !s.contains(['\\', ':', '\0']))
 }
-fn under(file: &str, dir: &str) -> bool {
+pub(super) fn under(file: &str, dir: &str) -> bool {
     dir.is_empty() || file.strip_prefix(dir).is_some_and(|s| s.starts_with('/'))
 }
 type Index = (Vec<String>, Vec<String>);
@@ -101,7 +101,7 @@ impl Catalog {
             &serde_json::to_vec(self).map_err(|e| e.to_string())?,
         )
     }
-    fn owns(&self, lib: &Library, relative: &str) -> bool {
+    pub(super) fn owns(&self, lib: &Library, relative: &str) -> bool {
         let p = lib.root.join(relative);
         !self
             .libraries
@@ -320,7 +320,7 @@ impl Workspace {
         self.catalog = cat;
         Ok(())
     }
-    fn resolved<'a>(
+    pub(super) fn resolved<'a>(
         &'a self,
         track: Option<&str>,
         overrides: Option<&'a [Source]>,

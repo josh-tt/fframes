@@ -228,3 +228,69 @@ fn registered_child_owns_search_tree_and_file_resolution() {
         .is_ok()
     );
 }
+
+#[test]
+fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let folder = dir.join("Pack");
+    fs::create_dir(&folder).unwrap();
+    wave(&folder.join("one.wav"), 100);
+    wave(&dir.join("external.wav"), 100);
+    let mut w = Workspace::new(dir.join("prefs")).unwrap();
+    w.open(document::new_project(&dir.join("Song")).unwrap())
+        .unwrap();
+    let t = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    let other = w.add_track(None).unwrap();
+    let old = w.import(&dir.join("external.wav"), None).unwrap();
+    let a = w.place(&old, &t, 0.01).unwrap();
+    let b = w.place(&old, &t, 1.01).unwrap();
+    let c = w.place(&old, &other, 0.).unwrap();
+    let root = w.register_library(&folder).unwrap();
+    w.set_pool(
+        Some(&t),
+        Some(vec![Source {
+            library: root,
+            path: "".into(),
+        }]),
+    )
+    .unwrap();
+    let original = w.song().unwrap().bytes.clone();
+    assert!(w.roll(&t, true, &[]).is_err());
+    assert!(w.roll(&t, false, &[c]).is_err());
+    assert_eq!(w.song().unwrap().bytes, original);
+    wave(&folder.join("two.wav"), 300);
+    w.register_library(&folder).unwrap();
+    let change = w.roll(&t, false, &[a, b]).unwrap();
+    let changes = change["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0]["new_asset_id"], changes[1]["new_asset_id"]);
+    assert_ne!(changes[0]["new_asset_id"], old);
+    let new = changes[0]["new_asset_id"].as_str().unwrap().to_string();
+    let check = |w: &Workspace, key: &str| {
+        let d = &w.song().unwrap().doc;
+        let rs = &d.arrangement.tracks[0].regions;
+        assert_eq!(rs[0].sample, key);
+        assert_eq!(rs[0].start, 0.01);
+        assert_eq!(rs[1].sample, key);
+        assert_eq!(d.arrangement.tracks[1].regions[0].sample, old);
+    };
+    check(&w, &new);
+    fs::rename(&folder, dir.join("offline")).unwrap();
+    assert!(w.roll(&t, true, &[]).is_err());
+    w.replay(false).unwrap();
+    check(&w, &old);
+    w.replay(true).unwrap();
+    check(&w, &new);
+    assert_eq!(
+        Loaded::open(&dir.join("Song"))
+            .unwrap()
+            .doc
+            .arrangement
+            .tracks[0]
+            .regions[0]
+            .sample,
+        new
+    );
+}

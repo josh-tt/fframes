@@ -239,6 +239,21 @@ impl ProjectWindow {
             audio.as_ref(),
         );
 
+        // An empty arrangement uses the wall clock but can still preview library files.
+        #[cfg(feature = "audio")]
+        let audition_only = if audio.is_none()
+            && timeline.audio_map.is_none()
+            && options.audio
+            && workspace.is_some()
+        {
+            crate::audio::AudioOutput::new().ok()
+        } else {
+            None
+        };
+        #[cfg(feature = "audio")]
+        {
+            app.audition_output = audio.as_ref().or(audition_only.as_ref());
+        }
         app.generation = generation;
         let identity = workspace
             .as_ref()

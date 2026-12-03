@@ -4,6 +4,8 @@ For project creation, autosave, recent songs, imported media and live document c
 
 The track inspector shows the effective sample pool. Click it to browse the same candidates available through the [live library commands](AI_COMMANDS.md#sample-libraries).
 
+In portable songs, Regions and Tracks have a dice button and a library menu on each track header. The dice rolls selected regions on that track, or all its regions when none there are selected. Packed lanes have no track-level controls. The [live command inventory](AI_COMMANDS.md) covers library browsing, audition, assignment and Roll.
+
 ## Implemented
 
 The local preview work began at upstream commit `356429f`. The native player uses Rust, winit and Skia. Its upper panel renders the project's video scene. Its lower panel draws the interactive timeline.

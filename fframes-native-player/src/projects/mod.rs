@@ -1,6 +1,7 @@
 //! The native song workspace and document lifecycle.
 pub mod document;
 pub mod library;
+mod roll;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
 use serde::{Deserialize, Serialize};
@@ -267,6 +268,11 @@ impl Workspace {
 pub(crate) enum MenuAction {
     SongLibraries,
     TrackLibraries,
+    HeaderRollMenu(usize),
+    HeaderDice(usize),
+    RollSelected(usize),
+    RollAll(usize),
+    HeaderLibraries(usize),
     LibraryRegister,
     SpliceFolder,
     TreeSelect(usize),

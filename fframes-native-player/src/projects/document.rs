@@ -67,7 +67,7 @@ pub(super) fn supported(p: &Path) -> bool {
         .contains(&e.to_ascii_lowercase().as_str())
     })
 }
-fn decode(p: &Path) -> Result<AudioData<'static>> {
+pub(super) fn decode(p: &Path) -> Result<AudioData<'static>> {
     if !supported(p) {
         return Err("Unsupported audio file".into());
     }
@@ -198,7 +198,7 @@ impl Document {
         }
         Ok(next)
     }
-    fn asset(&self, name: &str) -> Asset {
+    pub(super) fn asset(&self, name: &str) -> Asset {
         let aid = id();
         let file = Path::new(name);
         let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("wav");
@@ -223,7 +223,7 @@ impl Document {
         }
     }
 }
-fn checked_file(root: &Path, a: &Asset) -> Result<PathBuf> {
+pub(super) fn checked_file(root: &Path, a: &Asset) -> Result<PathBuf> {
     let p = root.join(&a.path);
     if p.exists() && !fs::canonicalize(&p).map_err(err)?.starts_with(root) {
         return Err("Media escapes project folder".into());

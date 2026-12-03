@@ -130,6 +130,8 @@ pub(crate) struct App<'s, 'media> {
     scheduler: &'s Scheduler,
     #[cfg(feature = "audio")]
     audio: Option<&'s crate::audio::AudioOutput>,
+    #[cfg(feature = "audio")]
+    pub(super) audition_output: Option<&'s crate::audio::AudioOutput>,
 
     pub(crate) window: Option<Rc<Window>>,
     /// The tree on screen. Skia copies its video frames to the GPU during the flush.
@@ -202,6 +204,8 @@ impl<'s, 'media> App<'s, 'media> {
             scheduler,
             #[cfg(feature = "audio")]
             audio,
+            #[cfg(feature = "audio")]
+            audition_output: audio,
             window: None,
             presenter: None,
             redraw_pending: false,
@@ -601,14 +605,15 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
             #[cfg(feature = "audio")]
-            if w.auditioning.is_some() && !self.audio.is_some_and(|a| a.audition_active()) {
+            if w.auditioning.is_some() && !self.audition_output.is_some_and(|a| a.audition_active())
+            {
                 w.auditioning = None;
                 self.needs_redraw = true;
             }
         }
         #[cfg(feature = "audio")]
         if self.config.studio.media_playing.is_some()
-            && !self.audio.is_some_and(|a| a.audition_active())
+            && !self.audition_output.is_some_and(|a| a.audition_active())
         {
             self.config.studio.media_playing = None;
             self.config.studio.media_playing_region = None;
@@ -737,6 +742,13 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        if self.config.studio.roll_menu.is_some()
+            && matches!(event.logical_key.as_ref(), Key::Named(NamedKey::Escape))
+        {
+            self.config.studio.roll_menu = None;
+            self.needs_redraw = true;
+            return;
+        }
         let browser = self
             .config
             .studio
@@ -1141,7 +1153,7 @@ impl<'s, 'media> App<'s, 'media> {
     fn audition_media(&mut self, key: Option<String>) -> Result<(), String> {
         #[cfg(feature = "audio")]
         {
-            let audio = self.audio.ok_or("Audio output unavailable")?;
+            let audio = self.audition_output.ok_or("Audio output unavailable")?;
             let sample = match &key {
                 Some(k) => match self.config.media.and_then(|m| m.resolve_audio(k)) {
                     Some(fframes::AudioData::Preloaded(s)) => Some(s),
@@ -1318,13 +1330,7 @@ impl<'s, 'media> App<'s, 'media> {
         if self.studio_open
             && let Some(layout) = self.studio_layout()
         {
-            return layout
-                .header_at(
-                    point,
-                    &self.config.studio,
-                    self.config.studio.state.scroll.audio,
-                )
-                .or_else(|| layout.hit(point, &self.config.studio));
+            return layout.hit(point, &self.config.studio);
         }
         if self.controls_visible
             && let Some(control) = self
@@ -1494,6 +1500,10 @@ impl<'s, 'media> App<'s, 'media> {
 
         let hovered = self.control_under_cursor();
         if hovered != self.hovered {
+            self.config.studio.dice_hover = match hovered {
+                Some(Control::ProjectAction(crate::projects::MenuAction::HeaderDice(i))) => Some(i),
+                _ => None,
+            };
             self.hovered = hovered;
             self.needs_redraw = true;
 
@@ -1551,6 +1561,12 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_pressed(&mut self) {
         let control = self.control_under_cursor();
+        if self.config.studio.roll_menu.take().is_some() {
+            self.needs_redraw = true;
+            if !matches!(control, Some(Control::ProjectAction(_))) {
+                return;
+            }
+        }
         if !matches!(control, Some(Control::GridField(_))) {
             self.last_grid_click = None;
         }
@@ -2556,6 +2572,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 self.needs_redraw = true;
             }
             WindowEvent::CursorLeft { .. } => {
+                self.config.studio.dice_hover = None;
                 self.cursor_inside = false;
                 if self.hovered.take().is_some() {
                     self.needs_redraw = true;

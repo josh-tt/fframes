@@ -52,6 +52,8 @@ pub(crate) struct RegionMarquee {
 pub(crate) struct Studio {
     pub workspace: Option<crate::projects::Shared>,
     pub file_menu: bool,
+    pub roll_menu: Option<usize>,
+    pub dice_hover: Option<usize>,
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
     pub selection: std::collections::BTreeSet<String>,
@@ -273,6 +275,8 @@ impl Studio {
             choosing_source: false,
             workspace: None,
             file_menu: false,
+            roll_menu: None,
+            dice_hover: None,
             project_media,
             media_grid: false,
             media_detail: None,
@@ -1784,7 +1788,7 @@ impl StudioLayout {
 
     fn header_buttons(&self, top: f32, height: f32) -> [(crate::controls::TrackButton, Rect); 3] {
         use crate::controls::TrackButton::*;
-        let width = ((self.track_header_width - 8.) / 3.).clamp(10., 24.);
+        let width = ((self.track_header_width - 8.) / 5.).clamp(7., 24.);
         let size = (height - 4.).clamp(10., 22.);
         let left = self.track_header_width - 6. - 3. * width;
         [Mute, Solo, Lock].map(|button| {
@@ -2430,6 +2434,9 @@ impl StudioLayout {
             return Some(control);
         }
         if let Some(control) = self.media_hit(point, model) {
+            return Some(control);
+        }
+        if let Some(control) = self.header_at(point, model, model.state.scroll.audio) {
             return Some(control);
         }
         if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
@@ -3434,6 +3441,9 @@ impl StudioLayout {
                     use crate::controls::TrackButton::*;
                     let buttons = self.header_buttons(top, height);
                     label_end = buttons[0].1.left - 2.;
+                    if model.workspace.is_some() {
+                        label_end -= 2. * (buttons[0].1.width() + 2.);
+                    }
                     for (button, rect) in buttons {
                         let (label, on) = match button {
                             Mute => ("M", t.state.muted),
@@ -3732,6 +3742,8 @@ mod tests {
             choosing_source: false,
             workspace: None,
             file_menu: false,
+            roll_menu: None,
+            dice_hover: None,
             project_media: Default::default(),
             media_grid: false,
             media_detail: None,

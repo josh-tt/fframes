@@ -70,21 +70,27 @@ impl StudioLayout {
             .flatten()
             .enumerate()
         {
+            let import_width = ((right - split) * 0.38).clamp(42., 150.);
             items.push((
                 LibraryListen(i),
-                "Play".into(),
-                Rect::from_xywh(split, y + i as f32 * row, 41., row - 1.),
+                format!("▶  {}", s["path"].as_str().unwrap_or("")),
+                Rect::from_xywh(
+                    split,
+                    y + i as f32 * row,
+                    right - split - import_width - 3.,
+                    row - 1.,
+                ),
             ));
             items.push((
                 LibraryImport(i),
-                s["path"].as_str().unwrap_or("").into(),
+                "Import into Project Media".into(),
                 Rect::from_xywh(
-                    split + 43.,
+                    right - import_width,
                     y + i as f32 * row,
-                    right - split - 43.,
+                    import_width,
                     row - 1.,
                 ),
-            ))
+            ));
         }
         let y = (y + 6. * row + 4.).min(self.timeline.bottom - 28.);
         if b.tree_offset > 0 {
@@ -212,7 +218,7 @@ impl StudioLayout {
         );
         ui.clipped_text(
             &format!(
-                "{} samples   ·   Play to audition · Click a filename to import",
+                "{} samples   ·   Click a sample to audition",
                 b.page["total"]
             ),
             bound,

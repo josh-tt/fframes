@@ -69,6 +69,17 @@ pub enum SessionCommand {
     RegisterLibrary {
         path: std::path::PathBuf,
     },
+    /// Roll one whole track or only the supplied region IDs.
+    RollRegions {
+        track: String,
+        #[arg(long, conflicts_with = "region", required_unless_present = "region")]
+        entire_track: bool,
+        #[arg(long, required_unless_present = "entire_track")]
+        region: Vec<String>,
+    },
+    SetRollMenu {
+        track: Option<String>,
+    },
     ListLibraries,
     ListLibraryTree,
     SetLibraryTree {

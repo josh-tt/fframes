@@ -159,6 +159,8 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 
 | Command | Result |
 | --- | --- |
+| `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region. Undo and redo replay exact placements. |
+| `set-roll-menu [TRACK]` | Open the header menu on a track or dismiss. get-project reports roll_menu_track. |
 | `list-library-tree` | Read owned folders, expansion and paging. |
 | `set-library-tree [--folder SPEC] [--expanded BOOL] [--offset N]` | Expand or collapse a tree node and page the folder list. Select it with set-library-browser --scope. |
 | `audition-library-sample [LIBRARY/PATH] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |

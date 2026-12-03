@@ -99,11 +99,17 @@ impl StudioLayout {
                 .collect()
         } else {
             self.visible_rows(model, model.state.scroll.audio)
-                .map(|(index, _, height)| {
-                    row(
+                .map(|(index, top, height)| {
+                    let mut entry=row(
                         index,
                         height < self.zoom.lane * self.track_height_in_slots(model, index) as f32,
-                    )
+                    );
+                    if model.workspace.is_some() && matches!(model.view_mode(),TimelineViewMode::Regions|TimelineViewMode::Tracks) && let Some(track)=model.arrangement.tracks.iter().find(|t|entry["track_id"].as_str()==Some(&t.id)) {
+                        let (menu,dice)=self.roll_buttons(top,height);
+                        let count=track.regions.iter().filter(|r|model.selection.contains(&r.id)).count();
+                        entry["roll"]=json!({"target":if count>0 {"selected_regions"} else {"entire_track"},"region_count":if count>0 {count} else {track.regions.len()},"locked":track.state.locked,"dice_center":[dice.center_x(),dice.center_y()],"menu_center":[menu.center_x(),menu.center_y()]});
+                    }
+                    entry
                 })
                 .collect()
         };

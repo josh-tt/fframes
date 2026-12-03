@@ -119,6 +119,43 @@ impl StudioLayout {
                 "Libraries".into(),
                 Rect::from_xywh(self.stage.left + 58., self.stage.bottom - 34., 70., 26.),
             ));
+            if !self.portrait
+                && matches!(
+                    m.view_mode(),
+                    TimelineViewMode::Tracks | TimelineViewMode::Regions
+                )
+            {
+                let mut popup = vec![];
+                for (row, top, height) in self.visible_rows(m, m.state.scroll.audio) {
+                    let Some(id) = &m.lanes()[row].track_id else {
+                        continue;
+                    };
+                    let Some(i) = m.arrangement.tracks.iter().position(|t| t.id == id.0) else {
+                        continue;
+                    };
+                    let (menu, dice) = self.roll_buttons(top, height);
+                    out.push((HeaderRollMenu(i), "…".into(), menu));
+                    out.push((HeaderDice(i), String::new(), dice));
+                    if m.roll_menu == Some(i) {
+                        let y = (menu.bottom + 1.).min(self.timeline.bottom - 79.);
+                        for (j, (a, label)) in [
+                            (RollSelected(i), "Roll Selected Regions"),
+                            (RollAll(i), "Roll Entire Track"),
+                            (HeaderLibraries(i), "Sample Libraries…"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            popup.push((
+                                a,
+                                label.into(),
+                                Rect::from_xywh(menu.left.max(0.), y + j as f32 * 26., 160., 25.),
+                            ));
+                        }
+                    }
+                }
+                out.extend(popup);
+            }
             return out;
         }
         let w = host.lock().unwrap();
@@ -163,6 +200,19 @@ impl StudioLayout {
             ));
         }
         out
+    }
+    pub(super) fn roll_buttons(&self, top: f32, height: f32) -> (Rect, Rect) {
+        let first = self.header_buttons(top, height)[0].1;
+        let step = first.width() + 2.;
+        let button = |offset: f32| {
+            Rect::from_xywh(
+                first.left - offset * step,
+                first.top,
+                first.width(),
+                first.height(),
+            )
+        };
+        (button(2.), button(1.))
     }
     pub(super) fn project_hit(&self, p: Point, m: &Studio) -> Option<Control> {
         self.project_widgets(m)
@@ -239,9 +289,59 @@ impl StudioLayout {
                 }
             }
         }
+        let mut tip = None;
         for (a, label, r) in widgets {
             use MenuAction::*;
             if matches!(a, Recent(_)) {
+                continue;
+            }
+            if let HeaderDice(i) = a {
+                let track = &m.arrangement.tracks[i];
+                ui.round(r, AUDIO, 4.);
+                let color = if track.state.locked || track.regions.is_empty() {
+                    LINE
+                } else {
+                    QUIET
+                };
+                let size = (r.width().min(r.height()) - 4.).clamp(4., 14.);
+                let x = r.center_x();
+                let y = r.center_y();
+                ui.round(
+                    Rect::from_xywh(x - size / 2., y - size / 2., size, size),
+                    color,
+                    2.,
+                );
+                for (dx, dy) in [
+                    (-0.25, -0.25),
+                    (0.25, -0.25),
+                    (0., 0.),
+                    (-0.25, 0.25),
+                    (0.25, 0.25),
+                ] {
+                    let k = (size * 0.18).max(1.);
+                    ui.round(
+                        Rect::from_xywh(x + size * dx - k / 2., y + size * dy - k / 2., k, k),
+                        CANVAS,
+                        1.,
+                    );
+                }
+                if m.dice_hover == Some(i) && m.roll_menu.is_none() {
+                    let n = track
+                        .regions
+                        .iter()
+                        .filter(|r| m.selection.contains(&r.id))
+                        .count();
+                    let msg = if track.state.locked {
+                        "Track is locked".into()
+                    } else if track.regions.is_empty() {
+                        "Track has no regions".into()
+                    } else if n > 0 {
+                        format!("Roll {n} selected regions on {}", track.name)
+                    } else {
+                        format!("Roll all {} regions on {}", track.regions.len(), track.name)
+                    };
+                    tip = Some((r, msg));
+                }
                 continue;
             }
             let quiet = matches!(a, Forget(_) | Dismiss);
@@ -270,6 +370,18 @@ impl StudioLayout {
                 if quiet { QUIET } else { TEXT },
                 false,
             );
+        }
+        if let Some((r, msg)) = tip {
+            let f = ui.font.with_size(12.).unwrap();
+            let width = f.measure_str(&msg, None).0 + 16.;
+            let rect = Rect::from_xywh(
+                r.right,
+                (r.bottom + 1.).min(self.timeline.bottom - 25.),
+                width,
+                24.,
+            );
+            ui.round(rect, LINE, 4.);
+            ui.text(&msg, rect.left + 8., rect.center_y() + 4., 12., TEXT, false);
         }
     }
 }

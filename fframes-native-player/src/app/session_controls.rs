@@ -91,6 +91,8 @@ impl App<'_, '_> {
             | SearchLibrary { .. }
             | SetLibraryTree { .. }
             | AuditionLibrarySample { .. }
+            | SetRollMenu { .. }
+            | RollRegions { .. }
             | RegisterLibrary { .. }
             | SetLibraryPool { .. }
             | ImportLibrarySample { .. }
@@ -292,7 +294,7 @@ impl App<'_, '_> {
                 if audition {
                     #[cfg(feature = "audio")]
                     {
-                        let audio = self.audio.ok_or("Audio output unavailable")?;
+                        let audio = self.audition_output.ok_or("Audio output unavailable")?;
                         self.audition_media(None)?;
                         audio.audition_region(
                             &region,
