@@ -89,6 +89,8 @@ impl App<'_, '_> {
             | ListLibraryTree
             | GetLibraryPool { .. }
             | SearchLibrary { .. }
+            | SetMediaTab { .. }
+            | SetLibraryViewport { .. }
             | SetLibraryTree { .. }
             | AuditionLibrarySample { .. }
             | SetRollMenu { .. }
@@ -125,6 +127,9 @@ impl App<'_, '_> {
             BrowseProjectMedia { direction } => {
                 if !matches!(direction.as_str(), "next" | "previous") {
                     return Err("Expected next or previous".into());
+                }
+                if let Some(w) = &studio.workspace {
+                    w.lock().unwrap().select_media_tab(false)?;
                 }
                 let entries = studio.project_media.entries(&studio.arrangement);
                 let current = entries
@@ -188,6 +193,9 @@ impl App<'_, '_> {
                 } else {
                     false
                 };
+                if let Some(w) = &studio.workspace {
+                    w.lock().unwrap().select_media_tab(false)?;
+                }
                 let s = &mut self.config.studio;
                 if key.is_some() {
                     if s.media_detail.is_none() {

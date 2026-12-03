@@ -752,17 +752,28 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
             return;
         }
-        let browser = self
+        let search = self
             .config
             .studio
             .workspace
             .as_ref()
-            .and_then(|w| w.lock().unwrap().browser.clone());
-        if let Some(b) = browser {
-            let mut q = b.query;
-            let mut open = true;
+            .filter(|_| {
+                self.config.studio.library_search_focused && self.config.studio.state.media_open
+            })
+            .and_then(|w| {
+                w.lock()
+                    .unwrap()
+                    .browser
+                    .as_ref()
+                    .map(|b| (b.query.clone(), b.track.clone(), b.scopes.clone()))
+            });
+        if let Some((mut q, track, scope)) = search {
             match event.logical_key.as_ref() {
-                Key::Named(NamedKey::Escape) => open = false,
+                Key::Named(NamedKey::Escape | NamedKey::Enter) => {
+                    self.config.studio.library_search_focused = false;
+                    self.needs_redraw = true;
+                    return;
+                }
                 Key::Named(NamedKey::Backspace) => {
                     q.pop();
                 }
@@ -771,11 +782,11 @@ impl<'s, 'media> App<'s, 'media> {
                 _ => return,
             };
             let _ = self.project_command(crate::session::SessionCommand::SetLibraryBrowser {
-                open,
-                track: b.track,
+                open: true,
+                track,
                 query: q,
                 offset: 0,
-                scope: b.scopes,
+                scope,
             });
             return;
         }
@@ -981,6 +992,12 @@ impl<'s, 'media> App<'s, 'media> {
         }
 
         if self.media_focused
+            && !self
+                .config
+                .studio
+                .workspace
+                .as_ref()
+                .is_some_and(|w| w.lock().unwrap().browser.is_some())
             && self.studio_open
             && self.config.studio.state.media_open
             && self.modifiers.is_empty()
@@ -1186,6 +1203,9 @@ impl<'s, 'media> App<'s, 'media> {
             && self.config.studio.state.media_open != open
         {
             self.config.studio.state.media_open = open;
+            if !open {
+                self.config.studio.library_search_focused = false;
+            }
             self.media_focused = open;
             self.refresh_lane_view();
         }
@@ -1589,6 +1609,12 @@ impl<'s, 'media> App<'s, 'media> {
                 .is_some_and(|p| p.contains(self.pointer()))
                 || (control == Some(Control::ProjectMedia)
                     && !self.config.studio.state.media_open));
+        self.config.studio.library_search_focused = matches!(
+            control,
+            Some(Control::ProjectAction(
+                crate::projects::MenuAction::LibrarySearch
+            ))
+        );
         self.track_list_focused = matches!(
             control,
             Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
@@ -2499,6 +2525,23 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                                 (d.y / self.window.as_ref().map_or(1., |w| w.scale_factor())) as f32
                             }
                         };
+                        if self
+                            .config
+                            .studio
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|w| w.lock().unwrap().browser.is_some())
+                        {
+                            self.config.studio.library_scroll = (self
+                                .config
+                                .studio
+                                .library_scroll
+                                .min(ui.library_scroll_limit())
+                                - delta)
+                                .clamp(0., ui.library_scroll_limit());
+                            self.needs_redraw = true;
+                            return;
+                        }
                         let current = self
                             .config
                             .studio

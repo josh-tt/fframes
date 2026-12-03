@@ -82,6 +82,18 @@ pub enum SessionCommand {
     },
     ListLibraries,
     ListLibraryTree,
+    /// Show the Project or Libraries tab in the media pane.
+    SetMediaTab {
+        #[arg(value_parser=["libraries","project"])]
+        tab: String,
+    },
+    /// Scroll the Libraries tab or focus its search field.
+    SetLibraryViewport {
+        #[arg(long)]
+        scroll: Option<f32>,
+        #[arg(long)]
+        search_focus: Option<bool>,
+    },
     SetLibraryTree {
         #[arg(long)]
         folder: Option<String>,

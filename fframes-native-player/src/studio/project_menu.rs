@@ -38,9 +38,7 @@ impl StudioLayout {
             return vec![];
         };
         let mut out = Vec::new();
-        if let Some(b) = &host.lock().unwrap().browser {
-            return self.library_widgets(b);
-        }
+        let library = host.lock().unwrap().browser.is_some();
         if !m.file_menu {
             #[cfg(not(any(target_os = "macos", windows)))]
             out.push((
@@ -48,7 +46,16 @@ impl StudioLayout {
                 "File".into(),
                 Rect::from_xywh(self.stage.left + 6., self.stage.bottom - 34., 48., 26.),
             ));
-            if let Some(p) = self.media_panel() {
+            if self.media_panel().is_some() {
+                let tabs = [
+                    (LibrariesTab, "Libraries", 8., 70.),
+                    (ProjectTab, "Project", 80., 60.),
+                ];
+                for (action, label, x, w) in tabs {
+                    out.push((action, label.into(), Rect::from_xywh(x, 3., w, 26.)));
+                }
+            }
+            if let Some(p) = self.media_panel().filter(|_| !library) {
                 if let Some(key) = m.media_detail.as_ref() {
                     let missing = m
                         .project_media
@@ -59,13 +66,13 @@ impl StudioLayout {
                     out.push((
                         SampleActions,
                         "…".into(),
-                        Rect::from_xywh(p.right - 34., 46., 26., 24.),
+                        Rect::from_xywh(p.right - 34., 46. + Self::media_tab_height(m), 26., 24.),
                     ));
                     #[cfg(not(any(target_os = "macos", windows)))]
                     out.push((
                         Place,
                         "Place".into(),
-                        Rect::from_xywh(p.right - 100., 46., 48., 24.),
+                        Rect::from_xywh(p.right - 100., 46. + Self::media_tab_height(m), 48., 24.),
                     ));
                     if missing || cfg!(not(any(target_os = "macos", windows))) {
                         out.push((
@@ -78,7 +85,7 @@ impl StudioLayout {
                                     } else {
                                         53.
                                     },
-                                46.,
+                                46. + Self::media_tab_height(m),
                                 51.,
                                 24.,
                             ),
@@ -88,7 +95,12 @@ impl StudioLayout {
                     out.push((
                         Import,
                         "+".into(),
-                        Rect::from_xywh((p.right - 118.).min(112.), 8., 24., 24.),
+                        Rect::from_xywh(
+                            (p.right - 118.).min(112.),
+                            8. + Self::media_tab_height(m),
+                            24.,
+                            24.,
+                        ),
                     ));
                 }
             }
@@ -215,6 +227,21 @@ impl StudioLayout {
         (button(2.), button(1.))
     }
     pub(super) fn project_hit(&self, p: Point, m: &Studio) -> Option<Control> {
+        if !m.file_menu
+            && let Some(panel) = self.media_panel()
+            && panel.contains(p)
+            && p.y >= Self::media_tab_height(m)
+            && p.y < panel.bottom - 6.
+            && let Some(host) = &m.workspace
+            && let Some(browser) = &host.lock().unwrap().browser
+        {
+            return Some(
+                self.library_widgets(m, browser)
+                    .into_iter()
+                    .find(|(_, _, r)| r.contains(p))
+                    .map_or(Control::Bar, |(a, _, _)| Control::ProjectAction(a)),
+            );
+        }
         self.project_widgets(m)
             .into_iter()
             .rev()
@@ -222,17 +249,24 @@ impl StudioLayout {
             .map(|(a, _, _)| Control::ProjectAction(a))
             .or_else(|| {
                 (m.file_menu
-                    || m.workspace
-                        .as_ref()
-                        .is_some_and(|w| w.lock().unwrap().browser.is_some()))
+                    || (p.y < Self::media_tab_height(m)
+                        && self.media_panel().is_some_and(|panel| panel.contains(p))))
                 .then_some(Control::Bar)
             })
     }
     pub(super) fn draw_project_menu(&self, ui: &Ink, m: &Studio) {
         let Some(host) = &m.workspace else { return };
-        if let Some(b) = &host.lock().unwrap().browser {
-            self.draw_libraries(ui, m, b);
-            return;
+        let library = host.lock().unwrap().browser.is_some();
+        if !m.file_menu
+            && let Some(panel) = self.media_panel()
+        {
+            ui.fill(
+                Rect::from_xywh(0., 0., panel.width(), Self::media_tab_height(m)),
+                SURFACE,
+            );
+            if let Some(b) = &host.lock().unwrap().browser {
+                self.draw_libraries(ui, m, b);
+            }
         }
         let widgets = self.project_widgets(m);
         if m.file_menu {
@@ -346,7 +380,15 @@ impl StudioLayout {
             }
             let quiet = matches!(a, Forget(_) | Dismiss);
             if !quiet {
-                ui.round(r, if a == New { LINE } else { AUDIO }, 5.);
+                ui.round(
+                    r,
+                    if a == New || (a == LibrariesTab && library) || (a == ProjectTab && !library) {
+                        LINE
+                    } else {
+                        AUDIO
+                    },
+                    5.,
+                );
             }
             let mut f = ui.font.clone();
             let size = if a == Import || label == "…" {

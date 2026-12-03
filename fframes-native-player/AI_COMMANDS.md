@@ -170,6 +170,8 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
 | `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible indexed relative paths. Explicit scopes apply only to this call. |
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
+| `set-media-tab TAB` | Open libraries or project, preserving browser context. |
+| `set-library-viewport [--scroll PX] [--search-focus BOOL]` | Scroll the Libraries tab or focus its search field. Read back through get-project.media_pane. |
 | `set-library-browser BOOL [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N]` | Show, search, page or close the browser. Read its displayed results using get-project. |
 
 ## Capabilities behind the inspector
@@ -202,3 +204,5 @@ The test checks the command list and command-specific long option names. Argumen
 For portable songs, `get-project` includes `roll_preparing` and `preview_generation`. The generation stays unchanged across Roll and its undo/redo. `roll-regions` replies after the document and running arrangement accept the edit. Already sounding hits finish before using the replacement on their next trigger.
 
 With audio enabled, `get-project.audio_unfilled_frames` counts output frames that the playing transport requested when no eligible mixed frame was queued. Compare two reads during steady playback. Startup, seeks and the end of a song can also advance the counter.
+
+In a portable song, `set-library-browser true` opens Libraries in the upper-left Media pane. Use `set-library-browser false` to show Project. `set-project-media --open false` hides the pane. `get-project.media_pane` reports the selected tab, visibility and search focus.

@@ -366,6 +366,41 @@ impl App<'_, '_> {
                     Source { library, path },
                 )?);
             }
+            SetMediaTab { tab } => {
+                let libraries = match tab.as_str() {
+                    "project" => false,
+                    "libraries" => true,
+                    _ => return Err("Unknown media tab".into()),
+                };
+                w.select_media_tab(libraries)?;
+                self.config.studio.library_search_focused = false;
+                self.config.studio.file_menu = false;
+                if !self.config.studio.state.media_open {
+                    self.config.studio.state.media_open = true;
+                    self.refresh_lane_view();
+                }
+            }
+            SetLibraryViewport {
+                scroll,
+                search_focus,
+            } => {
+                if !self.config.studio.state.media_open || w.browser.is_none() {
+                    return Err("Open Libraries first".into());
+                }
+                let limit = self
+                    .studio_layout()
+                    .map_or(0., |l| l.library_scroll_limit());
+                if let Some(y) = scroll {
+                    if !y.is_finite() || y < 0. {
+                        return Err("Invalid library scroll".into());
+                    }
+                    self.config.studio.library_scroll = y.min(limit);
+                }
+                if let Some(focus) = search_focus {
+                    self.config.studio.library_search_focused = focus;
+                    self.media_focused = focus;
+                }
+            }
             SetLibraryBrowser {
                 open,
                 track,
@@ -374,6 +409,13 @@ impl App<'_, '_> {
                 offset,
             } => {
                 w.library_browser(open, track, query, offset, scope)?;
+                if !self.config.studio.state.media_open {
+                    self.config.studio.state.media_open = true;
+                    self.refresh_lane_view();
+                }
+                if !open {
+                    self.config.studio.library_search_focused = false;
+                }
                 if open {
                     self.config.studio.file_menu = false;
                 }
@@ -387,7 +429,6 @@ impl App<'_, '_> {
                         crate::studio::TimelineViewMode::Regions
                             | crate::studio::TimelineViewMode::Tracks
                     ) || s.file_menu
-                        || w.browser.is_some()
                     {
                         return Err("Open the Regions or Tracks view to show a track menu".into());
                     }
@@ -445,6 +486,7 @@ impl App<'_, '_> {
         self.needs_redraw = true;
         let mut value = w.info();
         value["library_audition"] = json!(w.auditioning);
+        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":if w.browser.is_some(){"libraries"}else{"project"},"library_scroll":self.config.studio.library_scroll,"library_search_focused":self.config.studio.library_search_focused});
         value["library_browser"] = json!(w.browser);
         value["roll_menu_track"] = json!(
             self.config
@@ -520,6 +562,18 @@ impl App<'_, '_> {
                     }
                 }
             }
+            LibrarySearch => Some(C::SetLibraryViewport {
+                scroll: None,
+                search_focus: Some(true),
+            }),
+            ProjectTab | LibrariesTab => Some(C::SetMediaTab {
+                tab: if a == ProjectTab {
+                    "project"
+                } else {
+                    "libraries"
+                }
+                .into(),
+            }),
             SongLibraries | TrackLibraries => {
                 let track = if a == TrackLibraries {
                     self.config
@@ -576,10 +630,16 @@ impl App<'_, '_> {
                     }),
                     FolderSong | FolderTrack => {
                         let t = if a == FolderTrack {
-                            let Some(t) = self.config.studio.active_arrangement_track() else {
+                            let target = b.track.clone().or_else(|| {
+                                self.config
+                                    .studio
+                                    .active_arrangement_track()
+                                    .map(|t| t.id.clone())
+                            });
+                            if target.is_none() {
                                 return;
-                            };
-                            Some(t.id.clone())
+                            }
+                            target
                         } else {
                             None
                         };
@@ -614,12 +674,12 @@ impl App<'_, '_> {
                 .set_title("Register or rescan an audio library")
                 .pick_folder()
                 .map(|path| C::RegisterLibrary { path }),
-            LibraryAddFolder | LibraryBrowseFolder | LibraryReset | LibraryClear | LibraryClose
-            | LibraryPrev | LibraryNext | LibraryImport(_) => {
+            LibraryAddFolder | LibraryBrowseFolder | LibraryReset | LibraryClear | LibraryPrev
+            | LibraryNext | LibraryImport(_) => {
                 let Some(b) = host.lock().unwrap().browser.clone() else {
                     return;
                 };
-                let mut scope = b.scopes.clone();
+                let scope = b.scopes.clone();
                 let mut offset = b.offset;
                 match a {
                     LibraryImport(i) => b.page["results"].get(i).and_then(|v| {
@@ -688,11 +748,8 @@ impl App<'_, '_> {
                         if a == LibraryNext {
                             offset += 6
                         }
-                        if a == LibraryClose {
-                            scope.clear()
-                        }
                         Some(C::SetLibraryBrowser {
-                            open: a != LibraryClose,
+                            open: true,
                             track: b.track,
                             scope,
                             query: b.query,

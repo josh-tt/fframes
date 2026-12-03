@@ -1,22 +1,37 @@
 use super::*;
 use crate::projects::{MenuAction, library::Browser};
+
 impl StudioLayout {
-    pub(super) fn library_widgets(&self, b: &Browser) -> Vec<(MenuAction, String, Rect)> {
+    // Six folders and six results per page, as in the live library browser.
+    const LIBRARY_HEIGHT: f32 = 348.;
+    pub(crate) fn library_scroll_limit(&self) -> f32 {
+        self.media_panel().map_or(0., |p| {
+            (Self::LIBRARY_HEIGHT - (p.height() - 32. - 6.)).max(0.)
+        })
+    }
+    pub(super) fn library_widgets(
+        &self,
+        m: &Studio,
+        b: &Browser,
+    ) -> Vec<(MenuAction, String, Rect)> {
         use MenuAction::*;
-        let width = self.timeline.width();
-        let x = (width - 760.).max(0.) * 0.5 + 12.;
-        let right = width - x;
-        let top = 12.;
-        let mut items = vec![];
-        let gap = 4.;
-        let width = (right - x - gap * 3.) / 4.;
+        let Some(panel) = self.media_panel() else {
+            return vec![];
+        };
+        let width = panel.width();
+        let top = Self::media_tab_height(m) - m.library_scroll.min(self.library_scroll_limit());
+        let mut items = Vec::new();
+        let mut push = |a, label: String, x, y, w, h| {
+            items.push((a, label, Rect::from_xywh(x, top + y, w, h)))
+        };
+        let half = (width - 20.) / 2.;
         for (i, (a, label)) in [
             (LibraryRegister, "Register folder…"),
-            (FolderSong, "Use for Song"),
-            (FolderTrack, "Use for Track"),
-            (LibraryClose, "Done"),
+            (LibraryAddFolder, "Add folder to pool…"),
             (SongLibraries, "Song pool"),
             (TrackLibraries, "Selected track pool"),
+            (FolderSong, "Use for Song"),
+            (FolderTrack, "Use for Track"),
             (LibraryClear, "Empty pool"),
             (
                 LibraryReset,
@@ -33,36 +48,60 @@ impl StudioLayout {
             if matches!(a, FolderSong | FolderTrack) && b.scopes.len() != 1 {
                 continue;
             }
-            items.push((
+            let label = if a == FolderTrack {
+                b.track
+                    .as_ref()
+                    .and_then(|id| m.arrangement.tracks.iter().find(|t| &t.id == id))
+                    .or_else(|| m.active_arrangement_track())
+                    .map(|t| format!("Use for {}", t.name))
+                    .unwrap_or_else(|| label.into())
+            } else {
+                label.into()
+            };
+            push(
                 a,
-                label.into(),
-                Rect::from_xywh(
-                    x + (i % 4) as f32 * (width + gap),
-                    top + 36. + (i / 4) as f32 * 30.,
-                    width,
-                    26.,
-                ),
-            ))
+                label,
+                8. + (i % 2) as f32 * (half + 4.),
+                200. + (i / 2) as f32 * 26.,
+                half,
+                24.,
+            );
         }
-        let y = top + 165.;
-        let row = ((self.timeline.bottom - y - 66.) / 6.).clamp(12., 34.);
-        let split = x + (right - x) * 0.36;
+        push(
+            LibrarySearch,
+            format!(
+                "Search   {}{}",
+                b.query,
+                if m.library_search_focused { "│" } else { "" }
+            ),
+            8.,
+            25.,
+            width - 16.,
+            22.,
+        );
+        let split = (width * 0.38).round();
         for (i, (spec, label, expanded)) in b.tree.iter().enumerate().skip(b.tree_offset).take(6) {
-            let yy = y + (i - b.tree_offset) as f32 * row;
-            items.push((
+            let y = 50. + (i - b.tree_offset) as f32 * 20.;
+            push(
                 TreeExpand(i),
-                if *expanded { "−".into() } else { "+".into() },
-                Rect::from_xywh(x, yy, 22., row - 1.),
-            ));
-            items.push((
+                if *expanded { "−" } else { "+" }.into(),
+                6.,
+                y,
+                18.,
+                19.,
+            );
+            push(
                 TreeSelect(i),
                 format!(
                     "{}{}",
                     if b.scopes.contains(spec) { "› " } else { "" },
                     label
                 ),
-                Rect::from_xywh(x + 23., yy, split - x - 26., row - 1.),
-            ));
+                25.,
+                y,
+                split - 27.,
+                19.,
+            );
         }
         for (i, s) in b.page["results"]
             .as_array()
@@ -70,118 +109,93 @@ impl StudioLayout {
             .flatten()
             .enumerate()
         {
-            let import_width = ((right - split) * 0.38).clamp(42., 150.);
-            items.push((
+            let y = 50. + i as f32 * 20.;
+            let w = (width * 0.16).clamp(34., 54.);
+            push(
                 LibraryListen(i),
-                format!("▶  {}", s["path"].as_str().unwrap_or("")),
-                Rect::from_xywh(
-                    split,
-                    y + i as f32 * row,
-                    right - split - import_width - 3.,
-                    row - 1.,
-                ),
-            ));
-            items.push((
-                LibraryImport(i),
-                "Import into Project Media".into(),
-                Rect::from_xywh(
-                    right - import_width,
-                    y + i as f32 * row,
-                    import_width,
-                    row - 1.,
-                ),
-            ));
+                format!("▶ {}", s["path"].as_str().unwrap_or("")),
+                split,
+                y,
+                width - split - w - 8.,
+                19.,
+            );
+            push(LibraryImport(i), "Import".into(), width - w - 6., y, w, 19.);
         }
-        let y = (y + 6. * row + 4.).min(self.timeline.bottom - 28.);
-        if b.tree_offset > 0 {
-            items.push((
-                TreeBack,
-                "‹ Folders".into(),
-                Rect::from_xywh(x, y, 72., 24.),
-            ))
-        }
-        if b.tree_offset + 6 < b.tree.len() {
-            items.push((
-                TreeMore,
-                "Folders ›".into(),
-                Rect::from_xywh(x + 75., y, 72., 24.),
-            ))
-        }
-        items.push((
-            StopListen,
-            "Stop".into(),
-            Rect::from_xywh(split, y, 48., 24.),
-        ));
-        items.push((
-            LibraryAddFolder,
-            "Add folder…".into(),
-            Rect::from_xywh(x, y + 26., 100., 22.),
-        ));
-        if b.offset > 0 {
-            items.push((
-                LibraryPrev,
-                "Previous".into(),
-                Rect::from_xywh(split + 52., y, 78., 24.),
-            ))
-        }
-        if b.offset.saturating_add(6) < b.page["total"].as_u64().unwrap_or(0) as usize {
-            items.push((
+        let w = ((width - 16.) / 5.).min(60.);
+        for (i, (a, label, show)) in [
+            (TreeBack, "‹ Folders", b.tree_offset > 0),
+            (TreeMore, "Folders ›", b.tree_offset + 6 < b.tree.len()),
+            (StopListen, "Stop", true),
+            (LibraryPrev, "‹ Files", b.offset > 0),
+            (
                 LibraryNext,
-                "Next".into(),
-                Rect::from_xywh(right - 74., y, 74., 24.),
-            ))
+                "Files ›",
+                b.offset + 6 < b.page["total"].as_u64().unwrap_or(0) as usize,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if show {
+                push(a, label.into(), 8. + i as f32 * w, 173., w - 2., 22.);
+            }
         }
         items
     }
     pub(super) fn draw_libraries(&self, ui: &Ink, m: &Studio, b: &Browser) {
-        let x = (self.timeline.width() - 760.).max(0.) * 0.5 + 12.;
-        let bound = Rect::from_ltrb(x, 0., self.timeline.width() - x, self.timeline.bottom);
-        ui.fill(
-            Rect::from_ltrb(0., 0., self.timeline.width(), self.timeline.bottom),
-            SURFACE,
-        );
+        let Some(p) = self.media_panel() else { return };
+        let body = Rect::from_ltrb(0., Self::media_tab_height(m), p.right, p.bottom);
+        ui.canvas.save();
+        ui.canvas.clip_rect(body, None, false);
+        ui.fill(body, SURFACE);
+        let top = body.top - m.library_scroll.min(self.library_scroll_limit());
         let name = b
             .track
             .as_ref()
             .and_then(|id| m.arrangement.tracks.iter().find(|t| &t.id == id))
             .map_or("Song", |t| t.name.as_str());
+        let line = |y: f32| Rect::from_xywh(8., top + y, p.width() - 16., 22.);
         ui.clipped_text(
-            &format!("Sample libraries   /   {name}"),
-            bound,
-            32.,
-            17.,
+            &format!("{} · {} samples", name, b.page["total"]),
+            line(0.),
+            top + 16.,
+            13.,
             TEXT,
             true,
         );
-        let status = b.page["scans"].as_object().and_then(|s| {
-            s.values()
-                .find(|v| v["state"] == "scanning" || v["state"] == "failed")
-        });
-        if let Some(v) = status {
-            ui.clipped_text(
-                if v["state"] == "scanning" {
-                    "Indexing…"
+        for (a, label, r) in self.library_widgets(m, b) {
+            ui.round(
+                r,
+                if a == MenuAction::LibrarySearch {
+                    CANVAS
                 } else {
-                    "Scan failed · previous index retained"
+                    AUDIO
                 },
-                Rect::from_ltrb(bound.center_x(), 0., bound.right, 40.),
-                32.,
+                4.,
+            );
+            ui.clipped_text(
+                &label,
+                Rect::from_ltrb(r.left + 3., r.top, r.right - 2., r.bottom),
+                r.center_y() + 4.,
                 12.,
-                QUIET,
+                TEXT,
                 false,
             );
         }
         let pool = &b.page["pool"];
-        let sources = pool["scopes"]
+        let scopes = pool["scopes"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|s| {
                 format!(
-                    "{}{}{}{}",
+                    "{}{}{}",
                     s["name"].as_str().unwrap_or("Unregistered"),
-                    if s["path"] == "" { "" } else { "/" },
-                    s["path"].as_str().unwrap_or(""),
+                    if s["path"] == "" {
+                        String::new()
+                    } else {
+                        format!("/{}", s["path"].as_str().unwrap_or(""))
+                    },
                     if s["online"] == true {
                         ""
                     } else {
@@ -195,48 +209,36 @@ impl StudioLayout {
             &format!(
                 "{} pool · {}{}",
                 pool["mode"].as_str().unwrap_or(""),
-                if sources.is_empty() { "None" } else { &sources },
+                if scopes.is_empty() { "None" } else { &scopes },
                 if pool["approved"] == false {
                     " · approval required"
                 } else {
                     ""
                 }
             ),
-            bound,
-            124.,
+            line(303.),
+            top + 318.,
             12.,
             QUIET,
             false,
         );
-        ui.clipped_text(
-            &format!("Search   {}│", b.query),
-            bound,
-            145.,
-            14.,
-            TEXT,
-            false,
-        );
-        ui.clipped_text(
-            &format!(
-                "{} samples   ·   Click a sample to audition",
-                b.page["total"]
-            ),
-            bound,
-            166.,
-            12.,
-            QUIET,
-            false,
-        );
-        for (a, label, r) in self.library_widgets(b) {
-            ui.round(r, AUDIO, 4.);
+        if let Some(v) = b.page["scans"].as_object().and_then(|s| {
+            s.values()
+                .find(|v| v["state"] == "scanning" || v["state"] == "failed")
+        }) {
             ui.clipped_text(
-                &label,
-                Rect::from_ltrb(r.left + 6., r.top, r.right - 2., r.bottom),
-                r.center_y() + 4.,
+                if v["state"] == "scanning" {
+                    "Indexing…"
+                } else {
+                    "Scan failed · previous index retained"
+                },
+                line(324.),
+                top + 340.,
                 12.,
-                TEXT,
-                matches!(a, MenuAction::LibraryClose),
+                QUIET,
+                false,
             );
         }
+        ui.canvas.restore();
     }
 }

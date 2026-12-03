@@ -70,6 +70,8 @@ pub(crate) struct Studio {
     pub media_locate_region: bool,
     pub media_playing_region: Option<String>,
     pub media_playing: Option<String>,
+    pub library_scroll: f32,
+    pub library_search_focused: bool,
     pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
@@ -288,6 +290,8 @@ impl Studio {
             media_locate_region: false,
             media_playing_region: None,
             media_playing: None,
+            library_scroll: 0.,
+            library_search_focused: false,
             media_scroll: 0.,
             available_sources,
             inspector_scroll: 0.,
@@ -3774,6 +3778,8 @@ mod tests {
             media_locate_region: false,
             media_playing_region: None,
             media_playing: None,
+            library_scroll: 0.,
+            library_search_focused: false,
             media_scroll: 0.,
             available_sources: Vec::new(),
             inspector_scroll: 0.,
@@ -3785,6 +3791,47 @@ mod tests {
             drag_tracks: 0,
             timeline_revision: 0,
         }
+    }
+
+    #[test]
+    fn library_tab_leaves_transport_live_and_keeps_project_import_separate() {
+        use crate::projects::{MenuAction, Workspace};
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path().into()).unwrap();
+        w.browser = Some(Default::default());
+        let mut m = studio();
+        m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+        m.state.media_open = true;
+        let mut layout = StudioLayout::new(1200., 720., 3, 1.6).unwrap();
+        layout.apply_view_state(&m.state, 720., 3);
+        let button = |x, y| layout.hit(Point::new(x, y), &m);
+        assert_eq!(
+            button(40., 12.),
+            Some(Control::ProjectAction(MenuAction::LibrariesTab))
+        );
+        assert_eq!(
+            button(100., 12.),
+            Some(Control::ProjectAction(MenuAction::ProjectTab))
+        );
+        assert_eq!(
+            button(100., 68.),
+            Some(Control::ProjectAction(MenuAction::LibrarySearch))
+        );
+        assert_eq!(
+            layout.hit(layout.buttons()[1].1.center(), &m),
+            Some(Control::PlayPause)
+        );
+        m.workspace
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .select_media_tab(false)
+            .unwrap();
+        assert_eq!(
+            button(122., 52.),
+            Some(Control::ProjectAction(MenuAction::Import))
+        );
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub struct Workspace {
     pub auditioning: Option<library::Source>,
     pub catalog: Arc<library::Catalog>,
     pub browser: Option<library::Browser>,
+    last_library_view: Option<library::Browser>,
     pub current: Option<Loaded>,
     pub session: String,
     pub recents: Vec<Recent>,
@@ -76,6 +77,7 @@ impl Workspace {
         };
         Ok(Self {
             browser: None,
+            last_library_view: None,
             pending: Default::default(),
             scan_status: Default::default(),
             expanded: Default::default(),
@@ -116,6 +118,7 @@ impl Workspace {
         self.recent_list(list)?;
         self.current = Some(song);
         self.browser = None;
+        self.last_library_view = None;
         self.session = id();
         self.undo.clear();
         self.redo.clear();
@@ -295,7 +298,9 @@ pub(crate) enum MenuAction {
     LibraryAddFolder,
     LibraryReset,
     LibraryClear,
-    LibraryClose,
+    LibrariesTab,
+    ProjectTab,
+    LibrarySearch,
     LibraryPrev,
     LibraryNext,
     LibraryImport(usize),

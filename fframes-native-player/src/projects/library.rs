@@ -457,6 +457,15 @@ pub struct Browser {
     pub tree_offset: usize,
 }
 impl Workspace {
+    pub fn select_media_tab(&mut self, libraries: bool) -> Result<()> {
+        if libraries && self.browser.is_none() {
+            let b = self.last_library_view.clone().unwrap_or_default();
+            self.library_browser(true, b.track, b.query, b.offset, b.scopes)?;
+        } else if !libraries && let Some(b) = self.browser.take() {
+            self.last_library_view = Some(b);
+        }
+        Ok(())
+    }
     pub fn library_browser(
         &mut self,
         open: bool,
@@ -466,8 +475,7 @@ impl Workspace {
         scopes: Vec<String>,
     ) -> Result<()> {
         if !open {
-            self.browser = None;
-            return Ok(());
+            return self.select_media_tab(false);
         }
         let scope = parse(&scopes)?;
         let mut page = self.search_pool(
