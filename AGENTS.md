@@ -15,6 +15,8 @@ fframes is a Rust-based video generation framework that renders videos from SVG-
 
 ## Live AI access to native preview controls
 
+Consult the [AI command reference](fframes-native-player/AI_COMMANDS.md) and the target executable’s help before proposing a new command. It covers live commands, inspector operations, standard project commands, and how agents connect. Keep the reference current when a command or its behavior changes.
+
 Ship each new or changed arrangement, transport, or view control with its UI, AI readback, and direct live session command. An agent must be able to inspect the current value or selection, apply the same action to the running preview, and read back the result without simulating clicks or reopening the project.
 
 Use the same validation, track locks, playback updates, persistence, and undo behavior as the UI. Expose the command through `session --help` and document it in [the native timeline guide](fframes-native-player/TIMELINE.md).

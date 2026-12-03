@@ -58,6 +58,8 @@ A completed region drag, including a multi-region move, creates one undo step. U
 
 ### Live session commands
 
+See the [AI command reference](AI_COMMANDS.md) for the complete inventory, connection behavior, inspector capabilities, and scope of each command.
+
 Run the installed Metro Contact executable with the `session` subcommand from the editable arrangement folder. It connects to the open preview for that project, including when paused. It prints JSON on success and returns a nonzero exit status on failure.
 
 ```sh

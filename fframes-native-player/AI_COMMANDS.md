@@ -1,0 +1,155 @@
+# fframes AI command reference
+
+Start here before adding a command. Search by task as well as by name. For example, **swap a sample** uses `set-region-property`, **play/pause** uses `set-playing`, and **seek to a section** uses `seek --section`. Check the executable’s help to see what the installed build supports.
+
+## Which interface should I use?
+
+| Task | Entry point | What it controls |
+| --- | --- | --- |
+| Create a Rust video project | [`cargo fframes new`](../cargo-fframes/src/main.rs) | Project scaffolding. `just new` wraps it in this checkout. |
+| Author or change a composition | [fframes-video skill](../skills/fframes-video/SKILL.md) and [Rust API guide](../skills/fframes-video/references/api.md) | An external coding agent edits project code or data, runs the CLI, then inspects outputs. Installing the skill supplies instructions. It neither starts a model nor connects to a running window. |
+| Render, measure, or inspect a saved project | [Standard project CLI](../fframes/src/renderer/cli.rs) | Runs the project executable. Results describe the composition loaded by that process. |
+| Control the open native arrange window | `<project executable> session …` | Reads and changes the running preview, including unsaved session state such as selection, Cycle, and pending launches. |
+| Embed native playback in Rust | [Native player](src/lib.rs) and [player options](src/options.rs) | `play` opens the player. Hosts opt into the session server and expose a client separately. |
+| Render in the web editor | [WASM editor bridge](../fframes-editor-controller/src/impl_wasm_bridge_macro.rs) | Browser-side frame rendering, metadata and media ingestion. This bridge does not address the native preview session. |
+| Build, test, or benchmark the workspace | [justfile](../justfile) | Developer tasks. Run `just --list` for the installed recipes. |
+
+In the audited checkout, **Metro Contact is the host that registers the live CLI**. The shared player implements the commands, so another host can opt in. Upstream fframes supplies the render/inspection CLI and native preview. The live command protocol described below is part of this fork. No bundled chat client, model-provider connection, or MCP server for these commands was found in the repository. A shell-capable agent can use them directly.
+
+### Standard project CLI inventory
+
+| Commands | Use |
+| --- | --- |
+| `render` | Encode the composition or a range. This is the default command. |
+| `frame`, `strip`, `onion`, `svg` | Inspect individual frames, a contact sheet, blended motion, or the generated SVG. |
+| `timeline`, `inspect` | Read project timing, scenes and audio, or check frames for rendering problems. To read the live playhead or selection, use the session queries below. |
+| `audio render`, `audio analyze`, `audio at` | Write a WAV, measure the mix, or find which sources play at specified times. |
+| `preview` | Open a native player when the project registers a preview backend. Use the existing preview for live queries. |
+
+Use `<executable> <command> --help` for flags, ranges and output formats. Projects can have their own CLI extensions.
+
+## Connecting to a running preview
+
+Metro Contact resolves the project directory **from the executable’s location**. Point the client at the executable installed beside the intended arrangement. These commands only read information.
+
+```sh
+preview="$HOME/Music/Metro Contact - 120 BPM/Editable Arrangement/Metro Contact Preview"
+"$preview" session --help
+"$preview" session get-session-state
+"$preview" session get-visible-arrangement
+"$preview" session seek --help
+```
+
+The [host](../examples/signal-lab/examples/metro_contact_regions.rs) registers the same [SessionCommand](src/session.rs) enum that the server accepts. The client discovers a locked live endpoint in the project directory, authenticates with its temporary token over loopback TCP, and sends one newline-terminated JSON request. The server dispatches it to the preview window thread. Rust clients can call `session::request(dir, pid, command)`. Prefer that or the CLI over reading endpoint files. Keep credentials out of logs.
+
+- With multiple live windows for one project, pass `session --pid PID COMMAND`. Stale unlocked endpoints are ignored. Help works without a running preview.
+- Successful CLI calls print JSON. Failures return a nonzero exit code. Most setters return refreshed session state. Queries, scrolling, and track-state writes have more specific replies. Inspect those replies before issuing a dependent command.
+- The six read commands below work during an edit. Most writes can return `busy` while the user is typing or dragging. Inspect `get-interaction` and wait for the gesture to finish. A transport timeout leaves the outcome uncertain. Read back before retrying relative gain, moves, or history operations.
+- Region, track, and section edits go through the [live handlers](src/app/session_controls.rs) and host save path. Metro Contact checks for external file changes and saves atomically. Use the live API when editing an open project. The per-preview selected-regions JSON file is a selection snapshot, not a command inbox.
+- Navigation, selection, Cycle, and view changes are session state. Region edits, track flags, and metadata edits have preview-local undo history. `set-grid` saves tempo and meter but currently creates no undo entry.
+
+## Live session command inventory
+
+The running Metro Contact build exposes **55 live commands**. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
+
+### Read the session
+
+| Invocation | Result |
+| --- | --- |
+| `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |
+| `get-visible-arrangement` | Visible time span, rows and inspector contents for the open arrange view. |
+| `get-interaction` | Pending gesture or field edit. Returns null when idle. |
+| `list-regions [--track-id ID]` | Region IDs, owning track IDs, source keys, start and duration. |
+| `get-region-properties` | Full selected regions and the current inspector rows with indices, labels, displayed values and actionability. |
+| `list-lanes [--lane N] [--at SECONDS] [--start SECONDS] [--end SECONDS]` | Packed display lanes and contributing clips. Use a point or a half-open interval. Display-only clips can have null region IDs. |
+
+### Transport, launching and Cycle
+
+| Invocation | Action |
+| --- | --- |
+| `set-playing BOOL` | Explicit play or pause. Repeating the current state is a no-op. |
+| `seek [SECONDS] [--bar N --beat N] [--section ID]` | Supply exactly one destination. Immediate seek preserves play/pause and Cycle marks. Bars and denominator beats start at 1. |
+| `navigate ACTION` | Relative navigation. Actions are previous_frame, next_frame, back_second, forward_second, previous, next, previous_scene, next_scene, home, end. Frame stepping pauses. |
+| `launch-section ID` | Launch a song section during playback, or locate immediately while paused. Leaves Cycle untouched. |
+| `set-section-launch-quantization MODE` | immediate, beat, or bar. Independent of edit snapping. |
+| `cancel-section-launch` | Clear the pending launch. |
+| `set-cycle-range START END` | Mark exact seconds with exclusive Out. |
+| `set-cycle-bars FIRST LAST` | Mark complete bars, including both numbered bars. |
+| `set-cycle-section ID_OR_NAME` | Mark a song section and locate to its start. Falls back to scene lookup when there are no song sections. |
+| `set-cycle-scene NAME` | Mark a video scene and locate to its start. |
+| `set-cycle-to-selection` | Mark the outer edges of selected regions, including selections across tracks. |
+| `mark-in` | Place Cycle In at the current playhead using the effective edit snap. |
+| `mark-out` | Place Cycle Out using the same snap. |
+| `move-cycle SECONDS [--snap]` | Move the range to a new start, preserving its length. |
+| `resize-cycle EDGE SECONDS [--snap]` | Move the in or out edge. |
+| `set-cycle-enabled BOOL` | Turn Cycle on or off. Enabling an unmarked Cycle marks the whole song. Turning it off keeps the range. |
+| `clear-cycle` | Remove the marks and disable Cycle. |
+
+### Arrangement edits and history
+
+| Invocation | Action |
+| --- | --- |
+| `select-regions [IDS…]` | Replace the region selection. No IDs clears it. |
+| `move-regions ANCHOR SECONDS [--track-shift N] [--snap]` | Move the selected group relative to its selected anchor. Track shift is a signed row offset. Locked tracks are protected. |
+| `set-region-property INDEX LABEL [VALUE]` | Apply the matching actionable inspector row to the selection. Read the current index and label together. See the property inventory below. |
+| `set-region-gain DB` | Set the same absolute gain on all selected regions. |
+| `adjust-region-gain --db DELTA` | Apply a relative dB change to each selected region in one undo step. |
+| `set-region-voice BOOL` | Set the selected regions’ voice flags. |
+| `set-region-ducking BOOL` | Enable or disable ducking on the selection. |
+| `set-region-fade-curve CURVE` | Set linear, equal_power, s_curve, or exponential. |
+| `set-track-state [--track-id ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omitting the ID targets the active arrangement track. Returns the resolved ID, state and changed flag. |
+| `rename-track ID NAME` | Rename an arrangement track. |
+| `rename-section ID NAME` | Rename a song section. |
+| `move-section-boundary ID SECONDS` | Move the boundary at the start of that song section. The neighboring section shares the boundary. |
+| `set-grid BPM NUMERATOR DENOMINATOR` | Save fixed quarter-note tempo and meter. Region times remain in seconds. |
+| `undo` | Undo the last available arrangement history entry. |
+| `redo` | Reapply an undone entry. |
+
+### View, selection and grid display
+
+| Invocation | Action |
+| --- | --- |
+| `set-view VIEW` | regions, tracks, stems, or lanes. Check available_views first. |
+| `select-row ROW` | Select a one-based header in the current view. A packed lane may contain multiple tracks. |
+| `inspect-section ID` | Select a song section for inspection and open its inspector without moving playback. |
+| `set-marker-source SOURCE` | Show sections or scenes in the marker row when available. |
+| `set-ruler RULER` | time or bars_beats. Changes the display. |
+| `set-snap DIVISION` | Off, Adaptive, Bar, Beat, 1/8, 1/16, 1/32, or "1/8 Triplet". Session state reports the selected and effective divisions. |
+| `zoom ACTION` | in, out, taller, shorter, earlier, later, or reset. |
+| `set-viewport START SPAN LANE` | Restore normalized horizontal start and span and logical row height. Manual positioning disengages Follow. |
+| `set-scroll [--first-row N] [--inspector PX]` | Position the arrange list or scroll the open inspector independently. |
+| `set-follow BOOL` | Follow the playhead. |
+| `set-expand BOOL` | Expand the selected row’s display height. |
+| `set-normalize-display BOOL` | Normalize waveform drawing across views. Audio gain is unchanged. |
+| `set-inspector BOOL` | Show or hide the inspector. |
+| `set-layout [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. |
+| `set-fullscreen BOOL` | Enter or leave fullscreen. |
+| `set-focus-view BOOL` | Switch between the picture-focused view and the studio. |
+| `set-controls-visible BOOL` | Enable or disable the controls dock. |
+
+## Capabilities behind the inspector
+
+Read `get-region-properties` after selecting regions. Use the returned **zero-based** row index, exact label, and an explicit value where supported. Duplicate labels occur across effect slots. Re-read rows after adding, removing, reordering or opening the source chooser. A heading has `actionable: false`. A displayed value of `Mixed` means the selected regions differ.
+
+| Task | Existing mechanism |
+| --- | --- |
+| Swap the selected samples | Set the **Sample key** row to a key that resolves to preloaded audio in the project media provider. **Load sample** also opens the source chooser, whose rows can be applied through the same command. |
+| Edit placement or playback | Start s, Duration s, Offset s, Rate ×, Pan, Fade in s, Fade out s, Fade curve. For a group move that preserves spacing, use `move-regions`. |
+| Edit voice or ducking | Dedicated boolean setters. With ducking enabled across the selection the inspector exposes depth, attack, hold, release, and merge gap. |
+| Process audio | Add, remove, reorder and edit stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, and LUFS normalization. Available parameters depend on effect type and the selected chains. See the [row definitions](src/region_inspector.rs). |
+
+There are currently no live commands for creating or deleting tracks or regions, adding or deleting sections, importing a sample folder, rolling a sample, setting a track mixer gain/pan stage, or writing automation or MIDI. Generating an arrangement in code or on disk is a separate workflow. A future library or Roll implementation can reuse the existing sample assignment once it has chosen a loaded source.
+
+## Before adding a command
+
+1. Find the intended operation in the tables, including inspector properties and standard CLI queries. Distinguish project data, transport state and view preferences.
+2. Check `session --help`, then the candidate command’s `--help` on the target build. Trace the [command enum](src/session.rs) to its [handler](src/app/session_controls.rs) and the shared UI action. Prefer a compatible extension when the operation already exists.
+3. For a new operation, document arguments, scope, readback, persistence and undo. Update this inventory and the [timeline guide](TIMELINE.md), then verify the live and UI paths on a disposable project. The native-player inventory test compares the documented command names and long options with Clap.
+
+To run the inventory check from the repository root on the macOS Metal build, use the following command.
+
+```sh
+cargo test --release -p fframes_native_player --no-default-features --features metal,audio --test command_reference
+```
+
+The test checks the command list and command-specific long option names. Argument meanings, effects, return fields, and the inspector’s dynamic rows still need a handler review when they change.
