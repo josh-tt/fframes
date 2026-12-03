@@ -1119,7 +1119,6 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
-        (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
     items.into_iter().map(move |(control, label, w)| {
@@ -1128,12 +1127,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             y += ZOOM_BAR;
         }
         let button_width = w - 1.;
-        let left = if control == Control::ToggleInspector {
-            width - 4. - button_width
-        } else {
-            x
-        };
-        let rect = Rect::from_xywh(left, y, button_width, ZOOM_BAR - 2.);
+        let rect = Rect::from_xywh(x, y, button_width, ZOOM_BAR - 2.);
         x += w;
         (control, label, rect)
     })
@@ -2179,16 +2173,22 @@ impl StudioLayout {
         toolbar_buttons(self.transport.width(), self.transport.bottom).filter(|_| !self.portrait)
     }
 
-    fn media_view_button(&self, model: &Studio) -> Option<(Control, &'static str, Rect)> {
-        if self.portrait {
-            return None;
-        }
-        let (left, y, w) = self.view_button_geometry(model);
-        Some((
-            Control::ProjectMedia,
-            "Media",
-            Rect::from_xywh(left, y, w - 2., 28.),
-        ))
+    fn panel_buttons(&self, model: &Studio) -> impl Iterator<Item = (Control, &'static str, Rect)> {
+        let (left, y, slot) = self.view_button_geometry(model);
+        [
+            (Control::ToggleInspector, "Inspector"),
+            (Control::ProjectMedia, "Media"),
+        ]
+        .into_iter()
+        .enumerate()
+        .filter(|_| !self.portrait)
+        .map(move |(i, (control, label))| {
+            (
+                control,
+                label,
+                Rect::from_xywh(left + i as f32 * slot, y, slot - 2., 28.),
+            )
+        })
     }
     fn view_button_geometry(&self, model: &Studio) -> (f32, f32, f32) {
         let transport = self.buttons();
@@ -2197,7 +2197,7 @@ impl StudioLayout {
             model.views.len()
         } else {
             0
-        } + usize::from(!self.portrait))
+        } + 2 * usize::from(!self.portrait))
         .max(1) as f32;
         let fits = right - count * 62. >= transport[2].1.right + 6.;
         let slot = if fits {
@@ -2224,7 +2224,7 @@ impl StudioLayout {
         model: &'a Studio,
     ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
         let (left, y, slot) = self.view_button_geometry(model);
-        let left = left + if self.portrait { 0. } else { slot };
+        let left = left + if self.portrait { 0. } else { 2. * slot };
         model
             .views
             .iter()
@@ -2462,11 +2462,11 @@ impl StudioLayout {
                 }
             }
         }
-        if self
-            .media_view_button(model)
-            .is_some_and(|(_, _, r)| r.contains(point))
+        if let Some((control, _, _)) = self
+            .panel_buttons(model)
+            .find(|(_, _, r)| r.contains(point))
         {
-            return Some(Control::ProjectMedia);
+            return Some(self.text_button_state(control, model).hit(control));
         }
         if let Some((kind, _, _)) = self
             .lane_buttons(model)
@@ -3045,8 +3045,7 @@ impl StudioLayout {
                 _ => None,
             });
         for (control, label, rect) in self
-            .media_view_button(model)
-            .into_iter()
+            .panel_buttons(model)
             .chain(views)
             .chain(self.toolbar())
             .chain(gain_buttons)
@@ -4385,9 +4384,11 @@ mod tests {
                 [buttons[0].1, buttons[1].1, buttons[2].1],
                 ["Undo", "Redo", "Time −"]
             );
-            let (control, _, inspector) = *buttons.last().unwrap();
-            assert_eq!(control, Control::ToggleInspector);
-            assert_eq!(inspector.right, width - 4.);
+            assert!(
+                buttons
+                    .iter()
+                    .all(|(c, _, _)| *c != Control::ToggleInspector)
+            );
             for (control, _, rect) in buttons {
                 assert!(rect.bottom <= layout.tracks().top && rect.right <= width);
                 let expected = match control {
@@ -4422,10 +4423,20 @@ mod tests {
         for width in [320., 800., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
-            if let Some((c, _, r)) = layout.media_view_button(&model) {
-                assert_eq!(layout.hit(r.center(), &model), Some(c));
-                assert!(r.right <= buttons[0].2.left);
-                assert_eq!(r.top, buttons[0].2.top);
+            if let [inspector, media] = layout.panel_buttons(&model).collect::<Vec<_>>().as_slice()
+            {
+                assert_eq!(
+                    (inspector.0, media.0),
+                    (Control::ToggleInspector, Control::ProjectMedia)
+                );
+                assert!(inspector.2.right <= media.2.left && media.2.right <= buttons[0].2.left);
+                assert_eq!(inspector.2.top, buttons[0].2.top);
+                for (c, _, r) in [inspector, media] {
+                    assert_eq!(
+                        layout.hit(r.center(), &model),
+                        Some(layout.text_button_state(*c, &model).hit(*c))
+                    );
+                }
             }
             for (kind, _, rect) in buttons {
                 assert_eq!(
