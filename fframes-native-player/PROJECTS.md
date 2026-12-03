@@ -26,4 +26,12 @@ fframes-projects migrate-metro "/path/to/Editable Arrangement" "/new/Metro Conta
 fframes-projects export "/new/Metro Contact" audio render -o mix.wav
 ```
 
-Migration copies the standalone six-minute Metro Contact demo and leaves its arrangement, binary and source samples in place. The sample library browser and Roll are outside this project format's first release.
+Migration copies the standalone six-minute Metro Contact demo and leaves its arrangement, binary and source samples in place.
+
+## Shared sample libraries
+
+Register a folder under **Libraries → Register or Rescan Folder**. Registration indexes audio paths locally without copying the library into the song. Registering the same folder again refreshes the index. Choose **Libraries → Song Libraries** to manage the song defaults, or click the pool below a selected track's name in the inspector. **Add folder to pool** accepts a registered root or subfolder. Repeat it for multiple folders. **Empty pool** permits no candidates. **Inherit song pool** removes the track-specific assignment.
+
+Type to filter by relative path and click a result to import it into Project Media. **Browse folder** lets you browse one registered folder for this request independently of the saved pool. Click **Song pool** or **Selected track pool** to return to the saved scope. The live commands use the same resolver. An explicit scope on a search must also be passed on import if the result falls outside the default pool.
+
+Projects store assignments and asset provenance as library IDs and relative paths. The machine-local catalog stores root paths, its index and local approvals. Missing or unapproved assignments never fall back to a broader pool. Project-owned audio remains playable when a library goes offline. At this stage scans are manual and synchronous. A text search uses file names and paths. Roll, chat, and audio analysis are separate later steps.

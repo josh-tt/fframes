@@ -1,5 +1,6 @@
 //! The native song workspace and document lifecycle.
 pub mod document;
+pub mod library;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
 use serde::{Deserialize, Serialize};
@@ -18,11 +19,14 @@ pub struct Recent {
 }
 #[derive(Debug, Clone)]
 struct Revision {
+    pools: library::Pools,
     arrangement: SampleArrangement,
     duration: f64,
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub catalog: library::Catalog,
+    pub browser: Option<library::Browser>,
     pub current: Option<Loaded>,
     pub session: String,
     pub recents: Vec<Recent>,
@@ -62,6 +66,8 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         Ok(Self {
+            browser: None,
+            catalog: library::Catalog::load(&prefs)?,
             prefs,
             recents,
             current: None,
@@ -95,6 +101,7 @@ impl Workspace {
         list.truncate(10);
         self.recent_list(list)?;
         self.current = Some(song);
+        self.browser = None;
         self.session = id();
         self.undo.clear();
         self.redo.clear();
@@ -129,6 +136,7 @@ impl Workspace {
     fn revision(&self) -> Result<Revision> {
         let d = &self.song()?.doc;
         Ok(Revision {
+            pools: d.pools.clone(),
             arrangement: d.arrangement.clone(),
             duration: d.duration_seconds,
         })
@@ -138,6 +146,7 @@ impl Workspace {
         let mut d = current.doc.clone();
         d.arrangement = r.arrangement;
         d.duration_seconds = r.duration;
+        d.pools = r.pools;
         current.save(d)
     }
     fn edit(&mut self, next: Revision) -> Result<()> {
@@ -170,6 +179,7 @@ impl Workspace {
             self.redo.push(before)
         }
         self.selection = None;
+        self.browser = None;
         self.reload = true;
         Ok(())
     }
@@ -189,6 +199,7 @@ impl Workspace {
         self.edit(next)?;
         self.track = Some(id.clone());
         self.selection = None;
+        self.browser = None;
         self.reload = true;
         Ok(id)
     }
@@ -244,6 +255,17 @@ impl Workspace {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuAction {
+    SongLibraries,
+    TrackLibraries,
+    LibraryRegister,
+    LibraryBrowseFolder,
+    LibraryAddFolder,
+    LibraryReset,
+    LibraryClear,
+    LibraryClose,
+    LibraryPrev,
+    LibraryNext,
+    LibraryImport(usize),
     Menu,
     New,
     Open,

@@ -726,6 +726,33 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        let browser = self
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .and_then(|w| w.lock().unwrap().browser.clone());
+        if let Some(b) = browser {
+            let mut q = b.query;
+            let mut open = true;
+            match event.logical_key.as_ref() {
+                Key::Named(NamedKey::Escape) => open = false,
+                Key::Named(NamedKey::Backspace) => {
+                    q.pop();
+                }
+                Key::Character(s) => q.push_str(s),
+                Key::Named(NamedKey::Space) => q.push(' '),
+                _ => return,
+            };
+            let _ = self.project_command(crate::session::SessionCommand::SetLibraryBrowser {
+                open,
+                track: b.track,
+                query: q,
+                offset: 0,
+                scope: b.scopes,
+            });
+            return;
+        }
         if let Some((kind, id, input)) = self.config.studio.metadata_input.as_mut() {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Escape) => self.config.studio.metadata_input = None,

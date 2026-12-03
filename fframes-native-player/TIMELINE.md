@@ -2,6 +2,8 @@
 
 For project creation, autosave, recent songs, imported media and live document commands, see [Portable song projects](PROJECTS.md).
 
+The track inspector shows the effective sample pool. Click it to browse the same candidates available through the [live library commands](AI_COMMANDS.md#sample-libraries).
+
 ## Implemented
 
 The local preview work began at upstream commit `356429f`. The native player uses Rust, winit and Skia. Its upper panel renders the project's video scene. Its lower panel draws the interactive timeline.

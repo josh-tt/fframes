@@ -67,6 +67,9 @@ impl App<'_, '_> {
                 end,
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
+            | ListLibraries
+            | GetLibraryPool { .. }
+            | SearchLibrary { .. }
             | GetSessionState
             | ListRegions { .. }
             | GetRegionProperties
@@ -81,6 +84,13 @@ impl App<'_, '_> {
                 unreachable!()
             }
             GetProject
+            | ListLibraries
+            | GetLibraryPool { .. }
+            | SearchLibrary { .. }
+            | RegisterLibrary { .. }
+            | SetLibraryPool { .. }
+            | ImportLibrarySample { .. }
+            | SetLibraryBrowser { .. }
             | NewProject { .. }
             | OpenProject { .. }
             | SaveProjectAs { .. }

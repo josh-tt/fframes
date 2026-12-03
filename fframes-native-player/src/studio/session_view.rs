@@ -140,6 +140,10 @@ impl StudioLayout {
         } else {
             if let Some(track) = model.active_arrangement_track() {
                 rows.push(json!({"label":"Track","track_id":track.id,"value":track.name}));
+                if let Some(host) = &model.workspace {
+                    let w = host.lock().unwrap();
+                    rows.push(json!({"label":"Sample libraries","value":w.pool_label(Some(&track.id)),"pool":w.pool_info(Some(&track.id),None).ok()}));
+                }
             }
             if !model.selection.is_empty() {
                 for (label, offset, height) in [

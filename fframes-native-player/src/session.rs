@@ -65,6 +65,55 @@ pub enum RegionSelectionMode {
 pub enum SessionCommand {
     /// Current project, document session, assets, and recent projects.
     GetProject,
+    /// Register a local audio folder or rescan its existing index.
+    RegisterLibrary {
+        path: std::path::PathBuf,
+    },
+    ListLibraries,
+    GetLibraryPool {
+        #[arg(long)]
+        track: Option<String>,
+    },
+    SetLibraryPool {
+        #[arg(long)]
+        track: Option<String>,
+        #[arg(long)]
+        scope: Vec<String>,
+        #[arg(long)]
+        inherit: bool,
+    },
+    SearchLibrary {
+        #[arg(long)]
+        track: Option<String>,
+        #[arg(long)]
+        scope: Vec<String>,
+        #[arg(long, default_value = "")]
+        query: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    ImportLibrarySample {
+        library: String,
+        path: String,
+        #[arg(long)]
+        track: Option<String>,
+        #[arg(long)]
+        scope: Vec<String>,
+    },
+    SetLibraryBrowser {
+        #[arg(action=clap::ArgAction::Set)]
+        open: bool,
+        #[arg(long)]
+        track: Option<String>,
+        #[arg(long)]
+        scope: Vec<String>,
+        #[arg(long, default_value = "")]
+        query: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
     NewProject {
         folder: std::path::PathBuf,
     },

@@ -19,6 +19,7 @@ use crate::controls::{
 };
 use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
+mod library_browser;
 mod project_media;
 mod project_menu;
 use project_media::ProjectMedia;

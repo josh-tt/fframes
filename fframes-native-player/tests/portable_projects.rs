@@ -87,6 +87,7 @@ fn validate_before_switching_and_preserve_external_changes() {
     assert!(d.validate().is_err());
     let mut d = a.doc.clone();
     d.assets.push(document::Asset {
+        origin: None,
         id: "a".into(),
         name: "x.wav".into(),
         path: "Samples/../x.wav".into(),
@@ -110,4 +111,76 @@ fn recents_are_local_bounded_and_removal_keeps_document() {
     w.remove_recent(&r.id).unwrap();
     assert!(r.path.exists());
     assert_eq!(Workspace::new(prefs).unwrap().recents.len(), 9);
+}
+
+#[test]
+fn library_pools_are_scoped_portable_and_undoable() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lib = root.join("Pack");
+    for d in ["Kick", "Kicks", "Snare"] {
+        fs::create_dir_all(lib.join(d)).unwrap();
+        wave(&lib.join(d).join("hit.wav"), 42);
+    }
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    let id = w.register_library(&lib).unwrap();
+    assert_eq!(id, w.register_library(&lib).unwrap());
+    let song = root.join("Song");
+    w.open(document::new_project(&song).unwrap()).unwrap();
+    let t = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    let src = |p: &str| Source {
+        library: id.clone(),
+        path: p.into(),
+    };
+    assert_eq!(w.search_pool(None, None, "", 0, 20).unwrap()["total"], 0);
+    w.set_pool(None, Some(vec![src("Snare")])).unwrap();
+    assert_eq!(w.pool_info(Some(&t), None).unwrap()["mode"], "song");
+    w.set_pool(Some(&t), Some(vec![src("Kick")])).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "hit", 0, 20).unwrap()["total"],
+        1
+    );
+    assert!(
+        w.import_candidate(Some(&t), None, src("Kicks/hit.wav"))
+            .is_err()
+    );
+    assert!(
+        w.import_candidate(Some(&t), Some(&[src("")]), src("../escape.wav"))
+            .is_err()
+    );
+    let asset = w
+        .import_candidate(Some(&t), None, src("Kick/hit.wav"))
+        .unwrap();
+    assert_eq!(
+        asset,
+        w.import_candidate(Some(&t), None, src("Kick/hit.wav"))
+            .unwrap()
+    );
+    assert!(
+        w.import_candidate(Some(&t), Some(&[src("Snare")]), src("Snare/hit.wav"))
+            .is_ok()
+    );
+    assert_eq!(w.pool_info(Some(&t), None).unwrap()["mode"], "track");
+    w.set_pool(Some(&t), Some(vec![])).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        0
+    );
+    w.replay(false).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        1
+    );
+    fs::rename(&lib, root.join("Offline")).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        0
+    );
+    let loaded = Loaded::open(&song).unwrap();
+    assert_eq!(loaded.doc.assets[0].origin, Some(src("Kick/hit.wav")));
+    assert!(!loaded.media.audio.is_empty());
+    let mut other = Workspace::new(root.join("other")).unwrap();
+    other.open(loaded).unwrap();
+    assert_eq!(other.pool_info(Some(&t), None).unwrap()["approved"], false);
 }

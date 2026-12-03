@@ -155,6 +155,18 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `place-region ASSET_ID TRACK_ID SECONDS` | Create and select a region at an exact position. |
 | `set-file-menu BOOL` | Open or close the project chooser. |
 
+### Sample libraries
+
+| Command | Result |
+| --- | --- |
+| `register-library PATH` | Register a local audio folder or refresh the index at the same root. |
+| `list-libraries` | Registered roots, library IDs, availability, and indexed file counts. |
+| `get-library-pool [--track ID]` | Effective pool with its origin, subfolders, local approval and availability. |
+| `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
+| `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible indexed relative paths. Explicit scopes apply only to this call. |
+| `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
+| `set-library-browser BOOL [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N]` | Show, search, page or close the browser. Read its displayed results using get-project. |
+
 ## Capabilities behind the inspector
 
 Read `get-region-properties` after selecting regions. Use the returned **zero-based** row index, exact label, and an explicit value where supported. Duplicate labels occur across effect slots. Re-read rows after adding, removing, reordering or opening the source chooser. A heading has `actionable: false`. A displayed value of `Mixed` means the selected regions differ.

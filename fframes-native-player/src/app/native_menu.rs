@@ -50,7 +50,16 @@ impl NativeMenu {
         add(&file, "Save As…", open, SaveAs);
         add(&file, "Import Audio…", open, Import);
         add(&track, "Add Audio Track", open, AddTrack);
-        root.append_items(&[&file, &track]).unwrap();
+        let libraries = Submenu::new("Libraries", true);
+        add(
+            &libraries,
+            "Register or Rescan Folder…",
+            true,
+            LibraryRegister,
+        );
+        add(&libraries, "Song Libraries…", open, SongLibraries);
+        add(&track, "Sample Libraries…", open, TrackLibraries);
+        root.append_items(&[&file, &track, &libraries]).unwrap();
         #[cfg(windows)]
         let hwnd = {
             let RawWindowHandle::Win32(h) = window.window_handle()?.as_raw() else {

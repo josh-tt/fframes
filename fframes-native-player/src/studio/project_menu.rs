@@ -38,6 +38,9 @@ impl StudioLayout {
             return vec![];
         };
         let mut out = Vec::new();
+        if let Some(b) = &host.lock().unwrap().browser {
+            return self.library_widgets(b);
+        }
         if !m.file_menu {
             #[cfg(not(any(target_os = "macos", windows)))]
             out.push((
@@ -89,6 +92,33 @@ impl StudioLayout {
                     ));
                 }
             }
+            if m.selected_section.is_none()
+                && m.view_mode() != TimelineViewMode::PackedLanes
+                && let Some(track) = m.active_arrangement_track()
+                && let Some(p) = self.inspector()
+            {
+                let w = host.lock().unwrap();
+                out.push((
+                    TrackLibraries,
+                    w.pool_label(Some(&track.id)),
+                    Rect::from_xywh(
+                        p.left + 8.,
+                        if m.selection.is_empty() {
+                            p.top + 48.
+                        } else {
+                            p.bottom - 25.
+                        },
+                        p.width() - 16.,
+                        24.,
+                    ),
+                ));
+            }
+            #[cfg(not(any(target_os = "macos", windows)))]
+            out.push((
+                SongLibraries,
+                "Libraries".into(),
+                Rect::from_xywh(self.stage.left + 58., self.stage.bottom - 34., 70., 26.),
+            ));
             return out;
         }
         let w = host.lock().unwrap();
@@ -140,10 +170,20 @@ impl StudioLayout {
             .rev()
             .find(|(_, _, r)| r.contains(p))
             .map(|(a, _, _)| Control::ProjectAction(a))
-            .or_else(|| m.file_menu.then_some(Control::Bar))
+            .or_else(|| {
+                (m.file_menu
+                    || m.workspace
+                        .as_ref()
+                        .is_some_and(|w| w.lock().unwrap().browser.is_some()))
+                .then_some(Control::Bar)
+            })
     }
     pub(super) fn draw_project_menu(&self, ui: &Ink, m: &Studio) {
         let Some(host) = &m.workspace else { return };
+        if let Some(b) = &host.lock().unwrap().browser {
+            self.draw_libraries(ui, m, b);
+            return;
+        }
         let widgets = self.project_widgets(m);
         if m.file_menu {
             let w = host.lock().unwrap();

@@ -22,6 +22,8 @@ pub struct Asset {
     pub id: String,
     pub name: String,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<super::library::Source>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
@@ -31,6 +33,8 @@ pub struct Document {
     pub duration_seconds: f64,
     pub master_gain_db: f32,
     pub assets: Vec<Asset>,
+    #[serde(default)]
+    pub pools: super::library::Pools,
     pub arrangement: SampleArrangement,
 }
 #[derive(Debug)]
@@ -55,10 +59,12 @@ pub fn project_path(p: &Path) -> PathBuf {
         p.to_owned()
     }
 }
-fn supported(p: &Path) -> bool {
+pub(super) fn supported(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        ["wav", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm"]
-            .contains(&e.to_ascii_lowercase().as_str())
+        [
+            "wav", "aif", "aiff", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm",
+        ]
+        .contains(&e.to_ascii_lowercase().as_str())
     })
 }
 fn decode(p: &Path) -> Result<AudioData<'static>> {
@@ -118,6 +124,7 @@ impl Document {
             duration_seconds: 32.,
             master_gain_db: 0.,
             assets: vec![],
+            pools: Default::default(),
             arrangement: SampleArrangement {
                 music: Some(MusicalGrid::default()),
                 sections: vec![],
@@ -210,6 +217,7 @@ impl Document {
         }
         Asset {
             id: aid.clone(),
+            origin: None,
             name: label,
             path: format!("Samples/{aid}.{ext}"),
         }
@@ -262,6 +270,14 @@ impl Loaded {
         Ok(())
     }
     pub fn asset_copy(&mut self, source: &Path, relink: Option<&str>) -> Result<String> {
+        self.asset_copy_origin(source, relink, None)
+    }
+    pub(super) fn asset_copy_origin(
+        &mut self,
+        source: &Path,
+        relink: Option<&str>,
+        origin: Option<super::library::Source>,
+    ) -> Result<String> {
         let data = decode(source)?;
         let name = source
             .file_name()
@@ -277,6 +293,7 @@ impl Loaded {
         } else {
             d.asset(name)
         };
+        a.origin = origin;
         // Copy to a fresh filename first so a failed document write never replaces the old audio.
         if relink.is_some() {
             a.path = format!(

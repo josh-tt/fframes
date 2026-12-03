@@ -125,6 +125,9 @@ impl App<'_, '_> {
             let read = matches!(
                 cmd,
                 GetProject
+                    | ListLibraries
+                    | GetLibraryPool { .. }
+                    | SearchLibrary { .. }
                     | GetSessionState
                     | GetVisibleArrangement
                     | GetInteraction
@@ -151,9 +154,84 @@ impl App<'_, '_> {
             .ok_or("This preview does not host portable projects")?;
         let mut w = host.lock().unwrap();
         let mut created = None;
+        use crate::projects::library::{Source, parse};
         match cmd {
+            RegisterLibrary { path } => {
+                created = Some(w.register_library(&path)?);
+                w.refresh_browser()?;
+            }
+            ListLibraries => return Ok(w.list_libraries()),
+            GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
+            SearchLibrary {
+                track,
+                scope,
+                query,
+                offset,
+                limit,
+            } => {
+                let s = parse(&scope)?;
+                return w.search_pool(
+                    track.as_deref(),
+                    (!s.is_empty()).then_some(s.as_slice()),
+                    &query,
+                    offset,
+                    limit,
+                );
+            }
+            SetLibraryPool {
+                track,
+                scope,
+                inherit,
+            } => {
+                if inherit && (track.is_none() || !scope.is_empty()) {
+                    return Err("Inherit takes a track and no scopes".into());
+                }
+                w.set_pool(
+                    track.as_deref(),
+                    if inherit { None } else { Some(parse(&scope)?) },
+                )?;
+                if let Some(b) = w.browser.as_mut()
+                    && b.track == track
+                {
+                    b.scopes.clear();
+                    b.offset = 0;
+                }
+                w.refresh_browser()?;
+                self.config.studio.timeline_revision += 1;
+                self.needs_redraw = true;
+                return w.pool_info(track.as_deref(), None);
+            }
+            ImportLibrarySample {
+                track,
+                scope,
+                library,
+                path,
+            } => {
+                let s = parse(&scope)?;
+                created = Some(w.import_candidate(
+                    track.as_deref(),
+                    (!s.is_empty()).then_some(s.as_slice()),
+                    Source { library, path },
+                )?);
+            }
+            SetLibraryBrowser {
+                open,
+                track,
+                scope,
+                query,
+                offset,
+            } => {
+                w.library_browser(open, track, query, offset, scope)?;
+                if open {
+                    self.config.studio.file_menu = false;
+                }
+            }
+
             GetProject => {}
             SetFileMenu { open } => {
+                if open {
+                    w.browser = None;
+                }
                 self.config.studio.file_menu = open || w.current.is_none();
                 self.needs_redraw = true;
             }
@@ -189,6 +267,7 @@ impl App<'_, '_> {
         }
         self.needs_redraw = true;
         let mut value = w.info();
+        value["library_browser"] = json!(w.browser);
         value["file_menu_open"] = json!(self.config.studio.file_menu);
         value["created_id"] = json!(created);
         Ok(value)
@@ -210,11 +289,122 @@ impl App<'_, '_> {
             rfd::FileDialog::new()
                 .add_filter(
                     "Audio",
-                    &["wav", "flac", "mp3", "m4a", "ogg", "aac", "mp2", "pcm"],
+                    &[
+                        "wav", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "aac", "mp2", "pcm",
+                    ],
                 )
                 .pick_file()
         };
         let cmd = match a {
+            SongLibraries | TrackLibraries => {
+                let track = if a == TrackLibraries {
+                    self.config
+                        .studio
+                        .active_arrangement_track()
+                        .map(|t| t.id.clone())
+                } else {
+                    None
+                };
+                Some(C::SetLibraryBrowser {
+                    open: true,
+                    track,
+                    scope: vec![],
+                    query: String::new(),
+                    offset: 0,
+                })
+            }
+            LibraryRegister => rfd::FileDialog::new()
+                .set_title("Register or rescan an audio library")
+                .pick_folder()
+                .map(|path| C::RegisterLibrary { path }),
+            LibraryAddFolder | LibraryBrowseFolder | LibraryReset | LibraryClear | LibraryClose
+            | LibraryPrev | LibraryNext | LibraryImport(_) => {
+                let Some(b) = host.lock().unwrap().browser.clone() else {
+                    return;
+                };
+                let mut scope = b.scopes.clone();
+                let mut offset = b.offset;
+                match a {
+                    LibraryImport(i) => b.page["results"].get(i).and_then(|v| {
+                        Some(C::ImportLibrarySample {
+                            track: b.track,
+                            scope,
+                            library: v["library"].as_str()?.into(),
+                            path: v["path"].as_str()?.into(),
+                        })
+                    }),
+                    LibraryAddFolder | LibraryBrowseFolder => {
+                        let Some(path) = rfd::FileDialog::new()
+                            .set_title("Choose a registered library or subfolder")
+                            .pick_folder()
+                        else {
+                            return;
+                        };
+                        let w = host.lock().unwrap();
+                        match w.folder_scope(&path) {
+                            Ok(s) => {
+                                if a == LibraryBrowseFolder {
+                                    Some(C::SetLibraryBrowser {
+                                        open: true,
+                                        track: b.track,
+                                        scope: vec![s.spec()],
+                                        query: b.query,
+                                        offset: 0,
+                                    })
+                                } else {
+                                    let pools = &w.song().unwrap().doc.pools;
+                                    let assignment = match &b.track {
+                                        None => Some(&pools.song),
+                                        Some(t) => pools.tracks.get(t),
+                                    };
+                                    let mut entries: Vec<_> = assignment
+                                        .into_iter()
+                                        .flat_map(|a| a.scopes.iter().map(|v| v.spec()))
+                                        .collect();
+                                    entries.push(s.spec());
+                                    Some(C::SetLibraryPool {
+                                        track: b.track,
+                                        scope: entries,
+                                        inherit: false,
+                                    })
+                                }
+                            }
+                            Err(e) => {
+                                drop(w);
+                                rfd::MessageDialog::new()
+                                    .set_title("Sample Libraries")
+                                    .set_description(e)
+                                    .show();
+                                None
+                            }
+                        }
+                    }
+                    LibraryReset | LibraryClear => Some(C::SetLibraryPool {
+                        inherit: a == LibraryReset && b.track.is_some(),
+                        track: b.track,
+                        scope: vec![],
+                    }),
+                    _ => {
+                        if a == LibraryPrev {
+                            offset = offset.saturating_sub(6)
+                        }
+                        if a == LibraryNext {
+                            offset += 6
+                        }
+                        if a == LibraryClose {
+                            scope.clear()
+                        }
+                        Some(C::SetLibraryBrowser {
+                            open: a != LibraryClose,
+                            track: b.track,
+                            scope,
+                            query: b.query,
+                            offset,
+                        })
+                    }
+                }
+            }
+
             Menu | Dismiss => Some(C::SetFileMenu { open: a == Menu }),
             New => dest().map(|folder| C::NewProject { folder }),
             Open => chooser().pick_file().map(|path| C::OpenProject { path }),
