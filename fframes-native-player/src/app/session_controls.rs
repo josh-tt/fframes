@@ -47,7 +47,7 @@ impl App<'_, '_> {
         match command {
             ListProjectMedia => {
                 return Ok(
-                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing,"auditioning_region_id":studio.media_playing_region,"locate_region":studio.media_locate_region,"selected_region_ids":studio.selection,"visible_rows":self.studio_layout().filter(|_|self.studio_open && studio.state.media_open).map(|ui|ui.visible_media_rows(studio)).unwrap_or_default()}),
+                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"keyboard_focus":self.media_focused && self.studio_open && studio.state.media_open,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing,"auditioning_region_id":studio.media_playing_region,"locate_region":studio.media_locate_region,"selected_region_ids":studio.selection,"visible_rows":self.studio_layout().filter(|_|self.studio_open && studio.state.media_open).map(|ui|ui.visible_media_rows(studio)).unwrap_or_default()}),
                 );
             }
             GetInteraction => return Ok(interaction()),
@@ -94,6 +94,58 @@ impl App<'_, '_> {
                 self.set_project_media_view(open, layout.as_deref().map(|v| v == "grid"), scroll);
                 return self.session_command(ListProjectMedia);
             }
+            BrowseProjectMedia { direction } => {
+                if !matches!(direction.as_str(), "next" | "previous") {
+                    return Err("Expected next or previous".into());
+                }
+                let entries = studio.project_media.entries(&studio.arrangement);
+                let current = entries
+                    .iter()
+                    .position(|e| Some(&e.key) == studio.media_highlight.as_ref());
+                let index = match current {
+                    Some(i) if direction == "next" => (i + 1).min(entries.len() - 1),
+                    Some(i) => i.saturating_sub(1),
+                    None => 0,
+                };
+                let key = entries.get(index).map(|e| e.key.clone());
+                let detail = studio.media_detail.is_some();
+                let auto = studio.media_auto_preview;
+                self.set_project_media_view(Some(true), None, None);
+                self.media_focused = true;
+                self.track_list_focused = false;
+                if let Some(key) = key {
+                    let s = &mut self.config.studio;
+                    let scroll = if detail {
+                        s.media_list_scroll
+                    } else {
+                        s.media_scroll
+                    };
+                    let next = self.studio_layout().map_or(scroll, |l| {
+                        l.reveal_media_sample(&self.config.studio, index, scroll)
+                    });
+                    if detail {
+                        self.config.studio.media_list_scroll = next;
+                    } else {
+                        self.config.studio.media_scroll = next;
+                    }
+                    if current != Some(index) {
+                        if detail {
+                            return self.session_command(InspectProjectMedia { key: Some(key) });
+                        }
+                        self.config.studio.media_highlight = Some(key.clone());
+                        if auto {
+                            let available = self
+                                .config
+                                .media
+                                .and_then(|m| m.resolve_audio(&key))
+                                .is_some();
+                            self.audition_media(available.then_some(key))?;
+                        }
+                    }
+                }
+                self.needs_redraw = true;
+                return self.session_command(ListProjectMedia);
+            }
             InspectProjectMedia { key } => {
                 let available = if let Some(k) = &key {
                     if !studio
@@ -129,8 +181,8 @@ impl App<'_, '_> {
                     .collect();
                 let auto = s.media_auto_preview;
                 self.set_project_media_view(Some(true), None, None);
-                if auto && available {
-                    self.audition_media(key)?;
+                if auto && key.is_some() {
+                    self.audition_media(key.filter(|_| available))?;
                 }
                 return self.session_command(ListProjectMedia);
             }

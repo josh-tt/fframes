@@ -157,6 +157,7 @@ pub(crate) struct App<'s, 'media> {
     scrub_target: Option<usize>,
     studio_open: bool,
     track_list_focused: bool,
+    media_focused: bool,
     region_save_error: Option<String>,
 
     stats_since: Instant,
@@ -223,6 +224,7 @@ impl<'s, 'media> App<'s, 'media> {
             scrub_target: None,
             studio_open: true,
             track_list_focused: false,
+            media_focused: false,
             region_save_error: None,
             stats_since: now,
             frames_shown: 0,
@@ -912,6 +914,41 @@ impl<'s, 'media> App<'s, 'media> {
             }
         }
 
+        if self.media_focused
+            && self.studio_open
+            && self.config.studio.state.media_open
+            && self.modifiers.is_empty()
+            && self.studio_layout().and_then(|l| l.media_panel()).is_some()
+        {
+            use crate::session::SessionCommand::*;
+            let s = &self.config.studio;
+            let cmd = match event.logical_key.as_ref() {
+                Key::Named(k @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
+                    Some(BrowseProjectMedia {
+                        direction: if k == NamedKey::ArrowDown {
+                            "next"
+                        } else {
+                            "previous"
+                        }
+                        .into(),
+                    })
+                }
+                Key::Named(NamedKey::Enter) if s.media_detail.is_none() => s
+                    .media_highlight
+                    .clone()
+                    .map(|key| InspectProjectMedia { key: Some(key) }),
+                Key::Named(NamedKey::Escape) if s.media_detail.is_some() => {
+                    Some(InspectProjectMedia { key: None })
+                }
+                _ => None,
+            };
+            if let Some(cmd) = cmd {
+                if let Err(e) = self.session_command(cmd) {
+                    self.region_save_error = Some(e);
+                }
+                return;
+            }
+        }
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_play_with_flash(),
             Key::Named(NamedKey::Escape) if self.config.studio.pending_launch.is_some() => {
@@ -1083,6 +1120,7 @@ impl<'s, 'media> App<'s, 'media> {
             && self.config.studio.state.media_open != open
         {
             self.config.studio.state.media_open = open;
+            self.media_focused = open;
             self.refresh_lane_view();
         }
         if let Some(grid) = grid
@@ -1475,6 +1513,13 @@ impl<'s, 'media> App<'s, 'media> {
         self.config.studio.property_input = None;
         self.config.studio.gain_input = None;
         self.config.studio.grid_edit = None;
+        self.media_focused = self.studio_open
+            && (self
+                .studio_layout()
+                .and_then(|l| l.media_panel())
+                .is_some_and(|p| p.contains(self.pointer()))
+                || (control == Some(Control::ProjectMedia)
+                    && !self.config.studio.state.media_open));
         self.track_list_focused = matches!(
             control,
             Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
@@ -1526,6 +1571,13 @@ impl<'s, 'media> App<'s, 'media> {
                 | Control::MediaPlacement(..)),
             ) => {
                 use crate::session::SessionCommand::*;
+                if let Control::MediaAudition(i) = c {
+                    let s = &mut self.config.studio;
+                    if s.media_detail.is_none() {
+                        s.media_highlight =
+                            Some(s.project_media.entries(&s.arrangement)[i].key.clone());
+                    }
+                }
                 let s = &self.config.studio;
                 let entries = s.project_media.entries(&s.arrangement);
                 let detail = entries

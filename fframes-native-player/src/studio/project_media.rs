@@ -206,7 +206,7 @@ impl StudioLayout {
         Rect::from_xywh(p.right - 105., 74., 97., 22.)
     }
     fn auto_rect(panel: Rect, detail: bool) -> Rect {
-        Rect::from_xywh(panel.right - if detail { 88. } else { 151. }, 8., 82., 24.)
+        Rect::from_xywh(panel.right - if detail { 34. } else { 90. }, 8., 26., 24.)
     }
     fn play_icon(ui: &Ink, center: Point, playing: bool, missing: bool) {
         let color = if missing { LINE } else { TEXT };
@@ -273,6 +273,15 @@ impl StudioLayout {
         panel: Rect,
         mut visit: impl FnMut(usize, &MediaEntry, Rect),
     ) -> f32 {
+        self.visit_media_rows(model, panel, true, &mut visit)
+    }
+    fn visit_media_rows(
+        &self,
+        model: &Studio,
+        panel: Rect,
+        visible_only: bool,
+        visit: &mut impl FnMut(usize, &MediaEntry, Rect),
+    ) -> f32 {
         let grid = model.media_grid;
         let cols = if grid {
             ((panel.width() - 12.) / 135.).floor().max(1.) as usize
@@ -292,13 +301,31 @@ impl StudioLayout {
             for (i, e) in row.iter().enumerate() {
                 let rect =
                     Rect::from_xywh(8. + i as f32 * w, top - model.media_scroll, w - 4., height);
-                if rect.bottom > 42. && rect.top < panel.bottom {
+                if !visible_only || (rect.bottom > 42. && rect.top < panel.bottom) {
                     visit(group * cols + i, e, rect);
                 }
             }
             top += height;
         }
         (top - panel.height()).max(0.)
+    }
+    pub fn reveal_media_sample(&self, model: &Studio, index: usize, scroll: f32) -> f32 {
+        let Some(panel) = self.media_panel() else {
+            return scroll;
+        };
+        let mut next = scroll;
+        let limit = self.visit_media_rows(model, panel, false, &mut |i, _, r| {
+            if i == index {
+                let top = r.top + model.media_scroll;
+                let bottom = r.bottom + model.media_scroll;
+                if top - scroll < 42. || r.height() > panel.height() - 42. {
+                    next = top - 42.;
+                } else if bottom - scroll > panel.bottom {
+                    next = bottom - panel.bottom;
+                }
+            }
+        });
+        next.clamp(0., limit)
     }
     pub fn media_scroll_limit(&self, model: &Studio) -> f32 {
         self.media_panel().map_or(0., |p| {
@@ -332,18 +359,31 @@ impl StudioLayout {
             },
             5.,
         );
-        ui.text(
-            "Auto-preview",
-            auto.left + 6.,
-            24.,
-            11.,
-            if model.media_auto_preview {
-                TEXT
-            } else {
-                QUIET
-            },
-            false,
-        );
+        let x = auto.center_x() - 7.;
+        let y = auto.center_y();
+        let color = if model.media_auto_preview {
+            TEXT
+        } else {
+            QUIET
+        };
+        let mut speaker = PathBuilder::new();
+        speaker
+            .move_to((x, y - 2.5))
+            .line_to((x + 3., y - 2.5))
+            .line_to((x + 8., y - 6.5))
+            .line_to((x + 8., y + 6.5))
+            .line_to((x + 3., y + 2.5))
+            .line_to((x, y + 2.5))
+            .close();
+        if model.media_auto_preview {
+            speaker
+                .move_to((x + 10., y - 5.))
+                .quad_to((x + 16., y), (x + 10., y + 5.))
+                .line_to((x + 10., y + 3.))
+                .quad_to((x + 13., y), (x + 10., y - 3.))
+                .close();
+        }
+        ui.canvas.draw_path(&speaker.detach(), &Ink::paint(color));
         if let Some(key) = &model.media_detail {
             ui.text("‹  Project Media", 12., 24., 13., TEXT, true);
             let entries = model.project_media.entries(&model.arrangement);

@@ -1079,7 +1079,6 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
-        (Control::ProjectMedia, "Media", 55.),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
@@ -2140,24 +2139,52 @@ impl StudioLayout {
         toolbar_buttons(self.transport.width(), self.transport.bottom).filter(|_| !self.portrait)
     }
 
-    fn lane_buttons<'a>(
-        &self,
-        model: &'a Studio,
-    ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
+    fn media_view_button(&self, model: &Studio) -> Option<(Control, &'static str, Rect)> {
+        if self.portrait {
+            return None;
+        }
+        let (left, y, w) = self.view_button_geometry(model);
+        Some((
+            Control::ProjectMedia,
+            "Media",
+            Rect::from_xywh(left, y, w - 2., 28.),
+        ))
+    }
+    fn view_button_geometry(&self, model: &Studio) -> (f32, f32, f32) {
         let transport = self.buttons();
         let right = transport[3].1.left - 6.;
-        let width = model.views.len() as f32 * 62.;
-        let fits = right - width >= transport[2].1.right + 6.;
-        let left = if fits {
-            right - width
+        let count = (if model.has_custom_lanes() {
+            model.views.len()
         } else {
-            self.stage.right - width - 6.
+            0
+        } + usize::from(!self.portrait))
+        .max(1) as f32;
+        let fits = right - count * 62. >= transport[2].1.right + 6.;
+        let slot = if fits {
+            62.
+        } else {
+            ((self.stage.width() - 12.) / count).clamp(1., 62.)
+        };
+        let left = if fits {
+            right - count * slot
+        } else if !model.has_custom_lanes() {
+            self.stage.left + 6.
+        } else {
+            self.stage.right - count * slot - 6.
         };
         let y = if fits {
             self.transport.center_y() - 14.
         } else {
             self.stage.top + 8.
         };
+        (left, y, slot)
+    }
+    fn lane_buttons<'a>(
+        &self,
+        model: &'a Studio,
+    ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
+        let (left, y, slot) = self.view_button_geometry(model);
+        let left = left + if self.portrait { 0. } else { slot };
         model
             .views
             .iter()
@@ -2173,7 +2200,7 @@ impl StudioLayout {
                 (
                     view.kind,
                     label,
-                    Rect::from_xywh(left + i as f32 * 62., y, 60., 28.),
+                    Rect::from_xywh(left + i as f32 * slot, y, slot - 2., 28.),
                 )
             })
     }
@@ -2388,6 +2415,12 @@ impl StudioLayout {
                     return Some(Control::GridField(field));
                 }
             }
+        }
+        if self
+            .media_view_button(model)
+            .is_some_and(|(_, _, r)| r.contains(point))
+        {
+            return Some(Control::ProjectMedia);
         }
         if let Some((kind, _, _)) = self
             .lane_buttons(model)
@@ -2960,7 +2993,13 @@ impl StudioLayout {
                 Control::GainUp => Some((c, "+", r)),
                 _ => None,
             });
-        for (control, label, rect) in views.chain(self.toolbar()).chain(gain_buttons) {
+        for (control, label, rect) in self
+            .media_view_button(model)
+            .into_iter()
+            .chain(views)
+            .chain(self.toolbar())
+            .chain(gain_buttons)
+        {
             let button = self.text_button_state(control, model);
             let (background, foreground) = button.colors(state.motion.hover(control));
             canvas.save();
@@ -4237,6 +4276,11 @@ mod tests {
         for width in [320., 800., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
+            if let Some((c, _, r)) = layout.media_view_button(&model) {
+                assert_eq!(layout.hit(r.center(), &model), Some(c));
+                assert!(r.right <= buttons[0].2.left);
+                assert_eq!(r.top, buttons[0].2.top);
+            }
             for (kind, _, rect) in buttons {
                 assert_eq!(
                     layout.hit(rect.center(), &model),

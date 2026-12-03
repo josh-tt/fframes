@@ -66,6 +66,11 @@ pub enum SessionCommand {
         #[arg(long)]
         scroll: Option<f32>,
     },
+    /// Move the highlighted file in catalog order, auditioning when Auto-preview is on.
+    BrowseProjectMedia {
+        #[arg(value_parser=["next","previous"])]
+        direction: String,
+    },
     /// Open Used in, or return to the project media list when no key is given.
     InspectProjectMedia {
         key: Option<String>,

@@ -60,6 +60,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `get-visible-arrangement` | Visible time span, rows and inspector contents for the open arrange view. |
 | `get-interaction` | Pending gesture or field edit. Returns null when idle. |
 | `list-project-media` | Loaded project sample keys plus missing references, duration, sample rate, track IDs, names and region counts. Includes unused samples, inspected sample, expanded tracks, visible browser rows in display order, selected region IDs, audition and locate state. |
+| `browse-project-media next_or_previous` | Focus Project Media and highlight the adjacent sample in catalog order. Honors Auto-preview, reveals the item, and preserves the current browser page. Read keyboard_focus and highlighted_key with list-project-media. |
 | `set-project-media [--open BOOL] [--layout list_or_grid] [--scroll PX]` | Set browser visibility, list/grid layout and vertical offset. |
 | `inspect-project-media [KEY]` | Open Used in for a sample, or go back when KEY is omitted. |
 | `audition-project-media [KEY]` | Play the unprocessed source once independently of transport, or stop when KEY is omitted. |
