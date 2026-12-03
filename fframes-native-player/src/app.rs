@@ -873,7 +873,7 @@ impl<'s, 'media> App<'s, 'media> {
             let action = match key {
                 NamedKey::ArrowUp => Taller,
                 NamedKey::ArrowDown => Shorter,
-                NamedKey::ArrowRight => In,
+                NamedKey::ArrowLeft => In,
                 _ => Out,
             };
             if !self.modifiers.shift_key() {
@@ -2204,14 +2204,26 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     {
                         if self.drag.is_none() {
                             // Four wheel notches or 160 logical trackpad pixels double the scale.
-                            let octaves = match delta {
-                                MouseScrollDelta::LineDelta(_, y) => y / 4.,
+                            let (x, y) = match delta {
+                                MouseScrollDelta::LineDelta(x, y) => (x / 4., y / 4.),
                                 MouseScrollDelta::PixelDelta(d) => {
-                                    (d.y / self.window.as_ref().map_or(1., |w| w.scale_factor())
-                                        / 160.) as f32
+                                    let unit = 160.
+                                        * self.window.as_ref().map_or(1., |w| w.scale_factor());
+                                    ((d.x / unit) as f32, (d.y / unit) as f32)
                                 }
                             };
-                            let _ = self.zoom_at(anchor, octaves.clamp(-7., 7.).exp2());
+                            // Positive winit deltas scroll toward the left or top.
+                            if x.abs() > y.abs() {
+                                let _ = self.zoom_at(anchor, x.clamp(-7., 7.).exp2());
+                            } else if self
+                                .config
+                                .studio
+                                .state
+                                .viewport
+                                .scale_rows(y.clamp(-7., 7.).exp2())
+                            {
+                                self.refresh_lane_view();
+                            }
                         }
                         return;
                     }

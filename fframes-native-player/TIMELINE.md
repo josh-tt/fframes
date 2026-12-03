@@ -33,9 +33,9 @@ The session reports `music`, `ruler`, `snap`, and musical positions for the play
 
 ### Cycle range
 
-In the arrange view, hold Option (Alt on Windows/Linux) and press ↑ for taller rows, ↓ for shorter rows, → to zoom time in, or ← to zoom time out. These use the same actions as the Rows and Time toolbar buttons and the live `zoom` command.
+In the arrange view, hold Option (Alt on Windows/Linux) and press ↑ for taller rows, ↓ for shorter rows, ← for wider regions (zoom time in), or → for narrower regions (zoom time out). These use the same actions as the Rows and Time toolbar buttons and the live `zoom` command.
 
-Option-scroll on macOS or Alt-scroll on Windows/Linux over the landscape arrange ruler or tracks to zoom time around the pointer. A zoom that changes the viewport turns Follow off. Plain scrolling and scrolling over the inspector retain their usual behavior. The live equivalent is `zoom-at ANCHOR FACTOR`, with the anchor expressed as a fraction of the visible timeline width.
+Option-scroll on macOS or Alt-scroll on Windows/Linux over the landscape arrange ruler or tracks uses the dominant scroll direction. Scroll up/down for taller/shorter rows, or left/right for wider/narrower regions. Horizontal scrolling zooms time around the pointer and disengages Follow when magnification changes. Vertical zoom preserves Follow. Plain scrolling and scrolling over the inspector retain their usual behavior. For row height use `zoom taller`, `zoom shorter`, or `set-viewport` for an exact height. The live equivalent for pointer-centered time zoom is `zoom-at ANCHOR FACTOR`, with the anchor expressed as a fraction of the visible timeline width.
 
 The transport actions **Go to Cycle Start** (`seek --cycle-start`) and **Play from Cycle Start** (`play-from-cycle-start`) appear in the arrange toolbar. The first preserves play/pause, and the second starts or restarts playback immediately. Command-click the marked Cycle strip on macOS (Ctrl-click on Windows or Linux) to Go to Cycle Start. Both actions preserve Cycle bounds and enable state, and are unavailable without marks.
 

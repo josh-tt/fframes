@@ -1143,6 +1143,13 @@ impl TimelineViewport {
         true
     }
 
+    pub fn scale_rows(&mut self, factor: f32) -> bool {
+        let next = (self.lane * factor).clamp(18., 128.);
+        let changed = self.lane != next;
+        self.lane = next;
+        changed
+    }
+
     pub fn adjust(&mut self, action: ViewportAction, frame: usize, duration: usize) {
         match action {
             ViewportAction::In | ViewportAction::Out => {
@@ -1160,8 +1167,12 @@ impl TimelineViewport {
                 let relative = (anchor - self.start) / self.span;
                 self.zoom_at(relative, factor, duration);
             }
-            ViewportAction::Taller => self.lane = (self.lane * 1.25).min(128.),
-            ViewportAction::Shorter => self.lane = (self.lane * 0.8).max(18.),
+            ViewportAction::Taller => {
+                self.scale_rows(1.25);
+            }
+            ViewportAction::Shorter => {
+                self.scale_rows(0.8);
+            }
             ViewportAction::PanEarlier | ViewportAction::PanLater => {
                 let amount = if action == ViewportAction::PanEarlier {
                     -0.5
