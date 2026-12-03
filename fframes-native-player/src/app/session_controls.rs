@@ -568,6 +568,7 @@ impl App<'_, '_> {
             SetControlsVisible { enabled } => {
                 self.controls_enabled = enabled;
             }
+            ZoomAt { anchor, factor } => self.zoom_at(anchor, factor)?,
             Zoom { action } => {
                 use crate::studio::ViewportAction::*;
                 let action = match action.as_str() {

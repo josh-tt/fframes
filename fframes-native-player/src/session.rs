@@ -289,6 +289,11 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
+    /// Scale timeline time around a viewport fraction (0 left, 1 right).
+    ZoomAt {
+        anchor: f32,
+        factor: f32,
+    },
     Zoom {
         #[arg(value_parser=["in","out","taller","shorter","earlier","later","reset"])]
         action: String,

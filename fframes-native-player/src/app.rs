@@ -968,6 +968,26 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw = true;
     }
 
+    fn zoom_at(&mut self, anchor: f32, factor: f32) -> Result<(), String> {
+        if !(0. ..=1.).contains(&anchor) || !factor.is_finite() || factor <= 0. {
+            return Err(
+                "Expected a viewport fraction from 0 to 1 and a positive finite zoom factor".into(),
+            );
+        }
+        if !self.studio_open || !self.studio_layout().is_some_and(|l| !l.portrait) {
+            return Err("Open the landscape arrange view to zoom".into());
+        }
+        let state = &mut self.config.studio.state;
+        if state
+            .viewport
+            .zoom_at(anchor, factor, self.config.duration_in_frames)
+        {
+            state.follow_playhead = false;
+            self.refresh_lane_view();
+        }
+        Ok(())
+    }
+
     fn apply_zoom(&mut self, action: crate::studio::ViewportAction) {
         if matches!(
             action,
@@ -2153,6 +2173,22 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                         self.needs_redraw = true;
                         if let Some(w) = &self.window {
                             w.request_redraw();
+                        }
+                        return;
+                    }
+                    if self.modifiers.alt_key()
+                        && let Some(anchor) = ui.scroll_zoom_anchor(point)
+                    {
+                        if self.drag.is_none() {
+                            // Four wheel notches or 160 logical trackpad pixels double the scale.
+                            let octaves = match delta {
+                                MouseScrollDelta::LineDelta(_, y) => y / 4.,
+                                MouseScrollDelta::PixelDelta(d) => {
+                                    (d.y / self.window.as_ref().map_or(1., |w| w.scale_factor())
+                                        / 160.) as f32
+                                }
+                            };
+                            let _ = self.zoom_at(anchor, octaves.clamp(-7., 7.).exp2());
                         }
                         return;
                     }

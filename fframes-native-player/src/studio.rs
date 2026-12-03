@@ -1132,6 +1132,17 @@ impl TimelineViewport {
         changed
     }
 
+    /// Scale time around a horizontal fraction of the visible timeline.
+    pub fn zoom_at(&mut self, relative: f32, factor: f32, duration: usize) -> bool {
+        let span = (self.span / factor).clamp(1. / duration.clamp(1, 128) as f32, 1.);
+        if span == self.span {
+            return false;
+        }
+        self.start = (self.start + relative * (self.span - span)).clamp(0., 1. - span);
+        self.span = span;
+        true
+    }
+
     pub fn adjust(&mut self, action: ViewportAction, frame: usize, duration: usize) {
         match action {
             ViewportAction::In | ViewportAction::Out => {
@@ -1147,12 +1158,7 @@ impl TimelineViewport {
                     self.start + self.span * 0.5
                 };
                 let relative = (anchor - self.start) / self.span;
-                let span = (self.span / factor).clamp(1. / (duration.max(1).min(128) as f32), 1.);
-                if span == self.span {
-                    return;
-                }
-                self.span = span;
-                self.start = (anchor - relative * self.span).clamp(0., 1. - self.span);
+                self.zoom_at(relative, factor, duration);
             }
             ViewportAction::Taller => self.lane = (self.lane * 1.25).min(128.),
             ViewportAction::Shorter => self.lane = (self.lane * 0.8).max(18.),
@@ -2156,6 +2162,11 @@ impl StudioLayout {
             })
             .unwrap_or(Bar)
     }
+    pub fn scroll_zoom_anchor(&self, point: Point) -> Option<f32> {
+        let tracks = self.tracks();
+        (!self.portrait && tracks.contains(point)).then(|| (point.x - tracks.left) / tracks.width())
+    }
+
     pub fn pointer_seconds(&self, point: Point, model: &Studio) -> f64 {
         let (left, width) = self.time_bounds();
         let fraction = (self.time_axis(point) - left) / width.max(1.);
@@ -4302,6 +4313,19 @@ mod tests {
             scroll.audio = 0;
             model.thumbnails[0] = None;
         }
+    }
+
+    #[test]
+    fn scroll_zoom_keeps_pointer_time_and_respects_limits() {
+        let mut v = TimelineViewport::default();
+        for factor in [1.01, 1.27, 2., 1000., 0.9, 0.001] {
+            let anchor = v.start + 0.73 * v.span;
+            v.zoom_at(0.73, factor, 4800);
+            assert!((v.start + 0.73 * v.span - anchor).abs() < 1e-6);
+            assert!((1. / 128. ..=1.).contains(&v.span));
+            assert_eq!(v.lane, LANE);
+        }
+        assert!(!v.zoom_at(0., 0.5, 4800));
     }
 
     #[test]
