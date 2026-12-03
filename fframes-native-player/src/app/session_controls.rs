@@ -68,6 +68,7 @@ impl App<'_, '_> {
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
             | ListLibraries
+            | ListLibraryTree
             | GetLibraryPool { .. }
             | SearchLibrary { .. }
             | GetSessionState
@@ -85,8 +86,11 @@ impl App<'_, '_> {
             }
             GetProject
             | ListLibraries
+            | ListLibraryTree
             | GetLibraryPool { .. }
             | SearchLibrary { .. }
+            | SetLibraryTree { .. }
+            | AuditionLibrarySample { .. }
             | RegisterLibrary { .. }
             | SetLibraryPool { .. }
             | ImportLibrarySample { .. }

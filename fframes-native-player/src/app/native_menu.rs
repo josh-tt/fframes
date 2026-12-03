@@ -59,6 +59,12 @@ impl NativeMenu {
         );
         add(&libraries, "Song Libraries…", open, SongLibraries);
         add(&track, "Sample Libraries…", open, TrackLibraries);
+        add(
+            &libraries,
+            "Link Splice Download Folder…",
+            true,
+            SpliceFolder,
+        );
         root.append_items(&[&file, &track, &libraries]).unwrap();
         #[cfg(windows)]
         let hwnd = {

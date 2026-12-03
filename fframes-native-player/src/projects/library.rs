@@ -32,6 +32,8 @@ pub struct Library {
     pub name: String,
     pub root: PathBuf,
     pub files: Vec<String>,
+    #[serde(default)]
+    pub folders: Vec<String>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
@@ -47,7 +49,11 @@ fn safe(path: &str) -> bool {
 fn under(file: &str, dir: &str) -> bool {
     dir.is_empty() || file.strip_prefix(dir).is_some_and(|s| s.starts_with('/'))
 }
-fn scan(root: &Path) -> Result<Vec<String>> {
+type Index = (Vec<String>, Vec<String>);
+pub type Pending =
+    std::collections::BTreeMap<String, (PathBuf, std::thread::JoinHandle<Result<Index>>)>;
+fn scan(root: &Path) -> Result<Index> {
+    let mut folders = vec![];
     let mut pending = vec![root.to_owned()];
     let mut files = vec![];
     while let Some(dir) = pending.pop() {
@@ -59,7 +65,13 @@ fn scan(root: &Path) -> Result<Vec<String>> {
             }
             let p = e.path();
             if ty.is_dir() {
-                pending.push(p)
+                if let Some(f) = p.strip_prefix(root).unwrap().to_str() {
+                    let f = f.replace(std::path::MAIN_SEPARATOR, "/");
+                    if safe(&f) {
+                        folders.push(f);
+                        pending.push(p)
+                    }
+                }
             } else if ty.is_file() && document::supported(&p) {
                 let Some(rel) = p.strip_prefix(root).unwrap().to_str() else {
                     continue;
@@ -72,7 +84,8 @@ fn scan(root: &Path) -> Result<Vec<String>> {
         }
     }
     files.sort();
-    Ok(files)
+    folders.sort();
+    Ok((files, folders))
 }
 impl Catalog {
     pub fn load(prefs: &Path) -> Result<Self> {
@@ -88,6 +101,13 @@ impl Catalog {
             &serde_json::to_vec(self).map_err(|e| e.to_string())?,
         )
     }
+    fn owns(&self, lib: &Library, relative: &str) -> bool {
+        let p = lib.root.join(relative);
+        !self
+            .libraries
+            .iter()
+            .any(|l| l.root != lib.root && l.root.starts_with(&lib.root) && p.starts_with(&l.root))
+    }
     pub fn get(&self, id: &str) -> Result<&Library> {
         self.libraries
             .iter()
@@ -98,28 +118,112 @@ impl Catalog {
 impl Workspace {
     pub fn register_library(&mut self, path: &Path) -> Result<String> {
         let root = path.canonicalize().map_err(|e| e.to_string())?;
-        let files = scan(&root)?;
-        let mut catalog = self.catalog.clone();
-        let id = if let Some(l) = catalog.libraries.iter_mut().find(|l| l.root == root) {
-            l.files = files;
-            l.id.clone()
-        } else {
-            let id = id();
-            catalog.libraries.push(Library {
-                id: id.clone(),
-                name: root
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                root,
-                files,
-            });
-            id
+        let index = scan(&root)?;
+        let key = self.library_id(&root);
+        self.publish_library(root, key.clone(), index)?;
+        Ok(key)
+    }
+    fn library_id(&self, root: &Path) -> String {
+        self.catalog
+            .libraries
+            .iter()
+            .find(|l| l.root == root)
+            .map(|l| l.id.clone())
+            .unwrap_or_else(id)
+    }
+    fn publish_library(
+        &mut self,
+        root: PathBuf,
+        key: String,
+        (files, folders): Index,
+    ) -> Result<()> {
+        let mut c = self.catalog.clone();
+        let l = Library {
+            id: key.clone(),
+            name: root
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            root,
+            files,
+            folders,
         };
-        catalog.persist(&self.prefs)?;
-        self.catalog = catalog;
-        Ok(id)
+        if let Some(old) = c.libraries.iter_mut().find(|l| l.id == key) {
+            *old = l
+        } else {
+            c.libraries.push(l)
+        }
+        c.persist(&self.prefs)?;
+        self.catalog = c;
+        self.refresh_browser()
+    }
+    pub fn start_scan(&mut self, path: &Path) -> Result<String> {
+        let root = path.canonicalize().map_err(|e| e.to_string())?;
+        if !root.is_dir() {
+            return Err("Choose a folder".into());
+        }
+        if let Some((id, _)) = self.pending.iter().find(|(_, v)| v.0 == root) {
+            return Ok(id.clone());
+        }
+        let key = self.library_id(&root);
+        let worker = root.clone();
+        self.scan_status
+            .insert(key.clone(), json!({"state":"scanning","root":root}));
+        self.pending.insert(
+            key.clone(),
+            (root, std::thread::spawn(move || scan(&worker))),
+        );
+        Ok(key)
+    }
+    pub fn finish_scans(&mut self) -> bool {
+        let done = self
+            .pending
+            .iter()
+            .filter(|(_, v)| v.1.is_finished())
+            .map(|(k, _)| k.clone())
+            .collect::<Vec<_>>();
+        let updated = !done.is_empty();
+        for key in done {
+            let (root, h) = self.pending.remove(&key).unwrap();
+            let result = h
+                .join()
+                .unwrap_or_else(|_| Err("Index worker stopped".into()))
+                .and_then(|data| self.publish_library(root.clone(), key.clone(), data));
+            self.scan_status.insert(key,json!({"state":if result.is_ok(){"ready"}else{"failed"},"error":result.err(),"root":root}));
+        }
+        if updated {
+            let _ = self.refresh_browser();
+        }
+        updated
+    }
+    pub fn tree(&self) -> Vec<Source> {
+        let mut tree = vec![];
+        for l in &self.catalog.libraries {
+            tree.push(Source {
+                library: l.id.clone(),
+                path: String::new(),
+            });
+            let mut dirs: std::collections::BTreeSet<String> = l.folders.iter().cloned().collect();
+            for f in &l.files {
+                let mut path = f.as_str();
+                while let Some((parent, _)) = path.rsplit_once('/') {
+                    if !dirs.insert(parent.into()) {
+                        break;
+                    }
+                    path = parent;
+                }
+            }
+            tree.extend(
+                dirs.into_iter()
+                    .filter(|f| self.catalog.owns(l, f))
+                    .map(|path| Source {
+                        library: l.id.clone(),
+                        path,
+                    }),
+            );
+        }
+        tree
     }
     pub fn folder_scope(&self, path: &Path) -> Result<Source> {
         let p = path.canonicalize().map_err(|e| e.to_string())?;
@@ -141,7 +245,7 @@ impl Workspace {
         })
     }
     pub fn list_libraries(&self) -> Value {
-        json!({"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len()})).collect::<Vec<_>>()})
+        json!({"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len()})).collect::<Vec<_>>()})
     }
     fn track_exists(&self, track: Option<&str>) -> Result<()> {
         let d = &self.song()?.doc;
@@ -170,6 +274,7 @@ impl Workspace {
             for s in &scopes {
                 let l = cat.get(&s.library)?;
                 if !safe(&s.path)
+                    || !cat.owns(l, &s.path)
                     || !l.root.join(&s.path).is_dir()
                     || l.root
                         .join(&s.path)
@@ -265,7 +370,8 @@ impl Workspace {
                     continue;
                 }
                 for f in &l.files {
-                    if dirs.iter().any(|s| under(f, &s.path))
+                    if self.catalog.owns(l, f)
+                        && dirs.iter().any(|s| under(f, &s.path))
                         && (q.is_empty() || f.to_lowercase().contains(&q))
                     {
                         if total >= offset && results.len() < limit.min(200) {
@@ -283,12 +389,12 @@ impl Workspace {
             json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset}),
         )
     }
-    pub fn import_candidate(
-        &mut self,
+    pub fn candidate_path(
+        &self,
         track: Option<&str>,
         overrides: Option<&[Source]>,
-        s: Source,
-    ) -> Result<String> {
+        s: &Source,
+    ) -> Result<PathBuf> {
         let (_, scopes, approved) = self.resolved(track, overrides)?;
         if !approved
             || !safe(&s.path)
@@ -299,13 +405,22 @@ impl Workspace {
             return Err("Sample outside the effective pool".into());
         }
         let l = self.catalog.get(&s.library)?;
-        if l.files.binary_search(&s.path).is_err() {
+        if !self.catalog.owns(l, &s.path) || l.files.binary_search(&s.path).is_err() {
             return Err("Sample not indexed".into());
         }
         let p = l.root.join(&s.path);
         if p.canonicalize().ok().as_ref() != Some(&p) || !p.is_file() {
             return Err("Library sample is missing or moved".into());
         }
+        Ok(p)
+    }
+    pub fn import_candidate(
+        &mut self,
+        track: Option<&str>,
+        overrides: Option<&[Source]>,
+        s: Source,
+    ) -> Result<String> {
+        let p = self.candidate_path(track, overrides, &s)?;
         let song = self.current.as_mut().ok_or("Open a song")?;
         if let Some(a) = song
             .doc
@@ -346,6 +461,8 @@ pub struct Browser {
     pub offset: usize,
     pub scopes: Vec<String>,
     pub page: Value,
+    pub tree: Vec<(String, String, bool)>,
+    pub tree_offset: usize,
 }
 impl Workspace {
     pub fn library_browser(
@@ -361,14 +478,52 @@ impl Workspace {
             return Ok(());
         }
         let scope = parse(&scopes)?;
-        let page = self.search_pool(
+        let mut page = self.search_pool(
             track.as_deref(),
             (!scope.is_empty()).then_some(scope.as_slice()),
             &query,
             offset,
             6,
         )?;
+        page["scans"] = json!(self.scan_status);
+        let tree = self
+            .tree()
+            .into_iter()
+            .filter(|s| {
+                let mut p = s.path.as_str();
+                while !p.is_empty() {
+                    p = p.rsplit_once('/').map_or("", |v| v.0);
+                    if !self.expanded.contains(
+                        &Source {
+                            library: s.library.clone(),
+                            path: p.into(),
+                        }
+                        .spec(),
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .map(|s| {
+                let spec = s.spec();
+                let label = if s.path.is_empty() {
+                    self.catalog.get(&s.library).unwrap().name.clone()
+                } else {
+                    format!(
+                        "{}{}",
+                        "  ".repeat(s.path.split('/').count()),
+                        s.path.rsplit('/').next().unwrap()
+                    )
+                };
+                let expanded = self.expanded.contains(&spec);
+                (spec, label, expanded)
+            })
+            .collect::<Vec<_>>();
+        let tree_offset = self.tree_offset.min(tree.len().saturating_sub(1) / 6 * 6);
         self.browser = Some(Browser {
+            tree,
+            tree_offset,
             track,
             query,
             offset,

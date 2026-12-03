@@ -126,6 +126,7 @@ impl App<'_, '_> {
                 cmd,
                 GetProject
                     | ListLibraries
+                    | ListLibraryTree
                     | GetLibraryPool { .. }
                     | SearchLibrary { .. }
                     | GetSessionState
@@ -157,8 +158,62 @@ impl App<'_, '_> {
         use crate::projects::library::{Source, parse};
         match cmd {
             RegisterLibrary { path } => {
-                created = Some(w.register_library(&path)?);
+                created = Some(w.start_scan(&path)?);
                 w.refresh_browser()?;
+            }
+            ListLibraryTree => {
+                return Ok(
+                    json!({"folders":w.tree(),"expanded":w.expanded,"offset":w.tree_offset}),
+                );
+            }
+            SetLibraryTree {
+                folder,
+                expanded,
+                offset,
+            } => {
+                if let Some(key) = folder {
+                    if !w.tree().iter().any(|s| s.spec() == key) {
+                        return Err("Unknown library folder".into());
+                    }
+                    if expanded.ok_or("Specify expanded")? {
+                        w.expanded.insert(key);
+                    } else {
+                        w.expanded.remove(&key);
+                    }
+                }
+                if let Some(n) = offset {
+                    w.tree_offset = n;
+                }
+                w.refresh_browser()?;
+            }
+            AuditionLibrarySample {
+                sample,
+                track,
+                scope,
+            } => {
+                #[cfg(not(feature = "audio"))]
+                return Err("Audio unavailable".into());
+                #[cfg(feature = "audio")]
+                {
+                    let audio = self.audio.ok_or("Audio unavailable")?;
+                    if let Some(key) = sample {
+                        let source = Source::parse(&key)?;
+                        let scopes = parse(&scope)?;
+                        let path = w.candidate_path(
+                            track.as_deref(),
+                            (!scopes.is_empty()).then_some(scopes.as_slice()),
+                            &source,
+                        )?;
+                        let sample =
+                            fframes::media::PreloadedAudioData::decode_raw_file_stereo(None, &path)
+                                .map_err(|e| format!("{e:?}"))?;
+                        audio.audition(Some(&sample));
+                        w.auditioning = Some(source);
+                    } else {
+                        audio.audition(None);
+                        w.auditioning = None;
+                    }
+                }
             }
             ListLibraries => return Ok(w.list_libraries()),
             GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
@@ -267,6 +322,7 @@ impl App<'_, '_> {
         }
         self.needs_redraw = true;
         let mut value = w.info();
+        value["library_audition"] = json!(w.auditioning);
         value["library_browser"] = json!(w.browser);
         value["file_menu_open"] = json!(self.config.studio.file_menu);
         value["created_id"] = json!(created);
@@ -312,6 +368,79 @@ impl App<'_, '_> {
                     query: String::new(),
                     offset: 0,
                 })
+            }
+            SpliceFolder => {
+                let home = std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(std::path::PathBuf::from);
+                let mut d = rfd::FileDialog::new().set_title("Link Splice Download Folder");
+                if let Some(h) = home {
+                    let p = h.join("Splice");
+                    d = d.set_directory(if p.is_dir() { p } else { h });
+                }
+                d.pick_folder().map(|path| C::RegisterLibrary { path })
+            }
+            TreeSelect(_) | TreeExpand(_) | TreeBack | TreeMore | FolderSong | FolderTrack
+            | LibraryListen(_) | StopListen => {
+                let w = host.lock().unwrap();
+                let Some(b) = w.browser.as_ref() else { return };
+                match a {
+                    TreeSelect(i) => b.tree.get(i).map(|v| C::SetLibraryBrowser {
+                        open: true,
+                        track: b.track.clone(),
+                        scope: vec![v.0.clone()],
+                        query: String::new(),
+                        offset: 0,
+                    }),
+                    TreeExpand(i) => b.tree.get(i).map(|v| C::SetLibraryTree {
+                        folder: Some(v.0.clone()),
+                        expanded: Some(!v.2),
+                        offset: None,
+                    }),
+                    TreeBack | TreeMore => Some(C::SetLibraryTree {
+                        folder: None,
+                        expanded: None,
+                        offset: Some(if a == TreeBack {
+                            b.tree_offset.saturating_sub(6)
+                        } else {
+                            b.tree_offset + 6
+                        }),
+                    }),
+                    FolderSong | FolderTrack => {
+                        let t = if a == FolderTrack {
+                            let Some(t) = self.config.studio.active_arrangement_track() else {
+                                return;
+                            };
+                            Some(t.id.clone())
+                        } else {
+                            None
+                        };
+                        if b.scopes.len() != 1 {
+                            return;
+                        }
+                        Some(C::SetLibraryPool {
+                            track: t,
+                            scope: b.scopes.clone(),
+                            inherit: false,
+                        })
+                    }
+                    LibraryListen(i) => {
+                        b.page["results"].get(i).map(|v| C::AuditionLibrarySample {
+                            sample: Some(format!(
+                                "{}/{}",
+                                v["library"].as_str().unwrap(),
+                                v["path"].as_str().unwrap()
+                            )),
+                            track: b.track.clone(),
+                            scope: b.scopes.clone(),
+                        })
+                    }
+                    _ => Some(C::AuditionLibrarySample {
+                        sample: None,
+                        track: None,
+                        scope: vec![],
+                    }),
+                }
             }
             LibraryRegister => rfd::FileDialog::new()
                 .set_title("Register or rescan an audio library")

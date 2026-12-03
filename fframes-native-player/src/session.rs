@@ -70,6 +70,22 @@ pub enum SessionCommand {
         path: std::path::PathBuf,
     },
     ListLibraries,
+    ListLibraryTree,
+    SetLibraryTree {
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long)]
+        expanded: Option<bool>,
+        #[arg(long)]
+        offset: Option<usize>,
+    },
+    AuditionLibrarySample {
+        sample: Option<String>,
+        #[arg(long)]
+        track: Option<String>,
+        #[arg(long)]
+        scope: Vec<String>,
+    },
     GetLibraryPool {
         #[arg(long)]
         track: Option<String>,

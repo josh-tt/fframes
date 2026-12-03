@@ -12,8 +12,8 @@ impl StudioLayout {
         let width = (right - x - gap * 3.) / 4.;
         for (i, (a, label)) in [
             (LibraryRegister, "Register folder…"),
-            (LibraryBrowseFolder, "Browse folder…"),
-            (LibraryAddFolder, "Add folder to pool…"),
+            (FolderSong, "Use for Song"),
+            (FolderTrack, "Use for Track"),
             (LibraryClose, "Done"),
             (SongLibraries, "Song pool"),
             (TrackLibraries, "Selected track pool"),
@@ -30,6 +30,9 @@ impl StudioLayout {
         .into_iter()
         .enumerate()
         {
+            if matches!(a, FolderSong | FolderTrack) && b.scopes.len() != 1 {
+                continue;
+            }
             items.push((
                 a,
                 label.into(),
@@ -42,7 +45,25 @@ impl StudioLayout {
             ))
         }
         let y = top + 165.;
-        let row = ((self.timeline.bottom - y - 42.) / 6.).clamp(12., 34.);
+        let row = ((self.timeline.bottom - y - 66.) / 6.).clamp(12., 34.);
+        let split = x + (right - x) * 0.36;
+        for (i, (spec, label, expanded)) in b.tree.iter().enumerate().skip(b.tree_offset).take(6) {
+            let yy = y + (i - b.tree_offset) as f32 * row;
+            items.push((
+                TreeExpand(i),
+                if *expanded { "−".into() } else { "+".into() },
+                Rect::from_xywh(x, yy, 22., row - 1.),
+            ));
+            items.push((
+                TreeSelect(i),
+                format!(
+                    "{}{}",
+                    if b.scopes.contains(spec) { "› " } else { "" },
+                    label
+                ),
+                Rect::from_xywh(x + 23., yy, split - x - 26., row - 1.),
+            ));
+        }
         for (i, s) in b.page["results"]
             .as_array()
             .into_iter()
@@ -50,17 +71,51 @@ impl StudioLayout {
             .enumerate()
         {
             items.push((
+                LibraryListen(i),
+                "Play".into(),
+                Rect::from_xywh(split, y + i as f32 * row, 41., row - 1.),
+            ));
+            items.push((
                 LibraryImport(i),
                 s["path"].as_str().unwrap_or("").into(),
-                Rect::from_xywh(x, y + i as f32 * row, right - x, row - 1.),
+                Rect::from_xywh(
+                    split + 43.,
+                    y + i as f32 * row,
+                    right - split - 43.,
+                    row - 1.,
+                ),
             ))
         }
         let y = (y + 6. * row + 4.).min(self.timeline.bottom - 28.);
+        if b.tree_offset > 0 {
+            items.push((
+                TreeBack,
+                "‹ Folders".into(),
+                Rect::from_xywh(x, y, 72., 24.),
+            ))
+        }
+        if b.tree_offset + 6 < b.tree.len() {
+            items.push((
+                TreeMore,
+                "Folders ›".into(),
+                Rect::from_xywh(x + 75., y, 72., 24.),
+            ))
+        }
+        items.push((
+            StopListen,
+            "Stop".into(),
+            Rect::from_xywh(split, y, 48., 24.),
+        ));
+        items.push((
+            LibraryAddFolder,
+            "Add folder…".into(),
+            Rect::from_xywh(x, y + 26., 100., 22.),
+        ));
         if b.offset > 0 {
             items.push((
                 LibraryPrev,
                 "Previous".into(),
-                Rect::from_xywh(x, y, 78., 24.),
+                Rect::from_xywh(split + 52., y, 78., 24.),
             ))
         }
         if b.offset.saturating_add(6) < b.page["total"].as_u64().unwrap_or(0) as usize {
@@ -92,6 +147,24 @@ impl StudioLayout {
             TEXT,
             true,
         );
+        let status = b.page["scans"].as_object().and_then(|s| {
+            s.values()
+                .find(|v| v["state"] == "scanning" || v["state"] == "failed")
+        });
+        if let Some(v) = status {
+            ui.clipped_text(
+                if v["state"] == "scanning" {
+                    "Indexing…"
+                } else {
+                    "Scan failed · previous index retained"
+                },
+                Rect::from_ltrb(bound.center_x(), 0., bound.right, 40.),
+                32.,
+                12.,
+                QUIET,
+                false,
+            );
+        }
         let pool = &b.page["pool"];
         let sources = pool["scopes"]
             .as_array()
@@ -138,7 +211,10 @@ impl StudioLayout {
             false,
         );
         ui.clipped_text(
-            &format!("{} samples   ·   Click a result to import", b.page["total"]),
+            &format!(
+                "{} samples   ·   Play to audition · Click a filename to import",
+                b.page["total"]
+            ),
             bound,
             166.,
             12.,

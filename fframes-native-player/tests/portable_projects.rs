@@ -184,3 +184,47 @@ fn library_pools_are_scoped_portable_and_undoable() {
     other.open(loaded).unwrap();
     assert_eq!(other.pool_info(Some(&t), None).unwrap()["approved"], false);
 }
+
+#[test]
+fn registered_child_owns_search_tree_and_file_resolution() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = dir.join("pack");
+    let sub = root.join("nested");
+    fs::create_dir_all(&sub).unwrap();
+    wave(&sub.join("private.wav"), 10);
+    let mut w = Workspace::new(dir.join("prefs")).unwrap();
+    w.open(document::new_project(&dir.join("song")).unwrap())
+        .unwrap();
+    let parent = w.register_library(&root).unwrap();
+    let child = w.start_scan(&sub).unwrap();
+    for _ in 0..200 {
+        if w.finish_scans() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let source = |library: &str, path: &str| Source {
+        library: library.into(),
+        path: path.into(),
+    };
+    let scopes = [source(&parent, "")];
+    assert_eq!(
+        w.search_pool(None, Some(&scopes), "", 0, 12).unwrap()["total"],
+        0
+    );
+    assert!(
+        w.candidate_path(None, Some(&scopes), &source(&parent, "nested/private.wav"))
+            .is_err()
+    );
+    assert!(!w.tree().contains(&source(&parent, "nested")));
+    assert!(
+        w.candidate_path(
+            None,
+            Some(&[source(&child, "")]),
+            &source(&child, "private.wav")
+        )
+        .is_ok()
+    );
+}

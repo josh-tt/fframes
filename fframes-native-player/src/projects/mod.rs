@@ -25,6 +25,11 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub pending: library::Pending,
+    pub scan_status: std::collections::BTreeMap<String, Value>,
+    pub expanded: std::collections::BTreeSet<String>,
+    pub tree_offset: usize,
+    pub auditioning: Option<library::Source>,
     pub catalog: library::Catalog,
     pub browser: Option<library::Browser>,
     pub current: Option<Loaded>,
@@ -67,6 +72,11 @@ impl Workspace {
         };
         Ok(Self {
             browser: None,
+            pending: Default::default(),
+            scan_status: Default::default(),
+            expanded: Default::default(),
+            tree_offset: 0,
+            auditioning: None,
             catalog: library::Catalog::load(&prefs)?,
             prefs,
             recents,
@@ -258,6 +268,15 @@ pub(crate) enum MenuAction {
     SongLibraries,
     TrackLibraries,
     LibraryRegister,
+    SpliceFolder,
+    TreeSelect(usize),
+    TreeExpand(usize),
+    TreeBack,
+    TreeMore,
+    FolderSong,
+    FolderTrack,
+    LibraryListen(usize),
+    StopListen,
     LibraryBrowseFolder,
     LibraryAddFolder,
     LibraryReset,

@@ -595,6 +595,17 @@ impl<'s, 'media> App<'s, 'media> {
 
     /// Advances the clock and picks up the frame that should be on screen now.
     fn tick(&mut self) {
+        if let Some(host) = &self.config.studio.workspace {
+            let mut w = host.lock().unwrap();
+            if w.finish_scans() {
+                self.needs_redraw = true;
+            }
+            #[cfg(feature = "audio")]
+            if w.auditioning.is_some() && !self.audio.is_some_and(|a| a.audition_active()) {
+                w.auditioning = None;
+                self.needs_redraw = true;
+            }
+        }
         #[cfg(feature = "audio")]
         if self.config.studio.media_playing.is_some()
             && !self.audio.is_some_and(|a| a.audition_active())
@@ -2404,6 +2415,15 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         self.advance_section_launch();
         match event {
+            WindowEvent::DroppedFile(path)
+                if path.is_dir() && self.config.studio.workspace.is_some() =>
+            {
+                if let Err(e) =
+                    self.project_command(crate::session::SessionCommand::RegisterLibrary { path })
+                {
+                    self.region_save_error = Some(e);
+                }
+            }
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.config.studio.property_input = None;
@@ -2567,6 +2587,17 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 .is_some()
                 .then(|| now + Duration::from_millis(40))
         };
+        let next_motion_frame = next_motion_frame.or_else(|| {
+            self.config
+                .studio
+                .workspace
+                .as_ref()
+                .filter(|w| {
+                    let w = w.lock().unwrap();
+                    !w.pending.is_empty() || w.auditioning.is_some()
+                })
+                .map(|_| now + Duration::from_millis(80))
+        });
         event_loop.set_control_flow(match (self.clock.next_frame_at(), next_motion_frame) {
             (Some(next_frame), Some(motion)) => ControlFlow::WaitUntil(next_frame.min(motion)),
             (Some(next_frame), None) => ControlFlow::WaitUntil(next_frame),

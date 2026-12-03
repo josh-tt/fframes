@@ -159,7 +159,10 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 
 | Command | Result |
 | --- | --- |
-| `register-library PATH` | Register a local audio folder or refresh the index at the same root. |
+| `list-library-tree` | Read owned folders, expansion and paging. |
+| `set-library-tree [--folder SPEC] [--expanded BOOL] [--offset N]` | Expand or collapse a tree node and page the folder list. Select it with set-library-browser --scope. |
+| `audition-library-sample [LIBRARY/PATH] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
+| `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |
 | `list-libraries` | Registered roots, library IDs, availability, and indexed file counts. |
 | `get-library-pool [--track ID]` | Effective pool with its origin, subfolders, local approval and availability. |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
