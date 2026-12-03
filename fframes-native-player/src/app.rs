@@ -24,6 +24,22 @@ use crate::scheduler::Scheduler;
 use crate::studio::{CycleDrag, CycleDragMode, Studio, StudioLayout};
 use fframes_skia_renderer::skia_safe::Point;
 
+fn scroll_zoom_delta(delta: MouseScrollDelta, scale: f64) -> (f32, f32) {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => (x / 4., y / 4.),
+        MouseScrollDelta::PixelDelta(d) => {
+            // With macOS natural scrolling, finger motion up/left produces
+            // negative precise deltas. Only zoom uses this gesture convention.
+            let unit = if cfg!(target_os = "macos") {
+                -160.
+            } else {
+                160.
+            } * scale;
+            ((d.x / unit) as f32, (d.y / unit) as f32)
+        }
+    }
+}
+
 /// The focus dock hides after this long without pointer movement while playing.
 const CONTROLS_IDLE_TIMEOUT: Duration = Duration::from_millis(2500);
 /// Redraw interval while something of the chrome is moving.
@@ -2204,15 +2220,10 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     {
                         if self.drag.is_none() {
                             // Four wheel notches or 160 logical trackpad pixels double the scale.
-                            let (x, y) = match delta {
-                                MouseScrollDelta::LineDelta(x, y) => (x / 4., y / 4.),
-                                MouseScrollDelta::PixelDelta(d) => {
-                                    let unit = 160.
-                                        * self.window.as_ref().map_or(1., |w| w.scale_factor());
-                                    ((d.x / unit) as f32, (d.y / unit) as f32)
-                                }
-                            };
-                            // Positive winit deltas scroll toward the left or top.
+                            let (x, y) = scroll_zoom_delta(
+                                delta,
+                                self.window.as_ref().map_or(1., |w| w.scale_factor()),
+                            );
                             if x.abs() > y.abs() {
                                 let _ = self.zoom_at(anchor, x.clamp(-7., 7.).exp2());
                             } else if self
@@ -2287,6 +2298,21 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_zoom_direction_distinguishes_precise_input_from_wheel_notches() {
+        assert_eq!(
+            scroll_zoom_delta(MouseScrollDelta::LineDelta(4., -4.), 2.),
+            (1., -1.)
+        );
+        let pixels = MouseScrollDelta::PixelDelta(PhysicalPosition::new(-320., 160.));
+        let expected = if cfg!(target_os = "macos") {
+            (1., -0.5)
+        } else {
+            (-1., 0.5)
+        };
+        assert_eq!(scroll_zoom_delta(pixels, 2.), expected);
+    }
 
     fn paused_app(scheduler: &Scheduler) -> App<'_, '_> {
         let timeline = fframes::ResolvedRenderingTimeline {
