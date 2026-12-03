@@ -215,7 +215,11 @@ impl App<'_, '_> {
                 }
                 self.config.studio.snap = snap;
             }
-            SetCycleRange { start, end } => self.set_session_range(start, end)?,
+            SetCycleRange {
+                start,
+                end,
+                enabled,
+            } => self.set_session_range(start, end, enabled)?,
             MoveCycle { seconds, snap } | ResizeCycle { seconds, snap, .. } => {
                 if !seconds.is_finite() {
                     return Err("Expected finite seconds".into());
@@ -249,6 +253,7 @@ impl App<'_, '_> {
                 self.set_session_range(
                     f64::from(first - 1) * grid.bar(),
                     f64::from(last) * grid.bar(),
+                    None,
                 )?;
             }
             SetCycleSection { ref name } | SetCycleScene { ref name } => {
@@ -579,7 +584,12 @@ impl App<'_, '_> {
         self.session_command(GetSessionState)
     }
 
-    fn set_session_range(&mut self, start: f64, end: f64) -> Result<(), String> {
+    fn set_session_range(
+        &mut self,
+        start: f64,
+        end: f64,
+        enabled: Option<bool>,
+    ) -> Result<(), String> {
         if !start.is_finite()
             || !end.is_finite()
             || start < 0.
@@ -588,7 +598,7 @@ impl App<'_, '_> {
         {
             return Err("Cycle must be a nonempty range inside the timeline".into());
         }
-        self.mark_cycle_at(Some(start..end), self.transport_seconds());
+        self.apply_cycle_range(start..end, enabled);
         Ok(())
     }
 }

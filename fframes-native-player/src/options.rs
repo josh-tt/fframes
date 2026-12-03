@@ -52,6 +52,8 @@ pub struct PlayerOptions<'a, 'media> {
     pub session_dir: Option<&'a std::path::Path>,
     /// Initial session-only preference for section launches.
     pub section_launch_quantization: SectionLaunchQuantization,
+    /// Initial drag snapping when the arrangement has a musical grid.
+    pub initial_snap: fframes::SnapDivision,
     pub media: Option<&'media dyn MediaProvider<'media>>,
     /// See `RenderOptions::load_system_fonts`.
     pub load_system_fonts: bool,
@@ -96,6 +98,7 @@ impl Default for PlayerOptions<'_, '_> {
             media: None,
             session_dir: None,
             section_launch_quantization: Default::default(),
+            initial_snap: Default::default(),
             load_system_fonts: false,
             default_font: "Arial",
             title: "fframes",

@@ -298,6 +298,14 @@ impl<'s, 'media> App<'s, 'media> {
         self.mark_cycle_at(range, frame as f64 / self.config.fps as f64);
     }
 
+    fn apply_cycle_range(&mut self, range: std::ops::Range<f64>, enabled: Option<bool>) {
+        let seconds = self.transport_seconds();
+        if let Some(enabled) = enabled {
+            self.cycle_enabled = enabled;
+        }
+        self.mark_cycle_at(Some(range), seconds);
+    }
+
     fn mark_cycle_at(&mut self, range: Option<std::ops::Range<f64>>, seconds: f64) {
         if range.is_none() {
             self.cycle_enabled = false;
@@ -1067,7 +1075,7 @@ impl<'s, 'media> App<'s, 'media> {
                     &self.config.studio,
                     self.config.studio.state.scroll.audio,
                 )
-                .or_else(|| layout.hit(point, &self.config.studio));
+                .or_else(|| layout.hit(point, &self.config.studio, self.cycle_enabled));
         }
         if self.controls_visible
             && let Some(control) = self
@@ -1141,7 +1149,7 @@ impl<'s, 'media> App<'s, 'media> {
                 );
                 let drag = self.config.studio.cycle_drag.as_mut().unwrap();
                 drag.active = true;
-                if pending.is_some() {
+                if pending.is_some() || drag.mode == CycleDragMode::Create {
                     drag.pending = pending;
                 }
                 self.needs_redraw = true;
@@ -1728,11 +1736,21 @@ impl<'s, 'media> App<'s, 'media> {
         self.pressed = None;
         let drag = self.drag;
         if let Some(edit) = self.config.studio.cycle_drag.take() {
-            if edit.active
-                && let Some(range) = edit.pending
-                && self.config.studio.cycle_range.as_ref() != Some(&range)
+            if edit.active {
+                if let Some(range) = edit.pending
+                    && (!self.cycle_enabled
+                        || self.config.studio.cycle_range.as_ref() != Some(&range))
+                {
+                    self.apply_cycle_range(range, Some(true));
+                }
+            } else if self
+                .config
+                .studio
+                .cycle_range
+                .as_ref()
+                .is_some_and(|r| (r.start..=r.end).contains(&edit.anchor_seconds))
             {
-                self.mark_cycle_at(Some(range), self.transport_seconds());
+                self.toggle_cycle();
             }
             self.needs_redraw = true;
         }
@@ -2176,12 +2194,17 @@ mod tests {
         assert_eq!(result["cycle"]["start_seconds"], 1.5);
         assert_eq!(result["cycle"]["end_seconds"], 3.);
         assert!(
-            app.session_command(SetCycleRange { start: 2., end: 1. })
-                .is_err()
+            app.session_command(SetCycleRange {
+                start: 2.,
+                end: 1.,
+                enabled: Some(true)
+            })
+            .is_err()
         );
         app.session_command(SetCycleRange {
             start: 0.01,
             end: 0.135,
+            enabled: None,
         })
         .unwrap();
         let result = app
@@ -2468,34 +2491,34 @@ mod tests {
     }
 
     #[test]
-    fn cycle_strip_click_preserves_playback_and_range() {
+    fn cycle_strip_click_toggles_only_inside_marks_and_drag_commits_on_release() {
         let scheduler = Scheduler::new(100, 3, false, 0, false);
         let mut app = paused_app(&scheduler);
         app.mark_cycle_at(Some(1.0..2.0), 0.25);
-        app.toggle_cycle();
         for playing in [false, true] {
             app.seek_seconds(0.25, playing);
-            let anchor = app.clock.anchor_instant;
-            for mode in [
-                CycleDragMode::Create,
-                CycleDragMode::Move,
-                CycleDragMode::In,
-                CycleDragMode::Out,
-            ] {
-                app.set_drag(Some(Control::CycleRuler(mode)));
+            for (time, enabled) in [(2.5, false), (1.5, true), (1.5, false)] {
                 app.config.studio.cycle_drag = Some(CycleDrag {
-                    mode,
-                    anchor_seconds: 1.5,
+                    mode: CycleDragMode::Create,
+                    anchor_seconds: time,
                     active: false,
                     pending: None,
                 });
                 app.on_pointer_released();
-                assert_eq!(app.clock.anchor_position, 7.5);
-                assert_eq!(app.clock.anchor_instant, anchor);
+                assert_eq!(app.cycle_enabled, enabled);
+                assert_eq!(app.clock.is_playing(), playing);
+                assert!((app.transport_seconds() - 0.25).abs() < 0.05);
                 assert_eq!(app.config.studio.cycle_range, Some(1.0..2.0));
-                assert!(app.cycle_enabled);
             }
         }
+        app.config.studio.cycle_drag = Some(CycleDrag {
+            mode: CycleDragMode::Create,
+            anchor_seconds: 1.,
+            active: true,
+            pending: Some(1.0..2.0),
+        });
+        app.on_pointer_released();
+        assert!(app.cycle_enabled);
     }
 
     #[test]

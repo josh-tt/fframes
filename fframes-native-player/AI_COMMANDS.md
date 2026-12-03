@@ -73,7 +73,7 @@ The running Metro Contact build exposes **55 live commands**. Each row is a comm
 | `launch-section ID` | Launch a song section during playback, or locate immediately while paused. Leaves Cycle untouched. |
 | `set-section-launch-quantization MODE` | immediate, beat, or bar. Independent of edit snapping. |
 | `cancel-section-launch` | Clear the pending launch. |
-| `set-cycle-range START END` | Mark exact seconds with exclusive Out. |
+| `set-cycle-range START END [--enabled BOOL]` | Mark exact seconds with exclusive Out. Optionally set the toggle in the same call. |
 | `set-cycle-bars FIRST LAST` | Mark complete bars, including both numbered bars. |
 | `set-cycle-section ID_OR_NAME` | Mark a song section and locate to its start. Falls back to scene lookup when there are no song sections. |
 | `set-cycle-scene NAME` | Mark a video scene and locate to its start. |

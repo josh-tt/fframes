@@ -136,6 +136,9 @@ pub enum SessionCommand {
     SetCycleRange {
         start: f64,
         end: f64,
+        /// Set the Cycle toggle in the same operation. Omit to preserve it.
+        #[arg(long)]
+        enabled: Option<bool>,
     },
     /// Move the marked range to this start in seconds, preserving its duration.
     MoveCycle {

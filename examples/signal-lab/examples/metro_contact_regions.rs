@@ -192,7 +192,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(ExitCode::SUCCESS);
     }
-    let args = cli::Cli::<cli::NoArgs>::from_arg_matches(&matches)?;
+    let mut args = cli::Cli::<cli::NoArgs>::from_arg_matches(&matches)?;
     let bytes = fs::read(root.join("Arrangement.json"))?;
     let mut project: SampleArrangement = serde_json::from_slice(&bytes)?;
     project.music.get_or_insert_with(Default::default);
@@ -224,6 +224,10 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         loaded: project,
         saved: Mutex::new(bytes),
     };
+    // The editable song starts with an unmarked transport. Other video previews keep their default.
+    if let Some(cli::Command::Preview(options)) = &mut args.command {
+        options.no_loop = true;
+    }
     let preview = matches!(args.command, Some(cli::Command::Preview(_)));
     if preview {
         song.region_selection_changed(&song.loaded, &BTreeSet::new());
@@ -242,12 +246,13 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     )
     .args(args)
     .preview(|video, options, request| {
-        fframes_native_player::cli_preview_with_launch_quantization(
+        fframes_native_player::cli_preview_with_musical_preferences(
             video,
             options,
             request,
             Some(&song.root),
             fframes_native_player::SectionLaunchQuantization::Bar,
+            fframes::SnapDivision::Adaptive,
         )
     })
     .renderers(SkiaRenderers::default())

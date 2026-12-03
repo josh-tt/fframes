@@ -189,7 +189,7 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
                 options.media,
             )?
             .with_arrangement(video.sample_arrangement())?
-            .with_launch_quantization(options.section_launch_quantization),
+            .with_musical_preferences(options.section_launch_quantization, options.initial_snap),
             save_regions: &save,
             on_selection: &select,
             fps: TVideo::FPS,
@@ -273,6 +273,25 @@ pub fn cli_preview_with_launch_quantization<'a, 'media: 'a, TVideo: Video + Sync
     session_dir: Option<&std::path::Path>,
     section_launch_quantization: SectionLaunchQuantization,
 ) -> Result<(), String> {
+    cli_preview_with_musical_preferences(
+        video,
+        options,
+        request,
+        session_dir,
+        section_launch_quantization,
+        Default::default(),
+    )
+}
+
+/// Open a CLI preview with project-specific section launch and edit snap defaults.
+pub fn cli_preview_with_musical_preferences<'a, 'media: 'a, TVideo: Video + Sync>(
+    video: &'a TVideo,
+    options: &fframes::RenderOptions<'a, 'media>,
+    request: &fframes::PreviewRequest,
+    session_dir: Option<&std::path::Path>,
+    section_launch_quantization: SectionLaunchQuantization,
+    initial_snap: fframes::SnapDivision,
+) -> Result<(), String> {
     let backend = match request.backend.as_str() {
         "auto" => PlayerBackend::Auto,
         "cpu" => PlayerBackend::Cpu,
@@ -308,6 +327,7 @@ pub fn cli_preview_with_launch_quantization<'a, 'media: 'a, TVideo: Video + Sync
         &PlayerOptions {
             session_dir,
             section_launch_quantization,
+            initial_snap,
             media: options.media,
             load_system_fonts: options.load_system_fonts,
             default_font: options.default_font,
