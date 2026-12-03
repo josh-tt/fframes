@@ -20,7 +20,7 @@ use crate::motion::{Intent, Motion, Timing};
 use crate::options::PlayerBackend;
 use crate::presenter::Presenter;
 use crate::scheduler::Scheduler;
-use crate::studio::{Studio, StudioLayout};
+use crate::studio::{CycleDrag, CycleDragMode, Studio, StudioLayout};
 use fframes_skia_renderer::skia_safe::Point;
 
 /// The focus dock hides after this long without pointer movement while playing.
@@ -67,8 +67,8 @@ impl Clock {
         self.anchor_instant.is_some()
     }
 
-    fn set(&mut self, position: u64, playing: bool) {
-        self.anchor_position = position as f64;
+    fn set(&mut self, position: f64, playing: bool) {
+        self.anchor_position = position;
         self.anchor_instant = playing.then(Instant::now);
     }
 
@@ -242,12 +242,12 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn set_cycle_to_selected_regions(&mut self) {
         if let Some(range) = self.config.studio.selected_region_cycle() {
-            self.mark_cycle(Some(range), self.playhead());
+            self.mark_cycle_at(Some(range), self.transport_seconds());
         }
     }
 
     fn toggle_cycle(&mut self) {
-        let frame = self.playhead();
+        let seconds = self.transport_seconds();
         self.cycle_enabled = !self.cycle_enabled;
         let range = self
             .config
@@ -255,7 +255,21 @@ impl<'s, 'media> App<'s, 'media> {
             .cycle_range
             .clone()
             .unwrap_or(0.0..self.config.studio.duration_seconds());
-        self.mark_cycle(Some(range), frame);
+        self.mark_cycle_at(Some(range), seconds);
+    }
+
+    fn effective_snap(&self) -> fframes::SnapDivision {
+        let studio = &self.config.studio;
+        self.studio_layout().map_or_else(
+            || {
+                if studio.snap == fframes::SnapDivision::Adaptive {
+                    fframes::SnapDivision::Bar
+                } else {
+                    studio.snap
+                }
+            },
+            |layout| layout.effective_snap(studio),
+        )
     }
 
     fn mark_cycle_edge(&mut self, mark_in: bool) -> Result<(), String> {
@@ -263,7 +277,7 @@ impl<'s, 'media> App<'s, 'media> {
         let here = self
             .config
             .studio
-            .snap_time(self.transport_seconds())
+            .snap_time(self.transport_seconds(), self.effective_snap())
             .clamp(0., end);
         let old = self.config.studio.cycle_range.clone().unwrap_or(0.0..end);
         let range = if mark_in && here < end {
@@ -273,42 +287,52 @@ impl<'s, 'media> App<'s, 'media> {
         } else {
             return Err("Cycle must have positive duration".into());
         };
-        self.mark_cycle(Some(range), self.playhead());
+        self.mark_cycle_at(Some(range), self.transport_seconds());
         Ok(())
     }
 
     fn mark_cycle(&mut self, range: Option<std::ops::Range<f64>>, frame: usize) {
+        self.mark_cycle_at(range, frame as f64 / self.config.fps as f64);
+    }
+
+    fn mark_cycle_at(&mut self, range: Option<std::ops::Range<f64>>, seconds: f64) {
         if range.is_none() {
             self.cycle_enabled = false;
         }
         self.config.studio.cycle_range = range;
         self.config.studio.timeline_revision += 1;
-        self.seek_to(frame as u64, self.clock.is_playing());
+        self.seek_seconds(seconds, self.clock.is_playing());
         self.needs_redraw = true;
     }
 
     /// Seeks to `position`, reusing prepared scenes when possible.
     fn seek_to(&mut self, position: u64, playing: bool) {
+        self.seek_seconds(position as f64 / self.config.fps as f64, playing);
+    }
+
+    fn seek_seconds(&mut self, seconds: f64, playing: bool) {
         self.scrub_target = None;
         let cycle = self.active_cycle(playing);
         let fps = self.config.fps as f64;
-        let seconds = position as f64 / fps;
+
         let restart = cycle.filter(|&(a, b)| seconds < a || seconds >= b);
-        let position = restart.map_or(position, |(a, _)| (a * fps).floor() as u64);
+        let seconds = restart.map_or(seconds, |(start, _)| start);
+        let exact = seconds * fps;
+        let position = exact.floor() as u64;
         let frame_cycle = cycle.map(|(a, b)| crate::scheduler::FrameCycle {
             start: a * fps,
             end: b * fps,
-            offset: restart.map_or(0., |(start, _)| start * fps - position as f64),
+            offset: 0.,
         });
         if self.scheduler.set_cycle(frame_cycle)
             || !self.scheduler.seek_buffered(position, self.cycle_enabled)
         {
             self.scheduler.seek(position, self.cycle_enabled);
         }
-        self.set_playback(position, playing);
+        self.set_playback(exact, playing);
     }
 
-    fn set_playback(&mut self, position: u64, playing: bool) {
+    fn set_playback(&mut self, position: f64, playing: bool) {
         self.clock.set(position, playing);
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
@@ -327,12 +351,13 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn transport_seconds(&self) -> f64 {
-        if !self.clock.is_playing() {
-            return self.playhead() as f64 / self.config.fps as f64;
+        if let Some(frame) = self.scrub_target {
+            return frame as f64 / self.config.fps as f64;
         }
-        self.scheduler
-            .transport_frame(self.clock.exact_position(), self.cycle_enabled)
-            / self.config.fps as f64
+        self.scheduler.transport_frame(
+            self.clock.exact_position(),
+            self.cycle_enabled && self.clock.is_playing(),
+        ) / self.config.fps as f64
     }
 
     fn seek_to_frame(&mut self, frame: i64) {
@@ -341,21 +366,57 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn toggle_play(&mut self) {
-        let frame = self.playhead();
         let playing = !self.clock.is_playing();
-        let position = self.clock.position();
-        if self.cycle_enabled && self.config.studio.cycle_range.is_some() {
-            self.seek_to(frame as u64, playing);
-        } else if playing && !self.cycle_enabled && frame >= self.last_frame() {
-            self.seek_to(0, true);
-        } else if self.scrub_target.is_none()
-            && self.scheduler.frame_of(position, self.cycle_enabled) == frame
+        let seconds = self.transport_seconds();
+        let frame_position = seconds * self.config.fps as f64;
+        if playing
+            && !self.cycle_enabled
+            && frame_position >= self.last_frame() as f64
+            && frame_position.fract() == 0.
         {
-            // The workers have already prepared frames ahead of this position.
-            self.set_playback(position, playing);
+            self.seek_to(0, true);
+        } else if !self.cycle_enabled && self.scrub_target.is_none() {
+            self.set_playback(frame_position, playing);
         } else {
-            self.seek_to(frame as u64, playing);
+            self.seek_seconds(seconds, playing);
         }
+    }
+
+    fn navigate(&mut self, action: &str) -> Result<(), String> {
+        let now = self.transport_seconds();
+        let fps = self.config.fps as f64;
+        let frame = (now * fps).floor() as i64;
+        match action {
+            "previous_frame" => self.step(frame - 1),
+            "next_frame" => self.step(frame + 1),
+            "home" => self.seek_to_frame(0),
+            "end" => self.seek_to_frame(self.last_frame() as i64),
+            "back_second" | "forward_second" => self.seek_seconds(
+                (now + if action == "back_second" { -1. } else { 1. })
+                    .clamp(0., self.config.studio.duration_seconds()),
+                self.clock.is_playing(),
+            ),
+            "previous" | "next" | "previous_scene" | "next_scene" => {
+                let studio = &self.config.studio;
+                let next = action.starts_with("next");
+                let target = if action.ends_with("_scene") || studio.arrangement.sections.is_empty()
+                {
+                    studio.adjacent_scene(now, next)
+                } else {
+                    let starts = studio.arrangement.sections.iter().map(|s| s.start);
+                    if next {
+                        starts.filter(|&t| t > now).min_by(f64::total_cmp)
+                    } else {
+                        starts.filter(|&t| t < now).max_by(f64::total_cmp)
+                    }
+                };
+                if let Some(t) = target {
+                    self.seek_seconds(t, self.clock.is_playing());
+                }
+            }
+            _ => return Err("Unknown navigation action".into()),
+        }
+        Ok(())
     }
 
     /// Advances the clock and picks up the frame that should be on screen now.
@@ -364,8 +425,10 @@ impl<'s, 'media> App<'s, 'media> {
 
         if !self.cycle_enabled && position >= self.last_frame() as u64 {
             position = self.last_frame() as u64;
-            if self.clock.is_playing() {
-                self.clock.set(position, false);
+            if self.clock.is_playing()
+                && self.clock.position() >= self.config.duration_in_frames as u64
+            {
+                self.clock.set(self.config.duration_in_frames as f64, false);
             }
         }
 
@@ -480,6 +543,27 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        if let Some((kind, id, input)) = self.config.studio.metadata_input.as_mut() {
+            match event.logical_key.as_ref() {
+                Key::Named(NamedKey::Escape) => self.config.studio.metadata_input = None,
+                Key::Named(NamedKey::Backspace) => {
+                    input.pop();
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let (kind, id, value) = (kind.clone(), id.clone(), input.clone());
+                    match self.edit_metadata(&kind, &id, &value) {
+                        Ok(()) => self.config.studio.metadata_input = None,
+                        Err(e) => self.region_save_error = Some(e),
+                    }
+                }
+                Key::Named(NamedKey::Space) => input.push(' '),
+                Key::Character(t) => input.push_str(t),
+                _ => {}
+            }
+            self.config.studio.timeline_revision += 1;
+            self.needs_redraw = true;
+            return;
+        }
         if let Some(input) = self.config.studio.grid_input.as_mut() {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Escape) => self.config.studio.grid_input = None,
@@ -563,7 +647,10 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
             return;
         }
-        if self.drag == Some(Control::RegionMarquee) {
+        if matches!(
+            self.drag,
+            Some(Control::RegionMarquee | Control::CycleRuler(_))
+        ) {
             if event.logical_key == Key::Named(NamedKey::Escape) {
                 self.set_drag(None);
                 self.needs_redraw = true;
@@ -594,16 +681,15 @@ impl<'s, 'media> App<'s, 'media> {
                 return;
             }
         }
-        let frame = self.playhead() as i64;
-        let second = self.config.fps as i64;
+
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_play_with_flash(),
             Key::Named(NamedKey::Escape) => event_loop.exit(),
             Key::Named(NamedKey::ArrowLeft) | Key::Character("h") => {
-                self.seek_to_frame(frame - second);
+                let _ = self.navigate("back_second");
             }
             Key::Named(NamedKey::ArrowRight) | Key::Character("l") => {
-                self.seek_to_frame(frame + second);
+                let _ = self.navigate("forward_second");
             }
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
                 if self.modifiers.alt_key()
@@ -625,8 +711,12 @@ impl<'s, 'media> App<'s, 'media> {
                 };
                 self.select_track(next);
             }
-            Key::Named(NamedKey::ArrowDown) | Key::Character("j" | ",") => self.step(frame - 1),
-            Key::Named(NamedKey::ArrowUp) | Key::Character("k" | ".") => self.step(frame + 1),
+            Key::Named(NamedKey::ArrowDown) | Key::Character("j" | ",") => {
+                let _ = self.navigate("previous_frame");
+            }
+            Key::Named(NamedKey::ArrowUp) | Key::Character("k" | ".") => {
+                let _ = self.navigate("next_frame");
+            }
             Key::Named(NamedKey::Home) | Key::Character("g") => self.seek_to_frame(0),
             Key::Named(NamedKey::End) | Key::Character("G") => {
                 self.seek_to_frame(self.last_frame() as i64);
@@ -636,7 +726,7 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Key::Character(key @ ("i" | "o" | "C")) if !command && self.studio_open => {
                 if key == "C" {
-                    self.mark_cycle(None, frame as usize);
+                    self.mark_cycle_at(None, self.transport_seconds());
                 } else {
                     let _ = self.mark_cycle_edge(key == "i");
                 }
@@ -668,9 +758,7 @@ impl<'s, 'media> App<'s, 'media> {
             Key::Character("t") => self.toggle_studio(),
             Key::Character("[" | "]") => {
                 let next = event.logical_key == Key::Character("]".into());
-                if let Some(target) = self.config.studio.adjacent_scene(frame as usize, next) {
-                    self.seek_to_frame(target as i64);
-                }
+                let _ = self.navigate(if next { "next" } else { "previous" });
             }
             Key::Character("f") => self.toggle_fullscreen(),
             Key::Character(digit) if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => {
@@ -745,6 +833,9 @@ impl<'s, 'media> App<'s, 'media> {
     /// A drag along the timeline or the seek slider turns lookahead off: the workers
     /// prepare only the frame under the pointer until the button is released.
     fn set_drag(&mut self, drag: Option<Control>) {
+        if !matches!(drag, Some(Control::CycleRuler(_))) {
+            self.config.studio.cycle_drag = None;
+        }
         if drag != Some(Control::RegionMarquee) {
             self.config.studio.marquee = None;
         }
@@ -907,6 +998,31 @@ impl<'s, 'media> App<'s, 'media> {
         self.last_pointer_activity = Instant::now();
 
         let point = self.pointer();
+        if let Some(drag) = &self.config.studio.cycle_drag
+            && let Some(ui) = self.studio_layout()
+        {
+            if drag.active || (point.x - self.scene_press_axis).abs() >= 3. {
+                let studio = &self.config.studio;
+                let seconds = ui.pointer_seconds(point, studio);
+                let target = if drag.mode == CycleDragMode::Move {
+                    studio.cycle_range.as_ref().unwrap().start + seconds - drag.anchor_seconds
+                } else {
+                    seconds
+                };
+                let pending = studio.edited_cycle(
+                    drag.mode,
+                    drag.anchor_seconds,
+                    target,
+                    ui.effective_snap(studio),
+                );
+                let drag = self.config.studio.cycle_drag.as_mut().unwrap();
+                drag.active = true;
+                if pending.is_some() {
+                    drag.pending = pending;
+                }
+                self.needs_redraw = true;
+            }
+        }
         if let Some(gesture) = &mut self.config.studio.marquee {
             gesture.end = point;
             gesture.active |= (point - gesture.origin).length() >= 3.;
@@ -921,6 +1037,7 @@ impl<'s, 'media> App<'s, 'media> {
                     row,
                     col,
                     layout.seconds_delta(dx, &self.config.studio),
+                    layout.effective_snap(&self.config.studio),
                 )
             } else {
                 0.
@@ -969,7 +1086,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
-        if matches!(self.drag, Some(Control::Scene(_)))
+        if matches!(self.drag, Some(Control::Scene(_) | Control::Section(_)))
             && self.studio_layout().is_some_and(|ui| {
                 (ui.time_axis(self.pointer()) - self.scene_press_axis).abs() >= 3.
             })
@@ -988,6 +1105,11 @@ impl<'s, 'media> App<'s, 'media> {
             if let Some(window) = &self.window {
                 window.set_cursor(match hovered {
                     None | Some(Control::Bar) => CursorIcon::Default,
+                    Some(Control::CycleRuler(CycleDragMode::In | CycleDragMode::Out)) => {
+                        CursorIcon::EwResize
+                    }
+                    Some(Control::CycleRuler(CycleDragMode::Move)) => CursorIcon::Grab,
+                    Some(Control::CycleRuler(CycleDragMode::Create)) => CursorIcon::Crosshair,
                     Some(Control::RegionMarquee) => CursorIcon::Crosshair,
                     Some(Control::TrackHeaderDivider | Control::InspectorDivider) => {
                         CursorIcon::EwResize
@@ -1030,10 +1152,14 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn on_pointer_pressed(&mut self) {
-        let frame = self.playhead() as i64;
-        let second = self.config.fps as i64;
-
         let control = self.control_under_cursor();
+        self.config.studio.metadata_input = None;
+        if matches!(
+            control,
+            Some(Control::TrackHeader(_) | Control::Region(..) | Control::RegionMarquee)
+        ) {
+            self.config.studio.selected_section = None;
+        }
         self.config.studio.property_input = None;
         self.config.studio.gain_input = None;
         self.config.studio.grid_input = None;
@@ -1131,8 +1257,25 @@ impl<'s, 'media> App<'s, 'media> {
                     self.set_drag(Some(c));
                 }
             }
-            Some(Control::Back) => self.seek_to_frame(frame - second),
-            Some(Control::Forward) => self.seek_to_frame(frame + second),
+            Some(Control::Back) => {
+                let _ = self.navigate("back_second");
+            }
+            Some(Control::Forward) => {
+                let _ = self.navigate("forward_second");
+            }
+            Some(control @ Control::CycleRuler(mode)) => {
+                if let Some(ui) = self.studio_layout() {
+                    let anchor_seconds = ui.pointer_seconds(self.pointer(), &self.config.studio);
+                    self.scene_press_axis = self.pointer().x;
+                    self.config.studio.cycle_drag = Some(CycleDrag {
+                        mode,
+                        anchor_seconds,
+                        active: false,
+                        pending: None,
+                    });
+                    self.set_drag(Some(control));
+                }
+            }
             Some(control @ (Control::Seek | Control::Timeline)) => {
                 if !self.config.studio.selection.is_empty() {
                     self.config.studio.selection.clear();
@@ -1145,7 +1288,35 @@ impl<'s, 'media> App<'s, 'media> {
                 self.set_drag(Some(control));
                 self.seek_to_cursor();
             }
-            Some(control @ Control::Scene(_)) => {
+            Some(Control::MarkerSource) => {
+                let studio = &mut self.config.studio;
+                studio.show_video_scenes = !studio.show_video_scenes;
+                studio.selected_section = None;
+                studio.refresh_metadata();
+                studio.timeline_revision += 1;
+            }
+            Some(Control::TrackName | Control::SectionStart | Control::SectionName) => {
+                let studio = &mut self.config.studio;
+                let target = if control == Some(Control::TrackName) {
+                    studio
+                        .active_arrangement_track()
+                        .map(|t| ("track", t.id.clone()))
+                } else {
+                    studio.selected_section.clone().map(|id| {
+                        (
+                            if control == Some(Control::SectionStart) {
+                                "boundary"
+                            } else {
+                                "section"
+                            },
+                            id,
+                        )
+                    })
+                };
+                studio.metadata_input = target.map(|(kind, id)| (kind.into(), id, String::new()));
+                studio.timeline_revision += 1;
+            }
+            Some(control @ (Control::Scene(_) | Control::Section(_))) => {
                 if let Some(ui) = self.studio_layout() {
                     self.scene_press_axis = ui.time_axis(self.pointer());
                 }
@@ -1304,6 +1475,36 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        let studio = &self.config.studio;
+        if !studio.editable_arrangement {
+            return Err("No editable arrangement".into());
+        }
+        let mut project = studio.arrangement.clone();
+        let before = ArrangementEdit::apply_metadata(&mut project, kind, id, value)?;
+        project.validate()?;
+        if project
+            .sections
+            .last()
+            .is_some_and(|s| s.start >= studio.duration_seconds())
+        {
+            return Err("Boundary outside song".into());
+        }
+        if before == value {
+            return Ok(());
+        }
+        if !self.commit_arrangement(project, Vec::new()) {
+            return Err(self.region_save_error.clone().unwrap_or_default());
+        }
+        self.config.studio.history.record(ArrangementEdit::metadata(
+            kind,
+            id,
+            before,
+            value.into(),
+        ));
+        Ok(())
+    }
+
     fn set_track_state(
         &mut self,
         id: &str,
@@ -1358,6 +1559,7 @@ impl<'s, 'media> App<'s, 'media> {
         let studio = &mut self.config.studio;
         if moves.is_empty() {
             studio.arrangement = project;
+            studio.refresh_metadata();
             studio.timeline_revision += 1;
         } else {
             studio.install_edit(project, self.config.media);
@@ -1385,6 +1587,16 @@ impl<'s, 'media> App<'s, 'media> {
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
+        if let Some(edit) = self.config.studio.cycle_drag.take() {
+            if !edit.active {
+                self.seek_seconds(edit.anchor_seconds, self.clock.is_playing());
+            } else if let Some(range) = edit.pending
+                && self.config.studio.cycle_range.as_ref() != Some(&range)
+            {
+                self.mark_cycle_at(Some(range), self.transport_seconds());
+            }
+            self.needs_redraw = true;
+        }
         if let Some(gesture) = self.config.studio.marquee.take() {
             if gesture.active {
                 if let Some(layout) = self.studio_layout() {
@@ -1421,6 +1633,19 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
         }
         self.set_drag(None);
+        if let Some(control @ Control::Section(i)) = drag
+            && self.control_under_cursor() == Some(control)
+        {
+            let studio = &mut self.config.studio;
+            let range = studio.section_bounds(i);
+            if self.modifiers.alt_key() {
+                studio.selected_section = Some(studio.arrangement.sections[i].id.clone());
+                studio.state.inspector_open = true;
+                self.refresh_lane_view();
+            } else {
+                self.mark_cycle_at(Some(range.clone()), range.start);
+            }
+        }
         if let Some(control @ Control::Scene(start)) = drag
             && self.control_under_cursor() == Some(control)
         {
@@ -1457,6 +1682,7 @@ impl<'s, 'media> App<'s, 'media> {
         };
 
         if self.config.studio.marquee.is_none()
+            && self.config.studio.cycle_drag.is_none()
             && self.config.studio.state.follow_playhead
             && self.studio_layout().is_some_and(|layout| !layout.portrait)
             && self
@@ -1619,6 +1845,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.config.studio.metadata_input = None;
                 self.config.studio.grid_input = None;
                 self.config.studio.property_input = None;
                 self.config.studio.gain_input = None;
@@ -1904,6 +2131,83 @@ mod tests {
         app.move_selected_regions(0.125, 0);
         app.apply_history(Direction::Redo);
         assert_eq!(start(&app), 0.375);
+    }
+
+    #[test]
+    fn session_edits_song_sections_independently_of_picture_and_cycle() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        let studio = &mut app.config.studio;
+        studio.video_scenes = vec![fframes::TimelineScene {
+            index: 0,
+            name: "Shot".into(),
+            full_name: "Shot".into(),
+            frames: 5..27,
+        }];
+        studio.index.scenes.clone_from(&studio.video_scenes);
+        let picture = app
+            .session_command(SetCycleSection {
+                name: "Shot".into(),
+            })
+            .unwrap()["cycle"]
+            .clone();
+        let project:fframes::SampleArrangement=serde_json::from_value(serde_json::json!({"tracks":[],"sections":[{"id":"a","name":"Intro","start":0.},{"id":"b","name":"Beat","start":1.}]})).unwrap();
+        app.config.studio.editable_arrangement = true;
+        app.commit_arrangement(project, Vec::new());
+        let change = || MoveSectionBoundary {
+            id: "b".into(),
+            seconds: 1.234,
+        };
+        let state = app.session_command(change()).unwrap();
+        assert_eq!(state["cycle"], picture);
+        assert_eq!(state["arrangement_sections"][0]["end_seconds"], 1.234);
+        assert_eq!(
+            app.session_command(Undo).unwrap()["arrangement_sections"][1]["start_seconds"],
+            1.
+        );
+        assert_eq!(
+            app.session_command(Redo).unwrap()["arrangement_sections"][1]["start_seconds"],
+            1.234
+        );
+        app.session_command(SetCycleSection { name: "b".into() })
+            .unwrap();
+        assert_eq!(app.config.studio.cycle_range.as_ref().unwrap().start, 1.234);
+        assert_eq!(
+            app.session_command(SetCycleScene {
+                name: "Shot".into()
+            })
+            .unwrap()["cycle"],
+            picture
+        );
+        app.config.studio.metadata_input = Some(("section".into(), "b".into(), "Draft".into()));
+        assert_eq!(
+            app.session_command(GetInteraction).unwrap()["text"],
+            "Draft"
+        );
+        assert!(
+            app.session_command(change())
+                .unwrap_err()
+                .starts_with("busy")
+        );
+        assert_eq!(
+            app.session_command(GetSessionState).unwrap()["arrangement_sections"][1]["name"],
+            "Beat"
+        );
+    }
+
+    #[test]
+    fn paused_seek_and_cycle_mark_keep_subframe_time() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.session_command(Seek { seconds: 1.01 }).unwrap();
+        assert_eq!(app.clock.position(), 30);
+        assert_eq!(app.transport_seconds(), 1.01);
+        app.session_command(MarkIn).unwrap();
+        assert_eq!(app.config.studio.cycle_range.as_ref().unwrap().start, 1.01);
+        app.toggle_play();
+        assert_eq!(app.clock.anchor_position, 1.01 * 30.);
     }
 
     #[test]

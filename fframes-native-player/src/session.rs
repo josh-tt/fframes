@@ -36,6 +36,87 @@ pub struct TrackPatch {
 pub enum SessionCommand {
     /// Read transport, selection, track flags, grid, and sections.
     GetSessionState,
+    /// Read the visible track rows, time range and inspector contents.
+    GetVisibleArrangement,
+    /// Inspect a pending gesture or field edit. Returns null when idle.
+    GetInteraction,
+    /// Open the section inspector by stable section ID.
+    InspectSection {
+        id: String,
+    },
+    /// Display arrangement sections or video scenes in the marker row.
+    SetMarkerSource {
+        #[arg(value_parser=["sections","scenes"])]
+        source: String,
+    },
+    /// List packed clips with region and track IDs. Filter by one-based lane or time.
+    ListLanes {
+        #[arg(long)]
+        lane: Option<usize>,
+        #[arg(long)]
+        at: Option<f64>,
+        #[arg(long)]
+        start: Option<f64>,
+        #[arg(long)]
+        end: Option<f64>,
+    },
+    /// Restore normalized time start, visible span, and lane height in logical pixels.
+    SetViewport {
+        start: f32,
+        span: f32,
+        lane: f32,
+    },
+    /// Scroll to a one-based arrange row or an inspector offset in logical pixels.
+    SetScroll {
+        #[arg(long)]
+        first_row: Option<usize>,
+        #[arg(long)]
+        inspector: Option<f32>,
+    },
+    /// Add dB to each selected region in one undo step.
+    AdjustRegionGain {
+        #[arg(long, allow_hyphen_values = true)]
+        db: f32,
+    },
+    /// Set the voice flag on every selected region.
+    SetRegionVoice {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    /// Set ducking on every selected region, preserving existing parameters.
+    SetRegionDucking {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    /// Set the fade shape on every selected region.
+    SetRegionFadeCurve {
+        #[arg(value_parser=["linear","equal_power","s_curve","exponential"])]
+        curve: String,
+    },
+    /// Step, jump, or move to an adjacent marker.
+    Navigate {
+        #[arg(value_parser=["previous_frame","next_frame","back_second","forward_second","previous","next","previous_scene","next_scene","home","end"])]
+        action: String,
+    },
+    /// Rename an arrangement track by ID.
+    RenameTrack {
+        id: String,
+        name: String,
+    },
+    /// Rename a song section by ID.
+    RenameSection {
+        id: String,
+        name: String,
+    },
+    /// Move a shared song boundary by the ID of the section starting there.
+    MoveSectionBoundary {
+        id: String,
+        seconds: f64,
+    },
+    /// Mark a video scene and seek to its start.
+    SetCycleScene {
+        name: String,
+    },
     /// Save quarter-note BPM and the numerator and denominator of the meter.
     SetGrid {
         bpm: f64,
@@ -47,7 +128,7 @@ pub enum SessionCommand {
         #[arg(value_parser=["time","bars_beats"])]
         ruler: String,
     },
-    /// Choose Off, Bar, Beat, 1/8, 1/16, 1/32, or "1/8 Triplet".
+    /// Choose Off, Adaptive, Bar, Beat, 1/8, 1/16, 1/32, or "1/8 Triplet".
     SetSnap {
         division: String,
     },
@@ -55,6 +136,20 @@ pub enum SessionCommand {
     SetCycleRange {
         start: f64,
         end: f64,
+    },
+    /// Move the marked range to this start in seconds, preserving its duration.
+    MoveCycle {
+        seconds: f64,
+        #[arg(long)]
+        snap: bool,
+    },
+    /// Resize one edge of the marked range to this position in seconds.
+    ResizeCycle {
+        #[arg(value_parser=["in","out"])]
+        edge: String,
+        seconds: f64,
+        #[arg(long)]
+        snap: bool,
     },
     /// Mark whole bars. Both bar numbers are inclusive and one-based.
     SetCycleBars {

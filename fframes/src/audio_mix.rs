@@ -994,6 +994,7 @@ mod tests {
             ],
         };
         let mut project = SampleArrangement {
+            sections: Vec::new(),
             music: None,
             tracks: vec![lane],
         };
@@ -1058,6 +1059,7 @@ mod tests {
             }],
         };
         let mut project = SampleArrangement {
+            sections: Vec::new(),
             music: None,
             tracks: vec![lane("a"), lane("b")],
         };

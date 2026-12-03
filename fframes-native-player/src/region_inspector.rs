@@ -216,20 +216,35 @@ impl Property {
             FadeIn => r.mix.fade_in = number(0., song_seconds)? as f32,
             FadeOut => r.mix.fade_out = number(0., song_seconds)? as f32,
             Rate => r.mix.rate = number(0.01, 64.)? as f32,
-            Voice => r.mix.voice = current != "On",
+            Voice => {
+                r.mix.voice = if input.is_empty() {
+                    current != "On"
+                } else {
+                    input.parse().map_err(|_| "Expected true or false")?
+                }
+            }
             Duck => {
-                if current == "On" {
+                if !(if input.is_empty() {
+                    current != "On"
+                } else {
+                    input.parse().map_err(|_| "Expected true or false")?
+                }) {
                     r.mix.duck = None;
                 } else {
                     r.mix.duck.get_or_insert_with(Default::default);
                 }
             }
             Curve => {
-                r.mix.fade_curve = match current {
-                    "Linear" => FadeCurve::EqualPower,
-                    "EqualPower" => FadeCurve::SCurve,
-                    "SCurve" => FadeCurve::Exponential,
-                    _ => FadeCurve::Linear,
+                r.mix.fade_curve = if !input.is_empty() {
+                    serde_json::from_value(serde_json::Value::String(input.into()))
+                        .map_err(|_| "Unknown fade curve")?
+                } else {
+                    match current {
+                        "Linear" => FadeCurve::EqualPower,
+                        "EqualPower" => FadeCurve::SCurve,
+                        "SCurve" => FadeCurve::Exponential,
+                        _ => FadeCurve::Linear,
+                    }
                 }
             }
             DuckParam(name) => {

@@ -45,9 +45,15 @@ pub(crate) enum Control {
     EnterGain,
     RegionProperty(usize),
     TrackHeader(usize),
+    TrackName,
+    SectionName,
+    SectionStart,
+    Section(usize),
+    MarkerSource,
     TrackButton(usize, TrackButton),
     Region(usize, usize),
     RegionMarquee,
+    CycleRuler(crate::studio::CycleDragMode),
     FollowPlayhead,
     ToggleSelectedTrackHeight,
     ToggleTrackWaveformDisplayNormalization,
@@ -142,6 +148,7 @@ pub(crate) struct Controls {
 struct IconPaths {
     back: Path,
     forward: Path,
+    cycle: Path,
     focus: Path,
     expand: Path,
     collapse: Path,
@@ -283,6 +290,7 @@ impl Controls {
             icons: IconPaths {
                 back: icon(icons::BACK),
                 forward: icon(icons::FORWARD),
+                cycle: icon(icons::CYCLE),
                 focus: icon(icons::FOCUS),
                 expand: icon(icons::EXPAND),
                 collapse: icon(icons::COLLAPSE),
@@ -421,15 +429,15 @@ impl Controls {
                     scale,
                 );
             }
-            Control::Back => Some(&self.icons.back),
-            Control::Forward => Some(&self.icons.forward),
-            Control::Cycle => None,
-            Control::Focus => Some(&self.icons.focus),
+            Control::Back => &self.icons.back,
+            Control::Forward => &self.icons.forward,
+            Control::Cycle => &self.icons.cycle,
+            Control::Focus => &self.icons.focus,
             Control::Fullscreen => {
                 if state.fullscreen {
-                    Some(&self.icons.collapse)
+                    &self.icons.collapse
                 } else {
-                    Some(&self.icons.expand)
+                    &self.icons.expand
                 }
             }
             _ => return,
@@ -449,7 +457,7 @@ impl Controls {
         &self,
         canvas: &Canvas,
         rect: Rect,
-        icon: Option<&Path>,
+        icon: &Path,
         hover: f32,
         on: f32,
         press: f32,
@@ -469,24 +477,7 @@ impl Controls {
         }
 
         paint.set_color(fade(foreground, reveal));
-        if let Some(icon) = icon {
-            draw_icon(canvas, icon, rect, scale, &paint);
-        } else {
-            let font = self
-                .font(true, scale)
-                .with_size(rect.height() * 0.33)
-                .unwrap();
-            let width = font.measure_str("Cycle", None).0;
-            canvas.draw_str(
-                "Cycle",
-                (
-                    rect.center_x() - width / 2.,
-                    rect.center_y() + font.metrics().1.cap_height / 2.,
-                ),
-                &font,
-                &paint,
-            );
-        }
+        draw_icon(canvas, icon, rect, scale, &paint);
         canvas.restore();
     }
 

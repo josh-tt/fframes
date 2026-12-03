@@ -7,7 +7,17 @@ use std::collections::{BTreeSet, HashSet};
 pub struct SampleArrangement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<crate::MusicalGrid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ArrangementSection>,
     pub tracks: Vec<SampleLane>,
+}
+
+/// A song section spans from its start to the next section or the song end.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArrangementSection {
+    pub id: String,
+    pub name: String,
+    pub start: f64,
 }
 
 /// Persistent controls on the arrangement track, independent of region processing.
@@ -103,6 +113,18 @@ pub struct RegionPosition {
 
 impl SampleArrangement {
     pub fn validate(&self) -> Result<(), String> {
+        let mut section_ids = HashSet::new();
+        for (i, section) in self.sections.iter().enumerate() {
+            if section.id.trim().is_empty()
+                || section.name.trim().is_empty()
+                || !section_ids.insert(&section.id)
+                || !section.start.is_finite()
+                || (i == 0 && section.start != 0.)
+                || (i > 0 && section.start <= self.sections[i - 1].start)
+            {
+                return Err("Invalid arrangement section or boundary".into());
+            }
+        }
         if let Some(grid) = self.music {
             grid.validate()?;
         }
@@ -378,6 +400,7 @@ mod tests {
     #[test]
     fn group_moves_preserve_spacing_and_reject_stale_targets() {
         let mut p = SampleArrangement {
+            sections: Vec::new(),
             music: None,
             tracks: vec![SampleLane {
                 id: "track".into(),

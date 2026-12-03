@@ -11,31 +11,9 @@ use std::{
 use fframes::*;
 use fframes_skia_renderer::cli::SkiaRenderers;
 
-#[derive(Debug)]
-struct Section(&'static str, f32);
-impl Scene for Section {
-    fn name(&self) -> &'static str {
-        self.0
-    }
-    fn duration(&self) -> Duration<'_> {
-        Duration::Seconds(self.1)
-    }
-    fn render_frame<'a>(&'a self, _: Frame, _: &FFramesContext<'a, '_>) -> Svgr<'a> {
-        Svgr::empty()
-    }
-}
-const SECTIONS: [Section; 11] = [
-    Section("Arrival", 32.),
-    Section("Pulse", 32.),
-    Section("Groove", 32.),
-    Section("Dub", 32.),
-    Section("Pressure", 32.),
-    Section("Tunnel", 32.),
-    Section("Rebuild", 32.),
-    Section("Return", 32.),
-    Section("Peak", 32.),
-    Section("Release", 32.),
-    Section("Outro", 40.),
+const SECTION_NAMES: [&str; 11] = [
+    "Arrival", "Pulse", "Groove", "Dub", "Pressure", "Tunnel", "Rebuild", "Return", "Peak",
+    "Release", "Outro",
 ];
 
 fn overview(project: &SampleArrangement) -> Vec<String> {
@@ -61,6 +39,29 @@ fn overview(project: &SampleArrangement) -> Vec<String> {
         .collect()
 }
 
+#[derive(Debug)]
+struct Overview {
+    paths: Vec<String>,
+    grid: MusicalGrid,
+    sections: Vec<ArrangementSection>,
+    track_names: Vec<String>,
+}
+
+impl Overview {
+    fn new(project: &SampleArrangement) -> Self {
+        Self {
+            paths: overview(project),
+            grid: project.music.unwrap_or_default(),
+            sections: project.sections.clone(),
+            track_names: project
+                .tracks
+                .iter()
+                .map(|track| track.name.clone())
+                .collect(),
+        }
+    }
+}
+
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     temp.write_all(bytes)?;
@@ -74,7 +75,7 @@ struct Song {
     root: PathBuf,
     loaded: SampleArrangement,
     saved: Mutex<Vec<u8>>,
-    paths: RwLock<(Vec<String>, MusicalGrid)>,
+    overview: RwLock<Overview>,
 }
 impl Song {
     // Each open preview owns its selection, including when two windows show the same song.
@@ -89,9 +90,6 @@ impl Video for Song {
     const HEIGHT: usize = 700;
     fn duration(&self) -> Duration<'_> {
         Duration::Seconds(360.)
-    }
-    fn define_scenes(&self) -> Scenes<'_> {
-        Scenes::from(SECTIONS.iter().map(|s| s as &dyn Scene).collect::<Vec<_>>())
     }
     fn audio(&self) -> AudioMap<'_> {
         AudioMap::none()
@@ -117,7 +115,7 @@ impl Video for Song {
         let bytes = serde_json::to_vec_pretty(project).map_err(|e| e.to_string())?;
         atomic_write(&path, &bytes).map_err(|e| e.to_string())?;
         *previous = bytes;
-        *self.paths.write().unwrap() = (overview(project), project.music.unwrap_or_default());
+        *self.overview.write().unwrap() = Overview::new(project);
         Ok(())
     }
     fn region_selection_changed(&self, project: &SampleArrangement, ids: &BTreeSet<String>) {
@@ -139,8 +137,8 @@ impl Video for Song {
         }
     }
     fn render_frame<'a>(&'a self, frame: Frame, _: &FFramesContext<'a, '_>) -> Svgr<'a> {
-        let overview = self.paths.read().unwrap();
-        let (paths, grid) = &*overview;
+        let overview = self.overview.read().unwrap();
+        let grid = overview.grid;
         let timing = format!(
             "{} BPM   /   {}/{}   /   {} bars",
             grid.bpm,
@@ -148,16 +146,16 @@ impl Video for Song {
             grid.denominator,
             (360. / grid.bar() * 100.).round() / 100.
         );
-        let rows = self.loaded.tracks.iter().enumerate().map(|(i,t)| {
+        let rows = overview.track_names.iter().enumerate().map(|(i,name)| {
             let y=97.+i as f32*12.5;
-            let label=format!("{:02}  {}",i+1,t.name);
-            svgr!(<g><text x="28" y={y} font-size="11" fill="#d6e4df">{label}</text><path d={paths[i].clone()} fill="#86c6a5"/></g>)
+            let label=format!("{:02}  {}",i+1,name);
+            svgr!(<g><text x="28" y={y} font-size="11" fill="#d6e4df">{label}</text><path d={overview.paths[i].clone()} fill="#86c6a5"/></g>)
         }).collect::<Vec<_>>();
-        let mut start = 0.;
-        let markers=SECTIONS.iter().map(|s| {
-            let x=214.+start*(960./360.);
-            start+=s.1;
-            svgr!(<g><path d={format!("M{x} 64v624")} stroke="#44514f"/><text x={x+3.} y="76" font-size="12" fill="#d6e4df">{s.0}</text></g>)
+
+        let markers=overview.sections.iter().map(|s| {
+            let x=214.+s.start*(960./360.);
+
+            svgr!(<g><path d={format!("M{x} 64v624")} stroke="#44514f"/><text x={x+3.} y="76" font-size="12" fill="#d6e4df">{s.name.clone()}</text></g>)
         }).collect::<Vec<_>>();
         svgr!(<svg viewBox="0 0 1200 700" width="1200" height="700"><rect width="1200" height="700" fill="#14201f"/>
         <g font-family="Helvetica"><text x="28" y="42" fill="#f1eee6" font-size="29">"Metro Contact"</text>
@@ -198,6 +196,17 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let bytes = fs::read(root.join("Arrangement.json"))?;
     let mut project: SampleArrangement = serde_json::from_slice(&bytes)?;
     project.music.get_or_insert_with(Default::default);
+    if project.sections.is_empty() {
+        project.sections = SECTION_NAMES
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ArrangementSection {
+                id: format!("section-{}", i + 1),
+                name: (*name).into(),
+                start: i as f64 * 32.,
+            })
+            .collect();
+    }
     project.validate()?;
     let folder = MediaDirectory::read_folder(root.join("Samples"))?;
     let media = folder.process_media_source()?;
@@ -211,7 +220,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
     let song = Song {
         root,
-        paths: RwLock::new((overview(&project), project.music.unwrap_or_default())),
+        overview: RwLock::new(Overview::new(&project)),
         loaded: project,
         saved: Mutex::new(bytes),
     };

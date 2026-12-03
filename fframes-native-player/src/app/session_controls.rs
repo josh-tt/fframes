@@ -9,15 +9,152 @@ impl App<'_, '_> {
         use serde_json::json;
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
+        let interaction = || {
+            if let Some(drag) = &studio.cycle_drag {
+                return json!({"kind":"cycle_drag","mode":format!("{:?}",drag.mode),"active":drag.active,"anchor_seconds":drag.anchor_seconds,"pending":drag.pending.as_ref().map(|r|json!({"start_seconds":r.start,"end_seconds":r.end})),"effective_snap":self.effective_snap().label()});
+            }
+            if let Some(value) = &studio.metadata_input {
+                return json!({"kind":"metadata","field":value.0,"id":value.1,"text":value.2});
+            }
+            if let Some(value) = &studio.grid_input {
+                return json!({"kind":"grid","text":value});
+            }
+            if let Some((row, value)) = &studio.property_input {
+                return json!({"kind":"region_property","row":row,"text":value});
+            }
+            if let Some(value) = &studio.gain_input {
+                return json!({"kind":"gain","text":value});
+            }
+            if let Some(m) = &studio.marquee {
+                return json!({"kind":"marquee","origin":[m.origin.x,m.origin.y],"end":[m.end.x,m.end.y],"additive":m.additive});
+            }
+            if let Some(Control::Region(row, col)) = self.drag {
+                return studio.drag_destination(row, col);
+            }
+            if let Some(control) = self.drag {
+                return json!({"kind":format!("{control:?}"),"delta_seconds":studio.drag_seconds,"track_shift":studio.drag_tracks,"selected_region_ids":studio.selection});
+            }
+            serde_json::Value::Null
+        };
         match command {
+            GetInteraction => return Ok(interaction()),
+            GetVisibleArrangement => {
+                return Ok(self
+                    .studio_layout()
+                    .filter(|_| self.studio_open)
+                    .map_or_else(
+                        || json!({"open":false,"rows":[],"inspector":null}),
+                        |ui| ui.visible_arrangement(studio),
+                    ));
+            }
+            ListLanes {
+                lane,
+                at,
+                start,
+                end,
+            } => return studio.list_lanes(lane, at, start, end),
+            GetSessionState
+            | ListRegions { .. }
+            | GetRegionProperties
+            | SetNormalizeDisplay { .. } => {}
+            _ if !interaction().is_null() => {
+                return Err(format!("busy: {}", interaction()["kind"]));
+            }
+            _ => {}
+        }
+        match command {
+            GetVisibleArrangement | GetInteraction | ListLanes { .. } => unreachable!(),
+            SetViewport { start, span, lane } => {
+                self.config.studio.state.viewport = crate::studio::TimelineViewport::restore(
+                    start,
+                    span,
+                    lane,
+                    self.config.duration_in_frames,
+                )?;
+                self.config.studio.state.follow_playhead = false;
+                self.refresh_lane_view();
+            }
+            SetScroll {
+                first_row,
+                inspector,
+            } => {
+                let layout = self
+                    .studio_layout()
+                    .filter(|_| self.studio_open)
+                    .ok_or("Arrange closed")?;
+                if first_row == Some(0)
+                    || inspector.is_some_and(|n| !n.is_finite() || layout.inspector().is_none())
+                {
+                    return Err("Invalid scroll or panel closed".into());
+                }
+                let max = layout.max_scroll(studio);
+                let limit = layout.inspector_scroll_limit(studio);
+                if let Some(n) = first_row {
+                    self.config.studio.state.scroll.audio = (n - 1).min(max);
+                }
+                if let Some(n) = inspector {
+                    self.config.studio.inspector_scroll = n.clamp(0., limit);
+                }
+                self.config.studio.timeline_revision += 1;
+                self.needs_redraw = true;
+                return self.session_command(GetVisibleArrangement);
+            }
+            InspectSection { id } => {
+                if !studio.arrangement.sections.iter().any(|s| s.id == id) {
+                    return Err("Unknown section".into());
+                }
+                self.config.studio.selected_section = Some(id);
+                self.config.studio.state.inspector_open = true;
+                self.refresh_lane_view();
+            }
+            SetMarkerSource { source } => {
+                let scenes = match source.as_str() {
+                    "scenes" if !studio.video_scenes.is_empty() => true,
+                    "sections" if !studio.arrangement.sections.is_empty() => false,
+                    _ => return Err("Unavailable marker source".into()),
+                };
+                self.config.studio.show_video_scenes = scenes;
+                self.config.studio.selected_section = None;
+                self.config.studio.refresh_metadata();
+            }
+            RenameTrack { id, name } => self.edit_metadata("track", &id, &name)?,
+            RenameSection { id, name } => self.edit_metadata("section", &id, &name)?,
+            MoveSectionBoundary { id, seconds } => {
+                self.edit_metadata("boundary", &id, &seconds.to_string())?
+            }
+            Navigate { action } => self.navigate(&action)?,
+            SetRegionVoice { .. } | SetRegionDucking { .. } | SetRegionFadeCurve { .. } => {
+                let (label, value) = match &command {
+                    SetRegionVoice { enabled } => ("Voice", enabled.to_string()),
+                    SetRegionDucking { enabled } => ("Ducking", enabled.to_string()),
+                    SetRegionFadeCurve { curve } => ("Fade curve", curve.clone()),
+                    _ => unreachable!(),
+                };
+                let row = studio
+                    .property_rows()
+                    .iter()
+                    .position(|r| r.label == label)
+                    .ok_or("Select regions first")?;
+                if !self.apply_property(row, &value) {
+                    return Err(self.region_save_error.clone().unwrap_or_default());
+                }
+            }
             GetSessionState => {
-                let frame = self.playhead();
                 let fps = self.config.fps as f64;
                 let seconds = self.transport_seconds();
+                let frame = ((seconds * fps).floor() as usize).min(self.last_frame());
                 let musical = |seconds| studio.arrangement.music.map(|grid| grid.position(seconds));
+                let tracks = studio
+                    .arrangement
+                    .tracks
+                    .iter()
+                    .map(|t| json!({"id":t.id,"name":t.name,"state":t.state}))
+                    .collect::<Vec<_>>();
+                let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
+                let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
                     json!({"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
-                    "music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),
+                    "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"keyboard_focus":if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
                     "start_musical":musical(r.start),"end_musical":musical(r.end),
@@ -27,9 +164,9 @@ impl App<'_, '_> {
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"inspector":studio.state.inspector_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
                     "layout":{"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
-                    "sections":studio.index.scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>(),
-                    "playing":self.clock.is_playing(),"playhead_frame":frame,"playhead_seconds":seconds,
-                    "tracks":studio.arrangement.tracks.iter().map(|t|json!({"id":t.id,"name":t.name,"state":t.state})).collect::<Vec<_>>() }),
+                    "video_scenes":scenes,"arrangement_sections":sections,"sections":if sections.is_empty(){scenes}else{sections},
+                    "playing":self.clock.is_playing(),"playhead_frame":frame,"displayed_frame":self.playhead(),"playhead_seconds":seconds,
+                    "tracks":tracks }),
                 );
             }
             SetGrid {
@@ -76,6 +213,28 @@ impl App<'_, '_> {
                 self.config.studio.snap = snap;
             }
             SetCycleRange { start, end } => self.set_session_range(start, end)?,
+            MoveCycle { seconds, snap } | ResizeCycle { seconds, snap, .. } => {
+                if !seconds.is_finite() {
+                    return Err("Expected finite seconds".into());
+                }
+                let mode = match &command {
+                    MoveCycle { .. } => CycleDragMode::Move,
+                    ResizeCycle { edge, .. } if edge == "in" => CycleDragMode::In,
+                    ResizeCycle { edge, .. } if edge == "out" => CycleDragMode::Out,
+                    _ => return Err("Expected in or out".into()),
+                };
+                let division = if snap {
+                    self.effective_snap()
+                } else {
+                    fframes::SnapDivision::Off
+                };
+                let range = studio
+                    .edited_cycle(mode, 0., seconds, division)
+                    .ok_or("A marked range with positive duration is required")?;
+                if studio.cycle_range.as_ref() != Some(&range) {
+                    self.mark_cycle_at(Some(range), self.transport_seconds());
+                }
+            }
             SetCycleBars { first, last } => {
                 let grid = studio
                     .arrangement
@@ -89,12 +248,25 @@ impl App<'_, '_> {
                     f64::from(last) * grid.bar(),
                 )?;
             }
-            SetCycleSection { name } => {
+            SetCycleSection { ref name } | SetCycleScene { ref name } => {
+                let arrangement = matches!(command, SetCycleSection { .. })
+                    && !studio.arrangement.sections.is_empty();
+                if arrangement {
+                    let i = studio
+                        .arrangement
+                        .sections
+                        .iter()
+                        .position(|s| &s.id == name || &s.name == name)
+                        .ok_or("Unknown arrangement section")?;
+                    let range = studio.section_bounds(i);
+                    self.mark_cycle_at(Some(range.clone()), range.start);
+                    return self.session_command(GetSessionState);
+                }
+
                 let s = studio
-                    .index
-                    .scenes
+                    .video_scenes
                     .iter()
-                    .find(|s| s.name == name || s.full_name == name)
+                    .find(|s| &s.name == name || &s.full_name == name)
                     .ok_or("Unknown section")?;
                 let fps = self.config.fps as f64;
                 let start = s.frames.start;
@@ -108,10 +280,10 @@ impl App<'_, '_> {
                 let range = studio
                     .selected_region_cycle()
                     .ok_or("Select regions first")?;
-                self.mark_cycle(Some(range), self.playhead());
+                self.mark_cycle_at(Some(range), self.transport_seconds());
             }
             MarkIn | MarkOut => self.mark_cycle_edge(matches!(command, MarkIn))?,
-            ClearCycle => self.mark_cycle(None, self.playhead()),
+            ClearCycle => self.mark_cycle_at(None, self.transport_seconds()),
             SetCycleEnabled { enabled } => {
                 if enabled != self.cycle_enabled {
                     self.toggle_cycle();
@@ -126,7 +298,7 @@ impl App<'_, '_> {
                 if !seconds.is_finite() || !(0.0..=studio.duration_seconds()).contains(&seconds) {
                     return Err("Seek is outside the timeline".into());
                 }
-                self.seek_to_frame((seconds * self.config.fps as f64).floor() as i64);
+                self.seek_seconds(seconds, self.clock.is_playing());
             }
             SelectRegions { ids } => {
                 let ids: std::collections::BTreeSet<_> = ids.into_iter().collect();
@@ -140,6 +312,7 @@ impl App<'_, '_> {
                 if found != ids.len() {
                     return Err("Unknown region ID".into());
                 }
+                self.config.studio.selected_section = None;
                 self.config.studio.set_region_selection(ids);
                 (self.config.on_selection)(
                     &self.config.studio.arrangement,
@@ -169,7 +342,7 @@ impl App<'_, '_> {
                     .find(|r| r.id == anchor)
                     .ok_or("Unknown anchor")?;
                 let target = if snap && seconds != r.start {
-                    studio.snap_time(seconds)
+                    studio.snap_time(seconds, self.effective_snap())
                 } else {
                     seconds
                 };
@@ -233,7 +406,7 @@ impl App<'_, '_> {
                     None => return Err("Inspector row is a heading".into()),
                 }
             }
-            SetRegionGain { db } => {
+            SetRegionGain { db } | AdjustRegionGain { db } => {
                 if !db.is_finite()
                     || studio.selection.is_empty()
                     || studio.arrangement.selection_locked(&studio.selection, 0)
@@ -241,7 +414,7 @@ impl App<'_, '_> {
                     return Err("Select unlocked regions and supply a finite gain".into());
                 }
                 self.region_save_error = None;
-                self.edit_region_gain(db, true);
+                self.edit_region_gain(db, matches!(command, SetRegionGain { .. }));
                 if let Some(error) = &self.region_save_error {
                     return Err(error.clone());
                 }
@@ -276,6 +449,7 @@ impl App<'_, '_> {
                 if row == 0 || row > studio.audio_rows() {
                     return Err("Row is outside the current view".into());
                 }
+                self.config.studio.selected_section = None;
                 self.select_track(row - 1);
             }
             SetFollow { enabled } => self.config.studio.state.follow_playhead = enabled,
@@ -378,7 +552,7 @@ impl App<'_, '_> {
         {
             return Err("Cycle must be a nonempty range inside the timeline".into());
         }
-        self.mark_cycle(Some(start..end), self.playhead());
+        self.mark_cycle_at(Some(start..end), self.transport_seconds());
         Ok(())
     }
 }

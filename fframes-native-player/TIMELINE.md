@@ -25,11 +25,15 @@ The landscape timeline provides the zoom toolbar, dividers and track-header inte
 
 Editable arrangements can save a fixed `music` grid with quarter-note `bpm`, `numerator`, and `denominator`. Metro Contact opens at 120 BPM in 4/4. A project without a grid opens in Time. Click **Set tempo / meter** (or the existing BPM and meter), type both values such as `137.25 7/8`, then press Enter. Changes use the project save path. Existing placements, source trims, song duration, and marked time ranges keep their times.
 
-**Ruler** switches between Time and Bars & Beats. **Snap** cycles through Off, Bar, Beat, 1/8, 1/16, 1/32, and 1/8 Triplet. Both controls are available after setting a grid. Snap starts off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. Inspector times remain exact seconds. I and O follow Snap, while marking sections or selected regions uses their actual edges.
+**Ruler** switches between Time and Bars & Beats. **Snap** cycles through Off, Bar, Beat, 1/8, 1/16, 1/32, 1/8 Triplet, and Adaptive. Adaptive selects the finest straight subdivision, beat, or bar with at least 14 logical pixels of spacing, falling back to a bar at wide zoom. Fixed divisions stay fixed. Both controls are available after setting a grid. Snap starts off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. Inspector times remain exact seconds. I and O follow Snap, while marking sections or selected regions uses their actual edges.
 
 The session reports `music`, `ruler`, `snap`, and musical positions for the playhead and marked bounds. Bars and denominator beats start at 1; ticks start at 0 with 960 ticks per quarter. An inclusive request for bars 9–12 spans 9.1 through 13.1 exclusive. Cycle seconds are authoritative. Its frame fields round outward for picture coverage.
 
 ### Cycle range
+
+In the landscape arrange ruler, drag an edge to trim the marked range, drag its middle to move it, or drag empty ruler space to create a range in either direction. A click seeks. Range editing preserves the Cycle toggle. While dragging, the highlighted band previews the bounds and effective snap. Release to apply the edit to playback or press Escape to cancel.
+
+Live commands `move-cycle SECONDS` and `resize-cycle in|out SECONDS` accept `--snap` to use the same grid as the ruler. Move targets the new start and preserves duration at the song boundaries. Use `set-cycle-range START END` for exact bounds. Read `effective_snap` in session state and pending bounds with `get-interaction`.
 
 Click a colored section header to mark its full range and seek to its start. For a custom range, place the playhead and press **I** for In and **O** for Out. Out is exclusive. Setting In first uses the end of the song until you set Out. **Shift+C** clears the range and turns Cycle off. Toggling Cycle off retains the marks. Enabling Cycle without marks creates a visible whole-song range. A preview configured to start with Cycle enabled also starts with the whole song marked. The ruler shows the marked span, and the window title shows its bounds and repeat status. Paused seeking can go outside the range. Starting playback with repeat enabled outside the marks begins at In. The marks belong to the preview session.
 
@@ -70,6 +74,26 @@ For example, `session set-grid 120 4 4` saves the tempo and meter. `session set-
 
 Use `list-regions --track-id ID` to find region IDs, `select-regions ID ...` to replace the selection, and `get-region-properties` to read the actual regions and inspector actions. To apply a row, pass its index and label to `set-region-property`. Use `move-regions ANCHOR_ID SECONDS --snap` for a snapped group move. Region edits use the live save, lock and undo paths. The session also supports transport, section marks, track flags, history, view selection, zoom, inspector, and panel dimensions.
 
+### Inspecting and controlling a running arrangement
+
+| Command | Behavior |
+| --- | --- |
+| `get-visible-arrangement` | Reports the visible time interval, track or lane rows, partial rows, and inspector contents. A closed panel reports no contents. |
+| `list-lanes --lane 3 --at 130` | Resolves a one-based packed lane at a time in seconds. Omit filters for all lanes, or use `--start` and `--end` for a half-open interval. Display-only clips have null region and track IDs. |
+| `set-viewport START SPAN LANE` | Restores the normalized horizontal start and span and the logical row height from session readback. Manual positioning disengages Follow. |
+| `set-scroll --first-row 3 --inspector 100` | Scrolls either panel independently. Inspector offset is in logical pixels. Returns applied visible state. |
+| `get-interaction` | Reports a pending input or gesture, or null. Read commands can run during an edit. On a busy response retry after the user finishes. |
+| `adjust-region-gain --db -1` | Adjusts each selected region relative to its own gain, in one undo step. |
+| `set-region-voice false`, `set-region-ducking true`, `set-region-fade-curve equal_power` | Set absolute values on the whole selection. Repeating a setter preserves undo history. Other curves are linear, s_curve, and exponential. |
+| `seek 43.010`, `navigate ACTION` | Seek in seconds at audio precision. Actions include previous_frame, next_frame, back_second, forward_second, previous, next, previous_scene, next_scene, home, and end. Frame steps pause. |
+| `rename-track ID NAME` | Updates the track name. In the inspector, click the Track name, type its replacement, and press Enter. |
+| `inspect-section ID`, `rename-section ID NAME`, `move-section-boundary ID SECONDS` | Inspect or edit a song section. Option-click (Alt-click) its timeline header to open the inspector. Click Name or Start s, type the replacement, and press Enter. Escape cancels. |
+| `set-marker-source sections\|scenes` | Selects the marker row when both sources exist. Click the Sections or Scenes row label to switch. |
+| `set-cycle-section ID_OR_NAME`, `set-cycle-scene NAME` | Copy an arrangement section or video scene into Cycle and seek to its start. The section command also accepts a scene name in projects with no arrangement sections. |
+
+Arrangement sections use stable IDs and start times. Each ends at the next start or the project duration. A boundary edit updates both neighbors and the Metro Contact overview. Existing Cycle marks, regions, and video scenes keep their timing. Older Metro Contact arrangements acquire the original eleven sections on load and save them on the next project edit. The session exposes `arrangement_sections` and `video_scenes` separately. The legacy `sections` field prefers song sections, with scenes as its fallback.
+
+
 ### Track mute, solo and lock
 
 Editable track headers show **M**, **S**, and a padlock in the landscape timeline. Mute silences the track. Solo keeps all soloed arrangement tracks audible together, subject to their mute buttons. Muted voices also stop triggering ducking. Playback and export use the same settings. The Lanes view packs multiple instruments into a lane, so use Regions or Tracks to access individual headers.
@@ -106,7 +130,7 @@ A track identifies an instrument, a lane is a display row, and a stem is a rende
 
 Hosts opt in with `Video::sample_arrangement`. Each lane groups regions. Each region owns its media-provider key and its own `TrackMix`, including source offset, playback rate, fades, gain, pan and ordered effects. Preview and export resolve the same placements alongside ordinary project and scene audio. A future library can map user-selected assets onto these source keys. The stable region ID survives changing the source.
 
-`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the edit before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. The inspector edits the same region properties exposed to the host. The live session API currently exposes selection, transport state, and track flags.
+`Video::region_selection_changed` supplies the current arrangement and the exact set of selected IDs for a host or AI client. `Video::save_sample_arrangement` accepts or rejects the edit before the player applies it. The demo saves atomically and checks for intervening writes. Hosts using the default callback keep edits for the preview session. The feeder moves already prepared audio between output blocks and keeps the device callback free of file I/O. The native drag gesture edits track assignment and start time in one history step. The inspector edits the same region properties exposed to the host. The live session commands above operate on the same arrangement and transport.
 
 ### Project integration and migration
 
@@ -131,3 +155,7 @@ The pre-refactor baseline passed 30 native-player tests. All 33 native-player re
 ## Planned
 
 Dragging region edges to trim is a potential future feature.
+
+## Unresolved issues
+
+- [ ] Identify the source of an intermittent sharp click heard during playback and while idle. The user also heard it while watching Netflix and suspects Chrome. The cause remains unconfirmed. Metro Contact was paused during a subsequent check and sends silence while paused. If the issue recurs, check whether it persists with the preview closed. For clicks reproducible in Metro Contact, compare the passage with an offline render and record underruns with their timeline positions.

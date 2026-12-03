@@ -9,6 +9,7 @@ pub(crate) enum Direction {
 }
 
 pub(crate) struct ArrangementEdit {
+    metadata: Option<(String, String, String, String)>,
     track_state: Option<(String, fframes::SampleTrackState, fframes::SampleTrackState)>,
     before: Vec<SavedPlacement>,
     after: Vec<SavedPlacement>,
@@ -42,6 +43,7 @@ impl ArrangementEdit {
             placements
         };
         Self {
+            metadata: None,
             track_state: None,
             before: capture(before),
             after: capture(after),
@@ -54,10 +56,49 @@ impl ArrangementEdit {
         after: fframes::SampleTrackState,
     ) -> Self {
         Self {
+            metadata: None,
             track_state: Some((id, before, after)),
             before: Vec::new(),
             after: Vec::new(),
         }
+    }
+
+    pub fn metadata(kind: &str, id: &str, before: String, after: String) -> Self {
+        Self {
+            metadata: Some((kind.into(), id.into(), before, after)),
+            track_state: None,
+            before: Vec::new(),
+            after: Vec::new(),
+        }
+    }
+
+    pub fn apply_metadata(
+        project: &mut SampleArrangement,
+        kind: &str,
+        id: &str,
+        value: &str,
+    ) -> Result<String, String> {
+        if value.trim().is_empty() {
+            return Err("Enter a nonempty value".into());
+        }
+        if kind == "track" {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or("Unknown track")?;
+            return Ok(std::mem::replace(&mut track.name, value.into()));
+        }
+        let section = project
+            .sections
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or("Unknown section")?;
+        if kind == "section" {
+            return Ok(std::mem::replace(&mut section.name, value.into()));
+        }
+        let seconds = value.parse().map_err(|_| "Enter seconds")?;
+        Ok(std::mem::replace(&mut section.start, seconds).to_string())
     }
 
     fn replay(
@@ -71,6 +112,14 @@ impl ArrangementEdit {
         };
         let ids: BTreeSet<_> = placements.iter().map(|p| p.region.id.as_str()).collect();
         let mut project = current.clone();
+        if let Some((kind, id, before, after)) = &self.metadata {
+            let value = match direction {
+                Direction::Undo => before,
+                Direction::Redo => after,
+            };
+            Self::apply_metadata(&mut project, kind, id, value).expect("committed metadata");
+            return (project, Vec::new());
+        }
         if let Some((id, before, after)) = &self.track_state {
             if let Some(track) = project.tracks.iter_mut().find(|t| t.id == *id) {
                 track.state = match direction {
@@ -155,6 +204,7 @@ mod tests {
             regions: vec![],
         };
         let mut before = SampleArrangement {
+            sections: Vec::new(),
             music: None,
             tracks: vec![lane("kick"), lane("hat"), lane("snare")],
         };

@@ -121,14 +121,14 @@ impl AudioOutput {
     /// Restarts the audio at `position` (in frames of the player position space).
     pub(crate) fn reset(
         &self,
-        position: u64,
+        position: f64,
         fps: usize,
         playing: bool,
         cycle_enabled: bool,
         cycle_range: Option<(f64, f64)>,
     ) {
         let mut control = self.shared.lock();
-        control.feed_position = position * self.sample_rate as u64 / fps as u64;
+        control.feed_position = (position * self.sample_rate as f64 / fps as f64).round() as u64;
         control.cycle_enabled = cycle_enabled;
         control.cycle_samples = cycle_range.map(|bounds| cycle_samples(bounds, self.sample_rate));
         if let Some((start, _)) = control.cycle_samples {

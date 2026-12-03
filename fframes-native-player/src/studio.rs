@@ -17,7 +17,23 @@ use crate::controls::{
     Control, Controls, ControlsState, TextButtonState, draw_tabular, fade, format_time,
     tabular_width,
 };
+mod session_view;
 use crate::edit_history::{Direction, EditHistory};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CycleDragMode {
+    Create,
+    Move,
+    In,
+    Out,
+}
+
+pub(crate) struct CycleDrag {
+    pub mode: CycleDragMode,
+    pub anchor_seconds: f64,
+    pub active: bool,
+    pub pending: Option<Range<f64>>,
+}
 
 pub(crate) struct RegionMarquee {
     pub origin: Point,
@@ -45,8 +61,13 @@ pub(crate) struct Studio {
     pub beat_ruler: bool,
     pub snap: fframes::SnapDivision,
     pub grid_input: Option<String>,
+    pub cycle_drag: Option<CycleDrag>,
     pub cycle_range: Option<Range<f64>>,
     pub index: TimelineIndex,
+    pub show_video_scenes: bool,
+    pub video_scenes: Vec<fframes::TimelineScene>,
+    pub selected_section: Option<String>,
+    pub metadata_input: Option<(String, String, String)>,
     pub video_aspect: f32,
     views: Vec<LaneView>,
     pub state: TimelineViewState,
@@ -194,6 +215,8 @@ impl Studio {
         available_sources.sort();
         available_sources.dedup();
         Self {
+            show_video_scenes: false,
+            video_scenes: index.scenes.clone(),
             index,
             video_aspect,
             views: vec![LaneView {
@@ -208,7 +231,10 @@ impl Studio {
             beat_ruler: false,
             snap: Default::default(),
             grid_input: None,
+            selected_section: None,
+            metadata_input: None,
             cycle_range: None,
+            cycle_drag: None,
             state: TimelineViewState::default(),
             thumbnails: vec![None; thumbnail_count],
             thumbnail_arrivals: vec![None; thumbnail_count],
@@ -406,8 +432,58 @@ impl Studio {
         }
         self.editable_arrangement = true;
         self.beat_ruler = arrangement.music.is_some();
+        if arrangement
+            .sections
+            .last()
+            .is_some_and(|s| s.start >= self.duration_seconds())
+        {
+            return Err(crate::PlayerError::PreviewLanes(
+                "Section outside song".into(),
+            ));
+        }
         self.arrangement = arrangement.clone();
+        self.refresh_metadata();
         Ok(self)
+    }
+
+    pub fn refresh_metadata(&mut self) {
+        let sections = &self.arrangement.sections;
+        if self.show_video_scenes {
+            self.index.scenes.clone_from(&self.video_scenes);
+        } else if !sections.is_empty() {
+            let fps = self.index.fps as f64;
+            self.index.scenes = sections
+                .iter()
+                .enumerate()
+                .map(|(i, s)| fframes::TimelineScene {
+                    index: i,
+                    name: s.name.clone(),
+                    full_name: s.id.clone(),
+                    frames: (s.start * fps).floor() as usize
+                        ..sections
+                            .get(i + 1)
+                            .map_or(self.index.duration_in_frames, |next| {
+                                (next.start * fps).ceil() as usize
+                            }),
+                })
+                .collect();
+        }
+        for lane in self.views.iter_mut().flat_map(|view| &mut view.lanes) {
+            if let Some(id) = &lane.track_id
+                && let Some(track) = self.arrangement.tracks.iter().find(|t| t.id == id.0)
+            {
+                lane.label.clone_from(&track.name);
+            }
+        }
+    }
+
+    pub fn section_bounds(&self, i: usize) -> Range<f64> {
+        self.arrangement.sections[i].start
+            ..self
+                .arrangement
+                .sections
+                .get(i + 1)
+                .map_or(self.duration_seconds(), |s| s.start)
     }
 
     pub fn selected_region_cycle(&self) -> Option<Range<f64>> {
@@ -427,20 +503,56 @@ impl Studio {
         self.index.duration_in_frames as f64 / self.index.fps as f64
     }
 
-    pub fn snap_time(&self, seconds: f64) -> f64 {
+    pub fn snap_time(&self, seconds: f64, division: fframes::SnapDivision) -> f64 {
         self.arrangement
             .music
-            .map_or(seconds, |grid| grid.snap(seconds, self.snap))
+            .map_or(seconds, |grid| grid.snap(seconds, division))
     }
 
-    pub fn drag_delta(&self, row: usize, col: usize, delta: f64) -> f64 {
+    pub fn drag_delta(
+        &self,
+        row: usize,
+        col: usize,
+        delta: f64,
+        division: fframes::SnapDivision,
+    ) -> f64 {
         if delta == 0. || self.snap == fframes::SnapDivision::Off {
             return delta;
         }
         let Some(anchor) = self.lanes()[row].clips[col].region.as_ref() else {
             return delta;
         };
-        self.snap_time(anchor.seconds.start + delta) - anchor.seconds.start
+        self.snap_time(anchor.seconds.start + delta, division) - anchor.seconds.start
+    }
+
+    pub fn edited_cycle(
+        &self,
+        mode: CycleDragMode,
+        anchor: f64,
+        target: f64,
+        division: fframes::SnapDivision,
+    ) -> Option<Range<f64>> {
+        let duration = self.duration_seconds();
+        let snap = |t: f64| {
+            self.snap_time(t.clamp(0., duration), division)
+                .clamp(0., duration)
+        };
+        let target = snap(target);
+        let range = match mode {
+            CycleDragMode::Create => {
+                let start = snap(anchor);
+                start.min(target)..start.max(target)
+            }
+            CycleDragMode::Move => {
+                let old = self.cycle_range.as_ref()?;
+                let length = old.end - old.start;
+                let start = target.min((duration - length).max(0.));
+                start..start + length
+            }
+            CycleDragMode::In => target..self.cycle_range.as_ref()?.end,
+            CycleDragMode::Out => self.cycle_range.as_ref()?.start..target,
+        };
+        (range.start < range.end).then_some(range)
     }
 
     fn region_frames(&self, start: f64, duration: f64) -> Range<usize> {
@@ -744,17 +856,16 @@ impl Studio {
             })
     }
 
-    pub fn adjacent_scene(&self, frame: usize, next: bool) -> Option<usize> {
+    pub fn adjacent_scene(&self, seconds: f64, next: bool) -> Option<f64> {
         let starts = self
-            .index
-            .scenes
+            .video_scenes
             .iter()
-            .map(|scene| scene.frames.start)
-            .filter(|&start| start < self.index.duration_in_frames);
+            .filter(|s| s.frames.start < self.index.duration_in_frames)
+            .map(|s| s.frames.start as f64 / self.index.fps as f64);
         if next {
-            starts.filter(|&start| start > frame).min()
+            starts.filter(|&t| t > seconds).min_by(f64::total_cmp)
         } else {
-            starts.filter(|&start| start < frame).max()
+            starts.filter(|&t| t < seconds).max_by(f64::total_cmp)
         }
     }
 
@@ -1047,6 +1158,7 @@ pub(crate) struct StudioLayout {
 }
 
 struct TimelineCache {
+    cycle_highlight: bool,
     image: Image,
     bounds: IRect,
     /// Where the canvas was: the panel moves while the views change, and the cache is
@@ -1404,7 +1516,7 @@ impl StudioLayout {
         }
     }
 
-    fn max_scroll(&self, model: &Studio) -> usize {
+    pub(crate) fn max_scroll(&self, model: &Studio) -> usize {
         let mut used = 0;
         for row in (0..model.audio_rows()).rev() {
             used += self.track_height_in_slots(model, row);
@@ -1521,6 +1633,9 @@ impl StudioLayout {
     const PROPERTY_HEIGHT: f32 = 26.;
 
     pub fn inspector_scroll_limit(&self, model: &Studio) -> f32 {
+        if model.selected_section.is_some() {
+            return 0.;
+        }
         if model.view().kind == TimelineViewMode::PackedLanes {
             return self.inspector().map_or(0., |panel| {
                 (Self::PACKED_LANE_TRACK_TOP
@@ -1584,6 +1699,39 @@ impl StudioLayout {
         let panel = self.inspector_content(model, panel);
         let x = panel.left + MARGIN;
         let text_box = Rect::from_ltrb(x, panel.top, panel.right - MARGIN, panel.bottom);
+        if let Some(section) = model
+            .selected_section
+            .as_ref()
+            .and_then(|id| model.arrangement.sections.iter().find(|s| &s.id == id))
+        {
+            ui.text("Section", x, visible.top + 18., 12., TEXT, true);
+            for (i, (kind, label, value)) in [
+                ("section", "Name", section.name.clone()),
+                ("boundary", "Start s", section.start.to_string()),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let y = visible.top + 28. + i as f32 * 28.;
+                ui.text(label, x, y + 16., 11., QUIET, false);
+                let rect = Rect::from_ltrb(x + 54., y, visible.right - MARGIN, y + 24.);
+                ui.round(rect, CANVAS, 4.);
+                let draft = model
+                    .metadata_input
+                    .as_ref()
+                    .filter(|v| v.0 == kind)
+                    .map(|v| format!("{}│", v.2));
+                ui.clipped_text(
+                    draft.as_ref().unwrap_or(&value),
+                    rect,
+                    y + 16.,
+                    12.,
+                    TEXT,
+                    false,
+                );
+            }
+            return;
+        }
         if model.view().kind == TimelineViewMode::PackedLanes {
             let Some((row, lane)) = model.selected_packed_lane() else {
                 ui.clipped_text(
@@ -1648,7 +1796,14 @@ impl StudioLayout {
         };
         if let Some(track) = model.active_arrangement_track() {
             ui.clipped_text(
-                &format!("Track · {}", track.name),
+                &format!(
+                    "Track · {}",
+                    model
+                        .metadata_input
+                        .as_ref()
+                        .filter(|v| v.0 == "track")
+                        .map_or_else(|| track.name.clone(), |v| format!("{}│", v.2))
+                ),
                 text_box,
                 top + 18.,
                 12.,
@@ -1880,6 +2035,33 @@ impl StudioLayout {
                 / self.zoom.span
     }
 
+    pub fn effective_snap(&self, model: &Studio) -> fframes::SnapDivision {
+        use fframes::SnapDivision::*;
+        if model.snap != Adaptive {
+            return model.snap;
+        }
+        let Some(grid) = model.arrangement.music else {
+            return Off;
+        };
+        let pixels_per_second = f64::from(self.time_bounds().1)
+            / (model.duration_seconds() * f64::from(self.zoom.span));
+        [ThirtySecond, Sixteenth, Eighth, Beat, Bar]
+            .into_iter()
+            .filter(|&d| grid.division(d).unwrap() * pixels_per_second >= 14.)
+            .min_by(|&a, &b| {
+                grid.division(a)
+                    .unwrap()
+                    .total_cmp(&grid.division(b).unwrap())
+            })
+            .unwrap_or(Bar)
+    }
+    pub fn pointer_seconds(&self, point: Point, model: &Studio) -> f64 {
+        let (left, width) = self.time_bounds();
+        let fraction = (self.time_axis(point) - left) / width.max(1.);
+        (f64::from(self.zoom.start + fraction * self.zoom.span) * model.duration_seconds())
+            .clamp(0., model.duration_seconds())
+    }
+
     fn musical_ticks(
         &self,
         model: &Studio,
@@ -1917,7 +2099,9 @@ impl StudioLayout {
             ticks.push((self.seconds_position(t, model), label, accent));
         }
         // Show the selected subdivision only when individual marks are distinguishable.
-        let sub = grid.division(model.snap).unwrap_or(grid.quarter() / 4.);
+        let sub = grid
+            .division(self.effective_snap(model))
+            .unwrap_or(grid.quarter() / 4.);
         if sub < grid.beat() && sub * per_second >= 8. {
             for bar in
                 (start / grid.bar()).floor() as u64..=((start + span) / grid.bar()).floor() as u64
@@ -2013,6 +2197,34 @@ impl StudioLayout {
                 return Some(Control::InspectorDivider);
             }
             if panel.contains(point) {
+                if let Some(id) = &model.selected_section {
+                    let y = point.y - panel.top;
+                    return Some(if (28.0..52.).contains(&y) {
+                        Control::SectionName
+                    } else if (56.0..80.).contains(&y)
+                        && model
+                            .arrangement
+                            .sections
+                            .first()
+                            .is_some_and(|s| &s.id != id)
+                    {
+                        Control::SectionStart
+                    } else {
+                        Control::Bar
+                    });
+                }
+                let track_top = if model.selection.is_empty() {
+                    panel.top
+                } else {
+                    panel.bottom - Self::TRACK_FOOTER
+                };
+                if model.view_mode() != TimelineViewMode::PackedLanes
+                    && model.active_arrangement_track().is_some()
+                    && (track_top..track_top + 24.).contains(&point.y)
+                {
+                    return Some(Control::TrackName);
+                }
+
                 if model.view().kind == TimelineViewMode::PackedLanes
                     || model.arrangement.selection_locked(&model.selection, 0)
                 {
@@ -2046,12 +2258,46 @@ impl StudioLayout {
         }
         let tracks = self.tracks();
         if !self.portrait
+            && point.y >= tracks.top + RULER
             && (point.x - tracks.left).abs() <= 5.
             && (tracks.top..=tracks.bottom).contains(&point.y)
         {
             return Some(Control::TrackHeaderDivider);
         }
+        if !self.portrait
+            && point.x < tracks.left - 5.
+            && (tracks.top + RULER..tracks.top + RULER + SCENE_HEIGHT).contains(&point.y)
+            && !model.video_scenes.is_empty()
+            && !model.arrangement.sections.is_empty()
+        {
+            return Some(Control::MarkerSource);
+        }
         if tracks.contains(point) {
+            if !self.portrait && point.y < tracks.top + RULER {
+                let mut mode = CycleDragMode::Create;
+                if let Some(range) = &model.cycle_range {
+                    let left = self.seconds_position(range.start, model);
+                    let right = self.seconds_position(range.end, model);
+                    let inside = (left..right).contains(&point.x);
+                    let reach = if inside {
+                        ((right - left) * 0.27).min(6.)
+                    } else {
+                        6.
+                    };
+                    mode = if (point.x - left).abs() <= reach
+                        && (point.x - left).abs() <= (point.x - right).abs()
+                    {
+                        CycleDragMode::In
+                    } else if (point.x - right).abs() <= reach {
+                        CycleDragMode::Out
+                    } else if inside {
+                        CycleDragMode::Move
+                    } else {
+                        CycleDragMode::Create
+                    };
+                }
+                return Some(Control::CycleRuler(mode));
+            }
             let in_scenes = if self.portrait {
                 self.portrait_columns().1.contains(point)
             } else {
@@ -2075,6 +2321,14 @@ impl StudioLayout {
                 {
                     return Some(Control::RegionMarquee);
                 }
+            }
+            if in_scenes && !model.show_video_scenes && !model.arrangement.sections.is_empty() {
+                let pos = self.time_axis(point);
+                let index = model
+                    .arrangement
+                    .sections
+                    .partition_point(|s| self.seconds_position(s.start, model) <= pos);
+                return Some(Control::Section(index.saturating_sub(1)));
             }
             if in_scenes {
                 let frame = self.frame_at(self.time_axis(point), model.index.duration_in_frames);
@@ -2136,6 +2390,19 @@ impl StudioLayout {
     ) {
         let ui = Ink::new(canvas, controls);
         self.draw_cached_timeline(&ui, state, model, scroll);
+        if !self.portrait
+            && model
+                .cycle_drag
+                .as_ref()
+                .is_some_and(|drag| drag.pending.is_some())
+        {
+            self.draw_cycle_ruler(
+                &ui,
+                state,
+                model,
+                model.cycle_drag.as_ref().and_then(|g| g.pending.as_ref()),
+            );
+        }
         self.draw_arriving_thumbnails(&ui, state, model);
         self.draw_scene_hover(&ui, state, model);
         self.draw_transport(&ui, controls, state, model);
@@ -2278,6 +2545,15 @@ impl StudioLayout {
             return;
         }
         let scene_top = track.top + RULER;
+        let use_sections = !model.show_video_scenes && !model.arrangement.sections.is_empty();
+        ui.clipped_text(
+            if use_sections { "Sections" } else { "Scenes" },
+            Rect::from_ltrb(MARGIN, scene_top, track.left - 4., scene_top + SCENE_HEIGHT),
+            scene_top + 16.,
+            11.,
+            QUIET,
+            false,
+        );
         let strip_top = scene_top + SCENE_HEIGHT;
         ui.fill(Rect::from_ltrb(left, scene_top, right, strip_top), color);
         ui.fill(
@@ -2470,7 +2746,8 @@ impl StudioLayout {
         let scale = (matrix.scale_x(), matrix.scale_y());
         let translation = (matrix.translate_x(), matrix.translate_y());
         let valid = self.timeline_cache.as_ref().is_some_and(|cache| {
-            cache.frames.contains(&state.frame)
+            cache.cycle_highlight == (state.motion.cycle_enabled > 0.5)
+                && cache.frames.contains(&state.frame)
                 && cache.translation == translation
                 && cache.timeline_revision == model.timeline_revision
                 && cache.selected_row == model.selected_row()
@@ -2513,6 +2790,7 @@ impl StudioLayout {
                     }
                 }
                 TimelineCache {
+                    cycle_highlight: state.motion.cycle_enabled > 0.5,
                     image: surface.image_snapshot(),
                     bounds,
                     translation,
@@ -2543,26 +2821,54 @@ impl StudioLayout {
         }
     }
 
-    fn draw_tracks(
+    fn draw_cycle_ruler(
         &self,
         ui: &Ink<'_>,
         state: &ControlsState,
         model: &Studio,
-        scroll: &StudioScroll,
+        preview: Option<&Range<f64>>,
     ) {
-        let canvas = ui.canvas;
-        ui.fill(self.timeline, SURFACE);
         let track = self.tracks();
-        if self.portrait {
-            return self.draw_portrait_tracks(ui, state, model, scroll);
-        }
         ui.fill(
-            Rect::from_xywh(track.left - 1., track.top, 1., track.height()),
-            LINE,
+            Rect::from_ltrb(0., track.top, track.right, track.top + RULER),
+            SURFACE,
         );
         let scene_top = track.top + RULER;
         let duration = state.duration_in_frames;
         let fps = state.fps.max(1);
+        let band = preview.or(model.cycle_range.as_ref()).map(|range| {
+            self.seconds_position(range.start, model)..self.seconds_position(range.end, model)
+        });
+        if let Some(band) = &band {
+            let left = band.start.max(track.left);
+            let right = band.end.min(track.right);
+            if left < right {
+                let opacity = if state.motion.cycle_enabled > 0.5 {
+                    145
+                } else {
+                    58
+                };
+                ui.fill(
+                    Rect::from_ltrb(left, track.top, right, scene_top),
+                    ORANGE.with_a(opacity),
+                );
+                for edge in [band.start, band.end - 1.] {
+                    if edge >= track.left && edge < track.right {
+                        ui.fill(
+                            Rect::from_ltrb(edge, track.top, edge + 1., scene_top),
+                            ORANGE,
+                        );
+                    }
+                }
+            }
+        }
+        let ink = |x, color| {
+            if band.as_ref().is_some_and(|r| r.contains(&x)) {
+                TEXT
+            } else {
+                color
+            }
+        };
         if let Some(grid) = model.arrangement.music.filter(|_| model.beat_ruler) {
             for (x, label, accent) in self.musical_ticks(model, grid) {
                 ui.text(
@@ -2570,7 +2876,7 @@ impl StudioLayout {
                     x.min(track.right - 30.),
                     track.top + 13.,
                     11.,
-                    if accent { TEXT } else { QUIET },
+                    ink(x, if accent { TEXT } else { QUIET }),
                     false,
                 );
                 ui.fill(
@@ -2580,7 +2886,7 @@ impl StudioLayout {
                         x + 1.,
                         scene_top,
                     ),
-                    if accent { QUIET } else { LINE },
+                    ink(x, if accent { QUIET } else { LINE }),
                 );
             }
         } else {
@@ -2600,39 +2906,89 @@ impl StudioLayout {
                     x.min(track.right - 37.),
                     track.top + 13.,
                     11.,
-                    QUIET,
+                    ink(x, QUIET),
                     false,
                 );
-                ui.fill(Rect::from_ltrb(x, track.top + 16., x + 1., scene_top), LINE);
-            }
-        }
-        if let Some(range) = &model.cycle_range {
-            let left = self.seconds_position(range.start, model).max(track.left);
-            let right = self.seconds_position(range.end, model).min(track.right);
-            if right > left {
                 ui.fill(
-                    Rect::from_ltrb(left, scene_top - 3., right, scene_top),
-                    ORANGE,
+                    Rect::from_ltrb(x, track.top + 16., x + 1., scene_top),
+                    ink(x, LINE),
                 );
             }
         }
+        if let Some(range) = preview {
+            let label = format!(
+                "{:.3}–{:.3} s · {}",
+                range.start,
+                range.end,
+                self.effective_snap(model).label()
+            );
+            ui.clipped_text(
+                &label,
+                Rect::from_ltrb(4., track.top, track.left - 2., scene_top),
+                track.top + 14.,
+                11.,
+                TEXT,
+                false,
+            );
+        }
+    }
 
+    fn draw_tracks(
+        &self,
+        ui: &Ink<'_>,
+        state: &ControlsState,
+        model: &Studio,
+        scroll: &StudioScroll,
+    ) {
+        let canvas = ui.canvas;
+        ui.fill(self.timeline, SURFACE);
+        let track = self.tracks();
+        if self.portrait {
+            return self.draw_portrait_tracks(ui, state, model, scroll);
+        }
+        ui.fill(
+            Rect::from_xywh(track.left - 1., track.top, 1., track.height()),
+            LINE,
+        );
+        self.draw_cycle_ruler(ui, state, model, None);
+        let scene_top = track.top + RULER;
+        let duration = state.duration_in_frames;
+
+        let use_sections = !model.show_video_scenes && !model.arrangement.sections.is_empty();
+        ui.clipped_text(
+            if use_sections { "Sections" } else { "Scenes" },
+            Rect::from_ltrb(MARGIN, scene_top, track.left - 4., scene_top + SCENE_HEIGHT),
+            scene_top + 16.,
+            11.,
+            QUIET,
+            false,
+        );
         let strip_top = scene_top + SCENE_HEIGHT;
         let mut previous_end = 0;
         for scene in &model.index.scenes {
-            let left = self
-                .frame_position(scene.frames.start, duration)
-                .max(track.left);
-            let right = self
-                .frame_position(scene.frames.end, duration)
-                .min(track.right);
+            let (left, right) = if use_sections {
+                let range = model.section_bounds(scene.index);
+                (
+                    self.seconds_position(range.start, model),
+                    self.seconds_position(range.end, model),
+                )
+            } else {
+                (
+                    self.frame_position(scene.frames.start, duration),
+                    self.frame_position(scene.frames.end, duration),
+                )
+            };
+            let left = left.max(track.left);
+            let right = right.min(track.right);
             if right <= left {
                 continue;
             }
-            // Keep the earlier scene's end notch legible during a crossfade.
-            let rail = self
-                .frame_position(previous_end.max(scene.frames.start), duration)
-                .clamp(left, right);
+            let rail = if use_sections {
+                left
+            } else {
+                self.frame_position(previous_end.max(scene.frames.start), duration)
+                    .clamp(left, right)
+            };
             previous_end = scene.frames.end;
             let color = SCENE_COLORS[scene.index % SCENE_COLORS.len()];
             ui.fill(
@@ -2971,6 +3327,8 @@ mod tests {
     fn studio() -> Studio {
         Studio {
             video_aspect: 16. / 9.,
+            show_video_scenes: false,
+            video_scenes: Vec::new(),
             index: TimelineIndex {
                 fps: 30,
                 duration_in_frames: 100,
@@ -2994,7 +3352,10 @@ mod tests {
             beat_ruler: false,
             snap: Default::default(),
             grid_input: None,
+            selected_section: None,
+            metadata_input: None,
             cycle_range: None,
+            cycle_drag: None,
             state: TimelineViewState::default(),
             thumbnails: vec![],
             thumbnail_arrivals: vec![],
@@ -3047,6 +3408,7 @@ mod tests {
     fn snapped_group_drag_preserves_timing_and_undo_across_tracks() {
         let mut model = studio();
         let mut project = fframes::SampleArrangement {
+            sections: Vec::new(),
             music: Some(Default::default()),
             tracks: vec![],
         };
@@ -3079,8 +3441,8 @@ mod tests {
         let mut model = model.with_arrangement(Some(&project)).unwrap();
         model.snap = fframes::SnapDivision::Sixteenth;
         model.set_region_selection(["first".into(), "grabbed".into()].into());
-        assert_eq!(model.drag_delta(1, 0, 0.), 0.);
-        let delta = model.drag_delta(1, 0, 0.24);
+        assert_eq!(model.drag_delta(1, 0, 0., model.snap), 0.);
+        let delta = model.drag_delta(1, 0, 0.24, model.snap);
         let mut moved = project.clone();
         moved.move_selected_across(&model.selection, delta, 3., 1);
         let find = |p: &fframes::SampleArrangement, id: &str| {
@@ -3157,6 +3519,7 @@ mod tests {
             regions: vec![],
         };
         let arrangement = fframes::SampleArrangement {
+            sections: Vec::new(),
             music: None,
             tracks: vec![lane("kick"), lane("hats")],
         };
@@ -3179,9 +3542,40 @@ mod tests {
     }
 
     #[test]
+    fn cycle_drag_preserves_length_at_limits_and_keeps_the_opposite_edge_exact() {
+        use fframes::SnapDivision::{Beat, Off};
+        let mut model = studio();
+        model.arrangement.music = Some(Default::default());
+        model.cycle_range = Some(0.013..0.638);
+        let duration = model.duration_seconds();
+        assert_eq!(
+            model.edited_cycle(CycleDragMode::Move, 0., -3., Beat),
+            Some(0.0..0.625)
+        );
+        assert_eq!(
+            model.edited_cycle(CycleDragMode::Move, 0., 100., Beat),
+            Some(duration - 0.625..duration)
+        );
+        assert_eq!(
+            model.edited_cycle(CycleDragMode::In, 0., 0.44, Beat),
+            Some(0.5..0.638)
+        );
+        assert_eq!(
+            model.edited_cycle(CycleDragMode::Out, 0., 0.874, Off),
+            Some(0.013..0.874)
+        );
+        assert_eq!(model.edited_cycle(CycleDragMode::In, 0., 1., Off), None);
+        assert_eq!(
+            model.edited_cycle(CycleDragMode::Create, 0.874, 0.015, Off),
+            Some(0.015..0.874)
+        );
+    }
+
+    #[test]
     fn tracks_share_the_named_rows_and_seek_over_the_waveform() {
         let mut model = studio();
         let arrangement = fframes::SampleArrangement {
+            sections: Vec::new(),
             music: None,
             tracks: vec![fframes::SampleLane {
                 id: "kick".into(),
@@ -3536,12 +3930,14 @@ mod tests {
 
     #[test]
     fn navigation_uses_resolved_starts_and_skips_unreachable_scenes() {
-        let studio = studio();
-        assert_eq!(studio.adjacent_scene(49, true), Some(50));
-        assert_eq!(studio.adjacent_scene(50, false), Some(0));
-        assert_eq!(studio.adjacent_scene(51, false), Some(50));
-        assert_eq!(studio.adjacent_scene(50, true), None);
-        assert_eq!(studio.adjacent_scene(0, false), None);
+        let mut studio = studio();
+        studio.video_scenes = studio.index.scenes.clone();
+        let at = |frame: f64| frame / 30.;
+        assert_eq!(studio.adjacent_scene(at(49.), true), Some(at(50.)));
+        assert_eq!(studio.adjacent_scene(at(50.), false), Some(0.));
+        assert_eq!(studio.adjacent_scene(at(51.), false), Some(at(50.)));
+        assert_eq!(studio.adjacent_scene(at(50.), true), None);
+        assert_eq!(studio.adjacent_scene(0., false), None);
     }
 
     #[test]

@@ -29,10 +29,11 @@ pub enum SnapDivision {
     Sixteenth,
     ThirtySecond,
     EighthTriplet,
+    Adaptive,
 }
 
 impl SnapDivision {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Off,
         Self::Bar,
         Self::Beat,
@@ -40,9 +41,11 @@ impl SnapDivision {
         Self::Sixteenth,
         Self::ThirtySecond,
         Self::EighthTriplet,
+        Self::Adaptive,
     ];
     pub fn label(self) -> &'static str {
         match self {
+            Self::Adaptive => "Adaptive",
             Self::Off => "Off",
             Self::Bar => "Bar",
             Self::Beat => "Beat",
@@ -83,7 +86,7 @@ impl MusicalGrid {
     pub fn division(self, snap: SnapDivision) -> Option<f64> {
         use SnapDivision::*;
         Some(match snap {
-            Off => return None,
+            Off | Adaptive => return None,
             Bar => self.bar(),
             Beat => self.beat(),
             Eighth => self.quarter() / 2.,
