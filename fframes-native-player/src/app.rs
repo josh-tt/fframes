@@ -1,3 +1,4 @@
+pub(crate) mod project_controls;
 mod session_controls;
 
 use fframes_skia_renderer::skia_safe::Contains;
@@ -53,8 +54,10 @@ pub(crate) enum FrameReady {
 }
 
 pub(crate) enum PlayerEvent {
-    Frame(FrameReady),
+    Frame(u64, FrameReady),
     Session(
+        u64,
+        Option<String>,
         crate::session::SessionCommand,
         std::sync::mpsc::Sender<crate::session::Reply>,
     ),
@@ -116,12 +119,13 @@ pub(crate) struct AppConfig<'a, 'media> {
 }
 
 pub(crate) struct App<'s, 'media> {
+    pub(crate) generation: u64,
     config: AppConfig<'s, 'media>,
     scheduler: &'s Scheduler,
     #[cfg(feature = "audio")]
     audio: Option<&'s crate::audio::AudioOutput>,
 
-    window: Option<Rc<Window>>,
+    pub(crate) window: Option<Rc<Window>>,
     /// The tree on screen. Skia copies its video frames to the GPU during the flush.
     current: Option<(u64, fframes::usvgr::Tree)>,
     presenter: Option<Presenter>,
@@ -184,6 +188,7 @@ impl<'s, 'media> App<'s, 'media> {
         };
 
         let mut app = Self {
+            generation: 0,
             cycle_enabled: config.cycle_enabled,
             cycle_wrap_active: false,
             scheduler,
@@ -1558,6 +1563,7 @@ impl<'s, 'media> App<'s, 'media> {
                 );
             }
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
+            Some(Control::ProjectAction(action)) => self.project_menu_action(action),
             Some(Control::ProjectMedia) => {
                 self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
             }
@@ -1942,6 +1948,15 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn apply_history(&mut self, direction: Direction) {
+        if let Some(w) = &self.config.studio.workspace {
+            self.region_save_error = w
+                .lock()
+                .unwrap()
+                .replay(matches!(direction, Direction::Redo))
+                .err();
+            return;
+        }
+
         if let Some((project, moves)) = self
             .config
             .studio
@@ -2269,6 +2284,14 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(())
     }
 
+    pub(crate) fn attach_window(&mut self, window: Rc<Window>) -> crate::PlayerResult<()> {
+        window.set_title(self.config.title);
+        self.presenter = Some(Presenter::new(window.clone(), &self.config)?);
+        self.window = Some(window);
+        self.needs_redraw = true;
+        Ok(())
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: PlayerError) {
         self.error = Some(error);
         event_loop.exit();
@@ -2308,20 +2331,23 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             Err(err) => return self.fail(event_loop, err.into()),
         };
 
-        match Presenter::new(window.clone(), &self.config) {
-            Ok(presenter) => self.presenter = Some(presenter),
-            Err(err) => return self.fail(event_loop, err),
+        if let Err(e) = self.attach_window(window) {
+            self.fail(event_loop, e);
         }
-
-        self.window = Some(window);
-        self.needs_redraw = true;
     }
-
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerEvent) {
         match event {
-            PlayerEvent::Frame(frame) => self.frame_ready(frame),
-            PlayerEvent::Session(command, reply) => {
-                let _ = reply.send(self.session_command(command));
+            PlayerEvent::Frame(g, frame) if g == self.generation => self.frame_ready(frame),
+            PlayerEvent::Frame(..) => return,
+            PlayerEvent::Session(g, session, command, reply) => {
+                let res = if g != self.generation {
+                    Err("Stale preview generation".into())
+                } else if let Err(e) = self.check_project_request(session.as_deref(), &command) {
+                    Err(e)
+                } else {
+                    self.session_command(command)
+                };
+                let _ = reply.send(res);
             }
         }
         self.tick();

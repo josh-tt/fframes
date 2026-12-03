@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+serde_json = "1"
 fframes = { workspace = true, features = ["compile-time-svgtree", "cli"] }
 
 # `--renderer cpu|skia-cpu|gpu`: Skia on Metal on macOS, on Vulkan everywhere else
@@ -36,6 +37,9 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[[bin]]
+name = "fframes-projects"
+path = "src/projects_main.rs"
+
 [dev-dependencies]
-serde_json = "1"
 tempfile = "3"

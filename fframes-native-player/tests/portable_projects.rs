@@ -1,0 +1,113 @@
+use fframes_native_player::projects::{
+    Workspace,
+    document::{self, Loaded},
+};
+use std::{fs, path::Path};
+
+fn wave(p: &Path, value: i16) {
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend(1636u32.to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());
+    bytes.extend(8000u32.to_le_bytes());
+    bytes.extend(16000u32.to_le_bytes());
+    bytes.extend(2u16.to_le_bytes());
+    bytes.extend(16u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend(1600u32.to_le_bytes());
+    for _ in 0..800 {
+        bytes.extend(value.to_le_bytes());
+    }
+    fs::write(p, bytes).unwrap();
+}
+
+#[test]
+fn imported_assets_survive_moves_missing_files_and_independent_save_as() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let src = root.join("kick.wav");
+    wave(&src, 200);
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    let track = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    let asset = w.import(&src, None).unwrap();
+    let rid = w.place(&asset, &track, 33.01).unwrap();
+    assert!((w.song().unwrap().doc.duration_seconds - 33.11).abs() < 1e-8);
+    w.replay(false).unwrap();
+    assert_eq!(w.song().unwrap().doc.duration_seconds, 32.);
+    assert_eq!(w.song().unwrap().doc.assets.len(), 1);
+    w.replay(true).unwrap();
+    let cloned = document::save_as(w.song().unwrap(), &root.join("Copy")).unwrap();
+    assert_ne!(cloned.doc.id, w.song().unwrap().doc.id);
+    fs::remove_file(src).unwrap();
+    fs::rename(root.join("Song"), root.join("Moved")).unwrap();
+    let id = w.song().unwrap().doc.id.clone();
+    w.locate_recent(&id, &root.join("Moved")).unwrap();
+    let p = root
+        .join("Moved")
+        .join(&w.song().unwrap().doc.assets[0].path);
+    fs::remove_file(p).unwrap();
+    w.open(Loaded::open(&root.join("Moved")).unwrap()).unwrap();
+    assert!(w.song().unwrap().media.audio.is_empty());
+    assert!(w.place(&asset, &track, 1.).is_err());
+    let replacement = root.join("different.wav");
+    wave(&replacement, 400);
+    w.import(&replacement, Some(&asset)).unwrap();
+    let d = &w.song().unwrap().doc;
+    assert_eq!(d.assets[0].id, asset);
+    let r = &d.arrangement.tracks[0].regions[0];
+    assert_eq!((&r.id, &r.sample), (&rid, &asset));
+    assert_eq!(r.start, 33.01);
+    assert!(
+        Loaded::open(&root.join("Copy"))
+            .unwrap()
+            .media
+            .audio
+            .contains_key("kick.wav")
+    );
+}
+
+#[test]
+fn validate_before_switching_and_preserve_external_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("Song");
+    let mut a = document::new_project(&p).unwrap();
+    let mut b = Loaded::open(&p).unwrap();
+    let mut d = a.doc.clone();
+    d.title = "Changed".into();
+    a.save(d).unwrap();
+    let before = fs::read(&a.path).unwrap();
+    assert!(b.save(b.doc.clone()).is_err());
+    assert_eq!(fs::read(&a.path).unwrap(), before);
+    let mut d = a.doc.clone();
+    d.version += 1;
+    assert!(d.validate().is_err());
+    let mut d = a.doc.clone();
+    d.assets.push(document::Asset {
+        id: "a".into(),
+        name: "x.wav".into(),
+        path: "Samples/../x.wav".into(),
+    });
+    assert!(d.validate().is_err());
+    assert!(document::new_project(&p).is_err());
+}
+
+#[test]
+fn recents_are_local_bounded_and_removal_keeps_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prefs = tmp.path().join("prefs");
+    let mut w = Workspace::new(prefs.clone()).unwrap();
+    for i in 0..11 {
+        w.open(document::new_project(&tmp.path().join(format!("Song{i}"))).unwrap())
+            .unwrap();
+    }
+    assert_eq!(w.recents.len(), 10);
+    let r = w.recents[0].clone();
+    assert!(w.locate_recent(&r.id, &w.recents[1].path.clone()).is_err());
+    w.remove_recent(&r.id).unwrap();
+    assert!(r.path.exists());
+    assert_eq!(Workspace::new(prefs).unwrap().recents.len(), 9);
+}

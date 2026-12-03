@@ -1,0 +1,29 @@
+# Portable song projects
+
+Build the native player with `cargo build --release -p signal-lab --bin fframes-projects`. Launch `fframes-projects` to see New Project, Open Project and the ten most recently opened songs. Pass a project folder or its Project.json to open it directly. The File button returns to the chooser. Opening another song reuses the project window and starts the new song paused.
+
+## First song
+
+1. Choose **New Project** and give the new folder a name. The song starts with one empty audio track, 120 BPM, 4/4 and 32 seconds.
+2. Open **Media**, then **Import** and pick a sample. The project owns its copy. Select the file, select the destination track in Regions view, and locate the playhead.
+3. Use **Place** to insert the whole sample at the playhead. **+ Track** adds another audio track. Placement extends the song if necessary. Undoing placement leaves the imported file available.
+4. Edits autosave. **Save As** makes an independent project including its available samples. To move a song, move its entire folder. Open the document at its new location or use Locate in Recent Projects. Remove only forgets the recent entry.
+
+## Files and recovery
+
+Project.json stores a version, project identity, title, duration, master gain, arrangement and asset catalog. Regions reference stable asset IDs. Audio files live under Samples with project-relative paths. Two files with the same display name can be imported independently. The app keeps recent paths in per-user preferences outside the song. No source-library access or platform-specific bookmark is required after import.
+
+Missing samples remain listed in Media with their region usage. Choose the file and **Relink** to copy a replacement into the project. Every region referring to that ID keeps its timing and processing. Export reports missing used media. An unused missing asset does not block export. Relinking leaves the previous physical file in place if it still exists.
+
+Saves replace the document atomically. An edit that would overwrite an external change fails and leaves the file untouched. Reopen to load the changed document. Undo history belongs to the open song and resets when switching projects.
+
+## AI access and rendering
+
+Read `fframes-projects session get-project` first. For a write, pass the returned identity as `session --session-id TOKEN COMMAND`. Opening another song gives it a fresh session identity. An old request cannot edit the new song. During a mixer rebuild the endpoint may briefly be unavailable. Read back the result before retrying a write. See the [command inventory](AI_COMMANDS.md) and `session --help`.
+
+```sh
+fframes-projects migrate-metro "/path/to/Editable Arrangement" "/new/Metro Contact"
+fframes-projects export "/new/Metro Contact" audio render -o mix.wav
+```
+
+Migration copies the standalone six-minute Metro Contact demo and leaves its arrangement, binary and source samples in place. The sample library browser and Roll are outside this project format's first release.

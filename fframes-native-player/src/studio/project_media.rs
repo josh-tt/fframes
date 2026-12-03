@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct ProjectMedia {
+    declared: BTreeMap<String, String>,
     loaded: BTreeMap<String, (f32, u32)>,
     entries: std::cell::OnceCell<Vec<MediaEntry>>,
 }
 #[derive(Serialize)]
 pub(crate) struct MediaEntry {
     pub key: String,
+    asset_id: Option<String>,
     missing: bool,
     duration_seconds: Option<f32>,
     sample_rate: Option<u32>,
@@ -32,6 +34,7 @@ pub(crate) struct Usage {
 impl ProjectMedia {
     pub fn from_provider<'m>(media: Option<&'m dyn MediaProvider<'m>>) -> Self {
         Self {
+            declared: Default::default(),
             loaded: media
                 .into_iter()
                 .flat_map(|m| m.get_all_audio_data())
@@ -48,6 +51,10 @@ impl ProjectMedia {
             entries: Default::default(),
         }
     }
+    pub fn declare(&mut self, key: &str, id: &str) {
+        self.declared.insert(key.into(), id.into());
+        self.invalidate();
+    }
     pub fn keys(&self) -> impl Iterator<Item = &String> {
         self.loaded.keys()
     }
@@ -59,6 +66,7 @@ impl ProjectMedia {
             let mut uses: BTreeMap<&str, Vec<Usage>> = self
                 .loaded
                 .keys()
+                .chain(self.declared.keys())
                 .map(|key| (key.as_str(), Vec::new()))
                 .collect();
             for track in &project.tracks {
@@ -87,6 +95,7 @@ impl ProjectMedia {
                     let info = self.loaded.get(key);
                     MediaEntry {
                         key: key.into(),
+                        asset_id: self.declared.get(key).cloned(),
                         missing: info.is_none(),
                         duration_seconds: info.map(|x| x.0),
                         sample_rate: info.map(|x| x.1),
@@ -208,6 +217,14 @@ impl StudioLayout {
         (!self.portrait && self.stage.left > 0.)
             .then(|| Rect::from_ltrb(0., 0., self.stage.left, self.stage.bottom))
     }
+    fn media_content_panel(&self, model: &Studio) -> Option<Rect> {
+        self.media_panel().map(|mut p| {
+            if model.workspace.is_some() {
+                p.bottom = (p.bottom - 29.).max(0.);
+            }
+            p
+        })
+    }
     fn media_layout_buttons(panel: Rect) -> [(bool, Rect); 2] {
         [false, true].map(|grid| {
             (
@@ -218,7 +235,7 @@ impl StudioLayout {
     }
     pub fn media_hit(&self, point: Point, model: &Studio) -> Option<Control> {
         let panel = self
-            .media_panel()
+            .media_content_panel(model)
             .filter(|p| p.contains(point) && point.y < p.bottom - 6.)?;
         let entries = model.project_media.entries(&model.arrangement);
         if point.y < 40. && Self::auto_rect(panel, model.media_detail.is_some()).contains(point) {
@@ -274,7 +291,7 @@ impl StudioLayout {
     }
     pub fn visible_media_rows(&self, model: &Studio) -> Vec<serde_json::Value> {
         let mut rows = Vec::new();
-        if let Some(p) = self.media_panel() {
+        if let Some(p) = self.media_content_panel(model) {
             if let Some(key) = &model.media_detail {
                 if let Some(entry) = model
                     .project_media
@@ -412,7 +429,7 @@ impl StudioLayout {
         (top - panel.height()).max(0.)
     }
     pub fn reveal_media_sample(&self, model: &Studio, index: usize, scroll: f32) -> f32 {
-        let Some(panel) = self.media_panel() else {
+        let Some(panel) = self.media_content_panel(model) else {
             return scroll;
         };
         let mut next = scroll;
@@ -430,7 +447,7 @@ impl StudioLayout {
         next.clamp(0., limit)
     }
     pub fn media_scroll_limit(&self, model: &Studio) -> f32 {
-        self.media_panel().map_or(0., |p| {
+        self.media_content_panel(model).map_or(0., |p| {
             if let Some(key) = &model.media_detail {
                 model
                     .project_media
@@ -444,7 +461,7 @@ impl StudioLayout {
         })
     }
     pub(super) fn draw_project_media(&self, ui: &Ink, model: &Studio) {
-        let Some(panel) = self.media_panel() else {
+        let Some(panel) = self.media_content_panel(model) else {
             return;
         };
         ui.canvas.save();

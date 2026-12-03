@@ -1,0 +1,268 @@
+use super::*;
+use crate::projects::{MenuAction, Shared, document};
+use crate::session::{Reply, SessionCommand};
+use serde_json::json;
+pub(crate) struct Resume {
+    session: String,
+    state: crate::studio::TimelineViewState,
+    view: crate::studio::TimelineViewMode,
+    selection: std::collections::BTreeSet<String>,
+    seconds: f64,
+    playing: bool,
+    cycle: Option<std::ops::Range<f64>>,
+    enabled: bool,
+    snap: fframes::SnapDivision,
+    beats: bool,
+    quant: crate::SectionLaunchQuantization,
+    detail: Option<String>,
+    highlight: Option<String>,
+    layout: bool,
+    scroll: f32,
+    list_scroll: f32,
+    auto: bool,
+    locate: bool,
+    inspector: f32,
+}
+impl App<'_, '_> {
+    pub(crate) fn capture_workspace(&self, session: String) -> Resume {
+        let s = &self.config.studio;
+        Resume {
+            session,
+            state: s.state.clone(),
+            view: s.view_mode(),
+            selection: s.selection.clone(),
+            seconds: self.transport_seconds(),
+            playing: self.clock.is_playing(),
+            cycle: s.cycle_range.clone(),
+            enabled: self.cycle_enabled,
+            snap: s.snap,
+            beats: s.beat_ruler,
+            quant: s.launch_quantization,
+            detail: s.media_detail.clone(),
+            highlight: s.media_highlight.clone(),
+            layout: s.media_grid,
+            scroll: s.media_scroll,
+            list_scroll: s.media_list_scroll,
+            auto: s.media_auto_preview,
+            locate: s.media_locate_region,
+            inspector: s.inspector_scroll,
+        }
+    }
+    pub(crate) fn set_workspace(&mut self, w: Option<Shared>, resume: Option<Resume>) {
+        let s = &mut self.config.studio;
+        let mut seek = None;
+        if let Some(ws) = &w {
+            let mut ws = ws.lock().unwrap();
+            s.file_menu = ws.current.is_none();
+            if let Some(song) = &ws.current {
+                for a in &song.doc.assets {
+                    s.project_media.declare(&a.name, &a.id);
+                }
+                if let Some(r) = resume.filter(|r| r.session == ws.session) {
+                    s.state = r.state;
+                    s.select_lane_view(r.view);
+                    if s.selected_row().is_none() {
+                        s.select_track(0);
+                    }
+                    s.snap = r.snap;
+                    s.beat_ruler = r.beats;
+                    s.launch_quantization = r.quant;
+                    s.media_detail = r.detail;
+                    s.media_highlight = r.highlight;
+                    s.media_grid = r.layout;
+                    s.media_scroll = r.scroll;
+                    s.media_list_scroll = r.list_scroll;
+                    s.media_auto_preview = r.auto;
+                    s.media_locate_region = r.locate;
+                    s.inspector_scroll = r.inspector;
+                    s.cycle_range = r.cycle.and_then(|v| {
+                        let end = v.end.min(s.duration_seconds());
+                        (end > v.start).then_some(v.start..end)
+                    });
+                    self.cycle_enabled = r.enabled && s.cycle_range.is_some();
+                    let selected = r
+                        .selection
+                        .into_iter()
+                        .filter(|id| {
+                            s.arrangement
+                                .tracks
+                                .iter()
+                                .any(|t| t.regions.iter().any(|r| r.id == *id))
+                        })
+                        .collect();
+                    s.set_region_selection(selected);
+                    seek = Some((r.seconds, r.playing));
+                }
+                if let Some(row) = ws
+                    .track
+                    .take()
+                    .as_deref()
+                    .and_then(|id| s.row_for_track(id))
+                {
+                    s.select_track(row);
+                }
+                if let Some(id) = ws.selection.take() {
+                    s.set_region_selection([id].into());
+                }
+            }
+        }
+        s.workspace = w;
+        if let Some((t, playing)) = seek {
+            self.seek_seconds(t, playing);
+        }
+    }
+    pub(super) fn check_project_request(
+        &self,
+        id: Option<&str>,
+        cmd: &SessionCommand,
+    ) -> Result<(), String> {
+        use SessionCommand::*;
+        if let Some(w) = &self.config.studio.workspace {
+            let w = w.lock().unwrap();
+            if w.reload {
+                return Err("Project is changing. Read get-project again.".into());
+            }
+            let read = matches!(
+                cmd,
+                GetProject
+                    | GetSessionState
+                    | GetVisibleArrangement
+                    | GetInteraction
+                    | ListRegions { .. }
+                    | ListProjectMedia
+                    | GetRegionProperties
+                    | ListLanes { .. }
+            );
+            if (!read || id.is_some()) && id != Some(w.session.as_str()) {
+                return Err(
+                    "Wrong document session. Read get-project and pass its session_id.".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn project_command(&mut self, cmd: SessionCommand) -> Reply {
+        use SessionCommand::*;
+        let host = self
+            .config
+            .studio
+            .workspace
+            .clone()
+            .ok_or("This preview does not host portable projects")?;
+        let mut w = host.lock().unwrap();
+        let mut created = None;
+        match cmd {
+            GetProject => {}
+            SetFileMenu { open } => {
+                self.config.studio.file_menu = open || w.current.is_none();
+                self.needs_redraw = true;
+            }
+            NewProject { folder } => {
+                let song = document::new_project(&folder)?;
+                w.open(song)?;
+            }
+            OpenProject { path } => {
+                let song = document::Loaded::open(&path)?;
+                w.open(song)?;
+            }
+            SaveProjectAs { folder } => {
+                let song = document::save_as(w.song()?, &folder)?;
+                w.open(song)?;
+            }
+            RemoveRecentProject { id } => w.remove_recent(&id)?,
+            LocateRecentProject { id, path } => w.locate_recent(&id, &path)?,
+            ImportAudio { path } => created = Some(w.import(&path, None)?),
+            RelinkAsset { asset_id, path } => created = Some(w.import(&path, Some(&asset_id))?),
+            AddAudioTrack { name } => created = Some(w.add_track(name)?),
+            PlaceRegion {
+                asset_id,
+                track_id,
+                seconds,
+            } => created = Some(w.place(&asset_id, &track_id, seconds)?),
+            _ => return Err("Unknown project command".into()),
+        }
+        self.needs_redraw = true;
+        let mut value = w.info();
+        value["file_menu_open"] = json!(self.config.studio.file_menu);
+        value["created_id"] = json!(created);
+        Ok(value)
+    }
+    pub(super) fn project_menu_action(&mut self, a: MenuAction) {
+        use MenuAction::*;
+        use SessionCommand as C;
+        let Some(host) = self.config.studio.workspace.clone() else {
+            return;
+        };
+        let chooser = || rfd::FileDialog::new().add_filter("Project document", &["json"]);
+        let dest = || {
+            rfd::FileDialog::new()
+                .set_title("Choose a new project folder name")
+                .set_file_name("Untitled Song")
+                .save_file()
+        };
+        let source = || {
+            rfd::FileDialog::new()
+                .add_filter(
+                    "Audio",
+                    &["wav", "flac", "mp3", "m4a", "ogg", "aac", "mp2", "pcm"],
+                )
+                .pick_file()
+        };
+        let cmd = match a {
+            Menu | Dismiss => Some(C::SetFileMenu {
+                open: a == Menu && !self.config.studio.file_menu,
+            }),
+            New => dest().map(|folder| C::NewProject { folder }),
+            Open => chooser().pick_file().map(|path| C::OpenProject { path }),
+            SaveAs => dest().map(|folder| C::SaveProjectAs { folder }),
+            AddTrack => Some(C::AddAudioTrack { name: None }),
+            Import => source().map(|path| C::ImportAudio { path }),
+            Recent(i) | Forget(i) => {
+                let recent = host.lock().unwrap().recents.get(i).cloned();
+                recent.and_then(|r| {
+                    if matches!(a, Forget(_)) {
+                        Some(C::RemoveRecentProject { id: r.id })
+                    } else if r.path.is_file() {
+                        Some(C::OpenProject { path: r.path })
+                    } else {
+                        chooser()
+                            .set_title("Locate this recent project")
+                            .pick_file()
+                            .map(|path| C::LocateRecentProject { id: r.id, path })
+                    }
+                })
+            }
+            Place | Relink => {
+                let s = &self.config.studio;
+                let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
+                let w = host.lock().unwrap();
+                let id = w
+                    .current
+                    .as_ref()
+                    .and_then(|song| song.doc.assets.iter().find(|a| Some(&a.name) == key))
+                    .map(|a| a.id.clone());
+                drop(w);
+                id.and_then(|asset_id| {
+                    if a == Relink {
+                        source().map(|path| C::RelinkAsset { asset_id, path })
+                    } else {
+                        s.active_arrangement_track().map(|t| C::PlaceRegion {
+                            asset_id,
+                            track_id: t.id.clone(),
+                            seconds: self.transport_seconds(),
+                        })
+                    }
+                })
+            }
+        };
+        if let Some(cmd) = cmd {
+            if let Err(e) = self.project_command(cmd) {
+                self.region_save_error = Some(e.clone());
+                rfd::MessageDialog::new()
+                    .set_title("Project")
+                    .set_description(e)
+                    .show();
+            }
+        }
+    }
+}

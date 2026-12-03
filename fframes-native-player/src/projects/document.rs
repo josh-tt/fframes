@@ -1,0 +1,413 @@
+//! Portable project storage. Region sample references in the document are stable asset IDs.
+use fframes::{AudioData, DynamicMediaProvider, MusicalGrid, SampleArrangement, SampleLane};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+pub type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub fn id() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("OS random source");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Document {
+    pub version: u32,
+    pub id: String,
+    pub title: String,
+    pub duration_seconds: f64,
+    pub master_gain_db: f32,
+    pub assets: Vec<Asset>,
+    pub arrangement: SampleArrangement,
+}
+#[derive(Debug)]
+pub struct Loaded {
+    pub path: PathBuf,
+    pub doc: Document,
+    pub bytes: Vec<u8>,
+    pub media: Arc<DynamicMediaProvider<'static>>,
+}
+pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent")?).map_err(err)?;
+    tmp.write_all(bytes).map_err(err)?;
+    tmp.as_file().sync_all().map_err(err)?;
+    tmp.persist(path).map_err(err)?;
+    Ok(())
+}
+pub fn project_path(p: &Path) -> PathBuf {
+    if p.is_dir() {
+        p.join("Project.json")
+    } else {
+        p.to_owned()
+    }
+}
+fn supported(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["wav", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm"]
+            .contains(&e.to_ascii_lowercase().as_str())
+    })
+}
+fn decode(p: &Path) -> Result<AudioData<'static>> {
+    if !supported(p) {
+        return Err("Unsupported audio file".into());
+    }
+    let data = fframes::media::PreloadedAudioData::decode_raw_file_stereo(None, &p.to_owned())
+        .map_err(|e| format!("Cannot decode {}: {e:?}", p.display()))?;
+    if data.samples.is_empty() || data.sample_rate == 0 {
+        return Err("Empty audio file".into());
+    }
+    Ok(AudioData::Preloaded(data))
+}
+fn valid_name(n: &str) -> bool {
+    !n.is_empty()
+        && !n.ends_with(['.', ' '])
+        && !n
+            .chars()
+            .any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+        && !matches!(n, "." | "..")
+        && !matches!(
+            n.split('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_uppercase()
+                .as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        )
+}
+impl Document {
+    pub fn blank(title: String) -> Self {
+        Self {
+            version: 1,
+            id: id(),
+            title,
+            duration_seconds: 32.,
+            master_gain_db: 0.,
+            assets: vec![],
+            arrangement: SampleArrangement {
+                music: Some(MusicalGrid::default()),
+                sections: vec![],
+                tracks: vec![SampleLane {
+                    id: id(),
+                    name: "Audio 1".into(),
+                    regions: vec![],
+                    state: Default::default(),
+                }],
+            },
+        }
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.version != 1
+            || self.id.is_empty()
+            || self.title.trim().is_empty()
+            || !self.duration_seconds.is_finite()
+            || self.duration_seconds <= 0.
+            || !self.master_gain_db.is_finite()
+        {
+            return Err("Invalid or unsupported project header".into());
+        }
+        self.arrangement.validate()?;
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        let mut paths = HashSet::new();
+        for a in &self.assets {
+            if a.id.is_empty()
+                || !ids.insert(&a.id)
+                || !names.insert(a.name.to_lowercase())
+                || a.name.trim().is_empty()
+                || !a.path.strip_prefix("Samples/").is_some_and(valid_name)
+                || !paths.insert(a.path.to_lowercase())
+            {
+                return Err(format!("Invalid project asset {}", a.name));
+            }
+        }
+        for r in self.arrangement.tracks.iter().flat_map(|t| &t.regions) {
+            if !ids.contains(&r.sample) || r.start + r.duration > self.duration_seconds + 1e-8 {
+                return Err(format!("Invalid asset or extent for region {}", r.id));
+            }
+        }
+        if self
+            .arrangement
+            .sections
+            .last()
+            .is_some_and(|s| s.start >= self.duration_seconds)
+        {
+            return Err("Section outside project duration".into());
+        }
+        Ok(())
+    }
+    pub fn translate(&self, arr: &SampleArrangement, to_ids: bool) -> Result<SampleArrangement> {
+        let mut next = arr.clone();
+        let keys: HashMap<_, _> = self
+            .assets
+            .iter()
+            .map(|a| {
+                if to_ids {
+                    (&a.name, &a.id)
+                } else {
+                    (&a.id, &a.name)
+                }
+            })
+            .collect();
+        for r in next.tracks.iter_mut().flat_map(|t| &mut t.regions) {
+            r.sample = (*keys
+                .get(&r.sample)
+                .ok_or_else(|| format!("Unknown asset {}", r.sample))?)
+            .clone()
+        }
+        Ok(next)
+    }
+    fn asset(&self, name: &str) -> Asset {
+        let aid = id();
+        let file = Path::new(name);
+        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("wav");
+        let mut label = name.to_string();
+        let mut i = 2;
+        while self
+            .assets
+            .iter()
+            .any(|a| a.name.eq_ignore_ascii_case(&label))
+        {
+            label = format!(
+                "{} ({i}).{ext}",
+                file.file_stem().unwrap_or_default().to_string_lossy()
+            );
+            i += 1
+        }
+        Asset {
+            id: aid.clone(),
+            name: label,
+            path: format!("Samples/{aid}.{ext}"),
+        }
+    }
+}
+fn checked_file(root: &Path, a: &Asset) -> Result<PathBuf> {
+    let p = root.join(&a.path);
+    if p.exists() && !fs::canonicalize(&p).map_err(err)?.starts_with(root) {
+        return Err("Media escapes project folder".into());
+    }
+    Ok(p)
+}
+impl Loaded {
+    pub fn open(path: &Path) -> Result<Self> {
+        let path = project_path(path).canonicalize().map_err(err)?;
+        let bytes = fs::read(&path).map_err(err)?;
+        let doc: Document = serde_json::from_slice(&bytes).map_err(err)?;
+        doc.validate()?;
+        let root = path.parent().unwrap();
+        let mut media = DynamicMediaProvider::default();
+        for a in &doc.assets {
+            let p = checked_file(root, a)?;
+            if p.try_exists().map_err(err)? {
+                media.audio.insert(a.name.clone(), decode(&p)?);
+            }
+        }
+        Ok(Self {
+            doc,
+            path,
+            bytes,
+            media: Arc::new(media),
+        })
+    }
+    pub fn save(&mut self, next: Document) -> Result<()> {
+        next.validate()?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.with_extension("lock"))
+            .map_err(err)?;
+        lock.lock().map_err(err)?;
+        if fs::read(&self.path).map_err(err)? != self.bytes {
+            return Err("Project changed on disk. Reopen before editing.".into());
+        }
+        let bytes = serde_json::to_vec_pretty(&next).map_err(err)?;
+        atomic(&self.path, &bytes)?;
+        self.doc = next;
+        self.bytes = bytes;
+        Ok(())
+    }
+    pub fn asset_copy(&mut self, source: &Path, relink: Option<&str>) -> Result<String> {
+        let data = decode(source)?;
+        let name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("Missing file name")?;
+        let mut d = self.doc.clone();
+        let mut a = if let Some(id) = relink {
+            d.assets
+                .iter()
+                .find(|a| a.id == id)
+                .ok_or("Unknown asset")?
+                .clone()
+        } else {
+            d.asset(name)
+        };
+        // Copy to a fresh filename first so a failed document write never replaces the old audio.
+        if relink.is_some() {
+            a.path = format!(
+                "Samples/{}.{}",
+                id(),
+                source.extension().unwrap().to_string_lossy()
+            );
+        }
+        let dir = self.path.parent().unwrap();
+        let samples = dir.join("Samples");
+        fs::create_dir_all(&samples).map_err(err)?;
+        if samples.canonicalize().map_err(err)? != samples {
+            return Err("Samples must be inside the project".into());
+        }
+        let dest = dir.join(&a.path);
+        copy_new(source, &dest)?;
+        if let Some(i) = d.assets.iter().position(|s| s.id == a.id) {
+            d.assets[i] = a.clone()
+        } else {
+            d.assets.push(a.clone())
+        }
+        if let Err(e) = self.save(d) {
+            let _ = fs::remove_file(dest);
+            return Err(e);
+        }
+        Arc::make_mut(&mut self.media).audio.insert(a.name, data);
+        Ok(a.id)
+    }
+}
+fn copy_new(from: &Path, to: &Path) -> Result<()> {
+    let mut input = File::open(from).map_err(err)?;
+    let mut out = File::create_new(to).map_err(err)?;
+    if let Err(e) = io::copy(&mut input, &mut out).and_then(|_| out.sync_all()) {
+        drop(out);
+        let _ = fs::remove_file(to);
+        return Err(err(e));
+    }
+    Ok(())
+}
+/// Build in a new folder only and clean up our own partial output on failure.
+fn create(dir: &Path, d: Document, files: Vec<(PathBuf, String)>) -> Result<Loaded> {
+    d.validate()?;
+    fs::create_dir(dir).map_err(err)?;
+    let mut created = Vec::new();
+    let result = (|| {
+        fs::create_dir(dir.join("Samples")).map_err(err)?;
+        for (src, path) in files {
+            let path = dir.join(path);
+            copy_new(&src, &path)?;
+            created.push(path);
+        }
+        atomic(
+            &dir.join("Project.json"),
+            &serde_json::to_vec_pretty(&d).map_err(err)?,
+        )?;
+        created.push(dir.join("Project.json"));
+        Loaded::open(dir)
+    })();
+    if result.is_err() {
+        for path in created {
+            let _ = fs::remove_file(path);
+        }
+        let _ = fs::remove_dir(dir.join("Samples"));
+        let _ = fs::remove_dir(dir);
+    }
+    result
+}
+pub fn new_project(dir: &Path) -> Result<Loaded> {
+    create(
+        dir,
+        Document::blank(
+            dir.file_name()
+                .ok_or("Choose a new project folder")?
+                .to_string_lossy()
+                .into(),
+        ),
+        vec![],
+    )
+}
+pub fn save_as(song: &Loaded, dir: &Path) -> Result<Loaded> {
+    let mut d = song.doc.clone();
+    d.id = id();
+    d.title = dir
+        .file_name()
+        .ok_or("Choose a new folder")?
+        .to_string_lossy()
+        .into();
+    let root = song.path.parent().unwrap();
+    let mut files = vec![];
+    for a in &d.assets {
+        let p = checked_file(root, a)?;
+        if p.try_exists().map_err(err)? {
+            files.push((p, a.path.clone()))
+        }
+    }
+    create(dir, d, files)
+}
+pub fn migrate(source: &Path, dir: &Path) -> Result<Loaded> {
+    let root = source.canonicalize().map_err(err)?;
+    let arr: SampleArrangement =
+        serde_json::from_slice(&fs::read(root.join("Arrangement.json")).map_err(err)?)
+            .map_err(err)?;
+    let mut doc = Document::blank("Metro Contact".into());
+    doc.duration_seconds = 360.;
+    doc.master_gain_db = 6.;
+    let mut names: std::collections::BTreeSet<_> = arr
+        .tracks
+        .iter()
+        .flat_map(|t| t.regions.iter().map(|r| r.sample.clone()))
+        .collect();
+    let folder = root.join("Samples");
+    if folder.is_dir() {
+        for f in fs::read_dir(&folder).map_err(err)? {
+            let p = f.map_err(err)?.path();
+            if p.is_file() && supported(&p) {
+                names.insert(p.file_name().unwrap().to_string_lossy().into());
+            }
+        }
+    }
+    let mut files = vec![];
+    for n in names {
+        if !valid_name(&n) {
+            return Err(format!("Invalid source filename {n}"));
+        }
+        let a = doc.asset(&n);
+        let p = folder.join(&n);
+        if p.is_file() {
+            files.push((p, a.path.clone()))
+        }
+        doc.assets.push(a);
+    }
+    doc.arrangement = doc.translate(&arr, true)?;
+    create(dir, doc, files)
+}

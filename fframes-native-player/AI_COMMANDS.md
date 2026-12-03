@@ -14,7 +14,7 @@ Start here before adding a command. Search by task as well as by name. For examp
 | Render in the web editor | [WASM editor bridge](../fframes-editor-controller/src/impl_wasm_bridge_macro.rs) | Browser-side frame rendering, metadata and media ingestion. This bridge does not address the native preview session. |
 | Build, test, or benchmark the workspace | [justfile](../justfile) | Developer tasks. Run `just --list` for the installed recipes. |
 
-In the audited checkout, **Metro Contact is the host that registers the live CLI**. The shared player implements the commands, so another host can opt in. Upstream fframes supplies the render/inspection CLI and native preview. The live command protocol described below is part of this fork. No bundled chat client, model-provider connection, or MCP server for these commands was found in the repository. A shell-capable agent can use them directly.
+The portable projects app and the standalone Metro Contact preview both register the live CLI. See [Portable projects](PROJECTS.md) for document session binding. The shared player implements the commands, so another host can opt in. Upstream fframes supplies the render/inspection CLI and native preview. The live command protocol described below is part of this fork. No bundled chat client, model-provider connection, or MCP server for these commands was found in the repository. A shell-capable agent can use them directly.
 
 ### Standard project CLI inventory
 
@@ -138,6 +138,22 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-fullscreen BOOL` | Enter or leave fullscreen. |
 | `set-focus-view BOOL` | Switch between the picture-focused view and the studio. |
 | `set-controls-visible BOOL` | Enable or disable the controls dock. |
+
+### Portable project commands
+
+| Command | Result |
+| --- | --- |
+| `get-project` | Current document, asset IDs, session identity, File menu and recent projects. |
+| `new-project FOLDER` | Create a song in a new folder and open it. |
+| `open-project PATH` | Switch to a document or its containing folder. |
+| `save-project-as FOLDER` | Copy the active song and its assets into a new independent project. |
+| `remove-recent-project ID` | Forget a recent entry without deleting the project. |
+| `locate-recent-project ID PATH` | Open a moved document after verifying its identity. |
+| `import-audio PATH` | Copy and register a project-owned sample. |
+| `relink-asset ASSET_ID PATH` | Replace the asset file while retaining all region references. |
+| `add-audio-track [NAME]` | Create and select an empty track. |
+| `place-region ASSET_ID TRACK_ID SECONDS` | Create and select a region at an exact position. |
+| `set-file-menu BOOL` | Open or close the project chooser. |
 
 ## Capabilities behind the inspector
 

@@ -66,7 +66,8 @@ impl App<'_, '_> {
                 start,
                 end,
             } => return studio.list_lanes(lane, at, start, end),
-            GetSessionState
+            GetProject
+            | GetSessionState
             | ListRegions { .. }
             | GetRegionProperties
             | SetNormalizeDisplay { .. } => {}
@@ -79,6 +80,17 @@ impl App<'_, '_> {
             ListProjectMedia | GetVisibleArrangement | GetInteraction | ListLanes { .. } => {
                 unreachable!()
             }
+            GetProject
+            | NewProject { .. }
+            | OpenProject { .. }
+            | SaveProjectAs { .. }
+            | RemoveRecentProject { .. }
+            | LocateRecentProject { .. }
+            | ImportAudio { .. }
+            | RelinkAsset { .. }
+            | AddAudioTrack { .. }
+            | PlaceRegion { .. }
+            | SetFileMenu { .. } => return self.project_command(command),
             SetProjectMedia {
                 open,
                 layout,
@@ -359,6 +371,17 @@ impl App<'_, '_> {
                 let seconds = self.transport_seconds();
                 let frame = ((seconds * fps).floor() as usize).min(self.last_frame());
                 let musical = |seconds| studio.arrangement.music.map(|grid| grid.position(seconds));
+                let (project_session, project_id) = studio
+                    .workspace
+                    .as_ref()
+                    .map(|w| {
+                        let w = w.lock().unwrap();
+                        (
+                            Some(w.session.clone()),
+                            w.current.as_ref().map(|s| s.doc.id.clone()),
+                        )
+                    })
+                    .unwrap_or_default();
                 let tracks = studio
                     .arrangement
                     .tracks
@@ -368,13 +391,13 @@ impl App<'_, '_> {
                 let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
-                    json!({"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
+                    json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
                     "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"keyboard_focus":if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
                     "start_musical":musical(r.start),"end_musical":musical(r.end),
                         "start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled})),
-                    "viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history.available(Direction::Undo),"can_redo":studio.history.available(Direction::Redo),
+                    "viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"inspector":studio.state.inspector_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
@@ -630,7 +653,21 @@ impl App<'_, '_> {
                 {
                     return Err("Unknown track".into());
                 }
-                let regions=studio.arrangement.tracks.iter().filter(|t|track_id.as_ref().is_none_or(|id| *id==t.id)).flat_map(|t|t.regions.iter().filter(|r|sample_key.as_ref().is_none_or(|k|&r.sample==k)).map(move |r|json!({"id":r.id,"track_id":t.id,"start":r.start,"duration":r.duration,"sample":r.sample}))).collect::<Vec<_>>();
+                let asset_ids = studio
+                    .workspace
+                    .as_ref()
+                    .and_then(|w| {
+                        w.lock().unwrap().current.as_ref().map(|s| {
+                            s.doc
+                                .assets
+                                .iter()
+                                .map(|a| (a.name.clone(), a.id.clone()))
+                                .collect::<std::collections::HashMap<_, _>>()
+                        })
+                    })
+                    .unwrap_or_default();
+                let asset_ids = &asset_ids;
+                let regions=studio.arrangement.tracks.iter().filter(|t|track_id.as_ref().is_none_or(|id| *id==t.id)).flat_map(|t|t.regions.iter().filter(|r|sample_key.as_ref().is_none_or(|k|&r.sample==k)).map(move |r|json!({"id":r.id,"track_id":t.id,"start":r.start,"duration":r.duration,"sample":r.sample,"asset_id":asset_ids.get(&r.sample)}))).collect::<Vec<_>>();
                 return Ok(json!({"regions":regions}));
             }
             GetRegionProperties => {
@@ -696,7 +733,7 @@ impl App<'_, '_> {
                 } else {
                     Direction::Redo
                 };
-                if !studio.history.available(direction) {
+                if !studio.history_available(direction) {
                     return Err("No history entry available".into());
                 }
                 self.apply_history(direction);

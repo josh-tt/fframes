@@ -63,6 +63,43 @@ pub enum RegionSelectionMode {
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
+    /// Current project, document session, assets, and recent projects.
+    GetProject,
+    NewProject {
+        folder: std::path::PathBuf,
+    },
+    OpenProject {
+        path: std::path::PathBuf,
+    },
+    SaveProjectAs {
+        folder: std::path::PathBuf,
+    },
+    RemoveRecentProject {
+        id: String,
+    },
+    LocateRecentProject {
+        id: String,
+        path: std::path::PathBuf,
+    },
+    ImportAudio {
+        path: std::path::PathBuf,
+    },
+    RelinkAsset {
+        asset_id: String,
+        path: std::path::PathBuf,
+    },
+    AddAudioTrack {
+        name: Option<String>,
+    },
+    PlaceRegion {
+        asset_id: String,
+        track_id: String,
+        seconds: f64,
+    },
+    SetFileMenu {
+        #[arg(action=clap::ArgAction::Set)]
+        open: bool,
+    },
     /// Read transport, selection, track flags, grid, and sections.
     GetSessionState,
     /// List loaded project samples and missing references with per-track usage.
@@ -396,6 +433,8 @@ struct Endpoint {
 #[derive(Serialize, Deserialize)]
 struct Request {
     token: String,
+    #[serde(default)]
+    session_id: Option<String>,
     request: SessionCommand,
 }
 
@@ -417,7 +456,11 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    pub fn start(dir: &Path, proxy: EventLoopProxy<PlayerEvent>) -> io::Result<Self> {
+    pub fn start(
+        dir: &Path,
+        proxy: EventLoopProxy<PlayerEvent>,
+        generation: u64,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let mut secret = [0u8; 32];
@@ -448,8 +491,8 @@ impl Server {
                         break;
                     }
                     let Ok(mut stream) = connection else { break };
-                    let reply =
-                        serve(&mut stream, &token, &proxy).unwrap_or_else(|e| Err(e.to_string()));
+                    let reply = serve(&mut stream, &token, &proxy, generation)
+                        .unwrap_or_else(|e| Err(e.to_string()));
                     let _ = serde_json::to_writer(&mut stream, &reply);
                 }
             })?;
@@ -477,6 +520,7 @@ fn serve(
     stream: &mut TcpStream,
     token: &str,
     proxy: &EventLoopProxy<PlayerEvent>,
+    generation: u64,
 ) -> io::Result<Reply> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
@@ -493,13 +537,26 @@ fn serve(
     }
     let (reply, response) = mpsc::channel();
     proxy
-        .send_event(PlayerEvent::Session(request.request, reply))
+        .send_event(PlayerEvent::Session(
+            generation,
+            request.session_id,
+            request.request,
+            reply,
+        ))
         .map_err(|_| io_error("Preview closed"))?;
     response.recv_timeout(TIMEOUT).map_err(io_error)
 }
 
 /// Send a command to an open preview for this project. Multiple previews require an explicit PID.
 pub fn request(dir: &Path, pid: Option<u32>, command: SessionCommand) -> io::Result<Value> {
+    request_bound(dir, pid, None, command)
+}
+pub fn request_bound(
+    dir: &Path,
+    pid: Option<u32>,
+    session_id: Option<String>,
+    command: SessionCommand,
+) -> io::Result<Value> {
     let mut endpoints = Vec::new();
     for entry in dir.read_dir()? {
         let entry = entry?;
@@ -551,6 +608,7 @@ pub fn request(dir: &Path, pid: Option<u32>, command: SessionCommand) -> io::Res
         &mut stream,
         &Request {
             token: endpoint.token,
+            session_id,
             request: command,
         },
     )?;

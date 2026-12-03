@@ -1,0 +1,266 @@
+//! The native song workspace and document lifecycle.
+pub mod document;
+use document::{Loaded, Result, id};
+use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Recent {
+    pub path: PathBuf,
+    pub title: String,
+    pub id: String,
+}
+#[derive(Debug, Clone)]
+struct Revision {
+    arrangement: SampleArrangement,
+    duration: f64,
+}
+#[derive(Debug)]
+pub struct Workspace {
+    pub current: Option<Loaded>,
+    pub session: String,
+    pub recents: Vec<Recent>,
+    prefs: PathBuf,
+    undo: Vec<Revision>,
+    redo: Vec<Revision>,
+    pub(crate) reload: bool,
+    pub(crate) selection: Option<String>,
+    pub(crate) track: Option<String>,
+}
+pub type Shared = Arc<Mutex<Workspace>>;
+pub fn preferences() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("FFRAMES_PROJECT_HOME") {
+        return Ok(dir.into());
+    }
+    let root = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME").map(|p| {
+            PathBuf::from(p).join(if cfg!(target_os = "macos") {
+                "Library/Application Support"
+            } else {
+                ".local/share"
+            })
+        })
+    };
+    Ok(root
+        .ok_or("No user preference directory")?
+        .join("fframes Projects"))
+}
+impl Workspace {
+    pub fn new(prefs: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&prefs).map_err(|e| e.to_string())?;
+        let recents = match fs::read(prefs.join("recent.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+            Err(e) => return Err(e.to_string()),
+        };
+        Ok(Self {
+            prefs,
+            recents,
+            current: None,
+            session: id(),
+            undo: vec![],
+            redo: vec![],
+            reload: false,
+            selection: None,
+            track: None,
+        })
+    }
+    fn recent_list(&mut self, list: Vec<Recent>) -> Result<()> {
+        document::atomic(
+            &self.prefs.join("recent.json"),
+            &serde_json::to_vec_pretty(&list).unwrap(),
+        )?;
+        self.recents = list;
+        Ok(())
+    }
+    pub fn open(&mut self, song: Loaded) -> Result<()> {
+        let mut list = self.recents.clone();
+        list.retain(|r| r.path != song.path && r.id != song.doc.id);
+        list.insert(
+            0,
+            Recent {
+                path: song.path.clone(),
+                title: song.doc.title.clone(),
+                id: song.doc.id.clone(),
+            },
+        );
+        list.truncate(10);
+        self.recent_list(list)?;
+        self.current = Some(song);
+        self.session = id();
+        self.undo.clear();
+        self.redo.clear();
+        self.selection = None;
+        self.track = None;
+        self.reload = true;
+        Ok(())
+    }
+    pub fn remove_recent(&mut self, id: &str) -> Result<()> {
+        if !self.recents.iter().any(|r| r.id == id) {
+            return Err("Unknown recent project".into());
+        }
+        let mut list = self.recents.clone();
+        list.retain(|r| r.id != id);
+        self.recent_list(list)
+    }
+    pub fn locate_recent(&mut self, id: &str, path: &Path) -> Result<()> {
+        if !self.recents.iter().any(|r| r.id == id) {
+            return Err("Unknown recent project".into());
+        }
+        let song = Loaded::open(path)?;
+        if song.doc.id != id {
+            return Err("Choose the same project document".into());
+        }
+        self.open(song)
+    }
+    pub fn song(&self) -> Result<&Loaded> {
+        self.current
+            .as_ref()
+            .ok_or_else(|| "Open a project first".into())
+    }
+    fn revision(&self) -> Result<Revision> {
+        let d = &self.song()?.doc;
+        Ok(Revision {
+            arrangement: d.arrangement.clone(),
+            duration: d.duration_seconds,
+        })
+    }
+    fn write(&mut self, r: Revision) -> Result<()> {
+        let current = self.current.as_mut().ok_or("Open a project first")?;
+        let mut d = current.doc.clone();
+        d.arrangement = r.arrangement;
+        d.duration_seconds = r.duration;
+        current.save(d)
+    }
+    fn edit(&mut self, next: Revision) -> Result<()> {
+        let before = self.revision()?;
+        self.write(next)?;
+        self.undo.push(before);
+        self.redo.clear();
+        Ok(())
+    }
+    pub fn save_runtime(&mut self, arr: &SampleArrangement) -> Result<()> {
+        let mut r = self.revision()?;
+        r.arrangement = self.song()?.doc.translate(arr, true)?;
+        self.edit(r)
+    }
+    pub fn history(&self) -> (bool, bool) {
+        (!self.undo.is_empty(), !self.redo.is_empty())
+    }
+    pub fn replay(&mut self, redo: bool) -> Result<()> {
+        let before = self.revision()?;
+        let next = (if redo { &self.redo } else { &self.undo })
+            .last()
+            .ok_or("No history entry")?
+            .clone();
+        self.write(next)?;
+        if redo {
+            self.redo.pop();
+            self.undo.push(before)
+        } else {
+            self.undo.pop();
+            self.redo.push(before)
+        }
+        self.selection = None;
+        self.reload = true;
+        Ok(())
+    }
+    pub fn add_track(&mut self, name: Option<String>) -> Result<String> {
+        let mut next = self.revision()?;
+        let id = id();
+        let name = name.unwrap_or_else(|| format!("Audio {}", next.arrangement.tracks.len() + 1));
+        if name.trim().is_empty() {
+            return Err("Track name is empty".into());
+        }
+        next.arrangement.tracks.push(SampleLane {
+            id: id.clone(),
+            name,
+            state: Default::default(),
+            regions: vec![],
+        });
+        self.edit(next)?;
+        self.track = Some(id.clone());
+        self.selection = None;
+        self.reload = true;
+        Ok(id)
+    }
+    pub fn place(&mut self, asset: &str, track: &str, start: f64) -> Result<String> {
+        let s = self.song()?;
+        let a = s
+            .doc
+            .assets
+            .iter()
+            .find(|a| a.id == asset)
+            .ok_or("Unknown asset")?;
+        let Some(AudioData::Preloaded(data)) = s.media.audio.get(&a.name) else {
+            return Err("Relink the missing asset first".into());
+        };
+        let duration = data.samples.len() as f64 / data.sample_rate as f64;
+        let mut next = self.revision()?;
+        let lane = next
+            .arrangement
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == track)
+            .ok_or("Unknown track")?;
+        if lane.state.locked {
+            return Err("Track is locked".into());
+        }
+        let rid = id();
+        lane.regions.push(SampleRegion {
+            id: rid.clone(),
+            sample: asset.into(),
+            start,
+            duration,
+            mix: Default::default(),
+        });
+        next.duration = next.duration.max(start + duration);
+        self.edit(next)?;
+        self.track = Some(track.into());
+        self.selection = Some(rid.clone());
+        self.reload = true;
+        Ok(rid)
+    }
+    pub fn import(&mut self, path: &Path, relink: Option<&str>) -> Result<String> {
+        let id = self
+            .current
+            .as_mut()
+            .ok_or("Open a project first")?
+            .asset_copy(path, relink)?;
+        self.reload = true;
+        Ok(id)
+    }
+    pub fn info(&self) -> Value {
+        json!({"session_id":self.session,"project":self.current.as_ref().map(|s|json!({"id":s.doc.id,"path":s.path,"title":s.doc.title,"duration_seconds":s.doc.duration_seconds,"assets":s.doc.assets})),"recent_projects":self.recents.iter().map(|r|json!({"id":r.id,"title":r.title,"path":r.path,"missing":!r.path.is_file()})).collect::<Vec<_>>()})
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuAction {
+    Menu,
+    New,
+    Open,
+    SaveAs,
+    Import,
+    Relink,
+    AddTrack,
+    Place,
+    Recent(usize),
+    Forget(usize),
+    Dismiss,
+}
+impl Workspace {
+    pub fn begin_generation(&mut self) {
+        self.reload = false
+    }
+    pub fn needs_reload(&self) -> bool {
+        self.reload
+    }
+}

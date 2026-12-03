@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Real-time native preview of an fframes [`Video`] in a desktop window, rendered by the
 //! Skia backend. The GPU backends draw into the swapchain of the window (a `CAMetalLayer`
 //! drawable or a Vulkan swapchain image) and no frame is read back.
@@ -42,6 +43,7 @@ mod motion;
 mod musical_controls;
 mod options;
 mod presenter;
+pub mod projects;
 mod region_inspector;
 mod scheduler;
 pub mod session;
@@ -68,177 +70,230 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
     video: &'a TVideo,
     options: &PlayerOptions<'a, 'media>,
 ) -> PlayerResult<()> {
-    let event_loop = EventLoop::<PlayerEvent>::with_user_event().build()?;
+    let mut runtime = ProjectWindow::new()?;
+    runtime.play(video, options, None)
+}
 
-    #[cfg(feature = "audio")]
-    let mut audio = None;
-    let audio_sample_rate = || {
+/// One desktop window and event loop, with replaceable per-document render and audio workers.
+pub struct ProjectWindow {
+    events: EventLoop<PlayerEvent>,
+    window: Option<std::rc::Rc<winit::window::Window>>,
+    generation: u64,
+    resume: Option<app::project_controls::Resume>,
+}
+impl ProjectWindow {
+    pub fn new() -> PlayerResult<Self> {
+        Ok(Self {
+            events: EventLoop::<PlayerEvent>::with_user_event().build()?,
+            window: None,
+            generation: 0,
+            resume: None,
+        })
+    }
+    pub fn play<'a, 'media: 'a, V: Video + Sync>(
+        &mut self,
+        video: &'a V,
+        options: &PlayerOptions<'a, 'media>,
+        workspace: Option<projects::Shared>,
+    ) -> PlayerResult<()> {
+        use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+        self.generation += 1;
+        let generation = self.generation;
+        let event_loop = &mut self.events;
+
         #[cfg(feature = "audio")]
-        if options.audio {
-            audio = crate::audio::AudioOutput::new()
-                .inspect_err(|err| eprintln!("fframes player: audio disabled ({err})"))
-                .ok();
-            if let Some(output) = &audio {
-                return output.sample_rate;
+        let mut audio = None;
+        let audio_sample_rate = || {
+            #[cfg(feature = "audio")]
+            if options.audio {
+                audio = crate::audio::AudioOutput::new()
+                    .inspect_err(|err| eprintln!("fframes player: audio disabled ({err})"))
+                    .ok();
+                if let Some(output) = &audio {
+                    return output.sample_rate;
+                }
             }
+            44100
+        };
+        let scenes = video.define_scenes();
+        let FFramesRendererRuntime {
+            time_base,
+            timeline,
+            mut font_source,
+        } = FFramesRendererRuntime::with_audio_sample_rate(
+            TimeBase {
+                fps: V::FPS,
+                sample_rate: 44100,
+            },
+            video,
+            &scenes,
+            options.media,
+            audio_sample_rate,
+        )?;
+
+        if options.load_system_fonts {
+            font_source.load_system_fonts();
         }
-        44100
-    };
-    let scenes = video.define_scenes();
-    let FFramesRendererRuntime {
-        time_base,
-        timeline,
-        mut font_source,
-    } = FFramesRendererRuntime::with_audio_sample_rate(
-        TimeBase {
-            fps: TVideo::FPS,
-            sample_rate: 44100,
-        },
-        video,
-        &scenes,
-        options.media,
-        audio_sample_rate,
-    )?;
 
-    if options.load_system_fonts {
-        font_source.load_system_fonts();
-    }
+        let mut image_source = HashMap::new();
+        if let Some(media) = options.media {
+            media.populate_image_source(&mut image_source);
+        }
 
-    let mut image_source = HashMap::new();
-    if let Some(media) = options.media {
-        media.populate_image_source(&mut image_source);
-    }
+        // The player draws with the Skia renderer, which draws `FastShape`s natively.
+        let usvg_options = usvgr::Options {
+            image_data: Some(&image_source),
+            font_family: options.default_font.to_string(),
+            fast_shapes: true,
+            ..Default::default()
+        };
 
-    // The player draws with the Skia renderer, which draws `FastShape`s natively.
-    let usvg_options = usvgr::Options {
-        image_data: Some(&image_source),
-        font_family: options.default_font.to_string(),
-        fast_shapes: true,
-        ..Default::default()
-    };
-
-    let ctx = FFramesContext {
-        time_base,
-        mode: fframes::FFramesMode::Renderer,
-        media_source: options.media,
-        duration_in_frames: timeline.duration_in_frames,
-        scenes: timeline.scenes.as_ref(),
-        font_source: Some(&font_source),
-        abort_signal: None,
-        current_video_size: VideoSize {
-            width: TVideo::WIDTH,
-            height: TVideo::HEIGHT,
-        },
-    };
-
-    // The window owns the Skia context, so the trees of `render_svgr` render on the CPU.
-    let svgr_images = fframes::SvgrImages::new(Some(Box::new(fframes::cpu::CpuSvgrRasterizer)));
-
-    let window_size = initial_window_size::<TVideo>(options);
-    let aspect = TVideo::WIDTH as f32 / TVideo::HEIGHT.max(1) as f32;
-    let tiles = if aspect < 1. {
-        window_size.height as f32 / 60.
-    } else {
-        window_size.width as f32 / (60. * aspect)
-    };
-    let thumbnail_count = (tiles.ceil() as usize)
-        .clamp(1, 32)
-        .min(timeline.duration_in_frames);
-    let scheduler = Scheduler::new(
-        timeline.duration_in_frames,
-        options.lookahead(),
-        options.looping,
-        thumbnail_count,
-        options.software_decode,
-    );
-    let proxy = Mutex::new(event_loop.create_proxy());
-    let _session = options
-        .session_dir
-        .map(|dir| session::Server::start(dir, event_loop.create_proxy()))
-        .transpose()
-        .map_err(|e| PlayerError::Window(format!("live session: {e}")))?;
-    let notify_frame_ready = |event| {
-        let _ = proxy
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .send_event(PlayerEvent::Frame(event));
-    };
-
-    let save = |project: &fframes::SampleArrangement| video.save_sample_arrangement(project);
-    let select = |project: &fframes::SampleArrangement,
-                  ids: &std::collections::BTreeSet<String>| {
-        video.region_selection_changed(project, ids)
-    };
-    let mut app = App::new(
-        AppConfig {
-            media: options.media,
-            title: options.title,
-            window_size,
-            fit_portrait_to_screen: aspect < 1. && options.window_size.is_none(),
-            backend: options.backend,
-            vsync: options.vsync,
-            studio: studio::Studio::new(
-                time_base,
-                &timeline,
-                options.media,
-                thumbnail_count,
-                aspect,
-            )
-            .with_preview_lanes(
-                video.preview_stem_lanes(),
-                video.preview_region_lanes(),
-                options.media,
-            )?
-            .with_arrangement(video.sample_arrangement())?
-            .with_musical_preferences(options.section_launch_quantization, options.initial_snap),
-            save_regions: &save,
-            on_selection: &select,
-            fps: TVideo::FPS,
+        let ctx = FFramesContext {
+            time_base,
+            mode: fframes::FFramesMode::Renderer,
+            media_source: options.media,
             duration_in_frames: timeline.duration_in_frames,
-            background: TVideo::BACKGROUND_COLOR,
-            cycle_enabled: options.looping,
-            autoplay: options.autoplay,
-            start_frame: options.start_frame,
-        },
-        &scheduler,
-        #[cfg(feature = "audio")]
-        audio.as_ref(),
-    );
+            scenes: timeline.scenes.as_ref(),
+            font_source: Some(&font_source),
+            abort_signal: None,
+            current_video_size: VideoSize {
+                width: V::WIDTH,
+                height: V::HEIGHT,
+            },
+        };
 
-    let run_worker = |kind| {
-        let db = font_source.as_db_ref();
-        svgr_images.enter(&usvg_options, db, || {
-            scheduler.run_worker(video, &ctx, &usvg_options, db, kind, &notify_frame_ready);
+        // The window owns the Skia context, so the trees of `render_svgr` render on the CPU.
+        let svgr_images = fframes::SvgrImages::new(Some(Box::new(fframes::cpu::CpuSvgrRasterizer)));
+
+        let window_size = initial_window_size::<V>(options);
+        let aspect = V::WIDTH as f32 / V::HEIGHT.max(1) as f32;
+        let tiles = if aspect < 1. {
+            window_size.height as f32 / 60.
+        } else {
+            window_size.width as f32 / (60. * aspect)
+        };
+        let thumbnail_count = (tiles.ceil() as usize)
+            .clamp(1, 32)
+            .min(timeline.duration_in_frames);
+        let scheduler = Scheduler::new(
+            timeline.duration_in_frames,
+            options.lookahead(),
+            options.looping,
+            thumbnail_count,
+            options.software_decode,
+        );
+        let proxy = Mutex::new(event_loop.create_proxy());
+        let _session = options
+            .session_dir
+            .map(|dir| session::Server::start(dir, event_loop.create_proxy(), generation))
+            .transpose()
+            .map_err(|e| PlayerError::Window(format!("live session: {e}")))?;
+        let notify_frame_ready = |event| {
+            let _ = proxy
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .send_event(PlayerEvent::Frame(generation, event));
+        };
+
+        let save = |project: &fframes::SampleArrangement| video.save_sample_arrangement(project);
+        let select = |project: &fframes::SampleArrangement,
+                      ids: &std::collections::BTreeSet<String>| {
+            video.region_selection_changed(project, ids)
+        };
+        let mut app = App::new(
+            AppConfig {
+                media: options.media,
+                title: options.title,
+                window_size,
+                fit_portrait_to_screen: aspect < 1. && options.window_size.is_none(),
+                backend: options.backend,
+                vsync: options.vsync,
+                studio: studio::Studio::new(
+                    time_base,
+                    &timeline,
+                    options.media,
+                    thumbnail_count,
+                    aspect,
+                )
+                .with_preview_lanes(
+                    video.preview_stem_lanes(),
+                    video.preview_region_lanes(),
+                    options.media,
+                )?
+                .with_arrangement(video.sample_arrangement())?
+                .with_musical_preferences(
+                    options.section_launch_quantization,
+                    options.initial_snap,
+                ),
+                save_regions: &save,
+                on_selection: &select,
+                fps: V::FPS,
+                duration_in_frames: timeline.duration_in_frames,
+                background: V::BACKGROUND_COLOR,
+                cycle_enabled: options.looping,
+                autoplay: options.autoplay,
+                start_frame: options.start_frame,
+            },
+            &scheduler,
+            #[cfg(feature = "audio")]
+            audio.as_ref(),
+        );
+
+        app.generation = generation;
+        let identity = workspace
+            .as_ref()
+            .map(|w| w.lock().unwrap().session.clone());
+        app.set_workspace(workspace.clone(), self.resume.take());
+        if let Some(window) = self.window.take() {
+            app.attach_window(window)?;
+        }
+        let run_worker = |kind| {
+            let db = font_source.as_db_ref();
+            svgr_images.enter(&usvg_options, db, || {
+                scheduler.run_worker(video, &ctx, &usvg_options, db, kind, &notify_frame_ready);
+            });
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..options.render_threads() {
+                scope.spawn(|| run_worker(WorkerKind::Playback));
+            }
+            scope.spawn(|| run_worker(WorkerKind::Thumbnails));
+
+            #[cfg(feature = "audio")]
+            if let (Some(audio), Some(audio_map)) = (audio.as_ref(), timeline.audio_map.as_ref()) {
+                scope.spawn(|| audio.run_feeder(&ctx, audio_map, options.audio_mix));
+            }
+
+            // The event loop has to run on the main thread (macOS).
+            loop {
+                if matches!(
+                    event_loop.pump_app_events(None, &mut app),
+                    PumpStatus::Exit(_)
+                ) {
+                    break;
+                }
+                if workspace.as_ref().is_some_and(|w| w.lock().unwrap().reload) {
+                    break;
+                }
+            }
+
+            scheduler.shutdown();
+            #[cfg(feature = "audio")]
+            if let Some(audio) = audio.as_ref() {
+                audio.shutdown();
+            }
         });
-    };
-    let result = std::thread::scope(|scope| {
-        for _ in 0..options.render_threads() {
-            scope.spawn(|| run_worker(WorkerKind::Playback));
-        }
-        scope.spawn(|| run_worker(WorkerKind::Thumbnails));
 
-        #[cfg(feature = "audio")]
-        if let (Some(audio), Some(audio_map)) = (audio.as_ref(), timeline.audio_map.as_ref()) {
-            scope.spawn(|| audio.run_feeder(&ctx, audio_map, options.audio_mix));
+        if let Some(err) = app.error.take() {
+            return Err(err);
         }
 
-        // The event loop has to run on the main thread (macOS).
-        let result = event_loop.run_app(&mut app);
-
-        scheduler.shutdown();
-        #[cfg(feature = "audio")]
-        if let Some(audio) = audio.as_ref() {
-            audio.shutdown();
+        if workspace.as_ref().is_some_and(|w| w.lock().unwrap().reload) {
+            self.resume = identity.map(|id| app.capture_workspace(id));
+            self.window = app.window.take();
         }
-
-        result
-    });
-
-    if let Some(err) = app.error.take() {
-        return Err(err);
+        Ok(())
     }
-
-    Ok(result?)
 }
 
 /// The `preview` command of `fframes::cli`: plays the video with the media, fonts and audio

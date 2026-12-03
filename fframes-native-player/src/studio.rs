@@ -20,6 +20,7 @@ use crate::controls::{
 use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
 mod project_media;
+mod project_menu;
 use project_media::ProjectMedia;
 mod session_view;
 use crate::edit_history::{Direction, EditHistory};
@@ -48,6 +49,8 @@ pub(crate) struct RegionMarquee {
 }
 
 pub(crate) struct Studio {
+    pub workspace: Option<crate::projects::Shared>,
+    pub file_menu: bool,
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
     pub selection: std::collections::BTreeSet<String>,
@@ -103,6 +106,7 @@ pub(crate) struct PendingSectionLaunch {
     pub deadline: f64,
 }
 
+#[derive(Clone)]
 pub(crate) struct TimelineViewState {
     selected_packed_lane: Option<usize>,
     selected_track_id: Option<fframes::PreviewTrackId>,
@@ -266,6 +270,8 @@ impl Studio {
             selection: Default::default(),
             property_input: None,
             choosing_source: false,
+            workspace: None,
+            file_menu: false,
             project_media,
             media_grid: false,
             media_detail: None,
@@ -827,6 +833,19 @@ impl Studio {
             .position(|l| l.track_id.as_ref().is_some_and(|t| t.0 == id))
     }
 
+    pub fn history_available(&self, d: Direction) -> bool {
+        self.workspace.as_ref().map_or_else(
+            || self.history.available(d),
+            |w| {
+                let h = w.lock().unwrap().history();
+                if matches!(d, Direction::Redo) {
+                    h.1
+                } else {
+                    h.0
+                }
+            },
+        )
+    }
     pub fn selected_row(&self) -> Option<usize> {
         if self.view().kind == TimelineViewMode::PackedLanes {
             return self.selected_packed_lane().map(|(row, _)| row);
@@ -2119,7 +2138,7 @@ impl StudioLayout {
                 Disabled
             }
             Control::SetCycleToSelectedRegions if model.selection.is_empty() => Disabled,
-            Control::History(direction) if !model.history.available(direction) => Disabled,
+            Control::History(direction) if !model.history_available(direction) => Disabled,
             Control::Zoom(action)
                 if !self.zoom.can_adjust(action, model.index.duration_in_frames) =>
             {
@@ -2406,6 +2425,9 @@ impl StudioLayout {
     }
 
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
+        if let Some(control) = self.project_hit(point, model) {
+            return Some(control);
+        }
         if let Some(control) = self.media_hit(point, model) {
             return Some(control);
         }
@@ -2718,6 +2740,7 @@ impl StudioLayout {
             border.set_stroke_width(1.);
             canvas.draw_rect(rect, &border);
         }
+        self.draw_project_menu(&ui, model);
     }
 
     /// The rectangle of every thumbnail slot and the rounded strip that clips them.
@@ -3702,6 +3725,8 @@ mod tests {
             selection: Default::default(),
             property_input: None,
             choosing_source: false,
+            workspace: None,
+            file_menu: false,
             project_media: Default::default(),
             media_grid: false,
             media_detail: None,
