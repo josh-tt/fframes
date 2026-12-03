@@ -2270,7 +2270,7 @@ impl StudioLayout {
         ids
     }
 
-    pub fn hit(&self, point: Point, model: &Studio, cycle_enabled: bool) -> Option<Control> {
+    pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
         if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
             return Some(self.text_button_state(control, model).hit(control));
         }
@@ -2377,7 +2377,7 @@ impl StudioLayout {
         if tracks.contains(point) {
             if !self.portrait && point.y < tracks.top + RULER {
                 let mut mode = CycleDragMode::Create;
-                if cycle_enabled && let Some(range) = &model.cycle_range {
+                if let Some(range) = &model.cycle_range {
                     let left = self.seconds_position(range.start, model);
                     let right = self.seconds_position(range.end, model);
                     let inside = (left..right).contains(&point.x);
@@ -3763,8 +3763,7 @@ mod tests {
         assert_eq!(
             layout.hit(
                 Point::new(layout.tracks().center_x(), top + height / 2.),
-                &model,
-                false
+                &model
             ),
             Some(Control::ArrangeSeek)
         );
@@ -3784,7 +3783,7 @@ mod tests {
         assert!(layout.audio_slots >= original_slots + 8);
         assert_eq!(layout.frame_position(50, 100), time_x);
         assert_eq!(
-            layout.hit(Point::new(550., 130.), &studio(), false),
+            layout.hit(Point::new(550., 130.), &studio()),
             Some(Control::PreviewTimelineDivider)
         );
         layout.set_stage_height(900., 24);
@@ -4062,7 +4061,7 @@ mod tests {
                     | Control::ToggleTrackWaveformDisplayNormalization => control,
                     _ => Control::Bar,
                 };
-                assert_eq!(layout.hit(rect.center(), &model, false), Some(expected));
+                assert_eq!(layout.hit(rect.center(), &model), Some(expected));
             }
         }
     }
@@ -4085,7 +4084,7 @@ mod tests {
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
             for (kind, _, rect) in buttons {
                 assert_eq!(
-                    layout.hit(rect.center(), &model, false),
+                    layout.hit(rect.center(), &model),
                     Some(Control::LaneView(kind))
                 );
                 model.select_lane_view(kind);
@@ -4241,11 +4240,7 @@ mod tests {
             let pixels = draw(&mut layout, &state, &radio_model, &scroll, 1., true);
             assert_eq!(layout.tracks().left, 194.);
             assert_eq!(
-                layout.hit(
-                    Point::new(194., layout.tracks().center_y()),
-                    &radio_model,
-                    false
-                ),
+                layout.hit(Point::new(194., layout.tracks().center_y()), &radio_model),
                 Some(Control::TrackHeaderDivider)
             );
             for (_, _, rect) in layout.lane_buttons(&radio_model) {
@@ -4313,7 +4308,7 @@ mod tests {
             assert!(tempo.right <= meter.left && meter.right < layout.buttons()[0].1.left);
             for (rect, field) in [(tempo, GridField::Tempo), (meter, GridField::Meter)] {
                 assert_eq!(
-                    layout.hit(rect.center(), &model, false),
+                    layout.hit(rect.center(), &model),
                     Some(Control::GridField(field))
                 );
             }
@@ -4326,11 +4321,8 @@ mod tests {
         for width in [320., 440., 460., 560., 1280.] {
             let layout = StudioLayout::new(width, 700., 2, model.video_aspect).unwrap();
             let track = layout.tracks();
-            assert_eq!(
-                layout.hit(track.center(), &model, false),
-                Some(Control::Timeline)
-            );
-            assert_eq!(layout.hit(layout.stage.center(), &model, false), None);
+            assert_eq!(layout.hit(track.center(), &model), Some(Control::Timeline));
+            assert_eq!(layout.hit(layout.stage.center(), &model), None);
             assert_eq!(layout.stage.top, 0.);
             let buttons = layout.buttons();
             assert_eq!(buttons[1].1.center_x(), width / 2.);
@@ -4340,18 +4332,18 @@ mod tests {
                     .all(|pair| pair[0].1.right <= pair[1].1.left)
             );
             assert!(layout.focus_hit(layout.restore.center()));
-            assert_eq!(layout.hit(layout.restore.center(), &model, false), None);
+            assert_eq!(layout.hit(layout.restore.center(), &model), None);
             assert_eq!(layout.frame_at(track.left - 1., 100), 0);
             assert_eq!(layout.frame_at(track.right, 100), 99);
             assert_eq!(layout.frame_at(track.center_x(), 100), 50);
             assert_eq!(layout.frame_at(track.right, 1), 0);
             assert_eq!(layout.frame_at(track.right, 0), 0);
             let scene = Point::new(track.center_x() + 1., track.top + RULER + SCENE_HEIGHT / 2.);
-            assert_eq!(layout.hit(scene, &model, false), Some(Control::Scene(50)));
+            assert_eq!(layout.hit(scene, &model), Some(Control::Scene(50)));
             assert_eq!(layout.stage.left, 0.);
             assert!(track.bottom < 700.);
             for (control, rect) in layout.buttons() {
-                assert_eq!(layout.hit(rect.center(), &model, false), Some(control));
+                assert_eq!(layout.hit(rect.center(), &model), Some(control));
             }
         }
         let compact = StudioLayout::new(320., 240., 2, model.video_aspect).unwrap();
@@ -4375,21 +4367,15 @@ mod tests {
                     && film.right < scenes.left
                     && scenes.right < audio.left
             );
-            assert_eq!(ui.hit(ui.stage.center(), &model, false), None);
+            assert_eq!(ui.hit(ui.stage.center(), &model), None);
             assert_eq!(ui.frame_at(ui.time_axis(film.center()), 100), 50);
             assert_eq!(ui.frame_at(track.top - 10., 100), 0);
             assert_eq!(ui.frame_at(track.bottom + 10., 100), 99);
-            assert_eq!(
-                ui.hit(film.center(), &model, false),
-                Some(Control::Timeline)
-            );
-            assert_eq!(
-                ui.hit(scenes.center(), &model, false),
-                Some(Control::Scene(50))
-            );
+            assert_eq!(ui.hit(film.center(), &model), Some(Control::Timeline));
+            assert_eq!(ui.hit(scenes.center(), &model), Some(Control::Scene(50)));
             assert_eq!(ui.buttons()[1].1.center_x(), ui.transport.center_x());
             for (control, button) in ui.buttons() {
-                assert_eq!(ui.hit(button.center(), &model, false), Some(control));
+                assert_eq!(ui.hit(button.center(), &model), Some(control));
             }
             if width == 765. {
                 assert_eq!(ui.stage, Rect::from_ltrb(360., 0., 765., 720.));

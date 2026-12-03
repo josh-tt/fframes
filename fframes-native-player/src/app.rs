@@ -1110,7 +1110,7 @@ impl<'s, 'media> App<'s, 'media> {
                     &self.config.studio,
                     self.config.studio.state.scroll.audio,
                 )
-                .or_else(|| layout.hit(point, &self.config.studio, self.cycle_enabled));
+                .or_else(|| layout.hit(point, &self.config.studio));
         }
         if self.controls_visible
             && let Some(control) = self
@@ -1856,10 +1856,13 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(edit) = self.config.studio.cycle_drag.take() {
             if edit.active {
                 if let Some(range) = edit.pending
-                    && (!self.cycle_enabled
+                    && ((edit.mode == CycleDragMode::Create && !self.cycle_enabled)
                         || self.config.studio.cycle_range.as_ref() != Some(&range))
                 {
-                    self.apply_cycle_range(range, Some(true));
+                    self.apply_cycle_range(
+                        range,
+                        (edit.mode == CycleDragMode::Create).then_some(true),
+                    );
                 }
             } else if self
                 .config
@@ -2651,6 +2654,28 @@ mod tests {
         });
         app.on_pointer_released();
         assert!(app.cycle_enabled);
+    }
+
+    #[test]
+    fn disabled_cycle_can_be_moved_and_resized_without_enabling() {
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.mark_cycle_at(Some(1.0..2.0), 0.);
+        for (mode, range) in [
+            (CycleDragMode::Move, 1.25..2.25),
+            (CycleDragMode::In, 0.75..2.25),
+            (CycleDragMode::Out, 0.75..2.5),
+        ] {
+            app.config.studio.cycle_drag = Some(CycleDrag {
+                mode,
+                anchor_seconds: 1.5,
+                active: true,
+                pending: Some(range.clone()),
+            });
+            app.on_pointer_released();
+            assert_eq!(app.config.studio.cycle_range, Some(range));
+            assert!(!app.cycle_enabled);
+        }
     }
 
     #[test]

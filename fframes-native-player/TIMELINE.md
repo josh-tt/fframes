@@ -33,7 +33,7 @@ The session reports `music`, `ruler`, `snap`, and musical positions for the play
 
 ### Cycle range
 
-Metro Contact opens with Cycle off and no marks. Click a marked range in the landscape Cycle strip to toggle it and keep its bounds. Clicking empty space does nothing. With Cycle off, drag anywhere to draw a range and enable it on release. With Cycle on, drag an edge to resize, the middle to move, or empty space to draw a replacement. The drag uses the current snap setting. Escape cancels the gesture. These gestures leave play/pause unchanged and never seek to the pointer.
+Metro Contact opens with Cycle off and no marks. Click a marked range in the landscape Cycle strip to toggle it and keep its bounds. Clicking empty space does nothing. Drag the middle of a marked range to move it or either edge to resize it. Both gestures preserve the current Cycle on/off setting. Drag from empty space to draw a new range and enable it on release. If the marks span the whole song, clear the range first to draw a replacement anywhere. The drag uses the current snap setting. Escape cancels the gesture. These gestures leave play/pause unchanged and never seek to the pointer.
 
 Live commands `move-cycle SECONDS` and `resize-cycle in|out SECONDS` accept `--snap` to use the same grid as the ruler. Move targets the new start and preserves duration at the song boundaries. Use `set-cycle-range START END` for exact bounds or append `--enabled true` to mark and enable in one call. Read `effective_snap` in session state and pending bounds with `get-interaction`.
 
