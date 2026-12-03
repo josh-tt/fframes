@@ -17,6 +17,7 @@ use crate::controls::{Control, ControlsState, format_time};
 use crate::edit_history::{ArrangementEdit, Direction};
 use crate::error::PlayerError;
 use crate::motion::{Intent, Motion, Timing};
+use crate::musical_controls::{GridEdit, GridField};
 use crate::options::PlayerBackend;
 use crate::presenter::Presenter;
 use crate::scheduler::Scheduler;
@@ -129,6 +130,7 @@ pub(crate) struct App<'s, 'media> {
     /// The pointer is hidden with the dock while the video plays in the focus view.
     cursor_hidden: bool,
     last_pointer_activity: Instant,
+    last_grid_click: Option<(GridField, Point, Instant)>,
     hovered: Option<Control>,
     /// The button under a held pointer.
     pressed: Option<Control>,
@@ -196,6 +198,7 @@ impl<'s, 'media> App<'s, 'media> {
             cursor_inside: false,
             cursor_hidden: false,
             last_pointer_activity: now,
+            last_grid_click: None,
             hovered: None,
             pressed: None,
             drag: None,
@@ -693,31 +696,63 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
             return;
         }
-        if let Some(input) = self.config.studio.grid_input.as_mut() {
+        if matches!(self.config.studio.grid_edit, Some(GridEdit::Drag { .. }))
+            && event.logical_key == Key::Named(NamedKey::Escape)
+        {
+            self.config.studio.grid_edit = None;
+            self.set_drag(None);
+            self.needs_redraw = true;
+            return;
+        }
+        if let Some(GridEdit::Text {
+            field,
+            text,
+            replace,
+        }) = &mut self.config.studio.grid_edit
+        {
             match event.logical_key.as_ref() {
-                Key::Named(NamedKey::Escape) => self.config.studio.grid_input = None,
+                Key::Named(NamedKey::Escape) => self.config.studio.grid_edit = None,
                 Key::Named(NamedKey::Backspace) => {
-                    input.pop();
-                }
-                Key::Named(NamedKey::Enter) => {
-                    let value = input.clone();
-                    match parse_grid(&value) {
-                        Ok(grid) => {
-                            let mut project = self.config.studio.arrangement.clone();
-                            project.music = Some(grid);
-                            if self.commit_arrangement(project, Vec::new()) {
-                                self.config.studio.grid_input = None;
-                            }
-                        }
-                        Err(msg) => self.region_save_error = Some(msg),
+                    if *replace {
+                        text.clear();
+                        *replace = false;
+                    } else {
+                        text.pop();
                     }
                 }
-                Key::Named(NamedKey::Space) => input.push(' '),
+                Key::Named(NamedKey::Enter) => {
+                    let parsed = field.parse(
+                        self.config.studio.arrangement.music.unwrap_or_default(),
+                        text,
+                    );
+                    match parsed.and_then(|g| self.save_grid(g)) {
+                        Ok(()) => self.config.studio.grid_edit = None,
+                        Err(e) => {
+                            self.region_save_error = Some(e);
+                            if let Some(GridEdit::Text { replace, .. }) =
+                                &mut self.config.studio.grid_edit
+                            {
+                                *replace = true;
+                            }
+                        }
+                    }
+                }
                 Key::Character(t)
-                    if input.len() < 32
-                        && t.chars().all(|c| c.is_ascii_digit() || "./ ".contains(c)) =>
+                    if t.chars().all(|c| {
+                        c.is_ascii_digit()
+                            || match field {
+                                GridField::Tempo => c == '.',
+                                GridField::Meter => c == '/',
+                            }
+                    }) =>
                 {
-                    input.push_str(t)
+                    if *replace {
+                        text.clear();
+                        *replace = false;
+                    }
+                    if text.len() + t.len() <= 16 {
+                        text.push_str(t);
+                    }
                 }
                 _ => {}
             }
@@ -1130,6 +1165,20 @@ impl<'s, 'media> App<'s, 'media> {
         self.last_pointer_activity = Instant::now();
 
         let point = self.pointer();
+        if let Some(GridEdit::Drag {
+            field,
+            initial,
+            pending,
+            origin_y,
+            fine,
+            moved,
+        }) = &mut self.config.studio.grid_edit
+        {
+            let distance = *origin_y - point.y;
+            *moved |= distance.abs() >= 4.;
+            *pending = field.drag(*initial, distance, *fine);
+            self.needs_redraw = true;
+        }
         if let Some(drag) = &self.config.studio.cycle_drag
             && let Some(ui) = self.studio_layout()
         {
@@ -1247,7 +1296,9 @@ impl<'s, 'media> App<'s, 'media> {
                     Some(Control::TrackHeaderDivider | Control::InspectorDivider) => {
                         CursorIcon::EwResize
                     }
-                    Some(Control::PreviewTimelineDivider) => CursorIcon::NsResize,
+                    Some(Control::PreviewTimelineDivider | Control::GridField(_)) => {
+                        CursorIcon::NsResize
+                    }
                     Some(Control::Timeline)
                         if self.studio_layout().is_some_and(|ui| ui.portrait) =>
                     {
@@ -1286,6 +1337,9 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_pressed(&mut self) {
         let control = self.control_under_cursor();
+        if !matches!(control, Some(Control::GridField(_))) {
+            self.last_grid_click = None;
+        }
         self.config.studio.metadata_input = None;
         if matches!(
             control,
@@ -1295,7 +1349,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         self.config.studio.property_input = None;
         self.config.studio.gain_input = None;
-        self.config.studio.grid_input = None;
+        self.config.studio.grid_edit = None;
         self.track_list_focused = matches!(
             control,
             Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
@@ -1314,7 +1368,6 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Ruler
                     | Control::SectionLaunch
                     | Control::Snap
-                    | Control::MusicalSettings
                     | Control::SetCycleToSelectedRegions
                     | Control::ToggleInspector
                     | Control::GainDown
@@ -1372,7 +1425,32 @@ impl<'s, 'media> App<'s, 'media> {
                 studio.snap = choices[(i + 1) % choices.len()];
                 studio.timeline_revision += 1;
             }
-            Some(Control::MusicalSettings) => self.config.studio.grid_input = Some(String::new()),
+            Some(Control::GridField(field)) => {
+                let grid = self.config.studio.arrangement.music.unwrap_or_default();
+                let point = self.pointer();
+                if self.last_grid_click.take().is_some_and(|(old, p, t)| {
+                    old == field
+                        && t.elapsed() <= Duration::from_millis(500)
+                        && (p - point).length() <= 5.
+                }) {
+                    self.config.studio.grid_edit = Some(GridEdit::Text {
+                        field,
+                        text: field.value(grid),
+                        replace: true,
+                    });
+                } else {
+                    self.config.studio.grid_edit = Some(GridEdit::Drag {
+                        field,
+                        initial: grid,
+                        pending: grid,
+                        origin_y: point.y,
+                        fine: self.modifiers.shift_key(),
+                        moved: false,
+                    });
+                    self.set_drag(Some(Control::GridField(field)));
+                }
+                self.needs_redraw = true;
+            }
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::ArrangeSeek) => self.set_drag(Some(Control::ArrangeSeek)),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
@@ -1682,6 +1760,26 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(true)
     }
 
+    fn save_grid(&mut self, grid: fframes::MusicalGrid) -> Result<(), String> {
+        if !self.config.studio.editable_arrangement {
+            return Err("Project has no editable arrangement".into());
+        }
+        grid.validate()?;
+        let before = self.config.studio.arrangement.music;
+        if before != Some(grid) {
+            let mut project = self.config.studio.arrangement.clone();
+            project.music = Some(grid);
+            if !self.commit_arrangement(project, Vec::new()) {
+                return Err(self.region_save_error.clone().unwrap_or_default());
+            }
+            self.config
+                .studio
+                .history
+                .record(ArrangementEdit::grid(before, grid));
+        }
+        Ok(())
+    }
+
     fn commit_arrangement(
         &mut self,
         project: fframes::SampleArrangement,
@@ -1735,6 +1833,26 @@ impl<'s, 'media> App<'s, 'media> {
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
+        if matches!(drag, Some(Control::GridField(_)))
+            && let Some(GridEdit::Drag {
+                field,
+                initial,
+                pending,
+                moved,
+                ..
+            }) = self.config.studio.grid_edit.take()
+        {
+            if moved {
+                if initial != pending
+                    && let Err(e) = self.save_grid(pending)
+                {
+                    self.region_save_error = Some(e);
+                }
+            } else {
+                self.last_grid_click = Some((field, self.pointer(), Instant::now()));
+            }
+            self.needs_redraw = true;
+        }
         if let Some(edit) = self.config.studio.cycle_drag.take() {
             if edit.active {
                 if let Some(range) = edit.pending
@@ -2021,7 +2139,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
                 self.config.studio.metadata_input = None;
-                self.config.studio.grid_input = None;
+                self.config.studio.grid_edit = None;
                 self.config.studio.property_input = None;
                 self.config.studio.gain_input = None;
                 self.config.studio.preview_move(0.);
@@ -2061,26 +2179,6 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             (None, None) => ControlFlow::Wait,
         });
     }
-}
-
-fn parse_grid(text: &str) -> Result<fframes::MusicalGrid, String> {
-    let hint = || "Enter tempo and meter, for example 120 4/4".to_owned();
-    let mut words = text.split_whitespace();
-    let bpm = words.next().ok_or_else(hint)?.parse().map_err(|_| hint())?;
-    let (n, d) = words
-        .next()
-        .and_then(|s| s.split_once('/'))
-        .ok_or_else(hint)?;
-    if words.next().is_some() {
-        return Err(hint());
-    }
-    let grid = fframes::MusicalGrid {
-        bpm,
-        numerator: n.parse().map_err(|_| hint())?,
-        denominator: d.parse().map_err(|_| hint())?,
-    };
-    grid.validate()?;
-    Ok(grid)
 }
 
 #[cfg(test)]
@@ -2214,6 +2312,40 @@ mod tests {
             .unwrap();
         assert_eq!(result["cycle"]["start_seconds"], 0.01);
         assert_eq!(result["snap"], "1/16");
+    }
+
+    #[test]
+    fn grid_history_preserves_precision_and_skips_unchanged_or_invalid_edits() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.config.studio.editable_arrangement = true;
+        app.session_command(SetGrid {
+            bpm: 119.875,
+            numerator: 6,
+            denominator: 8,
+        })
+        .unwrap();
+        app.session_command(SetTempo { bpm: 137.25 }).unwrap();
+        app.session_command(SetMeter {
+            numerator: 7,
+            denominator: 16,
+        })
+        .unwrap();
+        app.session_command(SetTempo { bpm: 137.25 }).unwrap();
+        assert!(app.session_command(SetTempo { bpm: 0. }).is_err());
+        let values = |g: fframes::MusicalGrid| (g.bpm, g.numerator, g.denominator);
+        for (cmd, expected) in [
+            (Undo, Some((137.25, 6, 8))),
+            (Undo, Some((119.875, 6, 8))),
+            (Undo, None),
+            (Redo, Some((119.875, 6, 8))),
+            (Redo, Some((137.25, 6, 8))),
+            (Redo, Some((137.25, 7, 16))),
+        ] {
+            app.session_command(cmd).unwrap();
+            assert_eq!(app.config.studio.arrangement.music.map(values), expected);
+        }
     }
 
     #[test]

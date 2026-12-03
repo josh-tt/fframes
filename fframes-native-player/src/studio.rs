@@ -17,6 +17,7 @@ use crate::controls::{
     Control, Controls, ControlsState, TextButtonState, draw_tabular, fade, format_time,
     tabular_width,
 };
+use crate::musical_controls::{GridEdit, GridField};
 mod session_view;
 use crate::edit_history::{Direction, EditHistory};
 
@@ -62,7 +63,7 @@ pub(crate) struct Studio {
     pub launch_quantization: crate::SectionLaunchQuantization,
     pub pending_launch: Option<PendingSectionLaunch>,
     pub snap: fframes::SnapDivision,
-    pub grid_input: Option<String>,
+    pub grid_edit: Option<GridEdit>,
     pub cycle_drag: Option<CycleDrag>,
     pub cycle_range: Option<Range<f64>>,
     pub index: TimelineIndex,
@@ -242,7 +243,7 @@ impl Studio {
             launch_quantization: Default::default(),
             pending_launch: None,
             snap: Default::default(),
-            grid_input: None,
+            grid_edit: None,
             selected_section: None,
             metadata_input: None,
             cycle_range: None,
@@ -1047,7 +1048,6 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
-        (Control::MusicalSettings, "Tempo / Meter", 148.),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
@@ -1530,6 +1530,52 @@ impl StudioLayout {
         }
     }
 
+    /// Use the same geometry for drawing and hit testing. Stack the readouts when
+    /// the space before the transport buttons is too narrow for a single line.
+    fn grid_fields(&self, model: &Studio) -> (Rect, Rect, bool) {
+        let left = if self.transport.width() < 460. {
+            8.
+        } else {
+            MARGIN
+        };
+        let room = self.buttons()[0].1.left - left - 6.;
+        let stacked = room < 305.;
+        let grid = match model.grid_edit {
+            Some(GridEdit::Drag { pending, .. }) => pending,
+            _ => model.arrangement.music.unwrap_or_default(),
+        };
+        let chars = |field, normal: usize| match &model.grid_edit {
+            Some(GridEdit::Text {
+                field: editing,
+                text,
+                ..
+            }) if *editing == field => (text.len() + 1).clamp(1, 12),
+            _ => normal,
+        };
+        let digit = if self.transport.width() < 460. {
+            9.
+        } else {
+            11.
+        };
+        let tempo_width =
+            4. + digit * chars(GridField::Tempo, grid.bpm.round().to_string().len()) as f32;
+        let meter_width =
+            3. + digit * chars(GridField::Meter, GridField::Meter.value(grid).len()) as f32;
+        let width = room.clamp(1., tempo_width + meter_width);
+        let top = if stacked {
+            self.transport.center_y()
+        } else {
+            self.transport.top + 6.
+        };
+        let end = self.transport.bottom - 2.;
+        let split = left + width * tempo_width / (tempo_width + meter_width);
+        (
+            Rect::from_ltrb(left, top, split, end),
+            Rect::from_ltrb(split, top, left + width, end),
+            stacked,
+        )
+    }
+
     fn buttons(&self) -> [(Control, Rect); 6] {
         let width = self.transport.width();
         let narrow = width < 460.;
@@ -1970,7 +2016,6 @@ impl StudioLayout {
             {
                 Disabled
             }
-            Control::MusicalSettings if !model.editable_arrangement => Disabled,
             Control::SetCycleToSelectedRegions if model.selection.is_empty() => Disabled,
             Control::History(direction) if !model.history.available(direction) => Disabled,
             Control::Zoom(action)
@@ -2228,6 +2273,14 @@ impl StudioLayout {
     pub fn hit(&self, point: Point, model: &Studio, cycle_enabled: bool) -> Option<Control> {
         if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
             return Some(self.text_button_state(control, model).hit(control));
+        }
+        if model.editable_arrangement {
+            let (tempo, meter, _) = self.grid_fields(model);
+            for (field, rect) in [(GridField::Tempo, tempo), (GridField::Meter, meter)] {
+                if rect.contains(point) {
+                    return Some(Control::GridField(field));
+                }
+            }
         }
         if let Some((kind, _, _)) = self
             .lane_buttons(model)
@@ -2645,6 +2698,14 @@ impl StudioLayout {
         let center = self.transport.center_y();
         let compact = self.transport.width() < 460.;
         let left = if compact { 8. } else { MARGIN };
+        let (tempo_rect, meter_rect, stacked) = self.grid_fields(model);
+        let show_grid = model.editable_arrangement;
+        let left = if show_grid && !stacked {
+            meter_rect.right + 8.
+        } else {
+            left
+        };
+        let second_frame_row = self.portrait && !show_grid;
         let total = format_time(state.duration_in_frames, state.fps);
         let time = format_time(state.frame, state.fps);
         let size: f32 = if compact { 14. } else { 17. };
@@ -2657,7 +2718,7 @@ impl StudioLayout {
         let inline_gap = if compact { 6. } else { 10. };
         let mut room = buttons[0].1.left - left - 6.;
         let mut readout_width = tabular_width(&font, &format!("{total} / {total}"));
-        if !self.portrait {
+        if !second_frame_row {
             room -= inline_gap + 2.;
             let mark_width = frame_font.metrics().1.cap_height * mark_height_ratio * mark_aspect;
             let last_frame = state.duration_in_frames.saturating_sub(1);
@@ -2670,8 +2731,13 @@ impl StudioLayout {
         }
         let frame_height = frame_font.metrics().1.cap_height;
         let clock_height = font.metrics().1.cap_height;
-        let second_row = if self.portrait { 4. + frame_height } else { 0. };
-        let baseline = center + (clock_height - second_row) / 2.;
+        let second_row = if second_frame_row {
+            4. + frame_height
+        } else {
+            0.
+        };
+        let baseline =
+            center - if show_grid && stacked { 10. } else { 0. } + (clock_height - second_row) / 2.;
         let after_time = draw_tabular(
             canvas,
             &time,
@@ -2686,7 +2752,7 @@ impl StudioLayout {
             &font,
             &Ink::paint(QUIET),
         );
-        let frame_left = if self.portrait {
+        let frame_left = if second_frame_row {
             left
         } else {
             after_clock + inline_gap
@@ -2706,6 +2772,44 @@ impl StudioLayout {
             &frame_font,
             &Ink::paint(QUIET),
         );
+
+        if show_grid {
+            let grid = match model.grid_edit {
+                Some(GridEdit::Drag { pending, .. }) => pending,
+                _ => model.arrangement.music.unwrap_or_default(),
+            };
+            let baseline = if stacked {
+                tempo_rect.center_y() + size * 0.33
+            } else {
+                baseline
+            };
+            for (field, rect, color) in [
+                (GridField::Tempo, tempo_rect, TEXT),
+                (GridField::Meter, meter_rect, QUIET),
+            ] {
+                let label = match &model.grid_edit {
+                    Some(GridEdit::Text {
+                        field: editing,
+                        text,
+                        ..
+                    }) if *editing == field => format!("{text}│"),
+                    None if model.arrangement.music.is_none() => "—".into(),
+                    _ if field == GridField::Tempo => grid.bpm.round().to_string(),
+                    _ => field.value(grid),
+                };
+                let width = tabular_width(&font, &label);
+                let fit = font
+                    .with_size(font.size() * ((rect.width() - 2.) / width.max(1.)).clamp(0.1, 1.))
+                    .unwrap();
+                draw_tabular(
+                    canvas,
+                    &label,
+                    Point::new(rect.left, baseline),
+                    &fit,
+                    &Ink::paint(color),
+                );
+            }
+        }
 
         let font = ui.medium.with_size(12.).unwrap();
         let views = self
@@ -2752,20 +2856,6 @@ impl StudioLayout {
                 }
                 Control::Snap => {
                     dynamic = format!("Snap: {}", model.snap.label());
-                    &dynamic
-                }
-                Control::MusicalSettings => {
-                    dynamic = if let Some(input) = &model.grid_input {
-                        if input.is_empty() {
-                            "BPM METER (120 4/4)".into()
-                        } else {
-                            format!("{input}│")
-                        }
-                    } else if let Some(grid) = model.arrangement.music {
-                        format!("{} BPM   {}/{}", grid.bpm, grid.numerator, grid.denominator)
-                    } else {
-                        "Set tempo / meter".into()
-                    };
                     &dynamic
                 }
                 _ => label,
@@ -3429,7 +3519,7 @@ mod tests {
             launch_quantization: Default::default(),
             pending_launch: None,
             snap: Default::default(),
-            grid_input: None,
+            grid_edit: None,
             selected_section: None,
             metadata_input: None,
             cycle_range: None,
@@ -4209,6 +4299,24 @@ mod tests {
             // The panel slides while the views change: a moved canvas gets a fresh cache
             scroll.audio = 0;
             model.thumbnails[0] = None;
+        }
+    }
+
+    #[test]
+    fn tempo_and_meter_have_separate_transport_targets_at_all_widths() {
+        let mut model = studio();
+        model.editable_arrangement = true;
+        for width in [360., 640., 1200.] {
+            let layout = StudioLayout::new(width, 700., 2, model.video_aspect).unwrap();
+            let (tempo, meter, stacked) = layout.grid_fields(&model);
+            assert_eq!(stacked, width < 1200.);
+            assert!(tempo.right <= meter.left && meter.right < layout.buttons()[0].1.left);
+            for (rect, field) in [(tempo, GridField::Tempo), (meter, GridField::Meter)] {
+                assert_eq!(
+                    layout.hit(rect.center(), &model, false),
+                    Some(Control::GridField(field))
+                );
+            }
         }
     }
 

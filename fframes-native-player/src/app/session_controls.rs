@@ -17,8 +17,15 @@ impl App<'_, '_> {
             if let Some(value) = &studio.metadata_input {
                 return json!({"kind":"metadata","field":value.0,"id":value.1,"text":value.2});
             }
-            if let Some(value) = &studio.grid_input {
-                return json!({"kind":"grid","text":value});
+            if let Some(edit) = &studio.grid_edit {
+                return match edit {
+                    GridEdit::Text { field, text, .. } => {
+                        json!({"kind":"grid","field":field,"text":text})
+                    }
+                    GridEdit::Drag { field, pending, .. } => {
+                        json!({"kind":"grid_drag","field":field,"pending":pending})
+                    }
+                };
             }
             if let Some((row, value)) = &studio.property_input {
                 return json!({"kind":"region_property","row":row,"text":value});
@@ -177,23 +184,24 @@ impl App<'_, '_> {
                 numerator,
                 denominator,
             } => {
-                if !studio.editable_arrangement {
-                    return Err("Project has no editable arrangement".into());
-                }
-                let grid = fframes::MusicalGrid {
+                self.save_grid(fframes::MusicalGrid {
                     bpm,
                     numerator,
                     denominator,
-                };
-                grid.validate()?;
-                if studio.arrangement.music != Some(grid) {
-                    let mut project = studio.arrangement.clone();
-                    project.music = Some(grid);
-                    if !self.commit_arrangement(project, Vec::new()) {
-                        return Err(self.region_save_error.clone().unwrap_or_default());
-                    }
-                }
+                })?;
             }
+            SetTempo { bpm } => self.save_grid(fframes::MusicalGrid {
+                bpm,
+                ..studio.arrangement.music.unwrap_or_default()
+            })?,
+            SetMeter {
+                numerator,
+                denominator,
+            } => self.save_grid(fframes::MusicalGrid {
+                numerator,
+                denominator,
+                ..studio.arrangement.music.unwrap_or_default()
+            })?,
             SetRuler { ruler } => {
                 let beats = match ruler.as_str() {
                     "time" => false,

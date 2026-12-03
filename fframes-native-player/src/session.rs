@@ -123,6 +123,15 @@ pub enum SessionCommand {
         numerator: u8,
         denominator: u8,
     },
+    /// Set quarter-note tempo without changing the time signature.
+    SetTempo {
+        bpm: f64,
+    },
+    /// Set the time signature without changing tempo.
+    SetMeter {
+        numerator: u8,
+        denominator: u8,
+    },
     /// Choose time or bars_beats without changing any placement.
     SetRuler {
         #[arg(value_parser=["time","bars_beats"])]

@@ -46,11 +46,11 @@ The [host](../examples/signal-lab/examples/metro_contact_regions.rs) registers t
 - Successful CLI calls print JSON. Failures return a nonzero exit code. Most setters return refreshed session state. Queries, scrolling, and track-state writes have more specific replies. Inspect those replies before issuing a dependent command.
 - The six read commands below work during an edit. Most writes can return `busy` while the user is typing or dragging. Inspect `get-interaction` and wait for the gesture to finish. A transport timeout leaves the outcome uncertain. Read back before retrying relative gain, moves, or history operations.
 - Region, track, and section edits go through the [live handlers](src/app/session_controls.rs) and host save path. Metro Contact checks for external file changes and saves atomically. Use the live API when editing an open project. The per-preview selected-regions JSON file is a selection snapshot, not a command inbox.
-- Navigation, selection, Cycle, and view changes are session state. Region edits, track flags, and metadata edits have preview-local undo history. `set-grid` saves tempo and meter but currently creates no undo entry.
+- Navigation, selection, Cycle, and view changes are session state. Region edits, track flags, metadata edits, and musical grid edits have preview-local undo history. A changed `set-tempo`, `set-meter`, or combined `set-grid` creates one undo entry.
 
 ## Live session command inventory
 
-The running Metro Contact build exposes **55 live commands**. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
+The running Metro Contact build exposes **57 live commands**. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
 
 ### Read the session
 
@@ -101,6 +101,8 @@ The running Metro Contact build exposes **55 live commands**. Each row is a comm
 | `rename-track ID NAME` | Rename an arrangement track. |
 | `rename-section ID NAME` | Rename a song section. |
 | `move-section-boundary ID SECONDS` | Move the boundary at the start of that song section. The neighboring section shares the boundary. |
+| `set-tempo BPM` | Set tempo independently of the time signature. |
+| `set-meter NUMERATOR DENOMINATOR` | Set the time signature independently of tempo. |
 | `set-grid BPM NUMERATOR DENOMINATOR` | Save fixed quarter-note tempo and meter. Region times remain in seconds. |
 | `undo` | Undo the last available arrangement history entry. |
 | `redo` | Reapply an undone entry. |

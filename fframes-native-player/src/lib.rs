@@ -39,6 +39,7 @@ mod edit_history;
 mod error;
 mod icons;
 mod motion;
+mod musical_controls;
 mod options;
 mod presenter;
 mod region_inspector;

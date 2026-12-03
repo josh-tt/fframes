@@ -8,7 +8,9 @@ pub(crate) enum Direction {
     Redo,
 }
 
+#[derive(Default)]
 pub(crate) struct ArrangementEdit {
+    grid: Option<(Option<fframes::MusicalGrid>, fframes::MusicalGrid)>,
     metadata: Option<(String, String, String, String)>,
     track_state: Option<(String, fframes::SampleTrackState, fframes::SampleTrackState)>,
     before: Vec<SavedPlacement>,
@@ -43,6 +45,7 @@ impl ArrangementEdit {
             placements
         };
         Self {
+            grid: None,
             metadata: None,
             track_state: None,
             before: capture(before),
@@ -56,6 +59,7 @@ impl ArrangementEdit {
         after: fframes::SampleTrackState,
     ) -> Self {
         Self {
+            grid: None,
             metadata: None,
             track_state: Some((id, before, after)),
             before: Vec::new(),
@@ -63,8 +67,16 @@ impl ArrangementEdit {
         }
     }
 
+    pub fn grid(before: Option<fframes::MusicalGrid>, after: fframes::MusicalGrid) -> Self {
+        Self {
+            grid: Some((before, after)),
+            ..Self::default()
+        }
+    }
+
     pub fn metadata(kind: &str, id: &str, before: String, after: String) -> Self {
         Self {
+            grid: None,
             metadata: Some((kind.into(), id.into(), before, after)),
             track_state: None,
             before: Vec::new(),
@@ -112,6 +124,13 @@ impl ArrangementEdit {
         };
         let ids: BTreeSet<_> = placements.iter().map(|p| p.region.id.as_str()).collect();
         let mut project = current.clone();
+        if let Some((before, after)) = self.grid {
+            project.music = match direction {
+                Direction::Undo => before,
+                Direction::Redo => Some(after),
+            };
+            return (project, Vec::new());
+        }
         if let Some((kind, id, before, after)) = &self.metadata {
             let value = match direction {
                 Direction::Undo => before,

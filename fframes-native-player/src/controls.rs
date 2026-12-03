@@ -39,7 +39,7 @@ pub(crate) enum Control {
     Ruler,
     Snap,
     SectionLaunch,
-    MusicalSettings,
+    GridField(crate::musical_controls::GridField),
     SetCycleToSelectedRegions,
     ToggleInspector,
     GainDown,
