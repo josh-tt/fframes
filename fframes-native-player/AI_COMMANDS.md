@@ -118,7 +118,7 @@ The running Metro Contact build exposes **57 live commands**. Each row is a comm
 | `set-marker-source SOURCE` | Show sections or scenes in the marker row when available. |
 | `set-ruler RULER` | time or bars_beats. Changes the display. |
 | `set-snap DIVISION` | Off, Adaptive, Bar, Beat, 1/8, 1/16, 1/32, or "1/8 Triplet". Session state reports the selected and effective divisions. |
-| `zoom ACTION` | in, out, taller, shorter, earlier, later, or reset. |
+| `zoom ACTION` | `wider-regions` / `narrower-regions` change horizontal time magnification. `taller-rows` / `shorter-rows` change row height. Also accepts `earlier`, `later`, and `reset`. All are view-only. |
 | `set-viewport START SPAN LANE` | Restore normalized horizontal start and span and logical row height. Manual positioning disengages Follow. |
 | `set-scroll [--first-row N] [--inspector PX]` | Position the arrange list or scroll the open inspector independently. |
 | `set-follow BOOL` | Follow the playhead. |

@@ -18,6 +18,7 @@ use crate::controls::{
     tabular_width,
 };
 use crate::musical_controls::{GridEdit, GridField};
+pub(crate) use crate::session::ViewportAction;
 mod session_view;
 use crate::edit_history::{Direction, EditHistory};
 
@@ -1026,10 +1027,10 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
     let items = [
         (Control::History(Direction::Undo), "Undo", 50.),
         (Control::History(Direction::Redo), "Redo", 50.),
-        (Control::Zoom(Out), "Time −", 60.),
-        (Control::Zoom(In), "Time +", 60.),
-        (Control::Zoom(Shorter), "Rows −", 60.),
-        (Control::Zoom(Taller), "Rows +", 60.),
+        (Control::Zoom(NarrowerRegions), "Time −", 60.),
+        (Control::Zoom(WiderRegions), "Time +", 60.),
+        (Control::Zoom(ShorterRows), "Rows −", 60.),
+        (Control::Zoom(TallerRows), "Rows +", 60.),
         (Control::Zoom(PanEarlier), "Pan ‹", 54.),
         (Control::Zoom(PanLater), "Pan ›", 54.),
         (Control::Zoom(Reset), "Reset", 54.),
@@ -1122,17 +1123,6 @@ impl Default for TimelineViewport {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ViewportAction {
-    In,
-    Out,
-    Taller,
-    Shorter,
-    PanEarlier,
-    PanLater,
-    Reset,
-}
-
 #[derive(Clone, Copy, Default)]
 pub(crate) enum ZoomInput {
     #[default]
@@ -1198,8 +1188,8 @@ impl TimelineViewport {
         input: ZoomInput,
     ) {
         match action {
-            ViewportAction::In | ViewportAction::Out => {
-                let factor = if action == ViewportAction::In {
+            ViewportAction::WiderRegions | ViewportAction::NarrowerRegions => {
+                let factor = if action == ViewportAction::WiderRegions {
                     2.
                 } else {
                     0.5
@@ -1217,10 +1207,10 @@ impl TimelineViewport {
                 };
                 self.zoom_at(relative, input.scale(factor), duration);
             }
-            ViewportAction::Taller => {
+            ViewportAction::TallerRows => {
                 self.scale_rows(input.scale(1.25));
             }
-            ViewportAction::Shorter => {
+            ViewportAction::ShorterRows => {
                 self.scale_rows(input.scale(0.8));
             }
             ViewportAction::PanEarlier | ViewportAction::PanLater => {
@@ -4027,7 +4017,7 @@ mod tests {
         model
             .state
             .viewport
-            .adjust(ViewportAction::In, 1200, 4800, ZoomInput::Step);
+            .adjust(ViewportAction::WiderRegions, 1200, 4800, ZoomInput::Step);
         for (width, height, mode) in [
             (1200., 720., TimelineViewMode::Stems),
             (900., 600., TimelineViewMode::PackedLanes),
@@ -4124,9 +4114,12 @@ mod tests {
         let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
         let duration = 4800;
         let anchor = layout.frame_position(1200, duration);
-        layout
-            .zoom
-            .adjust(ViewportAction::In, 1200, duration, ZoomInput::Step);
+        layout.zoom.adjust(
+            ViewportAction::WiderRegions,
+            1200,
+            duration,
+            ZoomInput::Step,
+        );
         assert_eq!(layout.frame_position(1200, duration), anchor);
         assert_eq!(layout.frame_at(anchor, duration), 1200);
         layout
@@ -4137,7 +4130,7 @@ mod tests {
         let slots = layout.audio_slots;
         layout
             .zoom
-            .adjust(ViewportAction::Taller, 1200, duration, ZoomInput::Step);
+            .adjust(ViewportAction::TallerRows, 1200, duration, ZoomInput::Step);
         layout.set_stage_height(160., 24);
         assert!(layout.audio_slots < slots);
         layout
@@ -4164,7 +4157,9 @@ mod tests {
                 assert!(rect.bottom <= layout.tracks().top && rect.right <= width);
                 let expected = match control {
                     Control::Zoom(
-                        ViewportAction::In | ViewportAction::Taller | ViewportAction::Shorter,
+                        ViewportAction::WiderRegions
+                        | ViewportAction::TallerRows
+                        | ViewportAction::ShorterRows,
                     )
                     | Control::FollowPlayhead
                     | Control::ToggleTrackWaveformDisplayNormalization => control,
@@ -4281,7 +4276,7 @@ mod tests {
         let mut clipped = StudioLayout::new(800., 800., 4, 1.6).unwrap();
         clipped
             .zoom
-            .adjust(ViewportAction::In, 50, 100, ZoomInput::Step);
+            .adjust(ViewportAction::WiderRegions, 50, 100, ZoomInput::Step);
         let before = draw(&mut clipped, &state, &model, &scroll, 1., false);
         let mut path = PathBuilder::new();
         path.move_to((0., 0.))
@@ -4428,9 +4423,9 @@ mod tests {
         for factor in [1.01_f32, 1.27, 2., 1000., 0.9, 0.001] {
             let anchor = v.start + 0.73 * v.span;
             let (action, magnitude) = if factor >= 1. {
-                (ViewportAction::In, factor)
+                (ViewportAction::WiderRegions, factor)
             } else {
-                (ViewportAction::Out, factor.recip())
+                (ViewportAction::NarrowerRegions, factor.recip())
             };
             v.adjust(
                 action,

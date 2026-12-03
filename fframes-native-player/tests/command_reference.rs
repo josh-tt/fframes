@@ -41,3 +41,32 @@ fn reference_matches_live_commands_and_long_options() {
         .collect();
     assert_eq!(listed, actual);
 }
+
+#[test]
+fn zoom_uses_explicit_view_actions_in_cli_and_wire_requests() {
+    let cli = SessionCommand::augment_subcommands(clap::Command::new("session"));
+    for (name, valid) in [
+        ("wider-regions", true),
+        ("narrower-regions", true),
+        ("taller-rows", true),
+        ("shorter-rows", true),
+        ("in", false),
+        ("out", false),
+        ("taller", false),
+        ("shorter", false),
+    ] {
+        assert_eq!(
+            cli.clone()
+                .try_get_matches_from(["session", "zoom", name])
+                .is_ok(),
+            valid,
+            "{name}"
+        );
+        let request = serde_json::json!({"command":"zoom","action":name});
+        assert_eq!(
+            serde_json::from_value::<SessionCommand>(request).is_ok(),
+            valid,
+            "{name}"
+        );
+    }
+}

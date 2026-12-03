@@ -182,12 +182,12 @@ const BUTTONS: [Control; 29] = [
     Control::LaneView(crate::studio::TimelineViewMode::PackedLanes),
     Control::History(crate::edit_history::Direction::Undo),
     Control::History(crate::edit_history::Direction::Redo),
-    Control::Zoom(crate::studio::ViewportAction::In),
-    Control::Zoom(crate::studio::ViewportAction::Out),
+    Control::Zoom(crate::studio::ViewportAction::WiderRegions),
+    Control::Zoom(crate::studio::ViewportAction::NarrowerRegions),
     Control::Zoom(crate::studio::ViewportAction::PanEarlier),
     Control::Zoom(crate::studio::ViewportAction::PanLater),
-    Control::Zoom(crate::studio::ViewportAction::Taller),
-    Control::Zoom(crate::studio::ViewportAction::Shorter),
+    Control::Zoom(crate::studio::ViewportAction::TallerRows),
+    Control::Zoom(crate::studio::ViewportAction::ShorterRows),
     Control::Zoom(crate::studio::ViewportAction::Reset),
 ];
 

@@ -31,6 +31,25 @@ pub struct TrackPatch {
     pub locked: Option<bool>,
 }
 
+/// Display changes only. Zoom never edits region timing or audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum ViewportAction {
+    /// Magnify the time axis so regions appear wider.
+    WiderRegions,
+    /// Show more time so regions appear narrower.
+    NarrowerRegions,
+    TallerRows,
+    ShorterRows,
+    #[value(name = "earlier")]
+    #[serde(rename = "earlier")]
+    PanEarlier,
+    #[value(name = "later")]
+    #[serde(rename = "later")]
+    PanLater,
+    Reset,
+}
+
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
@@ -289,10 +308,10 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
-    /// Adjust time zoom, row height, or horizontal pan, or reset the viewport.
+    /// Change the timeline display without editing region duration or playback.
     Zoom {
-        #[arg(value_parser=["in","out","taller","shorter","earlier","later","reset"])]
-        action: String,
+        #[arg(value_enum)]
+        action: ViewportAction,
     },
 
     SetTrackState {

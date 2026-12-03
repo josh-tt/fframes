@@ -568,20 +568,7 @@ impl App<'_, '_> {
             SetControlsVisible { enabled } => {
                 self.controls_enabled = enabled;
             }
-            Zoom { action } => {
-                use crate::studio::ViewportAction::*;
-                let action = match action.as_str() {
-                    "in" => In,
-                    "out" => Out,
-                    "taller" => Taller,
-                    "shorter" => Shorter,
-                    "earlier" => PanEarlier,
-                    "later" => PanLater,
-                    "reset" => Reset,
-                    _ => return Err("Unknown zoom action".into()),
-                };
-                self.apply_zoom(action);
-            }
+            Zoom { action } => self.apply_zoom(action),
             SetTrackState { track_id, patch } => {
                 let id = track_id
                     .or_else(|| active.map(str::to_owned))

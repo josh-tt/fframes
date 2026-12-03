@@ -887,10 +887,10 @@ impl<'s, 'media> App<'s, 'media> {
         {
             use crate::studio::ViewportAction::*;
             let action = match key {
-                NamedKey::ArrowUp => Taller,
-                NamedKey::ArrowDown => Shorter,
-                NamedKey::ArrowLeft => In,
-                _ => Out,
+                NamedKey::ArrowUp => TallerRows,
+                NamedKey::ArrowDown => ShorterRows,
+                NamedKey::ArrowLeft => WiderRegions,
+                _ => NarrowerRegions,
             };
             if !self.modifiers.shift_key() {
                 self.apply_zoom(action);
@@ -959,10 +959,10 @@ impl<'s, 'media> App<'s, 'media> {
             {
                 use crate::studio::ViewportAction::*;
                 let action = match key {
-                    "+" | "=" => In,
-                    "-" => Out,
-                    "w" => Taller,
-                    "s" => Shorter,
+                    "+" | "=" => WiderRegions,
+                    "-" => NarrowerRegions,
+                    "w" => TallerRows,
+                    "s" => ShorterRows,
                     "a" => PanEarlier,
                     "d" => PanLater,
                     _ => Reset,
@@ -1031,7 +1031,8 @@ impl<'s, 'media> App<'s, 'media> {
             if matches!(input, ZoomInput::Scroll { .. })
                 && matches!(
                     action,
-                    crate::studio::ViewportAction::In | crate::studio::ViewportAction::Out
+                    crate::studio::ViewportAction::WiderRegions
+                        | crate::studio::ViewportAction::NarrowerRegions
                 )
             {
                 state.follow_playhead = false;
@@ -2217,9 +2218,16 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                             );
                             use crate::studio::ViewportAction::*;
                             let (action, amount) = if x.abs() > y.abs() {
-                                (if x > 0. { In } else { Out }, x)
+                                (
+                                    if x > 0. {
+                                        WiderRegions
+                                    } else {
+                                        NarrowerRegions
+                                    },
+                                    x,
+                                )
                             } else {
-                                (if y > 0. { Taller } else { Shorter }, y)
+                                (if y > 0. { TallerRows } else { ShorterRows }, y)
                             };
                             self.apply_viewport_action(
                                 action,
