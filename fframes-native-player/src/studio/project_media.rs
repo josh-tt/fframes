@@ -158,6 +158,51 @@ impl Studio {
     }
 }
 
+/// The same ordered labels are used by the native browser and its live readback.
+struct PlacementTime {
+    start_musical: Option<fframes::MusicalPosition>,
+    duration_beats: Option<f64>,
+    primary: String,
+    secondary: Option<String>,
+}
+impl PlacementTime {
+    fn new(
+        grid: Option<fframes::MusicalGrid>,
+        beat_ruler: bool,
+        start: f64,
+        duration: f64,
+    ) -> Self {
+        let seconds = format!("{start:.3} s  ·  Length {duration:.3} s");
+        let start_musical = grid.map(|g| g.position(start));
+        let duration_beats = grid.map(|g| duration / g.beat());
+        let musical = start_musical.zip(duration_beats).map(|(p, beats)| {
+            let ticks = if p.tick == 0 {
+                String::new()
+            } else {
+                format!(" +{}t", p.tick)
+            };
+            let beats = format!("{beats:.3}");
+            let beats = beats.trim_end_matches('0').trim_end_matches('.');
+            format!(
+                "Bar {}.{}{}  ·  Length {beats} {}",
+                p.bar,
+                p.beat,
+                ticks,
+                if beats == "1" { "beat" } else { "beats" }
+            )
+        });
+        let (primary, secondary) = match musical {
+            Some(m) if beat_ruler => (m, Some(seconds)),
+            m => (seconds, m),
+        };
+        Self {
+            start_musical,
+            duration_beats,
+            primary,
+            secondary,
+        }
+    }
+}
 impl StudioLayout {
     pub fn media_panel(&self) -> Option<Rect> {
         (!self.portrait && self.stage.left > 0.)
@@ -193,7 +238,7 @@ impl StudioLayout {
                 }
                 if point.y >= 98. {
                     let mut hit = Control::Bar;
-                    Self::usage_rows(model, entry, panel, |control, r, _| {
+                    Self::usage_rows(model, entry, panel, |control, r| {
                         if r.contains(point) {
                             hit = control;
                         }
@@ -237,13 +282,19 @@ impl StudioLayout {
                     .iter()
                     .find(|e| &e.key == key)
                 {
-                    Self::usage_rows(model, entry, p, |c, _, _| match c {
+                    Self::usage_rows(model, entry, p, |c, _| match c {
                         Control::MediaGroup(i) => rows.push(
                             serde_json::json!({"kind":"track","track_id":entry.tracks[i].track_id}),
                         ),
                         Control::MediaPlacement(i, j) => {
                             let (id, start, duration) = &entry.tracks[i].placements[j];
-                            rows.push(serde_json::json!({"kind":"region","region_id":id,"track_id":entry.tracks[i].track_id,"start":start,"duration":duration}));
+                            let t = PlacementTime::new(
+                                model.arrangement.music,
+                                model.beat_ruler,
+                                *start,
+                                *duration,
+                            );
+                            rows.push(serde_json::json!({"kind":"region","region_id":id,"track_id":entry.tracks[i].track_id,"start":start,"duration":duration,"start_musical":t.start_musical,"duration_beats":t.duration_beats,"primary_label":t.primary,"secondary_label":t.secondary}));
                         }
                         _ => {}
                     });
@@ -291,31 +342,28 @@ impl StudioLayout {
         model: &Studio,
         entry: &MediaEntry,
         panel: Rect,
-        mut visit: impl FnMut(Control, Rect, &str),
+        mut visit: impl FnMut(Control, Rect),
     ) -> f32 {
         let mut y = 98. - model.media_scroll;
-        let mut row = |c, label: &dyn Fn() -> String| {
-            let r = Rect::from_xywh(8., y, panel.width() - 16., 24.);
+        let mut row = |c, height| {
+            let r = Rect::from_xywh(8., y, panel.width() - 16., height);
             if r.bottom > 98. && r.top < panel.bottom {
-                visit(c, r, &label());
+                visit(c, r);
             }
-            y += 24.;
+            y += height;
         };
         for (i, t) in entry.tracks.iter().enumerate() {
-            let expanded = model.media_expanded.contains(&t.track_id);
-            row(Control::MediaGroup(i), &|| {
-                format!(
-                    "{}  {}  ({})",
-                    if expanded { "−" } else { "+" },
-                    t.name,
-                    t.regions
-                )
-            });
-            if expanded {
-                for (j, (_, start, len)) in t.placements.iter().enumerate() {
-                    row(Control::MediaPlacement(i, j), &|| {
-                        format!("    Start {start:.3} s   ·   Length {len:.3} s")
-                    });
+            row(Control::MediaGroup(i), 24.);
+            if model.media_expanded.contains(&t.track_id) {
+                for j in 0..t.placements.len() {
+                    row(
+                        Control::MediaPlacement(i, j),
+                        if model.arrangement.music.is_some() {
+                            40.
+                        } else {
+                            24.
+                        },
+                    );
                 }
             }
         }
@@ -389,7 +437,7 @@ impl StudioLayout {
                     .entries(&model.arrangement)
                     .iter()
                     .find(|e| &e.key == key)
-                    .map_or(0., |e| Self::usage_rows(model, e, p, |_, _, _| {}))
+                    .map_or(0., |e| Self::usage_rows(model, e, p, |_, _| {}))
             } else {
                 self.media_rows(model, p, |_, _, _| {})
             }
@@ -492,13 +540,59 @@ impl StudioLayout {
                     None,
                     false,
                 );
-                Self::usage_rows(model, e, panel, |c, r, label| {
-                    if let Control::MediaPlacement(i, j) = c
-                        && model.selection.contains(&e.tracks[i].placements[j].0)
-                    {
-                        ui.round(r, LINE, 4.);
+                Self::usage_rows(model, e, panel, |c, r| match c {
+                    Control::MediaPlacement(i, j) => {
+                        let (id, start, duration) = &e.tracks[i].placements[j];
+                        if model.selection.contains(id) {
+                            ui.round(r, LINE, 4.);
+                        }
+                        let time = PlacementTime::new(
+                            model.arrangement.music,
+                            model.beat_ruler,
+                            *start,
+                            *duration,
+                        );
+                        let bounds = Rect::from_ltrb(r.left + 8., r.top, r.right - 2., r.bottom);
+                        for (line, baseline, size, color, medium) in [
+                            (Some(&time.primary), 16., 12., TEXT, true),
+                            (time.secondary.as_ref(), 32., 11., QUIET, false),
+                        ] {
+                            if let Some(text) = line {
+                                let font = if medium { &ui.medium } else { &ui.font };
+                                let width = font
+                                    .with_size(size)
+                                    .unwrap()
+                                    .measure_str(text, None)
+                                    .0
+                                    .max(1.);
+                                ui.clipped_text(
+                                    text,
+                                    bounds,
+                                    r.top + baseline,
+                                    size * (bounds.width() / width).min(1.),
+                                    color,
+                                    medium,
+                                );
+                            }
+                        }
                     }
-                    ui.clipped_text(label, r, r.top + 16., 12., TEXT, false);
+                    Control::MediaGroup(i) => {
+                        let t = &e.tracks[i];
+                        let sign = if model.media_expanded.contains(&t.track_id) {
+                            "−"
+                        } else {
+                            "+"
+                        };
+                        ui.clipped_text(
+                            &format!("{sign}  {}  ({})", t.name, t.regions),
+                            r,
+                            r.top + 16.,
+                            12.,
+                            TEXT,
+                            false,
+                        );
+                    }
+                    _ => {}
                 });
             } else {
                 ui.text("Sample no longer in project", 12., 64., 12., QUIET, false);
@@ -605,6 +699,22 @@ impl StudioLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn placement_formats_use_ruler_order_and_meter_beats() {
+        let grid = fframes::MusicalGrid {
+            bpm: 120.,
+            numerator: 6,
+            denominator: 8,
+        };
+        let make = |ruler| PlacementTime::new(Some(grid), ruler, 1.510, 0.125);
+        let bars = make(true);
+        let time = make(false);
+        assert_eq!(bars.primary, "Bar 2.1 +19t  ·  Length 0.5 beats");
+        assert_eq!(time.primary, "1.510 s  ·  Length 0.125 s");
+        assert_eq!(bars.secondary.as_ref(), Some(&time.primary));
+        assert_eq!(time.secondary.as_ref(), Some(&bars.primary));
+        assert!(PlacementTime::new(None, false, 0., 1.).secondary.is_none());
+    }
     #[test]
     fn inventory_includes_unused_and_missing_and_updates_track_usage() {
         let mut catalog = ProjectMedia {
