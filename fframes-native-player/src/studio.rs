@@ -1390,9 +1390,7 @@ impl StudioLayout {
             return;
         }
         self.inspector_width = if state.inspector_open && self.timeline.width() >= 480. {
-            state
-                .inspector_width
-                .clamp(156., self.timeline.width() - 220.)
+            self.clamp_inspector_width(state.inspector_width)
         } else {
             0.
         };
@@ -1830,6 +1828,16 @@ impl StudioLayout {
                 }
                 Control::TrackHeader(i)
             })
+    }
+
+    pub fn arrange_width(&self) -> f32 {
+        self.timeline.width()
+    }
+    pub fn clamp_inspector_width(&self, width: f32) -> f32 {
+        width.clamp(156., (self.arrange_width() - 220.).max(156.))
+    }
+    pub fn dragged_inspector_width(&self, x: f32) -> f32 {
+        self.clamp_inspector_width(self.timeline.right - x)
     }
 
     pub fn inspector(&self) -> Option<Rect> {
@@ -4372,6 +4380,28 @@ mod tests {
             .adjust(ViewportAction::Reset, 1200, duration, ZoomInput::Step);
         assert_eq!(layout.zoom.lane, LANE);
         assert_eq!(layout.frame_position(1200, duration), anchor);
+    }
+
+    #[test]
+    fn media_drawer_does_not_shift_inspector_resize_coordinates() {
+        let mut layout = StudioLayout::new(1200., 720., 8, 16. / 9.).unwrap();
+        for media_open in [false, true] {
+            let mut state = TimelineViewState {
+                media_open,
+                inspector_open: true,
+                inspector_width: 156.,
+                ..Default::default()
+            };
+            layout.apply_view_state(&state, 720., 8);
+            let panel = layout.inspector().unwrap();
+            assert_eq!(
+                layout.hit(Point::new(panel.left, panel.center_y()), &studio()),
+                Some(Control::InspectorDivider)
+            );
+            state.inspector_width = layout.dragged_inspector_width(panel.left - 130.);
+            layout.apply_view_state(&state, 720., 8);
+            assert_eq!(layout.inspector().unwrap().width(), 286.);
+        }
     }
 
     #[test]

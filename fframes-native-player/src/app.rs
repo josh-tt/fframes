@@ -1463,16 +1463,15 @@ impl<'s, 'media> App<'s, 'media> {
         if self.drag == Some(Control::InspectorDivider)
             && let Some(layout) = self.studio_layout()
         {
-            let width = layout.stage.width();
             self.config.studio.state.inspector_width =
-                (width - self.pointer().x).clamp(156., (width - 220.).max(156.));
+                layout.dragged_inspector_width(self.pointer().x);
             self.refresh_lane_view();
         }
         if self.drag == Some(Control::TrackHeaderDivider) {
             let x = self.pointer().x;
             if let Some(layout) = self.studio_layout() {
                 self.config.studio.state.track_header_width =
-                    x.clamp(48., layout.stage.width() - 160.);
+                    x.clamp(48., layout.arrange_width() - 160.);
                 self.refresh_lane_view();
                 self.needs_redraw = true;
             }

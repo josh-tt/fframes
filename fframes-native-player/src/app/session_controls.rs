@@ -794,11 +794,9 @@ impl App<'_, '_> {
                 inspector_width,
                 picture_fraction,
             } => {
-                let width = self
-                    .studio_layout()
-                    .ok_or("Arrange view is closed")?
-                    .stage
-                    .width();
+                let layout = self.studio_layout().ok_or("Arrange view is closed")?;
+                let width = layout.arrange_width();
+                let inspector_limit = inspector_width.map(|w| layout.clamp_inspector_width(w));
                 if width < 220.
                     || header_width.is_some_and(|n| !n.is_finite() || n < 48.)
                     || inspector_width.is_some_and(|n| !n.is_finite() || n < 156.)
@@ -810,8 +808,8 @@ impl App<'_, '_> {
                 if let Some(n) = header_width {
                     state.track_header_width = n.min(width - 160.);
                 }
-                if let Some(n) = inspector_width {
-                    state.inspector_width = n.min((width - 220.).max(156.));
+                if let Some(n) = inspector_limit {
+                    state.inspector_width = n;
                 }
                 if picture_fraction.is_some() {
                     state.preview_height_fraction = picture_fraction;
