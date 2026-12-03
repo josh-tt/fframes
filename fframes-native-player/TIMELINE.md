@@ -143,11 +143,11 @@ The landscape arrange view opens with a Project Media panel beside the picture. 
 
 `session list-project-media` reads the same inventory, including stable track IDs and per-track region counts, even with the panel closed. `session set-project-media --open true --layout grid --scroll 0` controls the view. These are session view settings. Opening or browsing does not edit the song. Disk contents are loaded at startup and arrangement edits update usage live. External libraries and Roll are outside this browser.
 
-Click a sample name to open **Used in**. Expand a track to see placements ordered by start time, with start and duration in seconds. Click a placement to reveal and select it in Regions and show its inspector. The transport keeps its position and playback state. Back restores the list or grid and its scroll position.
+Click a sample name to open **Used in**. Tracks start expanded. Placements are ordered by start time and show start and duration in seconds. Click a placement to select and reveal it, show its inspector, and hear its region processing in isolation. Locate playhead optionally seeks to the exact start while preserving play/pause. It defaults off. Back restores the list or grid and its scroll position.
 
-Click the audio icon to audition the original sample once, or click it again to stop. Starting another audition replaces the previous one. **Auto-preview** defaults off and enables audition when opening a file. Missing files can be inspected but cannot be auditioned. Auditions bypass region processing and are independent of Cycle and export.
+Click the audio icon to audition the original sample once, or click it again to stop. Starting another audition replaces the previous one. **Auto-preview** defaults off and enables audition when opening a file. Missing files can be inspected but cannot be auditioned. Source auditions bypass region processing. Region auditions apply its trim, rate, mix and effects without other tracks. Neither type changes Cycle or export.
 
-Agents can use `inspect-project-media [KEY]`, `list-regions --sample-key KEY`, `set-media-track-expanded TRACK_ID BOOL`, `reveal-region ID`, `audition-project-media [KEY]`, and `set-media-auto-preview BOOL`. Omit KEY from inspect to go back, or from audition to stop. Read browser state from `list-project-media`.
+Agents can use `inspect-project-media [KEY]`, `list-regions --sample-key KEY`, `set-media-track-expanded TRACK_ID BOOL`, `reveal-region ID [--audition] [--locate]`, `set-media-locate-region BOOL`, `audition-project-media [KEY]`, and `set-media-auto-preview BOOL`. Omit KEY from inspect to go back, or from audition to stop. Read browser state and visible placement IDs from `list-project-media`.
 
 ## Internal model
 

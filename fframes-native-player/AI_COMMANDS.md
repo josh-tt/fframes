@@ -50,7 +50,7 @@ The [host](../examples/signal-lab/examples/metro_contact_regions.rs) registers t
 
 ## Live session command inventory
 
-The running Metro Contact build exposes **57 live commands**. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
+The table below lists the live commands exposed by Metro Contact. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
 
 ### Read the session
 
@@ -59,13 +59,14 @@ The running Metro Contact build exposes **57 live commands**. Each row is a comm
 | `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |
 | `get-visible-arrangement` | Visible time span, rows and inspector contents for the open arrange view. |
 | `get-interaction` | Pending gesture or field edit. Returns null when idle. |
-| `list-project-media` | Loaded project sample keys plus missing references, duration, sample rate, track IDs, names and region counts. Includes unused samples and browser state. |
+| `list-project-media` | Loaded project sample keys plus missing references, duration, sample rate, track IDs, names and region counts. Includes unused samples, inspected sample, expanded tracks, visible browser rows in display order, selected region IDs, audition and locate state. |
 | `set-project-media [--open BOOL] [--layout list_or_grid] [--scroll PX]` | Set browser visibility, list/grid layout and vertical offset. |
 | `inspect-project-media [KEY]` | Open Used in for a sample, or go back when KEY is omitted. |
 | `audition-project-media [KEY]` | Play the unprocessed source once independently of transport, or stop when KEY is omitted. |
 | `set-media-auto-preview BOOL` | Audition when opening sample details. Defaults off. |
 | `set-media-track-expanded TRACK_ID BOOL` | Expand or collapse placements on a track in Used in. |
-| `reveal-region ID` | Select and reveal a placement in Regions and its inspector without seeking. |
+| `set-media-locate-region BOOL` | Set whether clicking a placement in Used in moves the playhead. Defaults off. |
+| `reveal-region ID [--audition] [--locate]` | Select and reveal a placement. Optionally audition its processed audio in isolation and/or seek to its exact start preserving play/pause. |
 | `list-regions [--track-id ID] [--sample-key KEY]` | Region IDs, owning track IDs, source keys, start and duration. |
 | `get-region-properties` | Full selected regions and the current inspector rows with indices, labels, displayed values and actionability. |
 | `list-lanes [--lane N] [--at SECONDS] [--start SECONDS] [--end SECONDS]` | Packed display lanes and contributing clips. Use a point or a half-open interval. Display-only clips can have null region IDs. |

@@ -83,8 +83,20 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         expanded: bool,
     },
+    /// Locate the song playhead when clicking a placement in Used in.
+    SetMediaLocateRegion {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    /// Select and reveal a region, optionally auditioning it or locating the playhead.
     RevealRegion {
         id: String,
+        #[arg(long)]
+        #[serde(default)]
+        audition: bool,
+        #[arg(long)]
+        #[serde(default)]
+        locate: bool,
     },
     /// Read the visible track rows, time range and inspector contents.
     GetVisibleArrangement,

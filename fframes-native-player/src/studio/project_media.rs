@@ -126,6 +126,9 @@ impl StudioLayout {
             return Some(Control::MediaAuto);
         }
         if let Some(key) = &model.media_detail {
+            if Self::locate_rect(panel).contains(point) {
+                return Some(Control::MediaLocate);
+            }
             if point.y < 40. {
                 return Some(Control::MediaBack);
             }
@@ -169,6 +172,38 @@ impl StudioLayout {
             }
         });
         Some(hit)
+    }
+    pub fn visible_media_rows(&self, model: &Studio) -> Vec<serde_json::Value> {
+        let mut rows = Vec::new();
+        if let Some(p) = self.media_panel() {
+            if let Some(key) = &model.media_detail {
+                if let Some(entry) = model
+                    .project_media
+                    .entries(&model.arrangement)
+                    .iter()
+                    .find(|e| &e.key == key)
+                {
+                    Self::usage_rows(model, entry, p, |c, _, _| match c {
+                        Control::MediaGroup(i) => rows.push(
+                            serde_json::json!({"kind":"track","track_id":entry.tracks[i].track_id}),
+                        ),
+                        Control::MediaPlacement(i, j) => {
+                            let (id, start, duration) = &entry.tracks[i].placements[j];
+                            rows.push(serde_json::json!({"kind":"region","region_id":id,"track_id":entry.tracks[i].track_id,"start":start,"duration":duration}));
+                        }
+                        _ => {}
+                    });
+                }
+            } else {
+                self.media_rows(model, p, |_, e, _| {
+                    rows.push(serde_json::json!({"kind":"sample","sample_key":e.key}))
+                });
+            }
+        }
+        rows
+    }
+    fn locate_rect(p: Rect) -> Rect {
+        Rect::from_xywh(p.right - 105., 74., 97., 22.)
     }
     fn auto_rect(panel: Rect, detail: bool) -> Rect {
         Rect::from_xywh(panel.right - if detail { 88. } else { 151. }, 8., 82., 24.)
@@ -323,6 +358,28 @@ impl StudioLayout {
                     13.,
                     TEXT,
                     true,
+                );
+                let locate = Self::locate_rect(panel);
+                ui.round(
+                    locate,
+                    if model.media_locate_region {
+                        LINE
+                    } else {
+                        CANVAS
+                    },
+                    5.,
+                );
+                ui.text(
+                    "Locate playhead",
+                    locate.left + 6.,
+                    89.,
+                    11.,
+                    if model.media_locate_region {
+                        TEXT
+                    } else {
+                        QUIET
+                    },
+                    false,
                 );
                 let n: usize = e.tracks.iter().map(|t| t.regions).sum();
                 ui.text(

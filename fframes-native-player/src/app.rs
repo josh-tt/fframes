@@ -585,6 +585,7 @@ impl<'s, 'media> App<'s, 'media> {
             && !self.audio.is_some_and(|a| a.audition_active())
         {
             self.config.studio.media_playing = None;
+            self.config.studio.media_playing_region = None;
             self.needs_redraw = true;
         }
         self.advance_section_launch();
@@ -1062,6 +1063,7 @@ impl<'s, 'media> App<'s, 'media> {
             };
             audio.audition(sample);
             self.config.studio.media_playing = key;
+            self.config.studio.media_playing_region = None;
             self.needs_redraw = true;
             Ok(())
         }
@@ -1516,6 +1518,7 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Some(
                 c @ (Control::MediaBack
+                | Control::MediaLocate
                 | Control::MediaAuto
                 | Control::MediaItem(_)
                 | Control::MediaAudition(_)
@@ -1530,6 +1533,9 @@ impl<'s, 'media> App<'s, 'media> {
                     .find(|e| Some(&e.key) == s.media_detail.as_ref());
                 let cmd = match c {
                     Control::MediaBack => InspectProjectMedia { key: None },
+                    Control::MediaLocate => SetMediaLocateRegion {
+                        enabled: !s.media_locate_region,
+                    },
                     Control::MediaAuto => SetMediaAutoPreview {
                         enabled: !s.media_auto_preview,
                     },
@@ -1549,6 +1555,8 @@ impl<'s, 'media> App<'s, 'media> {
                     }
                     Control::MediaPlacement(i, j) => RevealRegion {
                         id: detail.unwrap().tracks[i].placements[j].0.clone(),
+                        audition: true,
+                        locate: s.media_locate_region,
                     },
                     _ => unreachable!(),
                 };

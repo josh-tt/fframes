@@ -855,6 +855,43 @@ impl<'m> AudioMixer<'m> {
         }
     }
 
+    /// Render a single placement in isolation at the device rate for browser audition.
+    /// Ignores track mute/solo and other placements, and retains the region's own processing.
+    pub fn audition_region(
+        region: &crate::SampleRegion,
+        media: &'m dyn MediaProvider<'m>,
+        rate: usize,
+    ) -> Option<(Vec<f32>, Vec<f32>)> {
+        let Some(AudioData::Preloaded(data)) = media.resolve_audio(&region.sample) else {
+            return None;
+        };
+        // A long empty tail needs no audition buffer.
+        let natural = ((data.duration_in_seconds() as f64 - region.mix.offset as f64)
+            / region.mix.rate as f64)
+            .max(0.);
+        let length = (region.duration * rate as f64).round() as usize;
+        let audible = ((natural * rate as f64).ceil() as usize).min(length);
+        let map = ResolvedAudioMap(vec![crate::audio_map::ResolvedAudioTrack {
+            region_id: Some(region.id.clone()),
+            file: region.sample.clone(),
+            muted: false,
+            range: AudioTimelineSamples(0)..AudioTimelineSamples(length),
+            mix: region.mix.clone(),
+        }]);
+        let mut mixer = Self::new(
+            Some(&map),
+            Some(media),
+            rate,
+            0..audible,
+            length,
+            AudioMixOptions {
+                limiter: None,
+                ..Default::default()
+            },
+        );
+        Some(mixer.render_all())
+    }
+
     /// Mixes the whole output range into two channel buffers.
     pub fn render_all(&mut self) -> (Vec<f32>, Vec<f32>) {
         let len = self.output_range.len();
@@ -1075,6 +1112,60 @@ mod tests {
         assert_eq!(live.render_all(), reopened.render_all());
     }
 
+    #[test]
+    fn region_audition_applies_region_processing_at_zero_and_leaves_missing_unavailable() {
+        let media = Media(HashMap::from([(
+            "wave".into(),
+            audio(
+                (0..24000)
+                    .map(|i| ((i as f32) * 0.025).sin() * 0.5)
+                    .collect(),
+                RATE as u32,
+            ),
+        )]));
+        let mut region = crate::SampleRegion {
+            id: "test".into(),
+            start: 43.01,
+            duration: 0.125,
+            sample: "wave".into(),
+            mix: Default::default(),
+        };
+        region.mix.offset = 0.045;
+        region.mix.rate = 1.5;
+        region.mix.gain_db = -6.;
+        region.mix.pan = -0.4;
+        region.mix.fade_out = 0.02;
+        let frames = (region.duration * RATE as f64).round() as usize;
+        let audition = AudioMixer::audition_region(&region, &media, RATE).unwrap();
+        assert_eq!(audition.0.len(), frames);
+        assert!(audition.0.iter().any(|v| v.abs() > 0.05));
+        assert_ne!(audition.0, audition.1);
+        region.start = 0.;
+        let song = crate::SampleArrangement {
+            tracks: vec![crate::SampleLane {
+                id: "t".into(),
+                name: "T".into(),
+                regions: vec![region.clone()],
+                state: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let map = resolve(song.append_to(AudioMap::none()), &media);
+        let mut mixer = AudioMixer::new(
+            Some(&map),
+            Some(&media),
+            RATE,
+            0..frames,
+            frames,
+            AudioMixOptions {
+                limiter: None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(audition, mixer.render_all());
+        region.sample = "missing".into();
+        assert!(AudioMixer::audition_region(&region, &media, RATE).is_none());
+    }
     #[test]
     fn missing_region_repair_and_undo_update_the_live_mix() {
         use crate::{SampleArrangement, SampleLane, SampleRegion};

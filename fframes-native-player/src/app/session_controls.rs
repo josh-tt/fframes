@@ -47,7 +47,7 @@ impl App<'_, '_> {
         match command {
             ListProjectMedia => {
                 return Ok(
-                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing}),
+                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing,"auditioning_region_id":studio.media_playing_region,"locate_region":studio.media_locate_region,"selected_region_ids":studio.selection,"visible_rows":self.studio_layout().filter(|_|self.studio_open && studio.state.media_open).map(|ui|ui.visible_media_rows(studio)).unwrap_or_default()}),
                 );
             }
             GetInteraction => return Ok(interaction()),
@@ -119,7 +119,14 @@ impl App<'_, '_> {
                     s.media_scroll = s.media_list_scroll;
                 }
                 s.media_detail = key.clone();
-                s.media_expanded.clear();
+                s.media_expanded = s
+                    .project_media
+                    .entries(&s.arrangement)
+                    .iter()
+                    .find(|e| Some(&e.key) == key.as_ref())
+                    .into_iter()
+                    .flat_map(|e| e.tracks.iter().map(|t| t.track_id.clone()))
+                    .collect();
                 let auto = s.media_auto_preview;
                 self.set_project_media_view(Some(true), None, None);
                 if auto && available {
@@ -154,8 +161,17 @@ impl App<'_, '_> {
                 self.set_project_media_view(None, None, Some(self.config.studio.media_scroll));
                 return self.session_command(ListProjectMedia);
             }
-            RevealRegion { id } => {
-                let (track_id, start) = studio
+            SetMediaLocateRegion { enabled } => {
+                self.config.studio.media_locate_region = enabled;
+                self.needs_redraw = true;
+                return self.session_command(ListProjectMedia);
+            }
+            RevealRegion {
+                id,
+                audition,
+                locate,
+            } => {
+                let (track_id, region) = studio
                     .arrangement
                     .tracks
                     .iter()
@@ -163,11 +179,12 @@ impl App<'_, '_> {
                         t.regions
                             .iter()
                             .find(|r| r.id == id)
-                            .map(|r| (t.id.clone(), r.start))
+                            .map(|r| (t.id.clone(), r.clone()))
                     })
                     .ok_or("Unknown region ID")?;
                 let s = &mut self.config.studio;
                 s.select_lane_view(crate::studio::TimelineViewMode::Regions);
+                let start = region.start;
                 let row = s
                     .row_for_track(&track_id)
                     .ok_or("Track is unavailable in Regions")?;
@@ -183,10 +200,28 @@ impl App<'_, '_> {
                 }
                 self.refresh_lane_view();
                 self.select_track(row);
+                if locate {
+                    self.seek_seconds(start, self.clock.is_playing());
+                }
                 (self.config.on_selection)(
                     &self.config.studio.arrangement,
                     &self.config.studio.selection,
                 );
+                if audition {
+                    #[cfg(feature = "audio")]
+                    {
+                        let audio = self.audio.ok_or("Audio output unavailable")?;
+                        self.audition_media(None)?;
+                        audio.audition_region(
+                            &region,
+                            self.config.media.ok_or("Project media unavailable")?,
+                        )?;
+                        self.config.studio.media_playing = Some(region.sample);
+                        self.config.studio.media_playing_region = Some(region.id);
+                    }
+                    #[cfg(not(feature = "audio"))]
+                    return Err("Audio output unavailable".into());
+                }
             }
             SetViewport { start, span, lane } => {
                 self.config.studio.state.viewport = crate::studio::TimelineViewport::restore(

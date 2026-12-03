@@ -53,6 +53,7 @@ pub(crate) enum Control {
     MediaAudition(usize),
     MediaBack,
     MediaAuto,
+    MediaLocate,
     MediaGroup(usize),
     MediaPlacement(usize, usize),
     RegionProperty(usize),

@@ -268,6 +268,24 @@ impl AudioOutput {
             position: 0.,
             step: s.sample_rate as f64 / self.sample_rate as f64,
         });
+        self.replace_audition(next);
+    }
+    pub(crate) fn audition_region<'m>(
+        &self,
+        region: &fframes::SampleRegion,
+        media: &'m dyn fframes::MediaProvider<'m>,
+    ) -> Result<(), String> {
+        let (left, right) = AudioMixer::audition_region(region, media, self.sample_rate)
+            .ok_or("Region source unavailable")?;
+        self.replace_audition(Some(Audition {
+            left,
+            right: Some(right),
+            position: 0.,
+            step: 1.,
+        }));
+        Ok(())
+    }
+    fn replace_audition(&self, next: Option<Audition>) {
         let mut slot = self
             .shared
             .audition
