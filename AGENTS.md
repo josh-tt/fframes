@@ -23,6 +23,10 @@ Use the same validation, track locks, playback updates, persistence, and undo be
 
 Before calling a control complete, exercise it in the UI and through the live session. Verify both directions: a UI change appears in session readback, and a session change appears in the open UI. For audio edits, verify playback picks up the change. Test writes on a disposable project copy.
 
+## Native preview input across platforms
+
+Keep transport, arrangement and view actions independent of their input bindings. When adding a shortcut or pointer gesture, check existing bindings for conflicts in the relevant context. Use Command on macOS and Ctrl on Windows/Linux for primary shortcuts, and label Option as Alt on Windows/Linux. Keep actions accessible with a mouse or keyboard when a gesture depends on trackpad support. Document the platform bindings in the native timeline guide and distinguish source-level support from testing on a device.
+
 ## Build & Development Commands
 
 ### Task Runner: Just (justfile)
