@@ -1,5 +1,6 @@
 [package]
 name = "signal-lab"
+default-run = "signal-lab"
 version = "1.4.1"
 edition = "2024"
 publish = false

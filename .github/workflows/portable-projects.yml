@@ -17,13 +17,14 @@ jobs:
       - name: Install FFmpeg 9
         if: runner.os == 'Windows'
         env:
-          FFMPEG_BUILD: ffmpeg-n9.0-latest-win64-gpl-shared-9.0
+          GH_TOKEN: ${{ github.token }}
         run: |
           TMP_DIR="$(cygpath -u "$RUNNER_TEMP")"
-          curl -fsSL -o "$TMP_DIR/ffmpeg.zip" \
-            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$FFMPEG_BUILD.zip"
+          URL="$(gh api repos/BtbN/FFmpeg-Builds/releases/latest --jq '[.assets[] | select(.name | startswith("ffmpeg-n9.")) | select(.name | contains("-win64-gpl-shared-"))][0].browser_download_url')"
+          test -n "$URL"
+          curl -fLsS --retry 3 -o "$TMP_DIR/ffmpeg.zip" "$URL"
           7z x "$TMP_DIR/ffmpeg.zip" -o"$TMP_DIR" > /dev/null
-          FFMPEG_DIR="$(cygpath -w "$TMP_DIR/$FFMPEG_BUILD")"
+          FFMPEG_DIR="$(cygpath -w "$(dirname "$(dirname "$(find "$TMP_DIR" -path '*/bin/ffmpeg.exe' -print -quit)")")")"
           echo "FFMPEG_DIR=$FFMPEG_DIR" >> "$GITHUB_ENV"
           echo "$FFMPEG_DIR\bin" >> "$GITHUB_PATH"
           echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> "$GITHUB_ENV"
