@@ -52,7 +52,7 @@ Metro Contact has 48 tracks, 4,194 regions and 11 sections across 180 bars at 12
 
 ### Opening Metro Contact on macOS
 
-Keep one Metro Contact preview window open for the user. Use the installed launcher at `~/Music/Metro Contact - 120 BPM/Open Timeline.command`. It opens the editable arrangement paused. When asked to open an already running preview, bring that window forward. When asked to reopen, or after installing an updated executable, close the existing Metro Contact preview windows first (Escape in each window), wait for them to exit, then run the launcher once. Check that exactly one preview process remains and that its window is visible. Include temporary Metro Contact test copies in this check and close test windows after verification. Leave other projects and render jobs running.
+After a native preview UI change, test and commit the change, push the working branch to the project's fork, then install the updated build and reopen Metro Contact for review. Keep one Metro Contact preview window open for the user. Use the installed launcher at `~/Music/Metro Contact - 120 BPM/Open Timeline.command`. It opens the editable arrangement paused. When asked to open an already running preview, bring that window forward. When asked to reopen, or after installing an updated executable, close the existing Metro Contact preview windows first (Escape in each window), wait for them to exit, then run the launcher once. Check that exactly one preview process remains and that its window is visible. Include temporary Metro Contact test copies in this check and close test windows after verification. Leave other projects and render jobs running.
 
 ### Undo and redo
 
