@@ -858,6 +858,36 @@ impl<'s, 'media> App<'s, 'media> {
             }
         }
 
+        if self.studio_open
+            && self.modifiers.alt_key()
+            && !self.modifiers.super_key()
+            && !self.modifiers.control_key()
+            && let Key::Named(
+                key @ (NamedKey::ArrowUp
+                | NamedKey::ArrowDown
+                | NamedKey::ArrowLeft
+                | NamedKey::ArrowRight),
+            ) = event.logical_key.as_ref()
+        {
+            use crate::studio::ViewportAction::*;
+            let action = match key {
+                NamedKey::ArrowUp => Taller,
+                NamedKey::ArrowDown => Shorter,
+                NamedKey::ArrowRight => In,
+                _ => Out,
+            };
+            if !self.modifiers.shift_key() {
+                self.apply_zoom(action);
+                return;
+            }
+            if matches!(key, NamedKey::ArrowUp | NamedKey::ArrowDown) {
+                if !self.config.studio.selection.is_empty() {
+                    self.edit_region_gain(if key == NamedKey::ArrowUp { 1. } else { -1. }, false);
+                }
+                return;
+            }
+        }
+
         match event.logical_key.as_ref() {
             Key::Named(NamedKey::Space) => self.toggle_play_with_flash(),
             Key::Named(NamedKey::Escape) if self.config.studio.pending_launch.is_some() => {
@@ -869,13 +899,6 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Key::Named(NamedKey::ArrowRight) | Key::Character("l") => {
                 let _ = self.navigate("forward_second");
-            }
-            Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
-                if self.modifiers.alt_key()
-                    && self.studio_open
-                    && !self.config.studio.selection.is_empty() =>
-            {
-                self.edit_region_gain(if key == NamedKey::ArrowUp { 1. } else { -1. }, false);
             }
             Key::Named(key @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
                 if self.track_list_focused
