@@ -17,11 +17,10 @@ jobs:
       - name: Install FFmpeg 9
         if: runner.os == 'Windows'
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Match the headers expected by ffmpeg-sys-fframes 9.0.0.
+          URL: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-shared-9.0.zip
         run: |
           TMP_DIR="$(cygpath -u "$RUNNER_TEMP")"
-          URL="$(gh api repos/BtbN/FFmpeg-Builds/releases/latest --jq '[.assets[] | select(.name | startswith("ffmpeg-n9.")) | select(.name | contains("-win64-gpl-shared-"))][0].browser_download_url')"
-          test -n "$URL"
           curl -fLsS --retry 3 -o "$TMP_DIR/ffmpeg.zip" "$URL"
           7z x "$TMP_DIR/ffmpeg.zip" -o"$TMP_DIR" > /dev/null
           FFMPEG_DIR="$(cygpath -w "$(dirname "$(dirname "$(find "$TMP_DIR" -path '*/bin/ffmpeg.exe' -print -quit)")")")"
