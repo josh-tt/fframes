@@ -1042,6 +1042,33 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn set_project_media_view(
+        &mut self,
+        open: Option<bool>,
+        grid: Option<bool>,
+        scroll: Option<f32>,
+    ) {
+        if let Some(open) = open
+            && self.config.studio.state.media_open != open
+        {
+            self.config.studio.state.media_open = open;
+            self.refresh_lane_view();
+        }
+        if let Some(grid) = grid
+            && self.config.studio.media_grid != grid
+        {
+            self.config.studio.media_grid = grid;
+            self.config.studio.media_scroll = 0.;
+        }
+        if let Some(scroll) = scroll {
+            let limit = self
+                .studio_layout()
+                .map_or(0., |ui| ui.media_scroll_limit(&self.config.studio));
+            self.config.studio.media_scroll = scroll.clamp(0., limit);
+        }
+        self.needs_redraw = true;
+    }
+
     fn refresh_lane_view(&mut self) {
         if let Some(presenter) = &mut self.presenter {
             presenter
@@ -1438,6 +1465,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
                     | Control::SetCycleToSelectedRegions
+                    | Control::ProjectMedia
                     | Control::ToggleInspector
                     | Control::GainDown
                     | Control::GainUp
@@ -1454,6 +1482,10 @@ impl<'s, 'media> App<'s, 'media> {
                 );
             }
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
+            Some(Control::ProjectMedia) => {
+                self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
+            }
+            Some(Control::MediaGrid(grid)) => self.set_project_media_view(None, Some(grid), None),
             Some(Control::ToggleInspector) => {
                 self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
                 self.refresh_lane_view();
@@ -2186,6 +2218,21 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     .as_ref()
                     .and_then(|p| p.studio_layout.as_ref())
                 {
+                    if ui.media_panel().is_some_and(|p| p.contains(point)) {
+                        let delta = match delta {
+                            MouseScrollDelta::LineDelta(_, y) => y * 32.,
+                            MouseScrollDelta::PixelDelta(d) => {
+                                (d.y / self.window.as_ref().map_or(1., |w| w.scale_factor())) as f32
+                            }
+                        };
+                        let current = self
+                            .config
+                            .studio
+                            .media_scroll
+                            .min(ui.media_scroll_limit(&self.config.studio));
+                        self.set_project_media_view(None, None, Some(current - delta));
+                        return;
+                    }
                     if ui.inspector().is_some_and(|p| p.contains(point)) {
                         let limit = ui.inspector_scroll_limit(&self.config.studio);
                         let distance = match delta {

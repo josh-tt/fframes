@@ -45,6 +45,11 @@ impl App<'_, '_> {
             serde_json::Value::Null
         };
         match command {
+            ListProjectMedia => {
+                return Ok(
+                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll}),
+                );
+            }
             GetInteraction => return Ok(interaction()),
             GetVisibleArrangement => {
                 return Ok(self
@@ -71,7 +76,24 @@ impl App<'_, '_> {
             _ => {}
         }
         match command {
-            GetVisibleArrangement | GetInteraction | ListLanes { .. } => unreachable!(),
+            ListProjectMedia | GetVisibleArrangement | GetInteraction | ListLanes { .. } => {
+                unreachable!()
+            }
+            SetProjectMedia {
+                open,
+                layout,
+                scroll,
+            } => {
+                if layout
+                    .as_deref()
+                    .is_some_and(|v| !matches!(v, "grid" | "list"))
+                    || scroll.is_some_and(|v| !v.is_finite() || v < 0.)
+                {
+                    return Err("Invalid media browser layout or scroll".into());
+                }
+                self.set_project_media_view(open, layout.as_deref().map(|v| v == "grid"), scroll);
+                return self.session_command(ListProjectMedia);
+            }
             SetViewport { start, span, lane } => {
                 self.config.studio.state.viewport = crate::studio::TimelineViewport::restore(
                     start,

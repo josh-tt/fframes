@@ -19,6 +19,8 @@ use crate::controls::{
 };
 use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
+mod project_media;
+use project_media::ProjectMedia;
 mod session_view;
 use crate::edit_history::{Direction, EditHistory};
 
@@ -51,6 +53,9 @@ pub(crate) struct Studio {
     pub selection: std::collections::BTreeSet<String>,
     pub property_input: Option<(usize, String)>,
     pub choosing_source: bool,
+    pub project_media: ProjectMedia,
+    pub media_grid: bool,
+    pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
     packed_lane_tracks: std::cell::OnceCell<Vec<usize>>,
@@ -99,6 +104,7 @@ pub(crate) struct TimelineViewState {
     active_view: usize,
     pub viewport: TimelineViewport,
     pub scroll: StudioScroll,
+    pub media_open: bool,
     pub inspector_open: bool,
     pub inspector_width: f32,
     pub track_header_width: f32,
@@ -110,6 +116,7 @@ impl Default for TimelineViewState {
         Self {
             selected_packed_lane: None,
             selected_track_id: None,
+            media_open: false,
             inspector_open: false,
             inspector_width: 232.,
             follow_playhead: false,
@@ -217,15 +224,8 @@ impl Studio {
                 });
             }
         }
-        let mut available_sources: Vec<_> = media
-            .into_iter()
-            .flat_map(|m| m.get_all_audio_data())
-            .filter_map(|(data, name)| {
-                matches!(data, AudioData::Preloaded(_)).then(|| name.to_owned())
-            })
-            .collect();
-        available_sources.sort();
-        available_sources.dedup();
+        let project_media = ProjectMedia::from_provider(media);
+        let available_sources = project_media.keys().cloned().collect();
         Self {
             show_video_scenes: false,
             video_scenes: index.scenes.clone(),
@@ -257,6 +257,9 @@ impl Studio {
             selection: Default::default(),
             property_input: None,
             choosing_source: false,
+            project_media,
+            media_grid: false,
+            media_scroll: 0.,
             available_sources,
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
@@ -445,6 +448,7 @@ impl Studio {
             self.state.track_header_width = 218.;
         }
         self.editable_arrangement = true;
+        self.state.media_open = true;
         self.beat_ruler = arrangement.music.is_some();
         if arrangement
             .sections
@@ -461,6 +465,7 @@ impl Studio {
     }
 
     pub fn refresh_metadata(&mut self) {
+        self.project_media.invalidate();
         let sections = &self.arrangement.sections;
         if self.show_video_scenes {
             self.index.scenes.clone_from(&self.video_scenes);
@@ -736,6 +741,7 @@ impl Studio {
         }
         self.inspector_rows.take();
         self.packed_lane_tracks.take();
+        self.project_media.invalidate();
         self.arrangement = project;
         self.preview_move(0.);
     }
@@ -1051,6 +1057,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
+        (Control::ProjectMedia, "Media", 55.),
         (Control::ToggleInspector, "Inspector", 72.),
     ];
     let (mut x, mut y) = (4., top + 1.);
@@ -1335,6 +1342,11 @@ impl StudioLayout {
             0.
         };
         self.set_track_header_width(state.track_header_width);
+        self.stage.left = if state.media_open {
+            (self.timeline.width() * 0.34).clamp(176., 420.)
+        } else {
+            0.
+        };
         self.zoom = state.viewport;
         let stage_height = state
             .preview_height_fraction
@@ -2069,6 +2081,7 @@ impl StudioLayout {
             {
                 Disabled
             }
+            Control::ProjectMedia if model.state.media_open => Active,
             Control::ToggleInspector if model.state.inspector_open => Active,
             Control::Ruler | Control::Snap | Control::SectionLaunch
                 if model.arrangement.music.is_none() =>
@@ -2340,6 +2353,9 @@ impl StudioLayout {
     }
 
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
+        if let Some(control) = self.media_hit(point) {
+            return Some(control);
+        }
         if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
             return Some(self.text_button_state(control, model).hit(control));
         }
@@ -2600,6 +2616,7 @@ impl StudioLayout {
         }
         self.draw_arriving_thumbnails(&ui, state, model);
         self.draw_scene_hover(&ui, state, model);
+        self.draw_project_media(&ui, model);
         self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
         let region_panel = self
@@ -3620,6 +3637,9 @@ mod tests {
             selection: Default::default(),
             property_input: None,
             choosing_source: false,
+            project_media: Default::default(),
+            media_grid: false,
+            media_scroll: 0.,
             available_sources: Vec::new(),
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
@@ -4162,6 +4182,7 @@ mod tests {
                         | ViewportAction::ShorterRows,
                     )
                     | Control::FollowPlayhead
+                    | Control::ProjectMedia
                     | Control::ToggleTrackWaveformDisplayNormalization => control,
                     _ => Control::Bar,
                 };

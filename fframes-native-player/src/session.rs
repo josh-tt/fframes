@@ -55,6 +55,17 @@ pub enum ViewportAction {
 pub enum SessionCommand {
     /// Read transport, selection, track flags, grid, and sections.
     GetSessionState,
+    /// List loaded project samples and missing references with per-track usage.
+    ListProjectMedia,
+    /// Set the native project media browser view.
+    SetProjectMedia {
+        #[arg(long, action=clap::ArgAction::Set)]
+        open: Option<bool>,
+        #[arg(long,value_parser=["list","grid"])]
+        layout: Option<String>,
+        #[arg(long)]
+        scroll: Option<f32>,
+    },
     /// Read the visible track rows, time range and inspector contents.
     GetVisibleArrangement,
     /// Inspect a pending gesture or field edit. Returns null when idle.

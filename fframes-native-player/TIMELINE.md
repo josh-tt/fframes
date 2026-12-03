@@ -137,6 +137,12 @@ In landscape Regions view, click a hit to select it. Shift-click, Command-click 
 
 The demo saves each completed edit to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
 
+## Project Media
+
+The landscape arrange view opens with a Project Media panel beside the picture. **Media** toggles the panel. Its list/grid buttons and independent scrolling work like the web media browser. Each sample shows its key, duration, sample rate and the names of its arrangement tracks. Unused files stay in the inventory. Missing references appear first, with their keys and track usage intact. The preview skips their unavailable audio. Restore the same filename in `Samples/` and reopen, or assign an available source through the region inspector. Export still rejects missing references.
+
+`session list-project-media` reads the same inventory, including stable track IDs and per-track region counts, even with the panel closed. `session set-project-media --open true --layout grid --scroll 0` controls the view. These are session view settings. Opening or browsing does not edit the song. Disk contents are loaded at startup and arrangement edits update usage live. External libraries and Roll are outside this browser.
+
 ## Internal model
 
 A track identifies an instrument, a lane is a display row, and a stem is a rendered audio file. A `SampleRegion` is a playable placement with a stable project-wide ID, a start and a duration in seconds. A `PreviewRegionLane` can still supply display-only ranges. A scene or section has a start and end. A marker denotes a point.

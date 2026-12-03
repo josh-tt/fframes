@@ -59,6 +59,8 @@ The running Metro Contact build exposes **57 live commands**. Each row is a comm
 | `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |
 | `get-visible-arrangement` | Visible time span, rows and inspector contents for the open arrange view. |
 | `get-interaction` | Pending gesture or field edit. Returns null when idle. |
+| `list-project-media` | Loaded project sample keys plus missing references, duration, sample rate, track IDs, names and region counts. Includes unused samples and browser state. |
+| `set-project-media [--open BOOL] [--layout list_or_grid] [--scroll PX]` | Set browser visibility, list/grid layout and vertical offset. |
 | `list-regions [--track-id ID]` | Region IDs, owning track IDs, source keys, start and duration. |
 | `get-region-properties` | Full selected regions and the current inspector rows with indices, labels, displayed values and actionability. |
 | `list-lanes [--lane N] [--at SECONDS] [--start SECONDS] [--end SECONDS]` | Packed display lanes and contributing clips. Use a point or a half-open interval. Display-only clips can have null region IDs. |

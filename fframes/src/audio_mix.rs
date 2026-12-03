@@ -433,7 +433,14 @@ impl<'m> AudioMixer<'m> {
 
         let voices: Vec<Range<f64>> = resolved
             .iter()
-            .filter(|t| t.mix.voice && !t.muted)
+            .filter(|t| {
+                t.mix.voice
+                    && !t.muted
+                    && matches!(
+                        media.and_then(|m| m.resolve_audio(&t.file)),
+                        Some(AudioData::Preloaded(_))
+                    )
+            })
             .map(|t| {
                 to_output(t.range.start.as_usize()) as f64..to_output(t.range.end.as_usize()) as f64
             })
@@ -628,12 +635,14 @@ impl<'m> AudioMixer<'m> {
         media: Option<&'m dyn MediaProvider<'m>>,
     ) {
         let mut rebuild = Vec::new();
+        let mut unmatched: std::collections::BTreeSet<_> = edits.keys().collect();
         let mut indices = Vec::new();
         let mut refresh_ducking = false;
         for (index, track) in self.tracks.iter_mut().enumerate() {
             let Some(region) = track.region_id.as_ref().and_then(|id| edits.get(id)) else {
                 continue;
             };
+            unmatched.remove(&region.id);
             let at = |s: f64| (s * self.sample_rate as f64).round() as usize;
             let range = at(region.start)..at(region.start + region.duration);
             refresh_ducking |= track.mix.voice || region.mix.voice || region.mix.duck.is_some();
@@ -656,6 +665,21 @@ impl<'m> AudioMixer<'m> {
                 });
             }
         }
+        // An offline placement has no prepared track until its source is repaired.
+        for id in unmatched {
+            let region = &edits[id];
+            let at = |s: f64| {
+                AudioTimelineSamples::from_usize((s * self.sample_rate as f64).round() as usize)
+            };
+            rebuild.push(crate::ResolvedAudioTrack {
+                muted: false,
+                file: region.sample.clone(),
+                mix: region.mix.clone(),
+                region_id: Some(id.clone()),
+                range: at(region.start)..at(region.start + region.duration),
+            });
+            refresh_ducking |= region.mix.voice || region.mix.duck.is_some();
+        }
         if !rebuild.is_empty() {
             let prepared = Self::new(
                 Some(&ResolvedAudioMap(rebuild)),
@@ -669,16 +693,28 @@ impl<'m> AudioMixer<'m> {
                     ..Default::default()
                 },
             );
-            let mut by_id: std::collections::HashMap<_, _> = prepared
+            let mut by_id: std::collections::BTreeMap<_, _> = prepared
                 .tracks
                 .into_iter()
                 .map(|t| (t.region_id.clone(), t))
                 .collect();
+            let mut offline = std::collections::HashSet::new();
             for index in indices {
                 if let Some(track) = by_id.remove(&self.tracks[index].region_id) {
                     self.tracks[index] = track;
+                } else {
+                    offline.insert(index);
                 }
             }
+            if !offline.is_empty() {
+                let mut i = 0;
+                self.tracks.retain(|_| {
+                    let keep = !offline.contains(&i);
+                    i += 1;
+                    keep
+                });
+            }
+            self.tracks.extend(by_id.into_values());
         }
         if refresh_ducking {
             self.refresh_ducking();
@@ -1037,6 +1073,42 @@ mod tests {
         let mut reopened =
             AudioMixer::new(Some(&fresh), Some(&media), RATE, 0..RATE, RATE, no_master());
         assert_eq!(live.render_all(), reopened.render_all());
+    }
+
+    #[test]
+    fn missing_region_repair_and_undo_update_the_live_mix() {
+        use crate::{SampleArrangement, SampleLane, SampleRegion};
+        let media = Media(HashMap::from([(
+            "good".into(),
+            audio(vec![0.25; 1200], RATE as u32),
+        )]));
+        let mut region = SampleRegion {
+            id: "hit".into(),
+            start: 0.,
+            duration: 0.025,
+            sample: "offline".into(),
+            mix: Default::default(),
+        };
+        let project = SampleArrangement {
+            tracks: vec![SampleLane {
+                id: "track".into(),
+                name: "Track".into(),
+                state: Default::default(),
+                regions: vec![region.clone()],
+            }],
+            ..Default::default()
+        };
+        let map = resolve(project.append_to(AudioMap::none()), &media);
+        let mut mixer = AudioMixer::new(Some(&map), Some(&media), RATE, 0..1200, 1200, no_master());
+        assert!(mixer.render_all().0.iter().all(|v| *v == 0.));
+        for (key, audible) in [("good", true), ("offline", false), ("good", true)] {
+            region.sample = key.into();
+            mixer.update_regions(
+                &HashMap::from([(region.id.clone(), region.clone())]),
+                Some(&media),
+            );
+            assert_eq!(mixer.render_all().0.iter().any(|v| v.abs() > 0.01), audible);
+        }
     }
 
     #[test]

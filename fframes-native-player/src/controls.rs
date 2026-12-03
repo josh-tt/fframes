@@ -47,6 +47,8 @@ pub(crate) enum Control {
     GainDown,
     GainUp,
     EnterGain,
+    ProjectMedia,
+    MediaGrid(bool),
     RegionProperty(usize),
     TrackHeader(usize),
     TrackName,

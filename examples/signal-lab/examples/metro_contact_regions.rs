@@ -208,12 +208,22 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             .collect();
     }
     project.validate()?;
-    let folder = MediaDirectory::read_folder(root.join("Samples"))?;
-    let media = folder.process_media_source()?;
+    let preview = matches!(args.command, Some(cli::Command::Preview(_)));
+    let sample_dir = root.join("Samples");
+    let folder = if preview && !sample_dir.try_exists()? {
+        None
+    } else {
+        Some(MediaDirectory::read_folder(sample_dir)?)
+    };
+    let media = folder
+        .as_ref()
+        .map(MediaDirectory::process_media_source)
+        .transpose()?
+        .unwrap_or_default();
     for lane in &project.tracks {
         for r in &lane.regions {
             let file = r.sample.as_str();
-            if media.resolve_audio(file).is_none() {
+            if !preview && media.resolve_audio(file).is_none() {
                 return Err(format!("missing sample {file}").into());
             }
         }
@@ -228,7 +238,6 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     if let Some(cli::Command::Preview(options)) = &mut args.command {
         options.no_loop = true;
     }
-    let preview = matches!(args.command, Some(cli::Command::Preview(_)));
     if preview {
         song.region_selection_changed(&song.loaded, &BTreeSet::new());
     }
