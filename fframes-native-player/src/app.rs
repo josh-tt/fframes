@@ -580,6 +580,13 @@ impl<'s, 'media> App<'s, 'media> {
 
     /// Advances the clock and picks up the frame that should be on screen now.
     fn tick(&mut self) {
+        #[cfg(feature = "audio")]
+        if self.config.studio.media_playing.is_some()
+            && !self.audio.is_some_and(|a| a.audition_active())
+        {
+            self.config.studio.media_playing = None;
+            self.needs_redraw = true;
+        }
         self.advance_section_launch();
         let mut position = self.clock.position();
 
@@ -1042,6 +1049,28 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn audition_media(&mut self, key: Option<String>) -> Result<(), String> {
+        #[cfg(feature = "audio")]
+        {
+            let audio = self.audio.ok_or("Audio output unavailable")?;
+            let sample = match &key {
+                Some(k) => match self.config.media.and_then(|m| m.resolve_audio(k)) {
+                    Some(fframes::AudioData::Preloaded(s)) => Some(s),
+                    _ => return Err("Sample unavailable for audition".into()),
+                },
+                None => None,
+            };
+            audio.audition(sample);
+            self.config.studio.media_playing = key;
+            self.needs_redraw = true;
+            Ok(())
+        }
+        #[cfg(not(feature = "audio"))]
+        {
+            let _ = key;
+            Err("Audio output unavailable".into())
+        }
+    }
     fn set_project_media_view(
         &mut self,
         open: Option<bool>,
@@ -1484,6 +1513,48 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
             Some(Control::ProjectMedia) => {
                 self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
+            }
+            Some(
+                c @ (Control::MediaBack
+                | Control::MediaAuto
+                | Control::MediaItem(_)
+                | Control::MediaAudition(_)
+                | Control::MediaGroup(_)
+                | Control::MediaPlacement(..)),
+            ) => {
+                use crate::session::SessionCommand::*;
+                let s = &self.config.studio;
+                let entries = s.project_media.entries(&s.arrangement);
+                let detail = entries
+                    .iter()
+                    .find(|e| Some(&e.key) == s.media_detail.as_ref());
+                let cmd = match c {
+                    Control::MediaBack => InspectProjectMedia { key: None },
+                    Control::MediaAuto => SetMediaAutoPreview {
+                        enabled: !s.media_auto_preview,
+                    },
+                    Control::MediaItem(i) => InspectProjectMedia {
+                        key: Some(entries[i].key.clone()),
+                    },
+                    Control::MediaAudition(i) => AuditionProjectMedia {
+                        key: (s.media_playing.as_ref() != Some(&entries[i].key))
+                            .then(|| entries[i].key.clone()),
+                    },
+                    Control::MediaGroup(i) => {
+                        let t = &detail.unwrap().tracks[i];
+                        SetMediaTrackExpanded {
+                            track_id: t.track_id.clone(),
+                            expanded: !s.media_expanded.contains(&t.track_id),
+                        }
+                    }
+                    Control::MediaPlacement(i, j) => RevealRegion {
+                        id: detail.unwrap().tracks[i].placements[j].0.clone(),
+                    },
+                    _ => unreachable!(),
+                };
+                if let Err(e) = self.session_command(cmd) {
+                    self.region_save_error = Some(e);
+                }
             }
             Some(Control::MediaGrid(grid)) => self.set_project_media_view(None, Some(grid), None),
             Some(Control::ToggleInspector) => {
@@ -2338,7 +2409,15 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         self.tick();
 
         let now = Instant::now();
-        let next_motion_frame = self.is_animating(now).then(|| now + MOTION_FRAME);
+        let next_motion_frame = if self.is_animating(now) {
+            Some(now + MOTION_FRAME)
+        } else {
+            self.config
+                .studio
+                .media_playing
+                .is_some()
+                .then(|| now + Duration::from_millis(40))
+        };
         event_loop.set_control_flow(match (self.clock.next_frame_at(), next_motion_frame) {
             (Some(next_frame), Some(motion)) => ControlFlow::WaitUntil(next_frame.min(motion)),
             (Some(next_frame), None) => ControlFlow::WaitUntil(next_frame),

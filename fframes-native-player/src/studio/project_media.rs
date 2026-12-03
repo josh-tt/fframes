@@ -10,19 +10,21 @@ pub(crate) struct ProjectMedia {
 }
 #[derive(Serialize)]
 pub(crate) struct MediaEntry {
-    key: String,
+    pub key: String,
     missing: bool,
     duration_seconds: Option<f32>,
     sample_rate: Option<u32>,
-    tracks: Vec<Usage>,
+    pub tracks: Vec<Usage>,
     #[serde(skip)]
     detail: String,
 }
 #[derive(Serialize)]
-struct Usage {
+pub(crate) struct Usage {
+    #[serde(skip)]
+    pub placements: Vec<(String, f64, f64)>,
     #[serde(skip)]
     label: String,
-    track_id: String,
+    pub track_id: String,
     name: String,
     regions: usize,
 }
@@ -62,14 +64,20 @@ impl ProjectMedia {
             for track in &project.tracks {
                 let mut counts = BTreeMap::new();
                 for region in &track.regions {
-                    *counts.entry(region.sample.as_str()).or_insert(0) += 1;
+                    counts
+                        .entry(region.sample.as_str())
+                        .or_insert_with(Vec::new)
+                        .push((region.id.clone(), region.start, region.duration));
                 }
-                for (key, regions) in counts {
+                for (key, mut placements) in counts {
+                    placements.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                    let regions = placements.len();
                     uses.entry(key).or_default().push(Usage {
                         label: format!("Track · {}", track.name),
                         track_id: track.id.clone(),
                         name: track.name.clone(),
                         regions,
+                        placements,
                     });
                 }
             }
@@ -109,22 +117,126 @@ impl StudioLayout {
             )
         })
     }
-    pub fn media_hit(&self, point: Point) -> Option<Control> {
+    pub fn media_hit(&self, point: Point, model: &Studio) -> Option<Control> {
         let panel = self
             .media_panel()
             .filter(|p| p.contains(point) && point.y < p.bottom - 6.)?;
-        Some(
-            Self::media_layout_buttons(panel)
-                .into_iter()
-                .find(|(_, r)| r.contains(point))
-                .map_or(Control::Bar, |(g, _)| Control::MediaGrid(g)),
+        let entries = model.project_media.entries(&model.arrangement);
+        if point.y < 40. && Self::auto_rect(panel, model.media_detail.is_some()).contains(point) {
+            return Some(Control::MediaAuto);
+        }
+        if let Some(key) = &model.media_detail {
+            if point.y < 40. {
+                return Some(Control::MediaBack);
+            }
+            if let Some(i) = entries.iter().position(|e| &e.key == key) {
+                let entry = &entries[i];
+                if (42. ..74.).contains(&point.y) && point.x < 44. && !entry.missing {
+                    return Some(Control::MediaAudition(i));
+                }
+                if point.y >= 98. {
+                    let mut hit = Control::Bar;
+                    Self::usage_rows(model, entry, panel, |control, r, _| {
+                        if r.contains(point) {
+                            hit = control;
+                        }
+                    });
+                    return Some(hit);
+                }
+            }
+            return Some(Control::Bar);
+        }
+        if point.y < 42. {
+            return Some(
+                Self::media_layout_buttons(panel)
+                    .into_iter()
+                    .find(|(_, r)| r.contains(point))
+                    .map_or(Control::Bar, |(g, _)| Control::MediaGrid(g)),
+            );
+        }
+        let mut hit = Control::Bar;
+        self.media_rows(model, panel, |i, entry, r| {
+            if r.contains(point) {
+                hit = if Self::icon_rect(r, model.media_grid).contains(point) {
+                    if entry.missing {
+                        Control::Bar
+                    } else {
+                        Control::MediaAudition(i)
+                    }
+                } else {
+                    Control::MediaItem(i)
+                };
+            }
+        });
+        Some(hit)
+    }
+    fn auto_rect(panel: Rect, detail: bool) -> Rect {
+        Rect::from_xywh(panel.right - if detail { 88. } else { 151. }, 8., 82., 24.)
+    }
+    fn play_icon(ui: &Ink, center: Point, playing: bool, missing: bool) {
+        let color = if missing { LINE } else { TEXT };
+        if playing {
+            ui.fill(
+                Rect::from_xywh(center.x - 5., center.y - 5., 10., 10.),
+                color,
+            );
+        } else {
+            for i in 0..8 {
+                let h = 14. - 1.6 * i as f32;
+                ui.fill(
+                    Rect::from_xywh(center.x - 4. + i as f32, center.y - h * 0.5, 1.2, h),
+                    color,
+                );
+            }
+        }
+    }
+    fn icon_rect(r: Rect, grid: bool) -> Rect {
+        Rect::from_xywh(
+            r.left + 3.,
+            r.top + 3.,
+            if grid { r.width() - 6. } else { 38. },
+            if grid { 53. } else { 38. },
         )
+    }
+    fn usage_rows(
+        model: &Studio,
+        entry: &MediaEntry,
+        panel: Rect,
+        mut visit: impl FnMut(Control, Rect, &str),
+    ) -> f32 {
+        let mut y = 98. - model.media_scroll;
+        let mut row = |c, label: &dyn Fn() -> String| {
+            let r = Rect::from_xywh(8., y, panel.width() - 16., 24.);
+            if r.bottom > 98. && r.top < panel.bottom {
+                visit(c, r, &label());
+            }
+            y += 24.;
+        };
+        for (i, t) in entry.tracks.iter().enumerate() {
+            let expanded = model.media_expanded.contains(&t.track_id);
+            row(Control::MediaGroup(i), &|| {
+                format!(
+                    "{}  {}  ({})",
+                    if expanded { "−" } else { "+" },
+                    t.name,
+                    t.regions
+                )
+            });
+            if expanded {
+                for (j, (_, start, len)) in t.placements.iter().enumerate() {
+                    row(Control::MediaPlacement(i, j), &|| {
+                        format!("    Start {start:.3} s   ·   Length {len:.3} s")
+                    });
+                }
+            }
+        }
+        (y + model.media_scroll - panel.height()).max(0.)
     }
     fn media_rows(
         &self,
         model: &Studio,
         panel: Rect,
-        mut visit: impl FnMut(&MediaEntry, Rect),
+        mut visit: impl FnMut(usize, &MediaEntry, Rect),
     ) -> f32 {
         let grid = model.media_grid;
         let cols = if grid {
@@ -134,14 +246,19 @@ impl StudioLayout {
         };
         let w = (panel.width() - 16.) / cols as f32;
         let mut top = 44.;
-        for row in model.project_media.entries(&model.arrangement).chunks(cols) {
+        for (group, row) in model
+            .project_media
+            .entries(&model.arrangement)
+            .chunks(cols)
+            .enumerate()
+        {
             let height = (if grid { 97. } else { 42. })
                 + 15. * row.iter().map(|e| e.tracks.len().max(1)).max().unwrap_or(1) as f32;
             for (i, e) in row.iter().enumerate() {
                 let rect =
                     Rect::from_xywh(8. + i as f32 * w, top - model.media_scroll, w - 4., height);
                 if rect.bottom > 42. && rect.top < panel.bottom {
-                    visit(e, rect);
+                    visit(group * cols + i, e, rect);
                 }
             }
             top += height;
@@ -149,8 +266,18 @@ impl StudioLayout {
         (top - panel.height()).max(0.)
     }
     pub fn media_scroll_limit(&self, model: &Studio) -> f32 {
-        self.media_panel()
-            .map_or(0., |p| self.media_rows(model, p, |_, _| {}))
+        self.media_panel().map_or(0., |p| {
+            if let Some(key) = &model.media_detail {
+                model
+                    .project_media
+                    .entries(&model.arrangement)
+                    .iter()
+                    .find(|e| &e.key == key)
+                    .map_or(0., |e| Self::usage_rows(model, e, p, |_, _, _| {}))
+            } else {
+                self.media_rows(model, p, |_, _, _| {})
+            }
+        })
     }
     pub(super) fn draw_project_media(&self, ui: &Ink, model: &Studio) {
         let Some(panel) = self.media_panel() else {
@@ -159,7 +286,83 @@ impl StudioLayout {
         ui.canvas.save();
         ui.canvas.clip_rect(panel, None, false);
         ui.fill(panel, SURFACE);
-        ui.text("Project Media", 14., 24., 15., TEXT, true);
+        let detail = model.media_detail.is_some();
+        let auto = Self::auto_rect(panel, detail);
+        ui.round(
+            auto,
+            if model.media_auto_preview {
+                LINE
+            } else {
+                CANVAS
+            },
+            5.,
+        );
+        ui.text(
+            "Auto-preview",
+            auto.left + 6.,
+            24.,
+            11.,
+            if model.media_auto_preview {
+                TEXT
+            } else {
+                QUIET
+            },
+            false,
+        );
+        if let Some(key) = &model.media_detail {
+            ui.text("‹  Project Media", 12., 24., 13., TEXT, true);
+            let entries = model.project_media.entries(&model.arrangement);
+            if let Some(e) = entries.iter().find(|e| &e.key == key) {
+                let playing = model.media_playing.as_ref() == Some(key);
+                ui.round(Rect::from_xywh(9., 42., 32., 32.), AUDIO, 5.);
+                Self::play_icon(ui, Point::new(25., 58.), playing, e.missing);
+                ui.clipped_text(
+                    key,
+                    Rect::from_ltrb(49., 42., panel.right - 5., 76.),
+                    62.,
+                    13.,
+                    TEXT,
+                    true,
+                );
+                let n: usize = e.tracks.iter().map(|t| t.regions).sum();
+                ui.text(
+                    &format!(
+                        "Used in · {n} regions{}",
+                        if e.missing { " · Missing" } else { "" }
+                    ),
+                    12.,
+                    91.,
+                    12.,
+                    QUIET,
+                    true,
+                );
+                ui.canvas.clip_rect(
+                    Rect::from_ltrb(0., 98., panel.right, panel.bottom.max(98.)),
+                    None,
+                    false,
+                );
+                Self::usage_rows(model, e, panel, |c, r, label| {
+                    if let Control::MediaPlacement(i, j) = c
+                        && model.selection.contains(&e.tracks[i].placements[j].0)
+                    {
+                        ui.round(r, LINE, 4.);
+                    }
+                    ui.clipped_text(label, r, r.top + 16., 12., TEXT, false);
+                });
+            } else {
+                ui.text("Sample no longer in project", 12., 64., 12., QUIET, false);
+            }
+            ui.canvas.restore();
+            return;
+        }
+        ui.clipped_text(
+            "Project Media",
+            Rect::from_ltrb(10., 0., auto.left, 40.),
+            24.,
+            14.,
+            TEXT,
+            true,
+        );
         for (grid, r) in Self::media_layout_buttons(panel) {
             ui.round(
                 r,
@@ -192,28 +395,31 @@ impl StudioLayout {
         if model.project_media.entries(&model.arrangement).is_empty() {
             ui.text("No project samples", 14., 65., 12., QUIET, false);
         }
-        self.media_rows(model, panel, |entry, r| {
+        self.media_rows(model, panel, |_, entry, r| {
             let grid = model.media_grid;
-            let icon = Rect::from_xywh(
-                r.left + 3.,
-                r.top + 3.,
-                if grid { r.width() - 6. } else { 38. },
-                if grid { 53. } else { 38. },
-            );
+            if model.media_highlight.as_ref() == Some(&entry.key) {
+                ui.round(r, LINE, 5.);
+            }
+            let icon = Self::icon_rect(r, grid);
             ui.round(icon, AUDIO, 7.);
-            // Draw the audio waveform as geometry so it also works without symbol fonts.
-            let scale = if grid { 1.25 } else { 1. };
-            for (i, height) in [6., 14., 22., 11., 5.].into_iter().enumerate() {
-                ui.round(
-                    Rect::from_xywh(
-                        icon.center_x() + ((i as f32 - 2.) * 4.5 - 1.25) * scale,
-                        icon.center_y() - height * scale / 2.,
-                        2.5 * scale,
-                        height * scale,
-                    ),
-                    TEXT,
-                    1.25 * scale,
-                );
+            let active = model.media_playing.as_ref() == Some(&entry.key);
+            if active {
+                Self::play_icon(ui, icon.center(), true, false);
+            } else {
+                // Draw the audio waveform as geometry so it also works without symbol fonts.
+                let scale = if grid { 1.25 } else { 1. };
+                for (i, height) in [6., 14., 22., 11., 5.].into_iter().enumerate() {
+                    ui.round(
+                        Rect::from_xywh(
+                            icon.center_x() + ((i as f32 - 2.) * 4.5 - 1.25) * scale,
+                            icon.center_y() - height * scale / 2.,
+                            2.5 * scale,
+                            height * scale,
+                        ),
+                        TEXT,
+                        1.25 * scale,
+                    );
+                }
             }
             let x = if grid { r.left + 3. } else { icon.right + 9. };
             let bounds = Rect::from_ltrb(x, r.top, r.right, r.bottom);

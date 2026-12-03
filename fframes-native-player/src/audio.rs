@@ -29,7 +29,31 @@ struct Sample {
     position: u64,
 }
 
+struct Audition {
+    left: Vec<f32>,
+    right: Option<Vec<f32>>,
+    position: f64,
+    step: f64,
+}
+impl Audition {
+    fn next(&mut self) -> Option<(f32, f32)> {
+        let i = self.position as usize;
+        if i >= self.left.len() {
+            return None;
+        }
+        let fraction = (self.position - i as f64) as f32;
+        let read = |s: &[f32]| {
+            let a = s[i];
+            a + (s.get(i + 1).copied().unwrap_or(a) - a) * fraction
+        };
+        let left = read(&self.left);
+        self.position += self.step;
+        Some((left, self.right.as_deref().map_or(left, read)))
+    }
+}
 struct Shared {
+    audition: Mutex<Option<Audition>>,
+    audition_active: AtomicBool,
     control: Mutex<Control>,
     feeder_wakeup: Condvar,
     /// Read by the audio callback without a lock. Both change under `control`.
@@ -114,6 +138,8 @@ impl AudioOutput {
         let target_len = sample_rate / 10;
 
         let shared = Arc::new(Shared {
+            audition: Mutex::new(None),
+            audition_active: AtomicBool::new(false),
             control: Mutex::new(Control {
                 cycle_enabled: false,
                 cycle_samples: None,
@@ -233,6 +259,29 @@ impl AudioOutput {
         control.edits.extend(regions.map(|r| (r.id.clone(), r)));
         drop(control);
         self.shared.feeder_wakeup.notify_all();
+    }
+
+    pub(crate) fn audition(&self, data: Option<&fframes::media::PreloadedAudioData<'_>>) {
+        let next = data.map(|s| Audition {
+            left: s.samples.to_vec(),
+            right: s.right.as_ref().map(|r| r.to_vec()),
+            position: 0.,
+            step: s.sample_rate as f64 / self.sample_rate as f64,
+        });
+        let mut slot = self
+            .shared
+            .audition
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.shared
+            .audition_active
+            .store(next.is_some(), Ordering::Release);
+        let old = std::mem::replace(&mut *slot, next);
+        drop(slot);
+        drop(old);
+    }
+    pub(crate) fn audition_active(&self) -> bool {
+        self.shared.audition_active.load(Ordering::Acquire)
     }
 
     pub(crate) fn shutdown(&self) {
@@ -374,6 +423,11 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                 let playing = shared.playing.load(Ordering::Acquire);
                 let cut = shared.previous_until.load(Ordering::Acquire);
 
+                let mut audition = shared
+                    .audition_active
+                    .load(Ordering::Acquire)
+                    .then(|| shared.audition.try_lock().ok())
+                    .flatten();
                 for frame in data.chunks_mut(channels) {
                     // Samples mixed before the last seek are discarded, also while paused.
                     while consumer.peek().is_ok_and(|sample| {
@@ -389,6 +443,17 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                                 .map_or((0.0, 0.0), |sample| (sample.left, sample.right))
                         } else {
                             (0.0, 0.0)
+                        };
+                    let (left, right) =
+                        if let Some(a) = audition.as_deref_mut().and_then(Option::as_mut) {
+                            if let Some((l, r)) = a.next() {
+                                ((left + l).clamp(-1., 1.), (right + r).clamp(-1., 1.))
+                            } else {
+                                shared.audition_active.store(false, Ordering::Release);
+                                (left, right)
+                            }
+                        } else {
+                            (left, right)
                         };
                     match frame {
                         [mono] => *mono = T::from_sample(f32::midpoint(left, right)),
@@ -415,6 +480,23 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod cycle_tests {
     use super::*;
+    #[test]
+    fn source_audition_preserves_stereo_and_resamples_at_original_speed() {
+        let mut a = Audition {
+            left: vec![0., 1.],
+            right: Some(vec![1., 0.]),
+            step: 0.5,
+            position: 0.,
+        };
+        assert_eq!(a.next(), Some((0., 1.)));
+        assert_eq!(a.next(), Some((0.5, 0.5)));
+        assert_eq!(a.next(), Some((1., 0.)));
+        assert_eq!(a.next(), Some((1., 0.)));
+        assert_eq!(a.next(), None);
+        a.position = 0.;
+        a.right = None;
+        assert_eq!(a.next(), Some((0., 0.)));
+    }
     #[test]
     fn launch_blocks_end_at_exact_sample_even_across_wraps() {
         let cycle = Some((480, 6480));

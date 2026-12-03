@@ -55,6 +55,12 @@ pub(crate) struct Studio {
     pub choosing_source: bool,
     pub project_media: ProjectMedia,
     pub media_grid: bool,
+    pub media_detail: Option<String>,
+    pub media_highlight: Option<String>,
+    pub media_list_scroll: f32,
+    pub media_expanded: std::collections::BTreeSet<String>,
+    pub media_auto_preview: bool,
+    pub media_playing: Option<String>,
     pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
@@ -259,6 +265,12 @@ impl Studio {
             choosing_source: false,
             project_media,
             media_grid: false,
+            media_detail: None,
+            media_highlight: None,
+            media_list_scroll: 0.,
+            media_expanded: Default::default(),
+            media_auto_preview: false,
+            media_playing: None,
             media_scroll: 0.,
             available_sources,
             inspector_scroll: 0.,
@@ -799,6 +811,12 @@ impl Studio {
                 .map(|(index, _)| index)
                 .collect()
         })
+    }
+
+    pub fn row_for_track(&self, id: &str) -> Option<usize> {
+        self.lanes()
+            .iter()
+            .position(|l| l.track_id.as_ref().is_some_and(|t| t.0 == id))
     }
 
     pub fn selected_row(&self) -> Option<usize> {
@@ -2353,7 +2371,7 @@ impl StudioLayout {
     }
 
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
-        if let Some(control) = self.media_hit(point) {
+        if let Some(control) = self.media_hit(point, model) {
             return Some(control);
         }
         if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
@@ -3639,6 +3657,12 @@ mod tests {
             choosing_source: false,
             project_media: Default::default(),
             media_grid: false,
+            media_detail: None,
+            media_highlight: None,
+            media_list_scroll: 0.,
+            media_expanded: Default::default(),
+            media_auto_preview: false,
+            media_playing: None,
             media_scroll: 0.,
             available_sources: Vec::new(),
             inspector_scroll: 0.,

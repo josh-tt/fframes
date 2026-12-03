@@ -47,7 +47,7 @@ impl App<'_, '_> {
         match command {
             ListProjectMedia => {
                 return Ok(
-                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll}),
+                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing}),
                 );
             }
             GetInteraction => return Ok(interaction()),
@@ -93,6 +93,100 @@ impl App<'_, '_> {
                 }
                 self.set_project_media_view(open, layout.as_deref().map(|v| v == "grid"), scroll);
                 return self.session_command(ListProjectMedia);
+            }
+            InspectProjectMedia { key } => {
+                let available = if let Some(k) = &key {
+                    if !studio
+                        .project_media
+                        .entries(&studio.arrangement)
+                        .iter()
+                        .any(|e| &e.key == k)
+                    {
+                        return Err("Unknown project sample".into());
+                    }
+                    self.config.media.and_then(|m| m.resolve_audio(k)).is_some()
+                } else {
+                    false
+                };
+                let s = &mut self.config.studio;
+                if key.is_some() {
+                    if s.media_detail.is_none() {
+                        s.media_list_scroll = s.media_scroll;
+                    }
+                    s.media_scroll = 0.;
+                    s.media_highlight = key.clone();
+                } else if s.media_detail.is_some() {
+                    s.media_scroll = s.media_list_scroll;
+                }
+                s.media_detail = key.clone();
+                s.media_expanded.clear();
+                let auto = s.media_auto_preview;
+                self.set_project_media_view(Some(true), None, None);
+                if auto && available {
+                    self.audition_media(key)?;
+                }
+                return self.session_command(ListProjectMedia);
+            }
+            AuditionProjectMedia { key } => {
+                self.audition_media(key)?;
+                return self.session_command(ListProjectMedia);
+            }
+            SetMediaAutoPreview { enabled } => {
+                self.config.studio.media_auto_preview = enabled;
+                self.needs_redraw = true;
+                return self.session_command(ListProjectMedia);
+            }
+            SetMediaTrackExpanded { track_id, expanded } => {
+                let e = studio
+                    .project_media
+                    .entries(&studio.arrangement)
+                    .iter()
+                    .find(|e| Some(&e.key) == studio.media_detail.as_ref())
+                    .ok_or("Inspect a sample first")?;
+                if !e.tracks.iter().any(|t| t.track_id == track_id) {
+                    return Err("Track does not use the inspected sample".into());
+                }
+                if expanded {
+                    self.config.studio.media_expanded.insert(track_id);
+                } else {
+                    self.config.studio.media_expanded.remove(&track_id);
+                }
+                self.set_project_media_view(None, None, Some(self.config.studio.media_scroll));
+                return self.session_command(ListProjectMedia);
+            }
+            RevealRegion { id } => {
+                let (track_id, start) = studio
+                    .arrangement
+                    .tracks
+                    .iter()
+                    .find_map(|t| {
+                        t.regions
+                            .iter()
+                            .find(|r| r.id == id)
+                            .map(|r| (t.id.clone(), r.start))
+                    })
+                    .ok_or("Unknown region ID")?;
+                let s = &mut self.config.studio;
+                s.select_lane_view(crate::studio::TimelineViewMode::Regions);
+                let row = s
+                    .row_for_track(&track_id)
+                    .ok_or("Track is unavailable in Regions")?;
+                s.selected_section = None;
+                s.state.inspector_open = true;
+                s.inspector_scroll = 0.;
+                s.set_region_selection([id].into_iter().collect());
+                if s.state.viewport.page_to(
+                    (start * self.config.fps as f64) as usize,
+                    self.config.duration_in_frames,
+                ) {
+                    s.state.follow_playhead = false;
+                }
+                self.refresh_lane_view();
+                self.select_track(row);
+                (self.config.on_selection)(
+                    &self.config.studio.arrangement,
+                    &self.config.studio.selection,
+                );
             }
             SetViewport { start, span, lane } => {
                 self.config.studio.state.viewport = crate::studio::TimelineViewport::restore(
@@ -436,13 +530,16 @@ impl App<'_, '_> {
                     return Err(error.clone());
                 }
             }
-            ListRegions { track_id } => {
+            ListRegions {
+                track_id,
+                sample_key,
+            } => {
                 if let Some(id) = &track_id
                     && !studio.arrangement.tracks.iter().any(|t| &t.id == id)
                 {
                     return Err("Unknown track".into());
                 }
-                let regions=studio.arrangement.tracks.iter().filter(|t|track_id.as_ref().is_none_or(|id| *id==t.id)).flat_map(|t|t.regions.iter().map(move |r|json!({"id":r.id,"track_id":t.id,"start":r.start,"duration":r.duration,"sample":r.sample}))).collect::<Vec<_>>();
+                let regions=studio.arrangement.tracks.iter().filter(|t|track_id.as_ref().is_none_or(|id| *id==t.id)).flat_map(|t|t.regions.iter().filter(|r|sample_key.as_ref().is_none_or(|k|&r.sample==k)).map(move |r|json!({"id":r.id,"track_id":t.id,"start":r.start,"duration":r.duration,"sample":r.sample}))).collect::<Vec<_>>();
                 return Ok(json!({"regions":regions}));
             }
             GetRegionProperties => {

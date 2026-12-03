@@ -66,6 +66,26 @@ pub enum SessionCommand {
         #[arg(long)]
         scroll: Option<f32>,
     },
+    /// Open Used in, or return to the project media list when no key is given.
+    InspectProjectMedia {
+        key: Option<String>,
+    },
+    /// Audition one original sample, or stop the audition when no key is given.
+    AuditionProjectMedia {
+        key: Option<String>,
+    },
+    SetMediaAutoPreview {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    SetMediaTrackExpanded {
+        track_id: String,
+        #[arg(action=clap::ArgAction::Set)]
+        expanded: bool,
+    },
+    RevealRegion {
+        id: String,
+    },
     /// Read the visible track rows, time range and inspector contents.
     GetVisibleArrangement,
     /// Inspect a pending gesture or field edit. Returns null when idle.
@@ -256,6 +276,8 @@ pub enum SessionCommand {
     },
     /// List project region IDs, track IDs, sources and times, optionally by track.
     ListRegions {
+        #[arg(long)]
+        sample_key: Option<String>,
         #[arg(long)]
         track_id: Option<String>,
     },
