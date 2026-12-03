@@ -40,6 +40,8 @@ pub(crate) enum Control {
     Snap,
     SectionLaunch,
     GridField(crate::musical_controls::GridField),
+    GoToCycleStart,
+    PlayFromCycleStart,
     SetCycleToSelectedRegions,
     ToggleInspector,
     GainDown,

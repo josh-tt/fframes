@@ -315,7 +315,19 @@ impl App<'_, '_> {
             SetSectionLaunchQuantization { quantization } => {
                 self.set_launch_quantization(quantization)?
             }
+            PlayFromCycleStart => self.seek_cycle_start(true)?,
             Seek {
+                cycle_start: true,
+                seconds: None,
+                bar: None,
+                beat: None,
+                section: None,
+            } => self.seek_cycle_start(self.clock.is_playing())?,
+            Seek {
+                cycle_start: true, ..
+            } => return Err("Specify only one seek destination".into()),
+            Seek {
+                cycle_start: false,
                 seconds,
                 bar,
                 beat,

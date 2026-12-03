@@ -496,6 +496,18 @@ impl<'s, 'media> App<'s, 'media> {
         self.clock.set(position * fps, true);
     }
 
+    fn seek_cycle_start(&mut self, playing: bool) -> Result<(), String> {
+        let start = self
+            .config
+            .studio
+            .cycle_range
+            .as_ref()
+            .ok_or("No marked Cycle range")?
+            .start;
+        self.seek_seconds(start, playing);
+        Ok(())
+    }
+
     fn toggle_play(&mut self) {
         self.cancel_section_launch();
         let playing = !self.clock.is_playing();
@@ -1368,6 +1380,8 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Ruler
                     | Control::SectionLaunch
                     | Control::Snap
+                    | Control::GoToCycleStart
+                    | Control::PlayFromCycleStart
                     | Control::SetCycleToSelectedRegions
                     | Control::ToggleInspector
                     | Control::GainDown
@@ -1379,6 +1393,11 @@ impl<'s, 'media> App<'s, 'media> {
             )
         });
         match control {
+            Some(control @ (Control::GoToCycleStart | Control::PlayFromCycleStart)) => {
+                let _ = self.seek_cycle_start(
+                    control == Control::PlayFromCycleStart || self.clock.is_playing(),
+                );
+            }
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
             Some(Control::ToggleInspector) => {
                 self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
@@ -1478,6 +1497,16 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Some(Control::Forward) => {
                 let _ = self.navigate("forward_second");
+            }
+            Some(Control::CycleRuler(mode))
+                if mode != CycleDragMode::Create
+                    && (if cfg!(target_os = "macos") {
+                        self.modifiers.super_key()
+                    } else {
+                        self.modifiers.control_key()
+                    }) =>
+            {
+                let _ = self.seek_cycle_start(self.clock.is_playing());
             }
             Some(control @ Control::CycleRuler(mode)) => {
                 if let Some(ui) = self.studio_layout() {
@@ -2561,6 +2590,7 @@ mod tests {
             bar: Some(2),
             beat: Some(2),
             section: None,
+            cycle_start: false,
         })
         .unwrap();
         assert!(app.config.studio.pending_launch.is_none());
@@ -2657,6 +2687,37 @@ mod tests {
     }
 
     #[test]
+    fn cycle_start_navigation_preserves_transport_and_play_starts_it() {
+        use crate::session::SessionCommand::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        let locate = || Seek {
+            seconds: None,
+            bar: None,
+            beat: None,
+            section: None,
+            cycle_start: true,
+        };
+        assert!(app.session_command(locate()).is_err());
+        assert!(app.session_command(PlayFromCycleStart).is_err());
+        for enabled in [false, true] {
+            app.apply_cycle_range(0.125..2., Some(enabled));
+            for playing in [false, true] {
+                app.seek_seconds(0.75, playing);
+                app.session_command(locate()).unwrap();
+                assert_eq!(app.clock.is_playing(), playing);
+                assert_eq!(app.clock.anchor_position, 0.125 * 30.);
+                app.seek_seconds(0.75, playing);
+                app.session_command(PlayFromCycleStart).unwrap();
+                assert!(app.clock.is_playing());
+                assert_eq!(app.clock.anchor_position, 0.125 * 30.);
+                assert_eq!(app.cycle_enabled, enabled);
+                assert_eq!(app.config.studio.cycle_range, Some(0.125..2.));
+            }
+        }
+    }
+
+    #[test]
     fn disabled_cycle_can_be_moved_and_resized_without_enabling() {
         let scheduler = Scheduler::new(100, 3, false, 0, false);
         let mut app = paused_app(&scheduler);
@@ -2688,6 +2749,7 @@ mod tests {
             bar: None,
             beat: None,
             section: None,
+            cycle_start: false,
         })
         .unwrap();
         assert_eq!(app.clock.position(), 30);

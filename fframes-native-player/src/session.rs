@@ -181,7 +181,7 @@ pub enum SessionCommand {
     },
     /// Seek immediately without changing play/pause or Cycle.
     Seek {
-        #[arg(conflicts_with_all=["bar","beat","section"],required_unless_present_any=["bar","section"])]
+        #[arg(conflicts_with_all=["bar","beat","section","cycle_start"],required_unless_present_any=["bar","section","cycle_start"])]
         seconds: Option<f64>,
         #[arg(long, requires = "beat", conflicts_with = "section")]
         bar: Option<u64>,
@@ -189,7 +189,13 @@ pub enum SessionCommand {
         beat: Option<u64>,
         #[arg(long)]
         section: Option<String>,
+        /// Move to the marked Cycle start, including when Cycle is disabled.
+        #[arg(long, conflicts_with_all=["bar","beat","section"])]
+        #[serde(default)]
+        cycle_start: bool,
     },
+    /// Start or restart playback at the marked Cycle start without changing Cycle.
+    PlayFromCycleStart,
     /// Locate or launch a song section by stable ID.
     LaunchSection {
         id: String,

@@ -1045,6 +1045,8 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             "Set Cycle to Selection",
             142.,
         ),
+        (Control::GoToCycleStart, "Go to Cycle Start", 116.),
+        (Control::PlayFromCycleStart, "Play from Cycle Start", 142.),
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
@@ -2013,6 +2015,11 @@ impl StudioLayout {
             Control::ToggleInspector if model.state.inspector_open => Active,
             Control::Ruler | Control::Snap | Control::SectionLaunch
                 if model.arrangement.music.is_none() =>
+            {
+                Disabled
+            }
+            Control::GoToCycleStart | Control::PlayFromCycleStart
+                if model.cycle_range.is_none() =>
             {
                 Disabled
             }
