@@ -47,7 +47,7 @@ impl App<'_, '_> {
         match command {
             ListProjectMedia => {
                 return Ok(
-                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"keyboard_focus":self.media_focused && self.studio_open && studio.state.media_open,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing,"auditioning_region_id":studio.media_playing_region,"locate_region":studio.media_locate_region,"selected_region_ids":studio.selection,"visible_rows":self.studio_layout().filter(|_|self.studio_open && studio.state.media_open).map(|ui|ui.visible_media_rows(studio)).unwrap_or_default()}),
+                    json!({"samples":studio.project_media.entries(&studio.arrangement),"open":studio.state.media_open,"layout":if studio.media_grid {"grid"}else{"list"},"scroll":studio.media_scroll,"sample_key":studio.media_detail,"keyboard_focus":self.media_focused && self.studio_open && studio.state.media_open,"highlighted_key":studio.media_highlight,"expanded_track_ids":studio.media_expanded,"auto_preview":studio.media_auto_preview,"auditioning":studio.media_playing,"auditioning_region_id":studio.media_playing_region,"locate_region":studio.media_locate_region,"selection_anchor_region_id":studio.media_selection_anchor,"selected_region_ids":studio.selection,"visible_rows":self.studio_layout().filter(|_|self.studio_open && studio.state.media_open).map(|ui|ui.visible_media_rows(studio)).unwrap_or_default()}),
                 );
             }
             GetInteraction => return Ok(interaction()),
@@ -170,6 +170,7 @@ impl App<'_, '_> {
                 } else if s.media_detail.is_some() {
                     s.media_scroll = s.media_list_scroll;
                 }
+                s.media_selection_anchor = None;
                 s.media_detail = key.clone();
                 s.media_expanded = s
                     .project_media
@@ -220,6 +221,7 @@ impl App<'_, '_> {
             }
             RevealRegion {
                 id,
+                selection,
                 audition,
                 locate,
             } => {
@@ -234,6 +236,7 @@ impl App<'_, '_> {
                             .map(|r| (t.id.clone(), r.clone()))
                     })
                     .ok_or("Unknown region ID")?;
+                let (ids, anchor) = studio.reveal_selection(&id, selection)?;
                 let s = &mut self.config.studio;
                 s.select_lane_view(crate::studio::TimelineViewMode::Regions);
                 let start = region.start;
@@ -243,7 +246,8 @@ impl App<'_, '_> {
                 s.selected_section = None;
                 s.state.inspector_open = true;
                 s.inspector_scroll = 0.;
-                s.set_region_selection([id].into_iter().collect());
+                s.set_region_selection(ids);
+                s.media_selection_anchor = anchor;
                 if s.state.viewport.page_to(
                     (start * self.config.fps as f64) as usize,
                     self.config.duration_in_frames,

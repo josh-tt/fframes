@@ -104,6 +104,60 @@ impl ProjectMedia {
     }
 }
 
+impl Studio {
+    pub fn reveal_selection(
+        &self,
+        id: &str,
+        mode: crate::session::RegionSelectionMode,
+    ) -> Result<(std::collections::BTreeSet<String>, Option<String>), String> {
+        use crate::session::RegionSelectionMode::*;
+        let mut ids = match mode {
+            Toggle | AddRange => self.selection.clone(),
+            Replace | Range => Default::default(),
+        };
+        let entry = self.media_detail.as_ref().and_then(|k| {
+            self.project_media
+                .entries(&self.arrangement)
+                .iter()
+                .find(|e| &e.key == k)
+        });
+        let order = entry
+            .into_iter()
+            .flat_map(|e| &e.tracks)
+            .filter(|t| self.media_expanded.contains(&t.track_id))
+            .flat_map(|t| t.placements.iter().map(|r| r.0.as_str()))
+            .collect::<Vec<_>>();
+        let end = order.iter().position(|v| *v == id);
+        let mut anchor = end.map(|_| id.to_owned());
+        match mode {
+            Replace => {
+                ids.insert(id.into());
+            }
+            Toggle => {
+                if !ids.remove(id) {
+                    ids.insert(id.into());
+                }
+            }
+            Range | AddRange => {
+                let end =
+                    end.ok_or("Range selection requires a placement in an expanded Used in track")?;
+                let start = self
+                    .media_selection_anchor
+                    .as_ref()
+                    .and_then(|a| order.iter().position(|v| v == a))
+                    .unwrap_or(end);
+                ids.extend(
+                    order[start.min(end)..=start.max(end)]
+                        .iter()
+                        .map(|v| (*v).to_owned()),
+                );
+                anchor = Some(order[start].to_owned());
+            }
+        }
+        Ok((ids, anchor))
+    }
+}
+
 impl StudioLayout {
     pub fn media_panel(&self) -> Option<Rect> {
         (!self.portrait && self.stage.left > 0.)

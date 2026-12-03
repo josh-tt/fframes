@@ -1605,11 +1605,26 @@ impl<'s, 'media> App<'s, 'media> {
                             expanded: !s.media_expanded.contains(&t.track_id),
                         }
                     }
-                    Control::MediaPlacement(i, j) => RevealRegion {
-                        id: detail.unwrap().tracks[i].placements[j].0.clone(),
-                        audition: true,
-                        locate: s.media_locate_region,
-                    },
+                    Control::MediaPlacement(i, j) => {
+                        use crate::session::RegionSelectionMode::*;
+                        let command = if cfg!(target_os = "macos") {
+                            self.modifiers.super_key()
+                        } else {
+                            self.modifiers.control_key()
+                        };
+                        let selection = match (self.modifiers.shift_key(), command) {
+                            (true, true) => AddRange,
+                            (true, false) => Range,
+                            (false, true) => Toggle,
+                            _ => Replace,
+                        };
+                        RevealRegion {
+                            id: detail.unwrap().tracks[i].placements[j].0.clone(),
+                            selection,
+                            audition: selection == Replace,
+                            locate: selection == Replace && s.media_locate_region,
+                        }
+                    }
                     _ => unreachable!(),
                 };
                 if let Err(e) = self.session_command(cmd) {

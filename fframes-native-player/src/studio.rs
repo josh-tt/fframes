@@ -56,6 +56,7 @@ pub(crate) struct Studio {
     pub project_media: ProjectMedia,
     pub media_grid: bool,
     pub media_detail: Option<String>,
+    pub media_selection_anchor: Option<String>,
     pub media_highlight: Option<String>,
     pub media_list_scroll: f32,
     pub media_expanded: std::collections::BTreeSet<String>,
@@ -268,6 +269,7 @@ impl Studio {
             project_media,
             media_grid: false,
             media_detail: None,
+            media_selection_anchor: None,
             media_highlight: None,
             media_list_scroll: 0.,
             media_expanded: Default::default(),
@@ -634,6 +636,7 @@ impl Studio {
         else {
             return;
         };
+        self.media_selection_anchor = None;
         if toggle {
             if !self.selection.remove(&id) {
                 self.selection.insert(id);
@@ -649,6 +652,7 @@ impl Studio {
     }
 
     pub fn set_region_selection(&mut self, ids: std::collections::BTreeSet<String>) {
+        self.media_selection_anchor = None;
         if self.selection != ids {
             self.inspector_rows.take();
             self.inspector_scroll = 0.;
@@ -3701,6 +3705,7 @@ mod tests {
             project_media: Default::default(),
             media_grid: false,
             media_detail: None,
+            media_selection_anchor: None,
             media_highlight: None,
             media_list_scroll: 0.,
             media_expanded: Default::default(),
@@ -3749,6 +3754,44 @@ mod tests {
         assert_eq!(model.selected_region_cycle(), Some(0.5..2.375));
     }
 
+    #[test]
+    fn used_in_selection_ranges_follow_expanded_tracks_and_keep_their_anchor() {
+        use crate::session::RegionSelectionMode::*;
+        let mut m = studio();
+        for (id, start) in [("a", 3.), ("b", 2.), ("c", 1.)] {
+            m.arrangement.tracks.push(fframes::SampleLane {
+                id: id.into(),
+                name: id.into(),
+                state: Default::default(),
+                regions: vec![fframes::SampleRegion {
+                    id: id.into(),
+                    start,
+                    duration: 0.1,
+                    sample: "kick".into(),
+                    mix: Default::default(),
+                }],
+            });
+        }
+        m.media_detail = Some("kick".into());
+        m.media_expanded = ["a".into(), "c".into()].into();
+        let select = |m: &mut Studio, id, mode| {
+            let (ids, anchor) = m.reveal_selection(id, mode).unwrap();
+            m.set_region_selection(ids);
+            m.media_selection_anchor = anchor;
+        };
+        select(&mut m, "c", Replace);
+        select(&mut m, "a", Range);
+        assert_eq!(m.selection, ["a".into(), "c".into()].into());
+        assert_eq!(m.media_selection_anchor.as_deref(), Some("c"));
+        assert!(m.reveal_selection("b", Range).is_err());
+        select(&mut m, "c", Range);
+        assert_eq!(m.selection, ["c".into()].into());
+        select(&mut m, "c", Toggle);
+        assert!(m.selection.is_empty());
+        m.selection.insert("other".into());
+        select(&mut m, "a", AddRange);
+        assert_eq!(m.selection, ["other".into(), "a".into(), "c".into()].into());
+    }
     #[test]
     fn snapped_group_drag_preserves_timing_and_undo_across_tracks() {
         let mut model = studio();

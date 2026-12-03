@@ -50,6 +50,16 @@ pub enum ViewportAction {
     Reset,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum RegionSelectionMode {
+    #[default]
+    Replace,
+    Toggle,
+    Range,
+    AddRange,
+}
+
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
@@ -96,6 +106,10 @@ pub enum SessionCommand {
     /// Select and reveal a region, optionally auditioning it or locating the playhead.
     RevealRegion {
         id: String,
+        /// Range modes follow expanded tracks in the inspected sample's Used in list.
+        #[arg(long, value_enum, default_value = "replace")]
+        #[serde(default)]
+        selection: RegionSelectionMode,
         #[arg(long)]
         #[serde(default)]
         audition: bool,

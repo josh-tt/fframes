@@ -67,7 +67,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-media-auto-preview BOOL` | Audition when opening sample details. Defaults off. |
 | `set-media-track-expanded TRACK_ID BOOL` | Expand or collapse placements on a track in Used in. |
 | `set-media-locate-region BOOL` | Set whether clicking a placement in Used in moves the playhead. Defaults off. |
-| `reveal-region ID [--audition] [--locate]` | Select and reveal a placement. Optionally audition its processed audio in isolation and/or seek to its exact start preserving play/pause. |
+| `reveal-region ID [--selection MODE] [--audition] [--locate]` | Select and reveal a placement. Modes are replace, toggle, range and add-range. Range follows expanded Used in rows from selection_anchor_region_id. Optionally audition its processed audio in isolation and/or seek to its exact start preserving play/pause. |
 | `list-regions [--track-id ID] [--sample-key KEY]` | Region IDs, owning track IDs, source keys, start and duration. |
 | `get-region-properties` | Full selected regions and the current inspector rows with indices, labels, displayed values and actionability. |
 | `list-lanes [--lane N] [--at SECONDS] [--start SECONDS] [--end SECONDS]` | Packed display lanes and contributing clips. Use a point or a half-open interval. Display-only clips can have null region IDs. |
