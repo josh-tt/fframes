@@ -272,6 +272,9 @@ fn read_sample(resampler: Option<&SincResampler>, channel: &[f32], position: f64
     }
 }
 
+/// An immutable replacement prepared independently of the active mixer.
+pub struct PreparedSourceSwap<'m>(PreparedTrack<'m>);
+
 struct PreparedTrack<'m> {
     muted: bool,
     region_id: Option<String>,
@@ -722,6 +725,67 @@ impl<'m> AudioMixer<'m> {
         self.next_raw = None;
     }
 
+    /// Prepare replacements on a worker. Decoding, resampling tables and region effects
+    /// must all be ready before publishing anything to the playback feeder.
+    pub fn prepare_source_swaps(
+        regions: impl Iterator<Item = crate::SampleRegion>,
+        media: Option<&'m dyn MediaProvider<'m>>,
+        rate: usize,
+        total: usize,
+        declick: bool,
+    ) -> std::collections::HashMap<String, PreparedSourceSwap<'m>> {
+        let at = |s: f64| AudioTimelineSamples::from_usize((s * rate as f64).round() as usize);
+        let tracks = regions
+            .map(|r| crate::ResolvedAudioTrack {
+                muted: false,
+                range: at(r.start)..at(r.start + r.duration),
+                file: r.sample,
+                mix: r.mix,
+                region_id: Some(r.id),
+            })
+            .collect();
+        Self::new(
+            Some(&ResolvedAudioMap(tracks)),
+            media,
+            rate,
+            0..total,
+            total,
+            AudioMixOptions {
+                limiter: None,
+                declick,
+                ..Default::default()
+            },
+        )
+        .tracks
+        .into_iter()
+        .map(|t| (t.region_id.clone().unwrap(), PreparedSourceSwap(t)))
+        .collect()
+    }
+
+    /// Install ready sources while preserving the current hit and the limiter's queued signal.
+    /// A discontinuity starts a new traversal, including when Cycle wraps inside a region.
+    pub fn install_source_swaps(
+        &mut self,
+        ready: &mut std::collections::HashMap<String, PreparedSourceSwap<'m>>,
+        position: usize,
+        continuous: bool,
+    ) {
+        if ready.is_empty() {
+            return;
+        }
+        let raw = self.next_raw.unwrap_or(position);
+        for track in &mut self.tracks {
+            let Some(id) = &track.region_id else { continue };
+            let sounding =
+                continuous && track.range.start < raw.max(position) && position < track.range.end;
+            if !sounding && let Some(PreparedSourceSwap(mut new)) = ready.remove(id) {
+                new.muted = track.muted;
+                new.duck_under = std::mem::take(&mut track.duck_under);
+                *track = new;
+            }
+        }
+    }
+
     /// Apply committed placement gains to prepared audio on the mixer thread.
     pub fn set_region_gains(&mut self, gains: &std::collections::HashMap<String, f32>) {
         for track in &mut self.tracks {
@@ -1031,6 +1095,63 @@ mod tests {
             declick: false,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn live_roll_finishes_current_hit_and_retriggers_on_cycle() {
+        let bank = crate::ProjectAudioBank::default();
+        bank.insert("old".into(), audio(vec![0.5; RATE], RATE as u32));
+        let region = |id: &str, start: f64, sample: &str| crate::SampleRegion {
+            id: id.into(),
+            start,
+            duration: 0.25,
+            sample: sample.into(),
+            mix: Default::default(),
+        };
+        let project = crate::SampleArrangement {
+            tracks: vec![crate::SampleLane {
+                id: "t".into(),
+                name: "t".into(),
+                state: Default::default(),
+                regions: vec![region("a", 0., "old"), region("b", 0.25, "old")],
+            }],
+            ..Default::default()
+        };
+        let map = project
+            .append_to(AudioMap::none())
+            .resolve_with_scenes(
+                None,
+                &TimeBase {
+                    fps: 30,
+                    sample_rate: RATE,
+                },
+                |_| Ok(1.),
+            )
+            .unwrap()
+            .unwrap();
+        let mut live = AudioMixer::new(Some(&map), Some(&bank), RATE, 0..RATE, RATE, no_master());
+        let mut left = [0.; 128];
+        let mut right = [0.; 128];
+        live.render(0, &mut left, &mut right);
+        assert!(left.iter().all(|s| *s == 0.5));
+        bank.insert("new".into(), audio(vec![0.125; RATE], RATE as u32));
+        let mut ready = AudioMixer::prepare_source_swaps(
+            [region("a", 0., "new"), region("b", 0.25, "new")].into_iter(),
+            Some(&bank),
+            RATE,
+            RATE,
+            false,
+        );
+        live.install_source_swaps(&mut ready, 128, true);
+        assert!(ready.contains_key("a") && !ready.contains_key("b"));
+        live.render(128, &mut left, &mut right);
+        assert!(left.iter().all(|s| *s == 0.5));
+        live.render(RATE / 4, &mut left, &mut right);
+        assert!(left.iter().all(|s| *s == 0.125));
+        live.install_source_swaps(&mut ready, 0, false);
+        assert!(ready.is_empty());
+        live.render(0, &mut left, &mut right);
+        assert!(left.iter().all(|s| *s == 0.125));
     }
 
     #[test]

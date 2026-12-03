@@ -349,3 +349,67 @@ impl<'a, const N: usize> MediaProvider<'a> for CombinedMediaProvider<'a, N> {
         }
     }
 }
+
+/// A project-owned bank. Published sample buffers keep stable addresses until the project closes,
+/// so the audio feeder can finish an old voice while the UI publishes its replacement.
+#[derive(Default)]
+pub struct ProjectAudioBank {
+    samples: elsa::sync::FrozenVec<Box<(String, AudioData<'static>)>>,
+    index: std::sync::RwLock<HashMap<String, usize>>,
+}
+impl Debug for ProjectAudioBank {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProjectAudioBank")
+            .field("samples", &self.samples.len())
+            .finish()
+    }
+}
+impl ProjectAudioBank {
+    pub fn insert(&self, key: String, data: AudioData<'static>) {
+        let mut index = self.index.write().unwrap();
+        let n = self.samples.push_get_index(Box::new((key.clone(), data)));
+        index.insert(key, n);
+    }
+    pub fn get(&self, key: &str) -> Option<&AudioData<'static>> {
+        let n = *self.index.read().unwrap().get(key)?;
+        self.samples.get(n).map(|(_, data)| data)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+}
+impl<'a> MediaProvider<'a> for ProjectAudioBank {
+    fn resolve_audio(&'a self, name: &str) -> Option<&'a AudioData<'a>> {
+        self.get(name)
+    }
+
+    fn resolve_image(&'a self, _name: &str) -> Option<&'a media::ImageData<'a>> {
+        None
+    }
+
+    fn resolve_subtitles(&'a self, _name: &str) -> Option<&'a media::Subtitles> {
+        None
+    }
+
+    fn resolve_video(&'a self, _name: &str) -> Option<&'a VideoMedia> {
+        None
+    }
+
+    fn get_all_audio_data(&self) -> Vec<(&AudioData<'_>, &str)> {
+        self.index
+            .read()
+            .unwrap()
+            .values()
+            .filter_map(|&n| self.samples.get(n))
+            .map(|(key, data)| (data, key.as_str()))
+            .collect()
+    }
+    fn populate_font_source(&'a self, _font_source: &mut dyn FontSource) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn populate_image_source(
+        &'a self,
+        _image_data: &mut HashMap<String, Arc<usvgr::PreloadedImageData>>,
+    ) {
+    }
+}

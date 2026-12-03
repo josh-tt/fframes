@@ -1,5 +1,8 @@
 //! Choose replacements once per source, stage their files, then publish one document revision.
-use super::{Workspace, document, library::Source};
+use super::{
+    Workspace, document,
+    library::{Catalog, Source},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -8,13 +11,39 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) struct RollInput {
+    session: String,
+    original: Vec<u8>,
+    doc: document::Document,
+    root: PathBuf,
+    track: String,
+    selected: Vec<(String, String)>,
+    catalog: Arc<Catalog>,
+    mode: String,
+    scopes: Vec<Source>,
+    media: Arc<fframes::ProjectAudioBank>,
+}
+pub(crate) struct PreparedRoll {
+    session: String,
+    original: Vec<u8>,
+    doc: document::Document,
+    scopes: Vec<Source>,
+    chosen: Vec<Source>,
+    staged: Vec<(
+        tempfile::NamedTempFile,
+        PathBuf,
+        String,
+        fframes::AudioData<'static>,
+    )>,
+    result: Value,
+}
 impl Workspace {
-    pub fn roll(
-        &mut self,
+    pub(crate) fn roll_input(
+        &self,
         track: &str,
         entire: bool,
         regions: &[String],
-    ) -> document::Result<Value> {
+    ) -> document::Result<RollInput> {
         if entire && !regions.is_empty() {
             return Err("Specify either the entire track or explicit region IDs".into());
         }
@@ -49,19 +78,56 @@ impl Workspace {
         if !approved || scopes.is_empty() {
             return Err("Assign an approved library pool first".into());
         }
-        for s in scopes {
-            let l = self.catalog.get(&s.library)?;
+        Ok(RollInput {
+            session: self.session.clone(),
+            original: song.bytes.clone(),
+            doc: song.doc.clone(),
+            root: song.path.parent().unwrap().to_owned(),
+            track: track.into(),
+            selected,
+            catalog: self.catalog.clone(),
+            mode: mode.into(),
+            scopes: scopes.to_vec(),
+            media: song.media.clone(),
+        })
+    }
+    pub fn roll(
+        &mut self,
+        track: &str,
+        entire: bool,
+        regions: &[String],
+    ) -> document::Result<Value> {
+        let job = self.roll_input(track, entire, regions)?.prepare()?;
+        self.finish_roll(job)
+    }
+}
+impl RollInput {
+    pub(crate) fn prepare(self) -> document::Result<PreparedRoll> {
+        let Self {
+            session,
+            original: original_bytes,
+            mut doc,
+            root,
+            track,
+            selected,
+            catalog,
+            mode,
+            media,
+            scopes,
+        } = self;
+        for s in &scopes {
+            let l = catalog.get(&s.library)?;
             if !l.root.join(&s.path).is_dir() {
                 return Err("Assigned library folder is offline".into());
             }
         }
         let mut candidates = vec![];
-        for l in &self.catalog.libraries {
+        for l in &catalog.libraries {
             for f in &l.files {
                 if scopes
                     .iter()
                     .any(|s| s.library == l.id && super::library::under(f, &s.path))
-                    && self.catalog.owns(l, f)
+                    && catalog.owns(l, f)
                 {
                     candidates.push(Source {
                         library: l.id.clone(),
@@ -70,22 +136,20 @@ impl Workspace {
                 }
             }
         }
-        let mut doc = song.doc.clone();
-        let root = song.path.parent().unwrap();
         let samples = root.join("Samples");
         if samples.canonicalize().ok().as_ref() != Some(&samples) {
             return Err("Missing or invalid project Samples folder".into());
         }
         let mut staged = Vec::new();
+        let mut chosen = vec![];
         let mut replacements = BTreeMap::new();
         for old in selected.iter().map(|(_, s)| s).collect::<BTreeSet<_>>() {
-            let a = song
-                .doc
+            let a = doc
                 .assets
                 .iter()
                 .find(|a| a.id == *old)
                 .ok_or("Missing original asset")?;
-            let original = fs::read(document::checked_file(root, a)?)
+            let original = fs::read(document::checked_file(&root, a)?)
                 .map_err(|e| format!("Original sample unavailable: {e}"))?;
             let mut choices = candidates
                 .iter()
@@ -99,7 +163,7 @@ impl Workspace {
                 getrandom::fill(&mut rand).map_err(|e| e.to_string())?;
                 let n = (u64::from_le_bytes(rand) % choices.len() as u64) as usize;
                 let source = choices.swap_remove(n);
-                let Ok(path) = self.candidate_path(Some(track), None, source) else {
+                let Ok(path) = catalog.indexed_path(source) else {
                     continue;
                 };
                 if fs::metadata(&path).is_ok_and(|m| m.len() == original.len() as u64)
@@ -109,9 +173,10 @@ impl Workspace {
                 }
                 break (source.clone(), path);
             };
+            chosen.push(source.clone());
             let reuse = doc.assets.iter().find(|a| {
                 a.origin.as_ref() == Some(&source)
-                    && (song.media.audio.contains_key(&a.name)
+                    && (media.get(&a.name).is_some()
                         || staged.iter().any(|(_, _, key, _)| key == &a.name))
                     && a.id != *old
             });
@@ -140,6 +205,7 @@ impl Workspace {
             };
             replacements.insert(old.clone(), new);
         }
+        let ids: BTreeSet<_> = selected.iter().map(|(id, _)| id).collect();
         let mut changes = vec![];
         for r in &mut doc
             .arrangement
@@ -149,13 +215,46 @@ impl Workspace {
             .unwrap()
             .regions
         {
-            if entire || ids.contains(&r.id) {
+            if ids.contains(&r.id) {
                 let new = &replacements[&r.sample];
                 changes.push(json!({"region_id":r.id,"old_asset_id":r.sample,"new_asset_id":new}));
                 r.sample = new.clone();
             }
         }
-        let before = self.revision()?;
+        Ok(PreparedRoll {
+            session,
+            original: original_bytes,
+            doc,
+            scopes,
+            chosen,
+            staged,
+            result: json!({"track_id":track,"scope":mode,"changes":changes}),
+        })
+    }
+}
+impl Workspace {
+    pub(crate) fn finish_roll(&mut self, prepared: PreparedRoll) -> document::Result<Value> {
+        let PreparedRoll {
+            session,
+            original,
+            doc,
+            chosen,
+            staged,
+            result,
+            scopes,
+        } = prepared;
+        if self.session != session || self.song()?.bytes != original {
+            return Err("Project changed while preparing Roll. Try again.".into());
+        }
+        let (_, current, approved) = self.resolved(result["track_id"].as_str(), None)?;
+        if !approved || current != scopes {
+            return Err("Library assignment changed during Roll".into());
+        }
+        for source in &chosen {
+            self.catalog.indexed_path(source)?;
+        }
+        let mut before = self.revision()?;
+        before.source_swap = true;
         let song = self.current.as_mut().unwrap();
         let mut published: Vec<PathBuf> = vec![];
         let mut audio = vec![];
@@ -173,10 +272,12 @@ impl Workspace {
             }
             return Err(e);
         }
-        Arc::make_mut(&mut song.media).audio.extend(audio);
+        for (name, data) in audio {
+            song.media.insert(name, data);
+        }
         self.undo.push(before);
         self.redo.clear();
-        self.reload = true;
-        Ok(json!({"track_id":track,"scope":mode,"changes":changes}))
+
+        Ok(result)
     }
 }

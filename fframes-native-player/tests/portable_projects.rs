@@ -51,7 +51,7 @@ fn imported_assets_survive_moves_missing_files_and_independent_save_as() {
         .join(&w.song().unwrap().doc.assets[0].path);
     fs::remove_file(p).unwrap();
     w.open(Loaded::open(&root.join("Moved")).unwrap()).unwrap();
-    assert!(w.song().unwrap().media.audio.is_empty());
+    assert!(w.song().unwrap().media.is_empty());
     assert!(w.place(&asset, &track, 1.).is_err());
     let replacement = root.join("different.wav");
     wave(&replacement, 400);
@@ -65,8 +65,8 @@ fn imported_assets_survive_moves_missing_files_and_independent_save_as() {
         Loaded::open(&root.join("Copy"))
             .unwrap()
             .media
-            .audio
-            .contains_key("kick.wav")
+            .get("kick.wav")
+            .is_some()
     );
 }
 
@@ -179,7 +179,7 @@ fn library_pools_are_scoped_portable_and_undoable() {
     );
     let loaded = Loaded::open(&song).unwrap();
     assert_eq!(loaded.doc.assets[0].origin, Some(src("Kick/hit.wav")));
-    assert!(!loaded.media.audio.is_empty());
+    assert!(!loaded.media.is_empty());
     let mut other = Workspace::new(root.join("other")).unwrap();
     other.open(loaded).unwrap();
     assert_eq!(other.pool_info(Some(&t), None).unwrap()["approved"], false);
@@ -262,7 +262,9 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
     assert_eq!(w.song().unwrap().bytes, original);
     wave(&folder.join("two.wav"), 300);
     w.register_library(&folder).unwrap();
+    w.begin_generation();
     let change = w.roll(&t, false, &[a, b]).unwrap();
+    assert!(!w.needs_reload());
     let changes = change["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 2);
     assert_eq!(changes[0]["new_asset_id"], changes[1]["new_asset_id"]);
@@ -280,8 +282,10 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
     fs::rename(&folder, dir.join("offline")).unwrap();
     assert!(w.roll(&t, true, &[]).is_err());
     w.replay(false).unwrap();
+    assert!(!w.needs_reload());
     check(&w, &old);
     w.replay(true).unwrap();
+    assert!(!w.needs_reload());
     check(&w, &new);
     assert_eq!(
         Loaded::open(&dir.join("Song"))

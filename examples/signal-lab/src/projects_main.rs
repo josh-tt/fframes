@@ -66,9 +66,7 @@ struct Song {
     workspace: Shared,
 }
 impl Song {
-    fn snapshot(
-        w: &Shared,
-    ) -> std::result::Result<(Self, Arc<DynamicMediaProvider<'static>>, f32), String> {
+    fn snapshot(w: &Shared) -> std::result::Result<(Self, Arc<ProjectAudioBank>, f32), String> {
         let state = w.lock().unwrap();
         let (title, seconds, arr, media, gain) = if let Some(s) = &state.current {
             (
@@ -211,7 +209,7 @@ fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
         let s = document::Loaded::open(&document)?;
         for r in s.doc.arrangement.tracks.iter().flat_map(|t| &t.regions) {
             let a = s.doc.assets.iter().find(|a| a.id == r.sample).unwrap();
-            if !s.media.audio.contains_key(&a.name) {
+            if s.media.get(&a.name).is_none() {
                 return Err(format!("Missing sample {}", a.name).into());
             }
         }

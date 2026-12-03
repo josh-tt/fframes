@@ -2,6 +2,10 @@ use super::*;
 use crate::projects::{MenuAction, Shared, document};
 use crate::session::{Reply, SessionCommand};
 use serde_json::json;
+pub(super) struct PendingRoll {
+    worker: std::thread::JoinHandle<Result<crate::projects::PreparedRoll, String>>,
+    reply: Option<std::sync::mpsc::Sender<Reply>>,
+}
 pub(crate) struct Resume {
     session: String,
     state: crate::studio::TimelineViewState,
@@ -24,6 +28,90 @@ pub(crate) struct Resume {
     inspector: f32,
 }
 impl App<'_, '_> {
+    pub(super) fn start_roll(
+        &mut self,
+        track: String,
+        entire: bool,
+        regions: Vec<String>,
+        reply: Option<std::sync::mpsc::Sender<Reply>>,
+    ) -> Result<(), String> {
+        if self.pending_roll.is_some() {
+            return Err("A Roll is already being prepared".into());
+        }
+        let ws = self
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .ok_or("Open a song first")?;
+        let job = ws.lock().unwrap().roll_input(&track, entire, &regions)?;
+        self.pending_roll = Some(PendingRoll {
+            worker: std::thread::spawn(move || job.prepare()),
+            reply,
+        });
+        Ok(())
+    }
+    pub(super) fn finish_ready_roll(&mut self) {
+        if !self
+            .pending_roll
+            .as_ref()
+            .is_some_and(|r| r.worker.is_finished())
+        {
+            return;
+        }
+        let pending = self.pending_roll.take().unwrap();
+        let result = (|| {
+            let prepared = pending.worker.join().map_err(|_| "Roll worker stopped")??;
+            let host = self
+                .config
+                .studio
+                .workspace
+                .clone()
+                .ok_or("Project closed")?;
+            let mut ws = host.lock().unwrap();
+            let result = ws.finish_roll(prepared)?;
+            self.install_source_swap(&ws)?;
+            Ok(result)
+        })();
+        self.region_save_error = result.as_ref().err().cloned();
+        self.needs_redraw = true;
+        if let Some(reply) = pending.reply {
+            let _ = reply.send(result);
+        }
+    }
+    pub(super) fn install_source_swap(
+        &mut self,
+        w: &crate::projects::Workspace,
+    ) -> Result<(), String> {
+        let song = w.song()?;
+        let project = song.doc.translate(&song.doc.arrangement, false)?;
+        let studio = &mut self.config.studio;
+        #[cfg(feature = "audio")]
+        if let Some(audio) = self.audio {
+            let old: std::collections::HashMap<_, _> = studio
+                .arrangement
+                .tracks
+                .iter()
+                .flat_map(|t| &t.regions)
+                .map(|r| (&r.id, &r.sample))
+                .collect();
+            audio.swap_sources(
+                project
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.regions)
+                    .filter(|r| old.get(&r.id) != Some(&&r.sample))
+                    .cloned(),
+            );
+        }
+        studio.project_media = crate::studio::ProjectMedia::from_provider(self.config.media);
+        for a in &song.doc.assets {
+            studio.project_media.declare(&a.name, &a.id);
+        }
+        studio.install_edit(project, self.config.media);
+        self.needs_redraw = true;
+        Ok(())
+    }
     pub(crate) fn capture_workspace(&self, session: String) -> Resume {
         let s = &self.config.studio;
         Resume {
@@ -161,7 +249,11 @@ impl App<'_, '_> {
                 track,
                 entire_track,
                 region,
-            } => return w.roll(&track, entire_track, &region),
+            } => {
+                drop(w);
+                self.start_roll(track, entire_track, region, None)?;
+                return Ok(json!({"preparing":true}));
+            }
             RegisterLibrary { path } => {
                 created = Some(w.start_scan(&path)?);
                 w.refresh_browser()?;
@@ -361,6 +453,12 @@ impl App<'_, '_> {
                 .and_then(|i| self.config.studio.arrangement.tracks.get(i))
                 .map(|t| &t.id)
         );
+        #[cfg(feature = "audio")]
+        {
+            value["audio_unfilled_frames"] = json!(self.audio.map(|audio| audio.unfilled_frames()));
+        }
+        value["preview_generation"] = json!(self.generation);
+        value["roll_preparing"] = json!(self.pending_roll.is_some());
         value["file_menu_open"] = json!(self.config.studio.file_menu);
         value["created_id"] = json!(created);
         Ok(value)

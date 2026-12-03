@@ -54,8 +54,10 @@ impl Audition {
 struct Shared {
     audition: Mutex<Option<Audition>>,
     audition_active: AtomicBool,
+    unfilled_frames: AtomicU64,
     control: Mutex<Control>,
     feeder_wakeup: Condvar,
+    prepare_wakeup: Condvar,
     /// Read by the audio callback without a lock. Both change under `control`.
     playing: AtomicBool,
     /// Bumped on every seek. The callback discards samples of earlier epochs.
@@ -84,6 +86,9 @@ struct Control {
     refill: usize,
     shutdown: bool,
     muted: Option<std::collections::HashSet<String>>,
+    swap_serial: u64,
+    swaps: std::collections::HashMap<String, (u64, fframes::SampleRegion)>,
+    swap_versions: std::collections::HashMap<String, u64>,
     edits: std::collections::HashMap<String, fframes::SampleRegion>,
 }
 
@@ -140,6 +145,7 @@ impl AudioOutput {
         let shared = Arc::new(Shared {
             audition: Mutex::new(None),
             audition_active: AtomicBool::new(false),
+            unfilled_frames: AtomicU64::new(0),
             control: Mutex::new(Control {
                 cycle_enabled: false,
                 cycle_samples: None,
@@ -149,9 +155,13 @@ impl AudioOutput {
                 refill: 0,
                 shutdown: false,
                 muted: None,
+                swaps: Default::default(),
+                swap_serial: 0,
+                swap_versions: Default::default(),
                 edits: Default::default(),
             }),
             feeder_wakeup: Condvar::new(),
+            prepare_wakeup: Condvar::new(),
             playing: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
             previous_until: AtomicU64::new(0),
@@ -249,6 +259,19 @@ impl AudioOutput {
         self.shared.feeder_wakeup.notify_all();
     }
 
+    pub(crate) fn swap_sources(&self, regions: impl Iterator<Item = fframes::SampleRegion>) {
+        let mut control = self.shared.lock();
+        control.swap_serial += 1;
+        let serial = control.swap_serial;
+        for r in regions {
+            control.edits.remove(&r.id);
+            control.swap_versions.insert(r.id.clone(), serial);
+            control.swaps.insert(r.id.clone(), (serial, r));
+        }
+        drop(control);
+        self.shared.prepare_wakeup.notify_all();
+    }
+
     pub(crate) fn edit_regions(
         &self,
         regions: impl Iterator<Item = fframes::SampleRegion>,
@@ -256,7 +279,11 @@ impl AudioOutput {
     ) {
         let mut control = self.shared.lock();
         control.muted = Some(muted);
-        control.edits.extend(regions.map(|r| (r.id.clone(), r)));
+        for r in regions {
+            control.swap_versions.remove(&r.id);
+            control.swaps.remove(&r.id);
+            control.edits.insert(r.id.clone(), r);
+        }
         drop(control);
         self.shared.feeder_wakeup.notify_all();
     }
@@ -298,12 +325,16 @@ impl AudioOutput {
         drop(slot);
         drop(old);
     }
+    pub(crate) fn unfilled_frames(&self) -> u64 {
+        self.shared.unfilled_frames.load(Ordering::Relaxed)
+    }
     pub(crate) fn audition_active(&self) -> bool {
         self.shared.audition_active.load(Ordering::Acquire)
     }
 
     pub(crate) fn shutdown(&self) {
         self.shared.lock().shutdown = true;
+        self.shared.prepare_wakeup.notify_all();
         self.shared.feeder_wakeup.notify_all();
     }
 
@@ -338,88 +369,140 @@ impl AudioOutput {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let capacity = producer.buffer().capacity();
 
-        loop {
-            let (position, cycle_enabled, cycle_range, boundary, epoch, edits, muted) = {
-                let mut control = self.shared.lock();
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            scope.spawn(move || {
                 loop {
-                    if control.shutdown {
+                    let jobs = {
+                        let mut c = self.shared.lock();
+                        while !c.shutdown && c.swaps.is_empty() {
+                            c = self
+                                .shared
+                                .prepare_wakeup
+                                .wait(c)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        }
+                        if c.shutdown {
+                            return;
+                        }
+                        std::mem::take(&mut c.swaps)
+                    };
+                    let versions: std::collections::HashMap<_, _> =
+                        jobs.iter().map(|(id, (v, _))| (id.clone(), *v)).collect();
+                    let prepared = AudioMixer::prepare_source_swaps(
+                        jobs.into_values().map(|(_, r)| r),
+                        ctx.media_source,
+                        self.sample_rate,
+                        total_samples as usize,
+                        mix_options.declick,
+                    );
+                    if tx.send((versions, prepared)).is_err() {
                         return;
                     }
-                    if let Some(launch) = control.launch
-                        && control.feed_position >= launch.boundary
-                    {
-                        control.feed_position = launch.destination;
-                        control.cycle_samples = launch.cycle;
-                        control.cycle_enabled = launch.cycle.is_some();
-                        control.launch = None;
-                        control.launch_prefetched = true;
-                    }
-                    let has_more = control.cycle_enabled || control.feed_position < total_samples;
-                    let queued = capacity - producer.slots();
-                    if self.shared.playing.load(Ordering::Acquire)
-                        && has_more
-                        && producer.slots() >= CHUNK
-                        && (queued < self.shared.target_len || control.refill > 0)
-                    {
-                        break;
-                    }
-                    control = self
-                        .shared
-                        .feeder_wakeup
-                        .wait(control)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
-                (
-                    control.feed_position,
-                    control.cycle_enabled,
-                    control.cycle_samples,
-                    control.launch.map(|l| l.boundary),
-                    self.shared.epoch.load(Ordering::Acquire),
-                    std::mem::take(&mut control.edits),
-                    control.muted.take(),
-                )
-            };
+            });
+            let mut waiting = std::collections::HashMap::new();
+            let mut versions = std::collections::HashMap::new();
+            let mut previous = None;
+            loop {
+                let (position, cycle_enabled, cycle_range, boundary, epoch, edits, muted) = {
+                    let mut control = self.shared.lock();
+                    loop {
+                        if control.shutdown {
+                            return;
+                        }
+                        if let Some(launch) = control.launch
+                            && control.feed_position >= launch.boundary
+                        {
+                            control.feed_position = launch.destination;
+                            control.cycle_samples = launch.cycle;
+                            control.cycle_enabled = launch.cycle.is_some();
+                            control.launch = None;
+                            control.launch_prefetched = true;
+                        }
+                        let has_more =
+                            control.cycle_enabled || control.feed_position < total_samples;
+                        let queued = capacity - producer.slots();
+                        if self.shared.playing.load(Ordering::Acquire)
+                            && has_more
+                            && producer.slots() >= CHUNK
+                            && (queued < self.shared.target_len || control.refill > 0)
+                        {
+                            break;
+                        }
+                        control = self
+                            .shared
+                            .feeder_wakeup
+                            .wait(control)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                    (
+                        control.feed_position,
+                        control.cycle_enabled,
+                        control.cycle_samples,
+                        control.launch.map(|l| l.boundary),
+                        self.shared.epoch.load(Ordering::Acquire),
+                        std::mem::take(&mut control.edits),
+                        control.muted.take(),
+                    )
+                };
 
-            if !edits.is_empty() {
-                mixer.update_regions(&edits, ctx.media_source);
-            }
-            if let Some(muted) = muted {
-                mixer.set_muted_regions(&muted);
-            }
-            let (timeline_sample, len) = sample_block(
-                position,
-                total_samples,
-                cycle_enabled,
-                cycle_range,
-                boundary,
-            );
-
-            // The mixer keeps limiter state between consecutive chunks and resets it on seeks.
-            mixer.render(
-                timeline_sample as usize,
-                &mut left[..len],
-                &mut right[..len],
-            );
-
-            let mut control = self.shared.lock();
-            // The wait above leaves at least a chunk of room in the ring.
-            if self.shared.epoch.load(Ordering::Acquire) == epoch
-                && control.launch.map(|l| l.boundary) == boundary
-                && let Ok(chunk) = producer.write_chunk_uninit(len)
-            {
-                let samples = left[..len].iter().zip(&right[..len]).enumerate().map(
-                    |(i, (&left, &right))| Sample {
-                        left,
-                        right,
-                        epoch,
-                        position: position + i as u64,
-                    },
+                for (v, batch) in rx.try_iter() {
+                    versions.extend(v);
+                    waiting.extend(batch);
+                }
+                if !waiting.is_empty() {
+                    let c = self.shared.lock();
+                    waiting.retain(|id, _| {
+                        c.swap_versions
+                            .get(id)
+                            .is_some_and(|v| Some(v) == versions.get(id))
+                    });
+                }
+                if !edits.is_empty() {
+                    mixer.update_regions(&edits, ctx.media_source);
+                }
+                if let Some(muted) = muted {
+                    mixer.set_muted_regions(&muted);
+                }
+                let (timeline_sample, len) = sample_block(
+                    position,
+                    total_samples,
+                    cycle_enabled,
+                    cycle_range,
+                    boundary,
                 );
-                let count = chunk.fill_from_iter(samples);
-                control.feed_position += count as u64;
-                control.refill = control.refill.saturating_sub(count);
+
+                let continuous = previous == Some((epoch, timeline_sample));
+                mixer.install_source_swaps(&mut waiting, timeline_sample as usize, continuous);
+                previous = Some((epoch, timeline_sample + len as u64));
+                // The mixer keeps limiter state between consecutive chunks and resets it on seeks.
+                mixer.render(
+                    timeline_sample as usize,
+                    &mut left[..len],
+                    &mut right[..len],
+                );
+
+                let mut control = self.shared.lock();
+                // The wait above leaves at least a chunk of room in the ring.
+                if self.shared.epoch.load(Ordering::Acquire) == epoch
+                    && control.launch.map(|l| l.boundary) == boundary
+                    && let Ok(chunk) = producer.write_chunk_uninit(len)
+                {
+                    let samples = left[..len].iter().zip(&right[..len]).enumerate().map(
+                        |(i, (&left, &right))| Sample {
+                            left,
+                            right,
+                            epoch,
+                            position: position + i as u64,
+                        },
+                    );
+                    let count = chunk.fill_from_iter(samples);
+                    control.feed_position += count as u64;
+                    control.refill = control.refill.saturating_sub(count);
+                }
             }
-        }
+        });
     }
 }
 
@@ -446,6 +529,7 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                     .load(Ordering::Acquire)
                     .then(|| shared.audition.try_lock().ok())
                     .flatten();
+                let mut unfilled = 0;
                 for frame in data.chunks_mut(channels) {
                     // Samples mixed before the last seek are discarded, also while paused.
                     while consumer.peek().is_ok_and(|sample| {
@@ -460,6 +544,7 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                                 .pop()
                                 .map_or((0.0, 0.0), |sample| (sample.left, sample.right))
                         } else {
+                            unfilled += u64::from(playing);
                             (0.0, 0.0)
                         };
                     let (left, right) =
@@ -485,6 +570,11 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                     }
                 }
 
+                if unfilled > 0 {
+                    shared
+                        .unfilled_frames
+                        .fetch_add(unfilled, Ordering::Relaxed);
+                }
                 if playing && consumer.slots() < shared.target_len {
                     shared.feeder_wakeup.notify_one();
                 }

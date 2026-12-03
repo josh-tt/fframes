@@ -515,6 +515,13 @@ struct Request {
 }
 
 pub(crate) type Reply = Result<Value, String>;
+fn response_timeout(command: &SessionCommand) -> Duration {
+    if matches!(command, SessionCommand::RollRegions { .. }) {
+        Duration::from_secs(120)
+    } else {
+        TIMEOUT
+    }
+}
 const TIMEOUT: Duration = Duration::from_secs(10);
 const PREFIX: &str = ".fframes-session-";
 
@@ -611,6 +618,7 @@ fn serve(
     if request.token != token {
         return Err(io_error("Invalid session credential"));
     }
+    let timeout = response_timeout(&request.request);
     let (reply, response) = mpsc::channel();
     proxy
         .send_event(PlayerEvent::Session(
@@ -620,7 +628,7 @@ fn serve(
             reply,
         ))
         .map_err(|_| io_error("Preview closed"))?;
-    response.recv_timeout(TIMEOUT).map_err(io_error)
+    response.recv_timeout(timeout).map_err(io_error)
 }
 
 /// Send a command to an open preview for this project. Multiple previews require an explicit PID.
@@ -678,7 +686,7 @@ pub fn request_bound(
         &SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port)),
         TIMEOUT,
     )?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_read_timeout(Some(response_timeout(&command) + Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     serde_json::to_writer(
         &mut stream,

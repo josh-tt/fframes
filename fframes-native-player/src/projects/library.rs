@@ -137,7 +137,7 @@ impl Workspace {
         key: String,
         (files, folders): Index,
     ) -> Result<()> {
-        let mut c = self.catalog.clone();
+        let mut c = (*self.catalog).clone();
         let l = Library {
             id: key.clone(),
             name: root
@@ -155,7 +155,7 @@ impl Workspace {
             c.libraries.push(l)
         }
         c.persist(&self.prefs)?;
-        self.catalog = c;
+        self.catalog = c.into();
         self.refresh_browser()
     }
     pub fn start_scan(&mut self, path: &Path) -> Result<String> {
@@ -269,7 +269,7 @@ impl Workspace {
             return Err("Track is locked".into());
         }
         let mut next = self.revision()?;
-        let mut cat = self.catalog.clone();
+        let mut cat = (*self.catalog).clone();
         let assignment = if let Some(mut scopes) = scopes {
             for s in &scopes {
                 let l = cat.get(&s.library)?;
@@ -317,7 +317,7 @@ impl Workspace {
         }
         cat.persist(&self.prefs)?;
         self.edit(next)?;
-        self.catalog = cat;
+        self.catalog = cat.into();
         Ok(())
     }
     pub(super) fn resolved<'a>(
@@ -404,15 +404,7 @@ impl Workspace {
         {
             return Err("Sample outside the effective pool".into());
         }
-        let l = self.catalog.get(&s.library)?;
-        if !self.catalog.owns(l, &s.path) || l.files.binary_search(&s.path).is_err() {
-            return Err("Sample not indexed".into());
-        }
-        let p = l.root.join(&s.path);
-        if p.canonicalize().ok().as_ref() != Some(&p) || !p.is_file() {
-            return Err("Library sample is missing or moved".into());
-        }
-        Ok(p)
+        self.catalog.indexed_path(s)
     }
     pub fn import_candidate(
         &mut self,
@@ -426,7 +418,7 @@ impl Workspace {
             .doc
             .assets
             .iter()
-            .find(|a| a.origin.as_ref() == Some(&s) && song.media.audio.contains_key(&a.name))
+            .find(|a| a.origin.as_ref() == Some(&s) && song.media.get(&a.name).is_some())
         {
             return Ok(a.id.clone());
         }
@@ -574,4 +566,18 @@ impl Workspace {
 }
 pub fn parse(scopes: &[String]) -> Result<Vec<Source>> {
     scopes.iter().map(|s| Source::parse(s)).collect()
+}
+
+impl Catalog {
+    pub(super) fn indexed_path(&self, s: &Source) -> Result<PathBuf> {
+        let l = self.get(&s.library)?;
+        if !self.owns(l, &s.path) || l.files.binary_search(&s.path).is_err() {
+            return Err("Sample not indexed".into());
+        }
+        let p = l.root.join(&s.path);
+        if p.canonicalize().ok().as_ref() != Some(&p) || !p.is_file() {
+            return Err("Library sample is missing or moved".into());
+        }
+        Ok(p)
+    }
 }

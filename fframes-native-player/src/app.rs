@@ -170,6 +170,7 @@ pub(crate) struct App<'s, 'media> {
     studio_open: bool,
     track_list_focused: bool,
     media_focused: bool,
+    pending_roll: Option<project_controls::PendingRoll>,
     region_save_error: Option<String>,
 
     stats_since: Instant,
@@ -242,6 +243,7 @@ impl<'s, 'media> App<'s, 'media> {
             studio_open: true,
             track_list_focused: false,
             media_focused: false,
+            pending_roll: None,
             region_save_error: None,
             stats_since: now,
             frames_shown: 0,
@@ -599,6 +601,7 @@ impl<'s, 'media> App<'s, 'media> {
 
     /// Advances the clock and picks up the frame that should be on screen now.
     fn tick(&mut self) {
+        self.finish_ready_roll();
         if let Some(host) = &self.config.studio.workspace {
             let mut w = host.lock().unwrap();
             if w.finish_scans() {
@@ -2010,12 +2013,16 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn apply_history(&mut self, direction: Direction) {
-        if let Some(w) = &self.config.studio.workspace {
-            self.region_save_error = w
-                .lock()
-                .unwrap()
-                .replay(matches!(direction, Direction::Redo))
-                .err();
+        if let Some(w) = self.config.studio.workspace.clone() {
+            let result = (|| {
+                let mut ws = w.lock().unwrap();
+                ws.replay(matches!(direction, Direction::Redo))?;
+                if !ws.needs_reload() {
+                    self.install_source_swap(&ws)?;
+                }
+                Ok::<(), String>(())
+            })();
+            self.region_save_error = result.err();
             return;
         }
 
@@ -2420,7 +2427,19 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 } else if let Err(e) = self.check_project_request(session.as_deref(), &command) {
                     Err(e)
                 } else {
-                    self.session_command(command)
+                    if let crate::session::SessionCommand::RollRegions {
+                        track,
+                        entire_track,
+                        region,
+                    } = command
+                    {
+                        match self.start_roll(track, entire_track, region, Some(reply.clone())) {
+                            Ok(()) => return,
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        self.session_command(command)
+                    }
                 };
                 let _ = reply.send(res);
             }
@@ -2595,7 +2614,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         self.tick();
 
         let now = Instant::now();
-        let next_motion_frame = if self.is_animating(now) {
+        let next_motion_frame = if self.is_animating(now) || self.pending_roll.is_some() {
             Some(now + MOTION_FRAME)
         } else {
             self.config

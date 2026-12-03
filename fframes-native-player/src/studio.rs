@@ -22,7 +22,7 @@ pub(crate) use crate::session::ViewportAction;
 mod library_browser;
 mod project_media;
 mod project_menu;
-use project_media::ProjectMedia;
+pub(crate) use project_media::ProjectMedia;
 mod session_view;
 use crate::edit_history::{Direction, EditHistory};
 
@@ -711,6 +711,7 @@ impl Studio {
                 )
             })
             .collect();
+        let mut waveforms = std::collections::HashMap::new();
         for view in &mut self.views {
             for clip in view.lanes.iter_mut().flat_map(|l| &mut l.clips) {
                 if let Some(region) = &mut clip.region
@@ -718,14 +719,25 @@ impl Studio {
                 {
                     if *source_changed {
                         clip.name = r.sample.clone();
-                        clip.waveform = match media.and_then(|m| m.resolve_audio(&r.sample)) {
-                            Some(AudioData::Preloaded(data)) => Some(waveform(
-                                data,
-                                r.mix.offset.into(),
-                                r.duration * f64::from(r.mix.rate),
-                            )),
-                            _ => None,
-                        };
+                        let key = (
+                            &r.sample,
+                            r.mix.offset.to_bits(),
+                            r.duration.to_bits(),
+                            r.mix.rate.to_bits(),
+                        );
+                        clip.waveform = waveforms
+                            .entry(key)
+                            .or_insert_with(|| {
+                                match media.and_then(|m| m.resolve_audio(&r.sample)) {
+                                    Some(AudioData::Preloaded(data)) => Some(waveform(
+                                        data,
+                                        r.mix.offset.into(),
+                                        r.duration * f64::from(r.mix.rate),
+                                    )),
+                                    _ => None,
+                                }
+                            })
+                            .clone();
                     }
                     clip.frames = range.clone();
                     region.seconds = seconds.clone();

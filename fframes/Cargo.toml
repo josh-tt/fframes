@@ -40,6 +40,7 @@ fframes-media.workspace = true
 fframes-media-dir-macro.workspace = true
 kamadak-exif.workspace = true
 fframes_three_d = { workspace = true, optional = true }
+elsa = "1.11"
 
 # these are renderer/encoder specific dependnecies
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

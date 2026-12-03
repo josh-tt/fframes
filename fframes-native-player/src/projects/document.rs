@@ -1,5 +1,5 @@
 //! Portable project storage. Region sample references in the document are stable asset IDs.
-use fframes::{AudioData, DynamicMediaProvider, MusicalGrid, SampleArrangement, SampleLane};
+use fframes::{AudioData, MusicalGrid, ProjectAudioBank, SampleArrangement, SampleLane};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -42,7 +42,7 @@ pub struct Loaded {
     pub path: PathBuf,
     pub doc: Document,
     pub bytes: Vec<u8>,
-    pub media: Arc<DynamicMediaProvider<'static>>,
+    pub media: Arc<ProjectAudioBank>,
 }
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp =
@@ -237,11 +237,11 @@ impl Loaded {
         let doc: Document = serde_json::from_slice(&bytes).map_err(err)?;
         doc.validate()?;
         let root = path.parent().unwrap();
-        let mut media = DynamicMediaProvider::default();
+        let media = ProjectAudioBank::default();
         for a in &doc.assets {
             let p = checked_file(root, a)?;
             if p.try_exists().map_err(err)? {
-                media.audio.insert(a.name.clone(), decode(&p)?);
+                media.insert(a.name.clone(), decode(&p)?);
             }
         }
         Ok(Self {
@@ -319,7 +319,7 @@ impl Loaded {
             let _ = fs::remove_file(dest);
             return Err(e);
         }
-        Arc::make_mut(&mut self.media).audio.insert(a.name, data);
+        self.media.insert(a.name, data);
         Ok(a.id)
     }
 }

@@ -4,6 +4,7 @@ pub mod library;
 mod roll;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
+pub(crate) use roll::PreparedRoll;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -20,6 +21,8 @@ pub struct Recent {
 }
 #[derive(Debug, Clone)]
 struct Revision {
+    // Roll history updates sources without rebuilding the window or transport.
+    source_swap: bool,
     pools: library::Pools,
     arrangement: SampleArrangement,
     duration: f64,
@@ -31,7 +34,7 @@ pub struct Workspace {
     pub expanded: std::collections::BTreeSet<String>,
     pub tree_offset: usize,
     pub auditioning: Option<library::Source>,
-    pub catalog: library::Catalog,
+    pub catalog: Arc<library::Catalog>,
     pub browser: Option<library::Browser>,
     pub current: Option<Loaded>,
     pub session: String,
@@ -78,7 +81,7 @@ impl Workspace {
             expanded: Default::default(),
             tree_offset: 0,
             auditioning: None,
-            catalog: library::Catalog::load(&prefs)?,
+            catalog: Arc::new(library::Catalog::load(&prefs)?),
             prefs,
             recents,
             current: None,
@@ -147,6 +150,7 @@ impl Workspace {
     fn revision(&self) -> Result<Revision> {
         let d = &self.song()?.doc;
         Ok(Revision {
+            source_swap: false,
             pools: d.pools.clone(),
             arrangement: d.arrangement.clone(),
             duration: d.duration_seconds,
@@ -176,11 +180,13 @@ impl Workspace {
         (!self.undo.is_empty(), !self.redo.is_empty())
     }
     pub fn replay(&mut self, redo: bool) -> Result<()> {
-        let before = self.revision()?;
+        let mut before = self.revision()?;
         let next = (if redo { &self.redo } else { &self.undo })
             .last()
             .ok_or("No history entry")?
             .clone();
+        let live = next.source_swap;
+        before.source_swap = live;
         self.write(next)?;
         if redo {
             self.redo.pop();
@@ -189,9 +195,11 @@ impl Workspace {
             self.undo.pop();
             self.redo.push(before)
         }
-        self.selection = None;
-        self.browser = None;
-        self.reload = true;
+        if !live {
+            self.selection = None;
+            self.browser = None;
+            self.reload = true;
+        }
         Ok(())
     }
     pub fn add_track(&mut self, name: Option<String>) -> Result<String> {
@@ -222,7 +230,7 @@ impl Workspace {
             .iter()
             .find(|a| a.id == asset)
             .ok_or("Unknown asset")?;
-        let Some(AudioData::Preloaded(data)) = s.media.audio.get(&a.name) else {
+        let Some(AudioData::Preloaded(data)) = s.media.get(&a.name) else {
             return Err("Relink the missing asset first".into());
         };
         let duration = data.samples.len() as f64 / data.sample_rate as f64;
