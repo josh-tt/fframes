@@ -63,7 +63,7 @@ for(const card of document.querySelectorAll('article')){
  const row=t.insertRow(),name=document.createElement('th');name.textContent=field.replaceAll('_',' ');row.append(name);const val=row.insertCell();
  if(Array.isArray(v)){
  const bars=document.createElement('div');bars.className='bars';const max=Math.max(...v.map(Math.abs),1e-12);v.forEach((x,i)=>{const b=document.createElement('i');b.style.height=(100*Math.abs(x)/max)+'%';b.title=(field==='chroma'?['A','A♯','B','C','C♯','D','D♯','E','F','F♯','G','G♯'][i]:i)+' · '+x;bars.append(b)});const det=document.createElement('details'),sum=document.createElement('summary');sum.textContent=v.length+' values';det.append(sum,document.createTextNode(v.map(x=>Number(x.toPrecision(4))).join(', ')));val.append(bars,det)
- }else val.textContent=v==null?'Insufficient evidence':Number(v.toPrecision(5));
+ }else val.textContent=v==null?'Insufficient evidence':(typeof v==='number'?Number(v.toPrecision(5)):v);
  }}}
  sel.onchange=()=>{stop();draw()};draw();
  card.querySelector('button').onclick=async()=>{ctx??=new AudioContext();await ctx.resume();for(const a of document.querySelectorAll('audio'))a.pause();if(!buffer){const bytes=Uint8Array.from(atob(audio.src.split(',')[1]),c=>c.charCodeAt(0));buffer=await ctx.decodeAudioData(bytes.buffer)}stop();const s=sel.value===''?null:d.slices[+sel.value];source=ctx.createBufferSource();source.buffer=buffer;source.connect(ctx.destination);source.start(0,s?s.start_seconds:0,s?s.end_seconds-s.start_seconds:buffer.duration)};

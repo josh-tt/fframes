@@ -5,6 +5,7 @@ mod file_metadata;
 mod flucoma_clients;
 pub(crate) mod inspection;
 mod key_estimate;
+pub(crate) mod note;
 pub mod library;
 pub mod matching;
 mod roll;

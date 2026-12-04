@@ -70,7 +70,12 @@
       ],
       "on_demand": [
         "pitch_contour"
-      ]
+      ],
+      "derived_on_read": {
+        "nearest_note": "Scientific pitch name using sharps, C4 = MIDI 60",
+        "nearest_midi_note": "Integer MIDI note, A4 = 69 = 440 Hz",
+        "nearest_note_cents_offset": "Signed cents above (+) or below (−) the nearest note. All three fields are null without reliable median voiced pitch."
+      }
     },
     "stereo": {
       "supported": [],

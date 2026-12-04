@@ -499,6 +499,22 @@ impl App<'_, '_> {
                     } else if summary_only {
                         data.remove("slices");
                     }
+                    if let Some(f) = data.get_mut("families") {
+                        crate::projects::note::annotate(f);
+                    }
+                    if let Some(f) = data.get_mut("slice").and_then(|s| s.get_mut("families")) {
+                        crate::projects::note::annotate(f);
+                    }
+                    for s in data
+                        .get_mut("slices")
+                        .and_then(|s| s.as_array_mut())
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(f) = s.get_mut("families") {
+                            crate::projects::note::annotate(f);
+                        }
+                    }
                 }
                 return Ok(result);
             }

@@ -226,3 +226,5 @@ With audio enabled, `get-project.audio_unfilled_frames` counts output frames tha
 In a portable song, `set-library-browser true` opens Libraries in the upper-left Media pane. Use `set-library-browser false` to show Project. `set-project-media --open false` hides the pane. `get-project.media_pane` reports the selected tab, visibility and search focus.
 
 See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.
+
+The pitch family returned by `get-library-sample-analysis` and `get-library-browser` includes `nearest_note`, `nearest_midi_note` and `nearest_note_cents_offset`. Each describes the median voiced pitch of the inspected file, hit or range. A4 is 440 Hz, MIDI 60 is C4, and positive cents are sharp. Labels use sharps. Unknown pitch returns three nulls. These are computed on read, including for existing caches. For ranked searches use the existing numeric criterion `median_voiced_pitch_hz`. For example, to find A4 hits within 10 cents use a required range from 437.466 to 442.549 Hz with hit candidates. Text search does not index the derived labels.

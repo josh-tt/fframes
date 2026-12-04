@@ -106,6 +106,7 @@ impl Workspace {
             b.inspection_scroll = b.scroll
         }
         b.inspection = v;
+        super::note::annotate(&mut b.inspection["families"]);
         b.scroll = 0.;
         b.match_search = Value::Null;
         self.detail.stop();
@@ -159,7 +160,10 @@ impl Workspace {
         if !self.detail.poll() {
             return false;
         }
-        let state = self.detail.state.clone();
+        let mut state = self.detail.state.clone();
+        if let Some(f) = state.get_mut("families") {
+            super::note::annotate(f);
+        }
         let Some(b) = self.browser.as_mut() else {
             return false;
         };

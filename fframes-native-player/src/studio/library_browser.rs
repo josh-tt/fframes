@@ -79,6 +79,23 @@ impl StudioLayout {
             v["start"].as_f64().unwrap_or_default(),
             v["end"].as_f64().unwrap_or_default()
         ));
+        let pitch = &v["families"]["pitch"];
+        if !pitch.is_null() {
+            out.push(
+                match (
+                    pitch["nearest_note"].as_str(),
+                    pitch["nearest_midi_note"].as_i64(),
+                    pitch["nearest_note_cents_offset"].as_f64(),
+                    pitch["median_voiced_pitch_hz"].as_f64(),
+                ) {
+                    (Some(n), Some(m), Some(c), Some(hz)) => format!(
+                        "Nearest note · {n} {:+}¢ ({hz:.1} Hz) · MIDI {m}",
+                        c.round() as i32
+                    ),
+                    _ => "Nearest note · No reliable pitch".into(),
+                },
+            );
+        }
         let key = &v["musical_estimate"];
         if !key.is_null() {
             out.push(format!(
@@ -123,7 +140,13 @@ impl StudioLayout {
             if let Some(m) = v["families"][g].as_object() {
                 out.push(g.to_uppercase());
                 for (k, val) in m {
-                    if k == "onset_seconds" {
+                    if matches!(
+                        k.as_str(),
+                        "onset_seconds"
+                            | "nearest_note"
+                            | "nearest_midi_note"
+                            | "nearest_note_cents_offset"
+                    ) {
                         continue;
                     }
                     let label = match k.as_str() {
