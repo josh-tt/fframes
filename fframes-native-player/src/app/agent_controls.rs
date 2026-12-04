@@ -217,14 +217,16 @@ impl App<'_, '_> {
                     let changes = draft.changes(&self.config.studio.arrangement)?;
                     if !changes.is_empty() {
                         if draft.copied_regions {
-                            self.config
+                            let mut workspace = self
+                                .config
                                 .studio
                                 .workspace
                                 .as_ref()
                                 .unwrap()
                                 .lock()
-                                .unwrap()
-                                .save_agent_copy(&draft.song, draft.duration)?;
+                                .unwrap();
+                            workspace.save_range_paste(&draft.song, draft.duration)?;
+                            self.remember_transport(&mut workspace);
                         } else if !self.commit_arrangement(draft.song.clone(), changes) {
                             return Err(self
                                 .region_save_error

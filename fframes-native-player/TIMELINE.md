@@ -252,7 +252,9 @@ Strings shows the selected track number and name on the left and its sample at t
 
 ## Agent sidebar
 
-In Agent chat, ask to copy the first four bars of a section and place them after a particular bar. Plan can describe the edit without changing the song. Implement uses `copy_bars_as_regions` to copy placements across their original tracks. One Undo restores the prior placements and project end.
+In Arrange, mark the source with Cycle and click **Copy Time Range**. Cycle may be off. Locate the playhead and click **Paste at Playhead** to add editable regions on their original tracks. Regions crossing an edge are trimmed. Existing destination material stays in place. Copy leaves history unchanged, and a single Undo removes the paste and restores the project length. Use `copy-time-range` and `paste-at-playhead` for the same controls through the live session.
+
+Agent chat uses the same capture and paste operations with an independent clipboard scoped to the turn. Specify whole bars or exact seconds for the source and destination. The Agent can paste without changing the user's playhead, Cycle or clipboard.
 
 Open **Agent** beside Media in the native landscape workspace. The local Codex or Claude CLI uses its existing login. Choose the provider in the composer, type a message and press Enter. Shift+Enter inserts a line break. Messages sent while busy are queued. Stop discards the current draft and pauses subsequent work. Plan is read-only until Implement starts a new turn.
 

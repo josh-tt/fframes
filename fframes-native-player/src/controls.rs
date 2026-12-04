@@ -42,6 +42,8 @@ pub(crate) enum Control {
     GridField(crate::musical_controls::GridField),
     GoToCycleStart,
     PlayFromCycleStart,
+    CopyTimeRange,
+    PasteAtPlayhead,
     SetCycleToSelectedRegions,
     ToggleInspector,
     GainDown,

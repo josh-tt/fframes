@@ -443,3 +443,4 @@ fn initial_window_size<TVideo: Video>(options: &PlayerOptions) -> LogicalSize<u3
         (height * scale) as u32,
     )
 }
+mod time_range;

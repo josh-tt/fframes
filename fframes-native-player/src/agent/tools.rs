@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub struct Draft {
+    clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub base: SampleArrangement,
     pub song: SampleArrangement,
     pub affected: BTreeSet<String>,
@@ -15,6 +16,7 @@ pub struct Draft {
 impl Draft {
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
         Self {
+            clipboard: None,
             base: song.clone(),
             song,
             affected: Default::default(),
@@ -51,7 +53,9 @@ impl Draft {
         ];
         if !read_only {
             let bar = json!({"type":"integer","minimum":1});
-            v.push(tool("copy_bars_as_regions", "Copy a range of complete bars across all tracks to a one-based destination bar. Places independent editable region copies on their original tracks, clips boundary overlaps, leaves existing material in place, and extends song duration to include the full range. One undo step for the turn. No bounce or new assets.", json!({"first_bar":bar,"last_bar_inclusive":bar,"destination_bar":bar}),json!(["first_bar","last_bar_inclusive","destination_bar"])));
+            let sec = json!({"type":"number","minimum":0});
+            v.push(tool("copy_time_range","Capture editable regions across all tracks into this turn’s private clipboard. Use first_bar and last_bar_inclusive (one-based), OR start_seconds and end_seconds (end exclusive). Does not edit the song or move transport.",json!({"first_bar":bar,"last_bar_inclusive":bar,"start_seconds":sec,"end_seconds":sec}),json!([])));
+            v.push(tool("paste_time_range","Place the captured regions on their original tracks at destination_bar (one-based) OR destination_seconds. Preserves destination material, extends duration if needed, leaves playhead and Cycle alone.",json!({"destination_bar":bar,"destination_seconds":sec}),json!([])));
             v.push(tool(
                 "adjust_region_gain",
                 "Change each region's existing gain by a relative dB amount",
@@ -98,8 +102,47 @@ impl Draft {
         result
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
-        if name == "copy_bars_as_regions" {
-            return self.copy_bars(a);
+        if matches!(name, "copy_time_range" | "paste_time_range") {
+            let pos = |bar: &str, sec: &str, inclusive_end: bool| -> Result<f64, String> {
+                match (a.get(bar), a.get(sec)) {
+                    (Some(v), None) => {
+                        let n = v
+                            .as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .filter(|n| *n > 0)
+                            .ok_or("Expected a positive bar number")?;
+                        let grid = self.song.music.ok_or("Bars require a musical grid")?;
+                        Ok(f64::from(if inclusive_end { n } else { n - 1 }) * grid.bar())
+                    }
+                    (None, Some(v)) => v.as_f64().ok_or_else(|| "Expected seconds".into()),
+                    _ => Err(format!("Specify exactly one of {bar} or {sec}")),
+                }
+            };
+            if name == "copy_time_range" {
+                if a.get("first_bar").is_some() != a.get("last_bar_inclusive").is_some() {
+                    return Err("Use matching range units".into());
+                }
+                let range = pos("first_bar", "start_seconds", false)?
+                    ..pos("last_bar_inclusive", "end_seconds", true)?;
+                let c =
+                    crate::time_range::TimeRangeCopy::capture(&self.song, range, self.duration)?;
+                let count = c.count();
+                self.clipboard = Some(c);
+                return Ok(json!({"copied_regions":count}));
+            }
+            let at = pos("destination_bar", "destination_seconds", false)?;
+            let (ids, end) = self
+                .clipboard
+                .as_ref()
+                .ok_or("Copy a time range in this turn first")?
+                .paste(&mut self.song, at)?;
+            let count = ids.len();
+            self.affected.extend(ids);
+            self.copied_regions = true;
+            self.duration = self.duration.max(end);
+            return Ok(
+                json!({"pasted_regions":count,"destination_seconds":at,"duration_seconds":self.duration}),
+            );
         }
         if ids.is_empty()
             || self.song.selection_locked(ids, 0)
@@ -169,64 +212,6 @@ impl Draft {
         self.song = next;
         self.affected.extend(ids.iter().cloned());
         Ok(json!({"region_ids":ids}))
-    }
-    fn copy_bars(&mut self, args: &Value) -> Result<Value, String> {
-        let grid = self.song.music.ok_or("The project needs tempo and meter")?;
-        grid.validate()?;
-        let bar = |key: &str| {
-            args[key]
-                .as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n > 0)
-                .ok_or("Expected a positive bar number")
-        };
-        let first = bar("first_bar")?;
-        let last = bar("last_bar_inclusive")?;
-        let dest = bar("destination_bar")?;
-        let start = f64::from(first - 1) * grid.bar();
-        let end = f64::from(last) * grid.bar();
-        let at = f64::from(dest - 1) * grid.bar();
-        if last < first || end > self.duration + 1e-8 {
-            return Err("Source bars must lie within the song".into());
-        }
-        let mut next = self.song.clone();
-        let mut ids = Vec::new();
-        for track in &mut next.tracks {
-            let mut copies = Vec::new();
-            for r in &track.regions {
-                let left = start.max(r.start);
-                let right = end.min(r.start + r.duration);
-                if right - left <= 1e-8 {
-                    continue;
-                }
-                if track.state.locked {
-                    return Err(format!("Track {} is locked", track.name));
-                }
-                let mut copy = r.clone();
-                copy.id = crate::projects::document::id();
-                copy.start = at + (left - start);
-                copy.duration = right - left;
-                let skipped = if r.mix.reverse {
-                    r.start + r.duration - right
-                } else {
-                    left - r.start
-                };
-                copy.mix.offset += skipped as f32 * r.mix.rate;
-                ids.push(copy.id.clone());
-                copies.push(copy);
-            }
-            track.regions.extend(copies);
-        }
-        if ids.is_empty() {
-            return Err("No regions overlap the source bars".into());
-        }
-        self.song = next;
-        self.duration = self.duration.max(at + (end - start));
-        self.affected.extend(ids.iter().cloned());
-        self.copied_regions = true;
-        Ok(
-            json!({"copied_regions":ids.len(),"destination_seconds":at,"duration_seconds":self.duration}),
-        )
     }
     pub fn changes(&self, live: &SampleArrangement) -> Result<Vec<RegionPosition>, String> {
         if self.failed {

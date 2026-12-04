@@ -265,7 +265,22 @@ impl<'s, 'media> App<'s, 'media> {
             app.config.studio.cycle_range = Some(0.0..app.config.studio.duration_seconds());
         }
         let start = app.config.start_frame.min(app.last_frame()) as u64;
-        app.seek_to(start, app.config.autoplay);
+        let resume = app
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .and_then(|w| w.lock().unwrap().resume_transport.take());
+        if let Some((seconds, playing, range, enabled)) = resume {
+            let duration = app.config.studio.duration_seconds();
+            app.config.studio.cycle_range = range
+                .map(|r| r.start..r.end.min(duration))
+                .filter(|r| r.start < r.end);
+            app.cycle_enabled = enabled && app.config.studio.cycle_range.is_some();
+            app.seek_seconds(seconds.min(duration), playing);
+        } else {
+            app.seek_to(start, app.config.autoplay);
+        }
         app
     }
 
@@ -1740,6 +1755,8 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Snap
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
+                    | Control::CopyTimeRange
+                    | Control::PasteAtPlayhead
                     | Control::SetCycleToSelectedRegions
                     | Control::AgentPane
                     | Control::ProjectMedia
@@ -1757,6 +1774,14 @@ impl<'s, 'media> App<'s, 'media> {
                 let _ = self.seek_cycle_start(
                     control == Control::PlayFromCycleStart || self.clock.is_playing(),
                 );
+            }
+            Some(Control::CopyTimeRange) => {
+                self.region_save_error = self.copy_marked_range().err();
+                self.needs_redraw = true;
+            }
+            Some(Control::PasteAtPlayhead) => {
+                self.region_save_error = self.paste_at_playhead().err();
+                self.needs_redraw = true;
             }
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
             Some(Control::ProjectAction(action)) => self.project_menu_action(action),
@@ -2156,11 +2181,62 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn remember_transport(&self, w: &mut crate::projects::Workspace) {
+        w.resume_transport = Some((
+            self.transport_seconds(),
+            self.clock.is_playing(),
+            self.config.studio.cycle_range.clone(),
+            self.cycle_enabled,
+        ));
+    }
+    fn copy_marked_range(&mut self) -> Result<(), String> {
+        let s = &self.config.studio;
+        let range = s.cycle_range.clone().ok_or("Mark a Cycle range to copy")?;
+        let mut w = s
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        w.time_range_clipboard = Some(crate::time_range::TimeRangeCopy::capture(
+            &s.arrangement,
+            range,
+            w.song()?.doc.duration_seconds,
+        )?);
+        self.needs_redraw = true;
+        Ok(())
+    }
+    fn paste_at_playhead(&mut self) -> Result<(), String> {
+        let s = &self.config.studio;
+        let mut w = s
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        if w.reload {
+            return Err("Project is reloading".into());
+        }
+        let mut next = s.arrangement.clone();
+        let duration = w.song()?.doc.duration_seconds;
+        let (_, end) = w
+            .time_range_clipboard
+            .as_ref()
+            .ok_or("Copy a time range first")?
+            .paste(&mut next, self.transport_seconds())?;
+        w.save_range_paste(&next, duration.max(end))?;
+        self.remember_transport(&mut w);
+        Ok(())
+    }
     fn apply_history(&mut self, direction: Direction) {
         if let Some(w) = self.config.studio.workspace.clone() {
             let result = (|| {
                 let mut ws = w.lock().unwrap();
-                if ws.replay(matches!(direction, Direction::Redo))? {
+                let swapped = ws.replay(matches!(direction, Direction::Redo))?;
+                if ws.reload {
+                    self.remember_transport(&mut ws);
+                }
+                if swapped {
                     self.install_source_swap(&ws)?;
                 } else {
                     self.needs_redraw = true;

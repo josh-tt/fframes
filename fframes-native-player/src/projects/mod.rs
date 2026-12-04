@@ -45,6 +45,8 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
+    pub(crate) resume_transport: Option<(f64, bool, Option<std::ops::Range<f64>>, bool)>,
     pub(crate) processing: processing::Jobs,
     pub(crate) corpus: corpus::Jobs,
     pub(crate) detail: inspection::detail::Jobs,
@@ -110,6 +112,8 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            time_range_clipboard: None,
+            resume_transport: None,
             processing: Default::default(),
             corpus: Default::default(),
             detail: Default::default(),
@@ -201,6 +205,8 @@ impl Workspace {
         self.matches = Default::default();
         self.detail = Default::default();
         self.processing = Default::default();
+        self.time_range_clipboard = None;
+        self.resume_transport = None;
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;
@@ -267,7 +273,7 @@ impl Workspace {
         r.arrangement = self.song()?.doc.translate(arr, true)?;
         self.edit(r)
     }
-    pub(crate) fn save_agent_copy(
+    pub(crate) fn save_range_paste(
         &mut self,
         arrangement: &SampleArrangement,
         duration: f64,

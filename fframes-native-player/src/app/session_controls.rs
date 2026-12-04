@@ -497,6 +497,7 @@ impl App<'_, '_> {
                     json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_region_ids":studio.selection,
                     "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"keyboard_focus":if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
+                    "time_range_clipboard":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().time_range_clipboard.as_ref().map(|c|json!({"start_seconds":c.range.start,"end_seconds":c.range.end,"region_count":c.count()}))),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
                     "start_musical":musical(r.start),"end_musical":musical(r.end),
                         "start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled})),
@@ -625,6 +626,8 @@ impl App<'_, '_> {
                 }
                 self.mark_cycle(Some(start as f64 / fps..end as f64 / fps), start);
             }
+            CopyTimeRange => self.copy_marked_range()?,
+            PasteAtPlayhead => self.paste_at_playhead()?,
             SetCycleToSelection => {
                 let range = studio
                     .selected_region_cycle()

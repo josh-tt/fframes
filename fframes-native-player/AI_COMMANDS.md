@@ -52,12 +52,14 @@ The [host](../examples/signal-lab/examples/metro_contact_regions.rs) registers t
 
 The table below lists the live commands exposed by Metro Contact. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
 
-The Agent tool `copy_bars_as_regions(first_bar, last_bar_inclusive, destination_bar)` copies whole bars as independently editable placements across the original tracks. Bars are one-based. Existing destination material plays alongside the copies. The tool clips regions at the source boundaries, preserves their mix settings, and extends the project through the entire copied range, including trailing silence. A participating locked track rejects the whole turn. Undo and redo include the project duration. Plan can inspect this schema. Implement can execute it.
+The Agent uses two tools with a private clipboard for the current turn. `copy_time_range` accepts either `first_bar` and `last_bar_inclusive` (one-based), or `start_seconds` and `end_seconds` (exclusive end). `paste_time_range` takes either `destination_bar` or `destination_seconds`. Both use the same capture and placement code as Arrange. Existing destination material stays in place. Paste rejects missing or locked destination tracks and includes trailing silence when extending the song. The Agent leaves the Arrange clipboard, playhead and Cycle alone. Copy creates no undo entry. The completed editing turn creates one.
 
 ### Read the session
 
 | Invocation | Result |
 | --- | --- |
+| `copy-time-range` | Capture regions intersecting the marked Cycle across tracks in the project clipboard, even when Cycle is disabled. Read `get-session-state.time_range_clipboard` for bounds and count. |
+| `paste-at-playhead` | Paste the project clipboard at the current transport position as editable regions. Each paste is one undo step. |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
 | `get-agent-chat` | Read the current project's transcript, pending messages, captured references, and undoable agent turn ID. |
 | `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan can call only read tools. Its turn context includes the live Edit tool schemas so it can flag unsupported steps before Implement. |

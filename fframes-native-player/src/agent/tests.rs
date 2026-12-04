@@ -120,9 +120,12 @@ fn copied_bars_clip_source_offsets_and_preserve_originals() {
         r.mix.rate = 2.;
         r.mix.reverse = i == 1;
     }
-    let args = json!({"first_bar":2,"last_bar_inclusive":2,"destination_bar":4});
+    let args = json!({"first_bar":2,"last_bar_inclusive":2});
     let mut d = Draft::new(s.clone(), 6., false);
-    d.call("copy_bars_as_regions", &args).unwrap();
+    d.call("copy_time_range", &args).unwrap();
+    assert!(d.affected.is_empty());
+    d.call("paste_time_range", &json!({"destination_seconds":6.}))
+        .unwrap();
     assert_eq!(d.duration, 8.);
     assert_eq!(d.changes(&s).unwrap().len(), 2);
     for (i, t) in d.song.tracks.iter().enumerate() {
@@ -137,9 +140,39 @@ fn copied_bars_clip_source_offsets_and_preserve_originals() {
     }
     s.tracks[1].state.locked = true;
     let mut d = Draft::new(s.clone(), 6., false);
-    assert!(d.call("copy_bars_as_regions", &args).is_err());
+    d.call(
+        "copy_time_range",
+        &json!({"start_seconds":2.,"end_seconds":4.}),
+    )
+    .unwrap();
+    assert!(
+        d.call("paste_time_range", &json!({"destination_bar":4}))
+            .is_err()
+    );
     assert_eq!(
         serde_json::to_value(d.song).unwrap(),
         serde_json::to_value(s).unwrap()
     );
+}
+
+#[test]
+fn exact_seconds_copy_needs_no_grid_and_can_be_pasted_twice() {
+    let song = song();
+    assert!(song.music.is_none());
+    let mut d = Draft::new(song.clone(), 2., false);
+    d.call(
+        "copy_time_range",
+        &json!({"start_seconds":1.0125,"end_seconds":1.6}),
+    )
+    .unwrap();
+    assert!(d.changes(&song).unwrap().is_empty());
+    for at in [1.5, 2.75] {
+        d.call("paste_time_range", &json!({"destination_seconds":at}))
+            .unwrap();
+    }
+    let regions = &d.song.tracks[0].regions;
+    assert_eq!((regions[1].start, regions[2].start), (1.5, 2.75));
+    assert_ne!(regions[1].id, regions[2].id);
+    assert!((regions[1].mix.offset - 0.0125).abs() < 1e-6);
+    assert!((d.duration - (2.75 + 1.6 - 1.0125)).abs() < 1e-10);
 }

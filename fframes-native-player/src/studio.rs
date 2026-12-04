@@ -1203,6 +1203,8 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
     let items = [
         (Control::History(Direction::Undo), "Undo", 50.),
         (Control::History(Direction::Redo), "Redo", 50.),
+        (Control::CopyTimeRange, "Copy Time Range", 112.),
+        (Control::PasteAtPlayhead, "Paste at Playhead", 118.),
         (Control::Zoom(NarrowerRegions), "Time −", 60.),
         (Control::Zoom(WiderRegions), "Time +", 60.),
         (Control::Zoom(ShorterRows), "Rows −", 60.),
@@ -2296,6 +2298,21 @@ impl StudioLayout {
             }
             Control::GoToCycleStart | Control::PlayFromCycleStart
                 if model.cycle_range.is_none() =>
+            {
+                Disabled
+            }
+            Control::CopyTimeRange
+                if model.workspace.is_none()
+                    || !model.editable_arrangement
+                    || model.cycle_range.is_none() =>
+            {
+                Disabled
+            }
+            Control::PasteAtPlayhead
+                if !model
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| w.lock().unwrap().time_range_clipboard.is_some()) =>
             {
                 Disabled
             }
@@ -4832,8 +4849,14 @@ mod tests {
             let model = studio();
             let buttons = layout.toolbar().collect::<Vec<_>>();
             assert_eq!(
-                [buttons[0].1, buttons[1].1, buttons[2].1],
-                ["Undo", "Redo", "Time −"]
+                buttons.iter().take(5).map(|b| b.1).collect::<Vec<_>>(),
+                [
+                    "Undo",
+                    "Redo",
+                    "Copy Time Range",
+                    "Paste at Playhead",
+                    "Time −"
+                ]
             );
             assert!(
                 buttons

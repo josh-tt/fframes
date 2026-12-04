@@ -563,6 +563,10 @@ pub enum SessionCommand {
     SetCycleSection {
         name: String,
     },
+    /// Capture the marked Cycle range as editable regions on the project clipboard.
+    CopyTimeRange,
+    /// Place the captured range at the current exact transport position.
+    PasteAtPlayhead,
     SetCycleToSelection,
     MarkIn,
     MarkOut,
