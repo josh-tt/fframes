@@ -15,7 +15,15 @@ Today every owned sample is queued for background analysis. The AI can already s
 - Use that contract for an operation picker and live discovery. Route UI and live commands through the same typed handlers. Accept approved library files, specific detected slices, or project regions with explicit source bounds. Specify whether an input uses original media or rendered region processing. No implicit import, selection change or edit.
 - Reuse authentic upstream bindings where available. Bind missing clients against the pinned C++ core. Label fframes calculations explicitly, including aggregation and distance ranking. Verify against an official CLI fixture where available or another official host with matching parameters. Keep experimental and unverified operations visibly marked.
 
+### Evidence controls shared by Libraries and future chat
+
+Offer **Use embedded metadata** and **Use audio analysis** as independent, request-scoped choices, both on by default. Show the effective choices and return which evidence actually contributed. Apply them to filtering, ranking, explanations and the evidence supplied to chat. An audio-derived estimate requires analysis to be enabled. If a future estimate combines several sources, all its inputs must be allowed. Keep filename and folder hints identifiable and independently excludable for blind comparisons. Identifiers needed to locate or audition a result are separate from ranking features.
+
+Turning either choice off leaves automatic collection, stored records and other requests unchanged. With both off, pool navigation and explicit sample selection still work. If a requested similarity metric or filter requires a disabled source, explain which source is needed. Never silently re-enable it or substitute name matching. Test all four combinations with conflicting tags and estimates and a filename that gives away the key. Include both UI and live readback. Pausing background work would be a separate operational control.
+
 ## 2. Deliver useful similarity search first
+
+Here **k** means the number of nearest eligible samples requested. Return up to k and explain shortfalls. Phase 2 provides exact ranked results. Phase 4 can accelerate repeat queries with a fitted KDTree behind the same operation. Musical-key inference is independent and does not gate this release.
 
 - Add a read-only ranked query over the existing cache. Support song pool, track pool and explicit approved scope. Identify the reference file or slice, candidate granularity, hard filters, feature groups and weights, and maximum result count. Carry region source offsets through to the reference. Keep file matches and slice matches identifiable with source bounds and analysis version.
 - For the kick example, filter to candidates with a shorter measured tail, then rank survivors by attack and timbre. Show that time to peak and time from peak to the last −20 dB crossing are proxies. A multi-hit loop can give a misleading whole-file tail. Let the user choose individual hits.
@@ -29,6 +37,14 @@ Today every owned sample is queued for background analysis. The AI can already s
 - Apply each enabled automatic summary pass to **every** owned sample. Version changes, cache invalidation and progress must be visible. Keep compact summaries in the shared cache. Expose frame curves with timestamps, units, parameters and bounded range reads. Benchmark disk cost before choosing which curves to retain for all files. Allow on-demand recomputation for custom settings. Publisher metadata remains independently readable.
 - Give users a measurement and slice inspector with interval audition and curve display. Give AI the same values and controls without screenshots. Compare frame counts, curves, boundaries and summaries against official tools on tones, impulses, silence, the Cooh loop and short slices. Report unsupported estimates explicitly.
 
+### Store musical interpretations separately from measurements
+
+Add a machine-local SQLite table for versioned musical estimates alongside the shared analysis cache. Identify the source by owning library ID, relative path and file stamp. Identify the estimate by source range (whole file initially), estimator/version, parameter set and input analysis version. Reuse it across projects. A changed file or input version invalidates dependent estimates. An estimator upgrade can reuse current measurements if they contain all required inputs. Leave source audio, embedded tags and song documents unchanged.
+
+Expose three distinct records in Libraries and live reads. An embedded musical key is a publisher claim. The 12 chroma bins are measured pitch-class weights summarized over time. A proposed `likely_musical_key` is an inference with tonic and mode, `likely_musical_key_confidence`, and estimator provenance. Keep pitched one-shot root-note estimates separate from tonal key. Do not silently resolve disagreements between estimates and tags. A sample's own tonal estimate belongs to that sample. Any future key or similarity result conditioned on a specific pool must also identify the pool and its version.
+
+Evaluate the estimator on labeled tonal loops, ambiguous material, single notes, drums and silence. Document what confidence means, its scale and the threshold for withholding a key. Do not present an uncalibrated score as a probability. Return an unknown value and reason when evidence is insufficient. If whole-file chroma means prove inadequate, evaluate time-resolved inputs before shipping. Verify offline cache reuse, stale detection, and that disabling analysis excludes both the measurements and their musical estimates from a query.
+
 ## 4. Bind upstream dataset, model and utility operations
 
 - Start with FluCoMa DataSet, Standardize and KDTree. Define a dataset row as a stable file or versioned slice identity plus a named, ordered feature vector. Store the fitted scaler, feature choices, corpus scope and analysis versions with each saved search preset. Rebuild or mark it stale when its inputs change.
@@ -41,8 +57,12 @@ Today every owned sample is queued for background analysis. The AI can already s
 - Run work off the playback thread. Expose parameters, progress, cancellation and errors. Record source, channel handling, settings, backend version and output identities. Audition temporary results. Import or apply only on explicit request. Preserve originals, enforce track locks and use one undo step for a successful arrangement change. Redo must reuse the same result.
 - Verify cancellation and failure leave the project untouched. Test mono/stereo, output duration and channels, offline input, undo/redo and save/reopen. Ship UI and live equivalents for submitting a job, inspecting it, auditioning results and applying them.
 
+## Related future chat and arrangement work
+
+Library reads, evidence controls and nearest-sample lookup belong in phases 1–2. Three operations use the arrangement engine and can ship independently: validate and apply batch track/region edits as one undoable transaction, compare mixes over a Cycle range from a snapshot without changing the live transport or mute/solo state, and apply undoable track gain at a distinct mix stage. A chat client should use the same operations as the UI. Reference-song groove inspection remains a separate design decision. Bundling a Python runtime is deferred. Library search, key estimation and the initial chat commands can proceed without it. Revisit packaging if a concrete user workflow needs it.
+
 ## Completion and release checks
 
 Deliver in the order above, with the initial inventory and read-only search as the first usable release. Each phase updates session help, the command inventory, user documentation and demos. Verify UI actions via live readback and live actions in the open UI on disposable projects. Run native macOS and Windows tests. Include refresh during playback, forced exit/resume and drive removal during a scan as regression scenarios. Record observed responsiveness and any audio underruns under a specified load.
 
-Claim full access only after auditing the pinned upstream inventory object by object. Each supported operation needs discoverable parameters, working inputs and outputs, a user workflow, a direct AI operation and a verification fixture. Publish outstanding gaps and explicit host-specific exceptions. Derived BPM/key, semantic tagging and Signalsmith stretching remain separate decisions.
+Claim full access only after auditing the pinned upstream inventory object by object. Each supported operation needs discoverable parameters, working inputs and outputs, a user workflow, a direct AI operation and a verification fixture. Publish outstanding gaps and explicit host-specific exceptions. Derived BPM, semantic tagging and Signalsmith stretching remain separate decisions.
