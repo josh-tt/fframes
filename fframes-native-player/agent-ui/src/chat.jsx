@@ -173,12 +173,14 @@ function App() {
     [provider, setProvider] = useState("codex"),
     [model, setModel] = useState(""),
     [hint, setHint] = useState(false),
+    [folderResults, setFolders] = useState({query:null,rows:[]}),
     [choice, choose] = useState(0);
   const ta = useRef(),
     sc = useRef(),
     atEnd = useRef(true),
     pending = useRef(null);
   useEffect(() => {
+    window.agentFolders = (query,rows) => setFolders({query,rows});
     window.agentSubmitted = ok => {
       if (ok) {
         write("");
@@ -197,6 +199,7 @@ function App() {
     };
     send("get_agent_chat");
     return () => {
+      delete window.agentFolders;
       delete window.agentState;
       delete window.agentSubmitted;
     };
@@ -208,35 +211,40 @@ function App() {
     if (atEnd.current && sc.current)
       sc.current.scrollTop = sc.current.scrollHeight;
   }, [s]);
-  const entries = [
-      "@selected",
-      "@cycle",
-      ...(s.tracks || []).map(t => "@" + t),
-    ],
-    word = text
-      .slice(0, ta.current?.selectionStart ?? text.length)
-      .match(/(?:^|\s)(@\w*)$/)?.[1];
-  const matches =
-    hint && word
-      ? entries
-          .filter(v => v.toLowerCase().startsWith(word.toLowerCase()))
-          .slice(0, 8)
-      : [];
+  const entries = ["@selected","@cycle","@library:",...(s.tracks || []).map(t=>"@"+t)];
+  const before=text.slice(0,ta.current?.selectionStart ?? text.length);
+  const word=before.match(/(?:^|\s)(@library:"[^"]*|@library:[^@\n"]*|@[\w./-]*)$/i)?.[1];
+  const lib=word?.toLowerCase().startsWith("@library:");
+  const query=lib ? word.slice(9).replace(/^"/,"") : word?.slice(1);
+  useEffect(()=>{
+    if(!hint || query===undefined || (!lib && query==="")) return;
+    const timer=setTimeout(()=>send("search_agent_library_folders",{query}),75);
+    return ()=>clearTimeout(timer);
+  },[hint,query,lib]);
+  const options=hint && word ? [
+    ...(!lib ? entries.filter(v=>v.toLowerCase().startsWith(word.toLowerCase())).map(v=>({v})):[]),
+    ...(query===folderResults.query ? folderResults.rows.map(row=>({v:row.label,row})):[])
+  ]:[];
+  const matches=options.slice(0,40);
   useLayoutEffect(() => {
     if (matches.length)
       document
         .getElementById(`mention-option-${choice % matches.length}`)
         ?.scrollIntoView({ block: "nearest" });
   }, [choice, matches.length]);
-  function insert(v) {
+  function insert(option, browse=false) {
+    const {v,row}=typeof option==="string"?{v:option}:option;
     let end = ta.current?.selectionStart ?? text.length;
     let from = word ? end - word.length : end;
     let a = text.slice(0, from);
     if (a && !/\s$/.test(a)) a += " ";
-    const pre = a + v.split(" ")[0] + " ";
+    const drill=browse || v==="@library:";
+    const token=row ? (browse ? '@library:"'+row.label+'/' : "@library:"+JSON.stringify(row.label)) : v.split(" ")[0];
+    const pre=a+token+(drill?"":" ");
     write(pre + text.slice(end));
-    setHint(false);
+    setHint(drill);choose(0);
     requestAnimationFrame(() => {
+      if (!ta.current || ta.current.value !== pre + text.slice(end)) return;
       ta.current.focus();
       ta.current.setSelectionRange(pre.length, pre.length);
     });
@@ -296,6 +304,7 @@ function App() {
                           {k} · {v}
                         </div>
                       ))}
+                      {Object.keys(t.refs.libraries || {}).map(label => <div key={label}>Library · {label}</div>)}
                       {t.refs.cycle && (
                         <div>
                           Cycle · {t.refs.cycle.start_seconds}–
@@ -439,9 +448,9 @@ function App() {
               aria-label="References"
               className="absolute bottom-full left-0 z-10 mb-1 grid max-h-[min(18rem,45vh)] w-56 max-w-full overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
             >
-              {matches.map((v, i) => (
+              {matches.map((option, i) => (
                 <Item
-                  key={v}
+                  key={option.row ? option.row.library+"/"+option.row.path : option.v}
                   size="xs"
                   role="option"
                   id={`mention-option-${i}`}
@@ -449,12 +458,11 @@ function App() {
                   className="cursor-pointer flex-nowrap gap-2 rounded-lg px-2 py-1 text-left aria-selected:bg-accent aria-selected:text-accent-foreground"
                   onPointerMove={() => choose(i)}
                   onMouseDown={e => e.preventDefault()}
-                  onClick={() => insert(v)}
+                  onClick={() => insert(option)}
                 >
-                  <span>{v.split(" ")[0]}</span>
-                  <span className="truncate text-muted-foreground">
-                    {v.split(" ").slice(1).join(" ")}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate" title={option.v}>{option.row ? option.v.split("/").at(-1) : option.v.split(" ")[0]}</span>
+                  <span className="truncate text-muted-foreground" title={option.v}>{option.row ? (option.row.path ? option.v.slice(0,option.v.lastIndexOf("/")) : "Pack") : option.v.split(" ").slice(1).join(" ")}</span>
+                  {option.row && <button type="button" aria-label={"Browse "+option.v} onClick={e=>{e.stopPropagation();insert(option,true)}} className="px-1">›</button>}
                 </Item>
               ))}
             </div>
@@ -481,6 +489,9 @@ function App() {
             onKeyDown={e => {
               if (e.nativeEvent.isComposing) return;
               if (matches.length) {
+                if (e.key === "ArrowRight" && matches[choice % matches.length].row) {
+                  e.preventDefault(); insert(matches[choice % matches.length], true); return;
+                }
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                   e.preventDefault();
                   choose(

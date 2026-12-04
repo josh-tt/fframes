@@ -207,3 +207,25 @@ test("narrow sidebar keeps short bubbles on one line and renders fenced code", a
   ).toHaveValue("@cycle ");
   await page.screenshot({ path: test.info().outputPath("sidebar.png") });
 });
+
+test("choose a library subfolder with spaces and keep a request-scoped mention", async ({page}) => {
+  await page.addInitScript(()=>{
+    window.calls=[];
+    window.ipc={postMessage(raw){
+      const cmd=JSON.parse(raw);window.calls.push(cmd);
+      if(cmd.command==="search_agent_library_folders"){
+        const label=cmd.query.endsWith("/")?"My Pack/Kick Drums":"My Pack";
+        queueMicrotask(()=>window.agentFolders(cmd.query,[{label,library:"stable-id",path:cmd.query.endsWith("/")?"Kick Drums":""}]));
+      }
+    }};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  const input=page.getByRole("textbox",{name:"Message",exact:true});
+  await input.fill('@library:"My Pack/');
+  await expect(page.getByRole("option").first()).toContainText("Kick Drums");
+  await input.press("Tab");
+  await expect(input).toHaveValue('@library:"My Pack/Kick Drums" ');
+  await input.press("Enter");
+  expect(await page.evaluate(()=>window.calls.find(c=>c.command==="send_agent_message").text)).toContain('@library:"My Pack/Kick Drums"');
+  expect(await page.evaluate(()=>window.calls.some(c=>c.command.includes("set_pool")))).toBe(false);
+});

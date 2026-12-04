@@ -1,0 +1,362 @@
+//! Project-owned imports remain temporary until the complete chat edit commits.
+use super::{
+    Shared, Workspace,
+    document::{self, Document, Result},
+    library::Source,
+};
+use fframes::{AudioData, SampleArrangement};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fs, path::PathBuf};
+pub(crate) struct MediaDraft {
+    pub workspace: Shared,
+    session: String,
+    original: Vec<u8>,
+    root: PathBuf,
+    doc: Document,
+    mentions: Vec<Source>,
+    staged: Vec<(tempfile::NamedTempFile, document::Asset, AudioData<'static>)>,
+    used: Vec<(Source, Option<String>)>,
+    assignments: BTreeMap<String, Option<Vec<Source>>>,
+}
+impl MediaDraft {
+    pub fn new(workspace: Shared, mentions: Vec<Source>) -> Result<Self> {
+        let w = workspace.lock().unwrap();
+        let song = w.song()?;
+        Ok(Self {
+            workspace: workspace.clone(),
+            session: w.session.clone(),
+            original: song.bytes.clone(),
+            root: song.path.parent().unwrap().to_owned(),
+            doc: song.doc.clone(),
+            mentions,
+            staged: vec![],
+            used: vec![],
+            assignments: Default::default(),
+        })
+    }
+    fn scopes(&self) -> Option<&[Source]> {
+        (!self.mentions.is_empty()).then_some(&self.mentions)
+    }
+    pub fn folders(&self, query: &str) -> Value {
+        self.workspace
+            .lock()
+            .unwrap()
+            .agent_folder_choices(query, 100)
+    }
+    pub fn pool(&self, track: Option<&str>) -> Result<Value> {
+        self.workspace.lock().unwrap().pool_info(track, None)
+    }
+    pub fn search(
+        &self,
+        track: Option<&str>,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Value> {
+        self.workspace
+            .lock()
+            .unwrap()
+            .search_pool(track, self.scopes(), query, offset, limit)
+    }
+    pub fn assets(&self) -> Value {
+        json!(
+            self.doc
+                .assets
+                .iter()
+                .map(|a| json!({"asset_id":a.id,"name":a.name}))
+                .collect::<Vec<_>>()
+        )
+    }
+    pub fn import(&mut self, source: Source, track: Option<&str>) -> Result<Value> {
+        let w = self.workspace.lock().unwrap();
+        let path = w.candidate_path(track, self.scopes(), &source)?;
+        self.used.push((source.clone(), track.map(str::to_owned)));
+        if let Some(a) = self.doc.assets.iter().find(|a| {
+            a.origin.as_ref() == Some(&source)
+                && (w
+                    .song()
+                    .ok()
+                    .is_some_and(|s| s.media.get(&a.name).is_some())
+                    || self.staged.iter().any(|(_, v, _)| v.id == a.id))
+        }) {
+            return Ok(json!({"asset_id":a.id,"name":a.name}));
+        }
+        drop(w);
+        let dir = self.root.join("Samples");
+        if dir.canonicalize().ok().as_ref() != Some(&dir) {
+            return Err("Invalid project Samples directory".into());
+        }
+        let mut asset = self.doc.asset(
+            path.file_name()
+                .and_then(|v| v.to_str())
+                .ok_or("Invalid filename")?,
+        );
+        asset.origin = Some(source);
+        let mut tmp = tempfile::Builder::new()
+            .suffix(&format!(
+                ".{}",
+                path.extension().unwrap_or_default().to_string_lossy()
+            ))
+            .tempfile_in(dir)
+            .map_err(|e| e.to_string())?;
+        std::io::copy(
+            &mut fs::File::open(path).map_err(|e| e.to_string())?,
+            &mut tmp,
+        )
+        .map_err(|e| e.to_string())?;
+        tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+        let audio = document::decode(tmp.path())?;
+        self.staged.push((tmp, asset.clone(), audio));
+        self.doc.assets.push(asset.clone());
+        Ok(json!({"asset_id":asset.id,"name":asset.name}))
+    }
+    pub fn assign(
+        &mut self,
+        song: &SampleArrangement,
+        track: &str,
+        folders: Option<Vec<Source>>,
+    ) -> Result<()> {
+        let lane = song
+            .tracks
+            .iter()
+            .find(|t| t.id == track)
+            .ok_or("Unknown track")?;
+        if lane.state.locked {
+            return Err("Track is locked".into());
+        }
+        if let Some(f) = &folders {
+            let tree = self.workspace.lock().unwrap().tree();
+            if f.iter().any(|x| !tree.contains(x)) {
+                return Err("Unknown library folder".into());
+            }
+        }
+        self.assignments.insert(track.into(), folders);
+        Ok(())
+    }
+    pub fn place(
+        &self,
+        song: &mut SampleArrangement,
+        duration: &mut f64,
+        track: &str,
+        asset: &str,
+        starts: &[f64],
+        length: Option<f64>,
+    ) -> Result<Vec<String>> {
+        let a = self
+            .doc
+            .assets
+            .iter()
+            .find(|a| a.id == asset)
+            .ok_or("Unknown project asset ID")?;
+        let w = self.workspace.lock().unwrap();
+        let data = self
+            .staged
+            .iter()
+            .find(|(_, v, _)| v.id == asset)
+            .map(|(_, _, d)| d)
+            .or_else(|| w.current.as_ref()?.media.get(&a.name));
+        let Some(AudioData::Preloaded(data)) = data else {
+            return Err("Relink the missing sample".into());
+        };
+        let len = length.unwrap_or(data.samples.len() as f64 / data.sample_rate as f64);
+        super::append_sample_regions(song, duration, track, &a.name, starts, len)
+    }
+    pub fn commit(
+        &mut self,
+        w: &mut Workspace,
+        song: &SampleArrangement,
+        duration: f64,
+    ) -> Result<bool> {
+        if w.session != self.session || w.song()?.bytes != self.original {
+            return Err("Project changed. Draft discarded.".into());
+        }
+        for (s, t) in &self.used {
+            w.candidate_path(t.as_deref(), self.scopes(), s)?;
+        }
+        let mut next = self.doc.clone();
+        next.arrangement = next.translate(song, true)?;
+        next.duration_seconds = duration;
+        let mut cat = None;
+        if !self.assignments.is_empty() {
+            let mut c = (*w.catalog).clone();
+            for (t, scopes) in &self.assignments {
+                Workspace::prepare_pool(&mut c, &mut next.pools, Some(t), scopes.clone(), vec![])?;
+            }
+            cat = Some(c);
+        }
+        next.validate()?;
+        if json!(next) == json!(w.song()?.doc) {
+            return Ok(false);
+        }
+        let mut before = w.revision()?;
+        if !self.staged.is_empty() {
+            before.assets = Some(w.song()?.doc.assets.clone());
+        }
+        let mut published = vec![];
+        let mut audio = vec![];
+        let result = (|| {
+            for (tmp, a, data) in self.staged.drain(..) {
+                let dest = self.root.join(a.path);
+                tmp.persist_noclobber(&dest).map_err(|e| e.to_string())?;
+                published.push(dest);
+                audio.push((a.name, data));
+            }
+            if let Some(c) = &cat {
+                c.persist(&w.prefs)?;
+            }
+            w.current.as_mut().unwrap().save(next)
+        })();
+        if let Err(e) = result {
+            for p in published {
+                let _ = fs::remove_file(p);
+            }
+            return Err(e);
+        }
+        for (n, d) in audio {
+            w.song()?.media.insert(n, d);
+        }
+        if let Some(c) = cat {
+            w.catalog = c.into();
+        }
+        w.undo.push(before);
+        w.redo.clear();
+        w.reload = true;
+        Ok(true)
+    }
+}
+impl Workspace {
+    pub fn agent_folder_choices(&self, query: &str, limit: usize) -> Value {
+        let q = query.to_lowercase();
+        let mut rows = vec![];
+        for s in self.tree() {
+            let Ok(l) = self.catalog.get(&s.library) else {
+                continue;
+            };
+            let label = if self
+                .catalog
+                .libraries
+                .iter()
+                .filter(|x| x.name == l.name)
+                .count()
+                > 1
+            {
+                format!("{} [{}]", l.name, l.id)
+            } else {
+                l.name.clone()
+            };
+            let label = if s.path.is_empty() {
+                label
+            } else {
+                format!("{label}/{}", s.path)
+            };
+            let lc = label.to_lowercase();
+            let leaf = lc.rsplit('/').next().unwrap();
+            let rank = if q.is_empty() {
+                if !s.path.is_empty() {
+                    continue;
+                }
+                0
+            } else if q.ends_with('/') {
+                if lc.rsplit_once('/').map(|(p, _)| p) != Some(q.trim_end_matches('/')) {
+                    continue;
+                }
+                0
+            } else if leaf == q {
+                0
+            } else if leaf.starts_with(&q) {
+                1
+            } else if lc.contains(&q) {
+                2
+            } else {
+                continue;
+            };
+            rows.push((rank, label, s));
+        }
+        rows.sort();
+        json!(
+            rows.into_iter()
+                .take(limit)
+                .map(|(_, label, s)| json!({"label":label,"library":s.library,"path":s.path}))
+                .collect::<Vec<_>>()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    #[test]
+    fn staged_song_pool_beat_and_imports_share_one_revision() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let drums = root.join("Pack/Drums");
+        fs::create_dir_all(&drums).unwrap();
+        // Mono, 8 kHz, 0.1 seconds of signed 16-bit PCM.
+        let mut wave = b"RIFF".to_vec();
+        wave.extend(1636u32.to_le_bytes());
+        wave.extend(b"WAVEfmt ");
+        wave.extend(16u32.to_le_bytes());
+        wave.extend(1u16.to_le_bytes());
+        wave.extend(1u16.to_le_bytes());
+        wave.extend(8000u32.to_le_bytes());
+        wave.extend(16000u32.to_le_bytes());
+        wave.extend(2u16.to_le_bytes());
+        wave.extend(16u16.to_le_bytes());
+        wave.extend(b"data");
+        wave.extend(1600u32.to_le_bytes());
+        wave.resize(1644, 0);
+        fs::write(drums.join("kick.wav"), wave).unwrap();
+        let mut w = Workspace::new(root.join("prefs")).unwrap();
+        w.open(document::new_project(&root.join("Song")).unwrap())
+            .unwrap();
+        let lib = w.register_library(&root.join("Pack")).unwrap();
+        let source = Source {
+            library: lib.clone(),
+            path: "Drums/kick.wav".into(),
+        };
+        w.set_pool(
+            None,
+            Some(vec![Source {
+                library: lib,
+                path: "Drums".into(),
+            }]),
+        )
+        .unwrap();
+        let before = json!(w.song().unwrap().doc);
+        let mut song = w.song().unwrap().doc.arrangement.clone();
+        let mut duration = w.song().unwrap().doc.duration_seconds;
+        let track = song.tracks[0].id.clone();
+        let shared = Arc::new(Mutex::new(w));
+        let mut draft = MediaDraft::new(shared.clone(), vec![]).unwrap();
+        assert_eq!(draft.folders("Pack/")[0]["path"], "Drums");
+        let id = draft.import(source.clone(), None).unwrap()["asset_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(draft.import(source, None).unwrap()["asset_id"], id);
+        song.tracks[0].state.locked = true;
+        assert!(
+            draft
+                .place(&mut song, &mut duration, &track, &id, &[0.], None)
+                .is_err()
+        );
+        song.tracks[0].state.locked = false;
+        let starts = (0..16).map(|i| i as f64 * 0.5).collect::<Vec<_>>();
+        let ids = draft
+            .place(&mut song, &mut duration, &track, &id, &starts, None)
+            .unwrap();
+        assert_eq!(ids.len(), 16);
+        let mut w = shared.lock().unwrap();
+        assert_eq!(json!(w.song().unwrap().doc), before);
+        let history = w.undo.len();
+        assert!(draft.commit(&mut w, &song, duration).unwrap());
+        let after = json!(w.song().unwrap().doc);
+        assert_eq!(after["pools"], before["pools"]);
+        assert_eq!(w.undo.len(), history + 1);
+        w.replay(false).unwrap();
+        assert_eq!(json!(w.song().unwrap().doc), before);
+        w.replay(true).unwrap();
+        assert_eq!(json!(w.song().unwrap().doc), after);
+    }
+}

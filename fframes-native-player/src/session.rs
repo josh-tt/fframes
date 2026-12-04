@@ -65,6 +65,11 @@ pub enum RegionSelectionMode {
 pub enum SessionCommand {
     /// Read project conversation, queue, and currently undoable agent turn.
     GetAgentChat,
+    /// Find registered packs and subfolders for chat autocomplete, without changing a pool.
+    SearchAgentLibraryFolders {
+        #[arg(default_value = "")]
+        query: String,
+    },
     /// Set the project composer preferences without starting a provider.
     SetAgentComposer {
         #[arg(long)]

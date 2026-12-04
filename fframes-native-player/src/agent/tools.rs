@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub struct Draft {
+    pub(crate) media: Option<crate::projects::agent_media::MediaDraft>,
+    pub(crate) media_edit: bool,
     clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub selected: BTreeSet<String>,
     pub cycle: Option<std::ops::Range<f64>>,
@@ -19,6 +21,8 @@ pub struct Draft {
 impl Draft {
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
         Self {
+            media: None,
+            media_edit: false,
             clipboard: None,
             selected: Default::default(),
             cycle: None,
@@ -57,7 +61,20 @@ impl Draft {
                 json!([]),
             ),
         ];
+        let source = json!({"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false});
+        v.push(tool("list_library_folders","Discover registered pack and folder names for setup. Empty query lists roots; a trailing slash browses children. Listing never grants sample access.",json!({"query":string}),json!([])));
+        v.push(tool("get_library_pool","Read standing song pool or effective track pool, including inherited scopes and local approval.",json!({"track_id":string}),json!([])));
+        v.push(tool("search_library_samples","Search the song pool by default. An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. Empty query lists eligible samples.",json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
+        v.push(tool(
+            "list_project_assets",
+            "List project sample IDs and names, including staged imports.",
+            json!({}),
+            json!([]),
+        ));
         if !read_only {
+            v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
+            v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
+            v.push(tool("set_track_library_pool","Only for an explicit request to change a standing track assignment. Supply folders to replace the pool (empty clears it), OR inherit_song=true. Not needed to search, import, place a beat, or use a mention. Assignment applies after this turn commits.",json!({"track_id":string,"folders":{"type":"array","items":source},"inherit_song":{"type":"boolean"}}),json!(["track_id"])));
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
             v.push(tool("select_regions_in_cycle","Select every whole region overlapping the captured Cycle on all tracks, including when Cycle is disabled. Updates the Arrange selection on completion.",json!({}),json!([])));
@@ -86,6 +103,31 @@ impl Draft {
             return Ok(
                 json!({"selected_region_ids":self.selected,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
+        }
+        if matches!(
+            name,
+            "list_library_folders"
+                | "get_library_pool"
+                | "search_library_samples"
+                | "list_project_assets"
+        ) {
+            let m = self
+                .media
+                .as_ref()
+                .ok_or("Open a library-enabled project")?;
+            let t = a["track_id"].as_str();
+            let q = a["query"].as_str().unwrap_or("");
+            return match name {
+                "list_library_folders" => Ok(m.folders(q)),
+                "get_library_pool" => m.pool(t),
+                "list_project_assets" => Ok(m.assets()),
+                _ => m.search(
+                    t,
+                    q,
+                    a["offset"].as_u64().unwrap_or(0) as usize,
+                    (a["limit"].as_u64().unwrap_or(24) as usize).clamp(1, 100),
+                ),
+            };
         }
         let ids: BTreeSet<String> =
             serde_json::from_value(a.get("regions").cloned().unwrap_or(json!([])))
@@ -118,6 +160,67 @@ impl Draft {
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
         match name {
+            "import_library_sample" => {
+                let m = self.media.as_mut().ok_or("Open a project")?;
+                let v = m.import(
+                    serde_json::from_value(a["source"].clone())
+                        .map_err(|_| "Expected a library/path search result")?,
+                    a["track_id"].as_str(),
+                )?;
+                self.structural_edit = true;
+                self.media_edit = true;
+                return Ok(v);
+            }
+            "set_track_library_pool" => {
+                let t = a["track_id"].as_str().ok_or("Missing track_id")?;
+                let folders = match (
+                    a.get("folders"),
+                    a["inherit_song"].as_bool().unwrap_or(false),
+                ) {
+                    (None, true) => None,
+                    (Some(v), false) => Some(
+                        serde_json::from_value(v.clone())
+                            .map_err(|_| "Expected library folders")?,
+                    ),
+                    _ => return Err("Choose folders or inherit_song".into()),
+                };
+                self.media
+                    .as_mut()
+                    .ok_or("Open a project")?
+                    .assign(&self.song, t, folders)?;
+                self.structural_edit = true;
+                self.media_edit = true;
+                return Ok(json!({"track_id":t,"staged":true}));
+            }
+            "place_sample_regions" => {
+                let (v, unit) = match (a.get("start_seconds"), a.get("start_quarters")) {
+                    (Some(v), None) => (v, 1.),
+                    (None, Some(v)) => (
+                        v,
+                        self.song.music.ok_or("Set tempo or use seconds")?.quarter(),
+                    ),
+                    _ => return Err("Specify start_seconds or start_quarters".into()),
+                };
+                let mut starts: Vec<f64> = serde_json::from_value(v.clone())
+                    .map_err(|_| "Expected numeric start positions")?;
+                for n in &mut starts {
+                    *n *= unit;
+                }
+                let ids = self.media.as_ref().ok_or("Open a project")?.place(
+                    &mut self.song,
+                    &mut self.duration,
+                    a["track_id"].as_str().ok_or("Missing track_id")?,
+                    a["asset_id"].as_str().ok_or("Missing asset_id")?,
+                    &starts,
+                    a.get("duration_seconds")
+                        .map(|v| v.as_f64().ok_or("Invalid duration"))
+                        .transpose()?,
+                )?;
+                self.affected.extend(ids.iter().cloned());
+                self.structural_edit = true;
+                self.media_edit = true;
+                return Ok(json!({"region_ids":ids}));
+            }
             "add_audio_tracks" => {
                 let count = a["count"]
                     .as_u64()

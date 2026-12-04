@@ -53,6 +53,17 @@ impl App<'_, '_> {
     }
     pub(super) fn agent_command(&mut self, cmd: SessionCommand) -> Reply {
         use SessionCommand::*;
+        if let SearchAgentLibraryFolders { query } = cmd {
+            return Ok(self
+                .config
+                .studio
+                .workspace
+                .as_ref()
+                .ok_or("Open a project")?
+                .lock()
+                .unwrap()
+                .agent_folder_choices(&query, 40));
+        }
         self.init_chat()?;
         let studio = &self.config.studio;
         let cycle = studio.cycle_range.as_ref().map(
@@ -91,13 +102,14 @@ impl App<'_, '_> {
                 model,
                 plan,
             } => {
-                let refs = References::capture(
+                let mut refs = References::capture(
                     &text,
                     &studio.arrangement,
                     &studio.selection,
                     cycle,
                     None,
                 )?;
+                refs.capture_libraries(&text, studio.workspace.as_ref().unwrap(), None)?;
                 chat.enqueue(text, provider, model, plan, refs)?;
             }
             ImplementAgentPlan { id } => {
@@ -142,12 +154,18 @@ impl App<'_, '_> {
                     .iter_mut()
                     .find(|t| t.id == id && t.status == "queued")
                     .ok_or("Message is no longer queued")?;
+                let prior = t.refs.clone();
                 t.refs = References::capture(
                     &text,
                     &studio.arrangement,
                     &studio.selection,
                     cycle,
                     Some((&t.text, &t.refs)),
+                )?;
+                t.refs.capture_libraries(
+                    &text,
+                    studio.workspace.as_ref().unwrap(),
+                    Some(&prior),
                 )?;
                 t.text = text;
                 chat.save()?;
@@ -213,7 +231,7 @@ impl App<'_, '_> {
                     {
                         return Err("Project is changing. Draft discarded.".into());
                     }
-                    let draft = run.draft.lock().unwrap();
+                    let mut draft = run.draft.lock().unwrap();
                     let changes = draft.changes(&self.config.studio.arrangement)?;
                     if !changes.is_empty() || draft.structural_edit {
                         if draft.structural_edit {
@@ -225,7 +243,14 @@ impl App<'_, '_> {
                                 .unwrap()
                                 .lock()
                                 .unwrap();
-                            workspace.save_structural_edit(&draft.song, draft.duration)?;
+                            if draft.media_edit {
+                                let mut media = draft.media.take().ok_or("Missing staged media")?;
+                                if !media.commit(&mut workspace, &draft.song, draft.duration)? {
+                                    return Ok(());
+                                }
+                            } else {
+                                workspace.save_structural_edit(&draft.song, draft.duration)?;
+                            }
                             if draft.selection_changed {
                                 workspace.restored_region_selection = Some(draft.selected.clone());
                             }
@@ -286,7 +311,11 @@ impl App<'_, '_> {
             None
         };
         if let Some(duration) = ready_duration
-            && let Err(e) = chat.start(&self.config.studio.arrangement, duration)
+            && let Err(e) = chat.start(
+                &self.config.studio.arrangement,
+                duration,
+                self.config.studio.workspace.as_ref().unwrap().clone(),
+            )
         {
             if let Some(t) = chat.history.turns.iter_mut().find(|t| t.status == "queued") {
                 t.status = "failed".into();
@@ -401,6 +430,19 @@ impl App<'_, '_> {
             self.agent.ready = true;
             match serde_json::from_str::<SessionCommand>(&s) {
                 Ok(c) => {
+                    if let SessionCommand::SearchAgentLibraryFolders { ref query } = c {
+                        let q = query.clone();
+                        let rows = self.agent_command(c).unwrap_or_else(|_| json!([]));
+                        #[cfg(any(target_os = "macos", windows))]
+                        if let Some(web) = &self.agent.web {
+                            let _ = web.evaluate_script(&format!(
+                                "window.agentFolders?.({},{})",
+                                json!(q),
+                                rows
+                            ));
+                        }
+                        continue;
+                    }
                     let submitted = matches!(
                         c,
                         SessionCommand::SendAgentMessage { .. }

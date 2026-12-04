@@ -18,6 +18,8 @@ pub use tools::Draft;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct References {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub libraries: BTreeMap<String, crate::projects::library::Source>,
     pub selected: BTreeSet<String>,
     pub tracks: BTreeMap<String, String>,
     pub cycle: Option<Value>,
@@ -201,7 +203,12 @@ impl Chat {
         }
         Ok(())
     }
-    pub fn start(&mut self, song: &SampleArrangement, duration: f64) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        song: &SampleArrangement,
+        duration: f64,
+        workspace: crate::projects::Shared,
+    ) -> Result<(), String> {
         if self.run.is_some() || self.history.paused {
             return Ok(());
         }
@@ -240,6 +247,10 @@ impl Chat {
             );
         }
         let mut draft = Draft::new(song.clone(), duration, t.plan);
+        draft.media = Some(crate::projects::agent_media::MediaDraft::new(
+            workspace,
+            t.refs.libraries.values().cloned().collect(),
+        )?);
         draft.selected = t.refs.selected.clone();
         draft.cycle = t
             .refs
@@ -272,3 +283,57 @@ impl Chat {
 
 #[cfg(test)]
 mod tests;
+impl References {
+    pub fn capture_libraries(
+        &mut self,
+        text: &str,
+        workspace: &crate::projects::Shared,
+        prior: Option<&Self>,
+    ) -> Result<(), String> {
+        let mut rest = text;
+        while let Some((_, tail)) = rest.split_once("@library:") {
+            let mut stream = serde_json::Deserializer::from_str(tail).into_iter::<String>();
+            let (label, len) = if tail.starts_with('"') {
+                let label = stream
+                    .next()
+                    .and_then(|r| r.ok())
+                    .ok_or("Choose a complete library mention")?;
+                (label, stream.byte_offset())
+            } else {
+                let l = tail.split_whitespace().next().unwrap_or("");
+                (l.to_owned(), l.len())
+            };
+            if label.is_empty() {
+                return Err("Choose a library folder".into());
+            }
+            rest = &tail[len..];
+            if let Some(s) = prior.and_then(|p| p.libraries.get(&label)) {
+                self.libraries.insert(label, s.clone());
+                continue;
+            }
+            let rows = workspace
+                .lock()
+                .unwrap()
+                .agent_folder_choices(&label, usize::MAX);
+            let mut matches = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["label"] == label);
+            let row = matches.next().ok_or_else(|| {
+                format!("Unknown library folder {label}. Pick it from autocomplete.")
+            })?;
+            if matches.next().is_some() {
+                return Err("Ambiguous library folder".into());
+            }
+            self.libraries.insert(
+                label,
+                crate::projects::library::Source {
+                    library: row["library"].as_str().unwrap().into(),
+                    path: row["path"].as_str().unwrap().into(),
+                },
+            );
+        }
+        Ok(())
+    }
+}

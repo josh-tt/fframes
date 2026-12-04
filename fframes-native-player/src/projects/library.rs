@@ -187,7 +187,7 @@ impl Catalog {
             Err(e) => Err(e.to_string()),
         }
     }
-    fn persist(&self, prefs: &Path) -> Result<()> {
+    pub(super) fn persist(&self, prefs: &Path) -> Result<()> {
         document::atomic(
             &prefs.join("library-catalog.json"),
             &serde_json::to_vec(self).map_err(|e| e.to_string())?,
@@ -509,7 +509,7 @@ impl Workspace {
         &mut self,
         track: Option<&str>,
         scopes: Option<Vec<Source>>,
-        mut exclusions: Vec<Source>,
+        exclusions: Vec<Source>,
     ) -> Result<()> {
         self.track_exists(track)?;
         if track.is_some_and(|id| {
@@ -527,6 +527,21 @@ impl Workspace {
         let mut next = self.revision()?;
         next.kind = super::RevisionKind::LibrarySettings;
         let mut cat = (*self.catalog).clone();
+        if !Self::prepare_pool(&mut cat, &mut next.pools, track, scopes, exclusions)? {
+            return Ok(());
+        }
+        cat.persist(&self.prefs)?;
+        self.edit(next)?;
+        self.catalog = cat.into();
+        Ok(())
+    }
+    pub(super) fn prepare_pool(
+        cat: &mut Catalog,
+        pools: &mut Pools,
+        track: Option<&str>,
+        scopes: Option<Vec<Source>>,
+        mut exclusions: Vec<Source>,
+    ) -> Result<bool> {
         let assignment = if let Some(mut scopes) = scopes {
             for s in &scopes {
                 let l = cat.get(&s.library)?;
@@ -547,9 +562,9 @@ impl Workspace {
             exclusions.sort();
             exclusions.dedup();
             let old = if let Some(t) = track {
-                next.pools.tracks.get(t)
+                pools.tracks.get(t)
             } else {
-                Some(&next.pools.song)
+                Some(&pools.song)
             };
             if old.is_some_and(|a| {
                 a.scopes == scopes
@@ -562,7 +577,7 @@ impl Workspace {
                         == exclusions
                     && (scopes.is_empty() || cat.grants.get(&a.grant) == Some(&scopes))
             }) {
-                return Ok(());
+                return Ok(false);
             }
             let grant = id();
             cat.grants.insert(grant.clone(), scopes.clone());
@@ -580,19 +595,16 @@ impl Workspace {
         };
         if let Some(t) = track {
             if let Some(a) = assignment {
-                next.pools.tracks.insert(t.into(), a);
+                pools.tracks.insert(t.into(), a);
             } else {
-                if next.pools.tracks.remove(t).is_none() {
-                    return Ok(());
+                if pools.tracks.remove(t).is_none() {
+                    return Ok(false);
                 }
             }
         } else {
-            next.pools.song = assignment.unwrap_or_default();
+            pools.song = assignment.unwrap_or_default();
         }
-        cat.persist(&self.prefs)?;
-        self.edit(next)?;
-        self.catalog = cat.into();
-        Ok(())
+        Ok(true)
     }
     pub(super) fn resolved<'a>(
         &'a self,

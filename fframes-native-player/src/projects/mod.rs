@@ -1,4 +1,5 @@
 //! The native song workspace and document lifecycle.
+pub(crate) mod agent_media;
 pub(crate) mod corpus;
 pub mod document;
 mod file_analysis;
@@ -37,6 +38,7 @@ enum RevisionKind {
 }
 #[derive(Debug, Clone)]
 struct Revision {
+    assets: Option<Vec<document::Asset>>,
     agent_turn: Option<String>,
     kind: RevisionKind,
     pools: library::Pools,
@@ -126,6 +128,47 @@ pub(crate) fn append_audio_tracks(
         ids.push(id);
     }
     Ok(ids)
+}
+/// Append editable hits using the sample key of the caller's arrangement.
+fn append_sample_regions(
+    song: &mut SampleArrangement,
+    duration: &mut f64,
+    track: &str,
+    key: &str,
+    starts: &[f64],
+    len: f64,
+) -> Result<Vec<String>> {
+    if starts.is_empty()
+        || starts.len() > 4096
+        || !len.is_finite()
+        || len <= 0.0
+        || starts.iter().any(|&v| v < 0.0 || !(v + len).is_finite())
+    {
+        return Err("Supply 1–4096 finite start times and a positive region duration".into());
+    }
+    let lane = song
+        .tracks
+        .iter_mut()
+        .find(|t| t.id == track)
+        .ok_or("Unknown track")?;
+    if lane.state.locked {
+        return Err("Track is locked".into());
+    }
+    Ok(starts
+        .iter()
+        .map(|&start| {
+            let id = id();
+            lane.regions.push(SampleRegion {
+                id: id.clone(),
+                sample: key.into(),
+                start,
+                duration: len,
+                mix: Default::default(),
+            });
+            *duration = duration.max(start + len);
+            id
+        })
+        .collect())
 }
 impl Workspace {
     pub fn new(prefs: PathBuf) -> Result<Self> {
@@ -278,6 +321,7 @@ impl Workspace {
     fn revision(&self) -> Result<Revision> {
         let d = &self.song()?.doc;
         Ok(Revision {
+            assets: None,
             agent_turn: None,
             kind: RevisionKind::Arrangement,
             pools: d.pools.clone(),
@@ -288,6 +332,9 @@ impl Workspace {
     fn write(&mut self, r: Revision) -> Result<()> {
         let current = self.current.as_mut().ok_or("Open a project first")?;
         let mut d = current.doc.clone();
+        if let Some(assets) = r.assets {
+            d.assets = assets;
+        }
         d.arrangement = r.arrangement;
         d.duration_seconds = r.duration;
         d.pools = r.pools;
@@ -337,6 +384,9 @@ impl Workspace {
             .ok_or("No history entry")?
             .clone();
         let kind = next.kind;
+        if next.assets.is_some() {
+            before.assets = Some(self.song()?.doc.assets.clone());
+        }
         before.agent_turn = next.agent_turn.clone();
         before.kind = kind;
         self.write(next)?;
@@ -380,24 +430,15 @@ impl Workspace {
         };
         let duration = data.samples.len() as f64 / data.sample_rate as f64;
         let mut next = self.revision()?;
-        let lane = next
-            .arrangement
-            .tracks
-            .iter_mut()
-            .find(|t| t.id == track)
-            .ok_or("Unknown track")?;
-        if lane.state.locked {
-            return Err("Track is locked".into());
-        }
-        let rid = id();
-        lane.regions.push(SampleRegion {
-            id: rid.clone(),
-            sample: asset.into(),
-            start,
+        let rid = append_sample_regions(
+            &mut next.arrangement,
+            &mut next.duration,
+            track,
+            asset,
+            &[start],
             duration,
-            mix: Default::default(),
-        });
-        next.duration = next.duration.max(start + duration);
+        )?
+        .remove(0);
         self.edit(next)?;
         self.track = Some(track.into());
         self.selection = Some(rid.clone());

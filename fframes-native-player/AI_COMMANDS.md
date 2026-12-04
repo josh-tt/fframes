@@ -63,6 +63,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `copy-selected-regions` | Copy whole selected regions, preserving gaps. Paste aligns the earliest start to the destination. |
 | `paste-at-playhead` | Paste the project clipboard at the current transport position as editable regions. Each paste is one undo step. |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
+| `search-agent-library-folders [QUERY]` | Sidebar reference picker. Lists registered roots, searches leaf names and pack-relative paths, or browses children with a trailing slash. No pool changes. |
 | `get-agent-chat` | Read the current project's transcript, pending messages, captured references, and undoable agent turn ID. |
 | `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan can call only read tools. Its turn context includes the live Edit tool schemas so it can flag unsupported steps before Implement. |
 | `edit-queued-agent-message ID TEXT` | Update a pending message and resolve newly added references. |
@@ -270,3 +271,11 @@ The Libraries search box, `set-library-browser true --query TEXT` and `search-li
 - `key:F minor` uses the publisher key. `estimated-key:Fmin` uses the experimental tonal estimate. Unknown evidence never satisfies that filter. Attack means time to peak, and tail means peak to the last −20 dB crossing. Density counts detected onsets per second. These measurements can describe loops as well as one-shots.
 
 Use `get-library-analysis-capabilities` and read `library_search` for the supported fields, sources and units. Browser typing errors appear in `get-library-browser.search_error`. Scope, ownership and project import behavior are unchanged.
+
+## Sidebar tools for sample-based arrangement
+
+Plan and Edit can call `list_library_folders`, `get_library_pool`, `search_library_samples`, and `list_project_assets`. Search defaults to the approved song pool. Supplying a track ID uses its effective pool. Picking one or more library references overrides the pool for that request alone. Results use a library ID and relative path.
+
+Edit can stage `import_library_sample` and `place_sample_regions`. Repeated hits can share one asset and have independent region IDs. Supply start times in seconds or zero-based quarter notes. `set_track_library_pool` is a separate persistent edit for an explicit assignment request. Omitting this tool preserves assignments. The native Libraries pool controls, Import into Project Media, and Project Media placement remain available. A completed chat turn publishes its placements and new asset references together as one undo step. Undo leaves unreferenced sample files available for exact redo.
+
+Editroom uses `list_libraries`, `search_library` / `list_samples`, `import_library_item` / `import_sample`, `add_clip`, and the higher-level `propose_beat`. Its `set_track` also configures standing library assignments. The sidebar uses one audio search, an explicit track-pool setter, and repeatable region placements so no genre-specific beat command is needed.

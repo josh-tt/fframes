@@ -54,7 +54,20 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
     assert!(d.call("adjust_region_gain", &a).is_err());
     assert!(d.changes(&s).is_err());
     let mut d = Draft::new(s.clone(), 5., true);
-    assert_eq!(d.catalog().len(), 2);
+    assert_eq!(
+        d.catalog()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>(),
+        [
+            "get_song",
+            "list_regions",
+            "list_library_folders",
+            "get_library_pool",
+            "search_library_samples",
+            "list_project_assets"
+        ]
+    );
     assert!(d.call("adjust_region_gain", &a).is_err());
     assert!(d.changes(&s).unwrap().is_empty());
 }

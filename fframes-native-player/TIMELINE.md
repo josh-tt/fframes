@@ -267,3 +267,9 @@ Open **Agent** beside Media in the native landscape workspace. The local Codex o
 Use `@selected`, a track such as `@A1`, and `@cycle` to capture the current region IDs, track ID, and marked seconds when sending. A reference survives later selection changes. Changed or removed targets can cause the edit to be refused. Each completed edit is one project undo step. The transcript and queue are saved in AgentChat.json beside Project.json. Opening a project never automatically resumes its pending messages.
 
 The first provider tools read track/section state and pages of regions. They adjust relative gain and set absolute region gain, pan, rate, start, duration, source offset, fades, mute, or reverse. Writes are staged on a private copy until provider completion. The local CLI sends the request and relevant song context to its configured provider. Audio files are not sent by these tools. See the [command inventory](AI_COMMANDS.md) for direct live access.
+
+### Use library samples in Agent chat
+
+Ask the agent to place hits on an empty track using the song pool. The agent can search the pool, import its choices into Project Media, and place editable regions at exact seconds or quarter-note offsets. A turn commits as one edit. Undo removes newly added asset references along with the hits, and Redo restores the same samples and region IDs.
+
+Type `@` and choose `@library:` to browse registered packs. Type part of a folder name to filter, or use the arrow beside a pack to browse its children. Selecting a result inserts a quoted, qualified folder name. The message captures the library ID and relative folder. That choice scopes the request and leaves the track assignment untouched. To persist an assignment, ask explicitly or use the Libraries pool controls. For manual placement, import from Libraries and place the asset on the selected track from Project Media.
