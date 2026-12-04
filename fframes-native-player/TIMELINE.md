@@ -252,7 +252,11 @@ Strings shows the selected track number and name on the left and its sample at t
 
 ## Agent sidebar
 
-In Arrange, mark the source with Cycle and click **Copy Time Range**. Cycle may be off. Locate the playhead and click **Paste at Playhead** to add editable regions on their original tracks. Regions crossing an edge are trimmed. Existing destination material stays in place. Copy leaves history unchanged, and a single Undo removes the paste and restores the project length. Use `copy-time-range` and `paste-at-playhead` for the same controls through the live session.
+In Arrange, mark the source with Cycle and click **Copy Cycle Range**. Cycle may be off. Locate the playhead and click **Paste at Playhead** to add editable regions on their original tracks. Regions crossing an edge are trimmed. Existing destination material stays in place. Copy leaves history unchanged, and a single Undo removes the paste and restores the project length. Use `copy-cycle-range` and `paste-at-playhead` for the same controls through the live session.
+
+**Select Regions in Cycle** selects any region touching the interior of the marked span across all tracks. **Copy Selected Regions** keeps those placements whole, including tails outside Cycle. Paste aligns the earliest selected start to the playhead. Use `select-regions-in-cycle` and `copy-selected-regions` in the live session. Selection and copy do not add undo entries.
+
+**Track → Add Audio Track** adds one track. **Add Audio Tracks…** accepts a count, with Enter to confirm and Escape to cancel. Batch creation is one undo step.
 
 Agent chat uses the same capture and paste operations with an independent clipboard scoped to the turn. Specify whole bars or exact seconds for the source and destination. The Agent can paste without changing the user's playhead, Cycle or clipboard.
 

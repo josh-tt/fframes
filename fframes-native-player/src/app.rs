@@ -265,6 +265,15 @@ impl<'s, 'media> App<'s, 'media> {
             app.config.studio.cycle_range = Some(0.0..app.config.studio.duration_seconds());
         }
         let start = app.config.start_frame.min(app.last_frame()) as u64;
+        let selection = app
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .and_then(|w| w.lock().unwrap().restored_region_selection.take());
+        if let Some(ids) = selection {
+            app.config.studio.set_region_selection(ids);
+        }
         let resume = app
             .config
             .studio
@@ -1755,7 +1764,9 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Snap
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
-                    | Control::CopyTimeRange
+                    | Control::SelectRegionsInCycle
+                    | Control::CopySelectedRegions
+                    | Control::CopyCycleRange
                     | Control::PasteAtPlayhead
                     | Control::SetCycleToSelectedRegions
                     | Control::AgentPane
@@ -1775,7 +1786,15 @@ impl<'s, 'media> App<'s, 'media> {
                     control == Control::PlayFromCycleStart || self.clock.is_playing(),
                 );
             }
-            Some(Control::CopyTimeRange) => {
+            Some(Control::CopySelectedRegions) => {
+                self.region_save_error = self.copy_selected_regions().err();
+                self.needs_redraw = true;
+            }
+            Some(Control::SelectRegionsInCycle) => {
+                self.region_save_error = self.select_regions_in_cycle().err();
+                self.needs_redraw = true;
+            }
+            Some(Control::CopyCycleRange) => {
                 self.region_save_error = self.copy_marked_range().err();
                 self.needs_redraw = true;
             }
@@ -2189,6 +2208,31 @@ impl<'s, 'media> App<'s, 'media> {
             self.cycle_enabled,
         ));
     }
+    fn select_regions_in_cycle(&mut self) -> Result<(), String> {
+        let s = &mut self.config.studio;
+        let ids = crate::time_range::TimeRangeCopy::intersecting(
+            &s.arrangement,
+            s.cycle_range.as_ref().ok_or("Mark a Cycle first")?,
+        );
+        s.selected_section = None;
+        s.set_region_selection(ids);
+        (self.config.on_selection)(&s.arrangement, &s.selection);
+        self.needs_redraw = true;
+        Ok(())
+    }
+    fn copy_selected_regions(&mut self) -> Result<(), String> {
+        let s = &self.config.studio;
+        let c = crate::time_range::TimeRangeCopy::selected(&s.arrangement, &s.selection)?;
+        let mut w = s
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        w.time_range_clipboard = Some(c);
+        self.needs_redraw = true;
+        Ok(())
+    }
     fn copy_marked_range(&mut self) -> Result<(), String> {
         let s = &self.config.studio;
         let range = s.cycle_range.clone().ok_or("Mark a Cycle range to copy")?;
@@ -2224,7 +2268,7 @@ impl<'s, 'media> App<'s, 'media> {
             .as_ref()
             .ok_or("Copy a time range first")?
             .paste(&mut next, self.transport_seconds())?;
-        w.save_range_paste(&next, duration.max(end))?;
+        w.save_structural_edit(&next, duration.max(end))?;
         self.remember_transport(&mut w);
         Ok(())
     }
@@ -2260,6 +2304,14 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if kind == "audio_track_count" {
+            let count = value
+                .trim()
+                .parse()
+                .map_err(|_| "Enter a positive track count")?;
+            self.project_command(crate::session::SessionCommand::AddAudioTracks { count })?;
+            return Ok(());
+        }
         if kind == "audio_job" {
             self.project_command(crate::session::SessionCommand::RunAudioProcessing {
                 request: value.into(),

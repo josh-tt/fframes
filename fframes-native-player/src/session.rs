@@ -348,6 +348,10 @@ pub enum SessionCommand {
         asset_id: String,
         path: std::path::PathBuf,
     },
+    /// Append multiple empty audio tracks in one undo step.
+    AddAudioTracks {
+        count: usize,
+    },
     AddAudioTrack {
         name: Option<String>,
     },
@@ -564,7 +568,11 @@ pub enum SessionCommand {
         name: String,
     },
     /// Capture the marked Cycle range as editable regions on the project clipboard.
-    CopyTimeRange,
+    CopyCycleRange,
+    /// Select whole regions intersecting the marked Cycle on all tracks.
+    SelectRegionsInCycle,
+    /// Capture the current selection on the project clipboard without clipping.
+    CopySelectedRegions,
     /// Place the captured range at the current exact transport position.
     PasteAtPlayhead,
     SetCycleToSelection,

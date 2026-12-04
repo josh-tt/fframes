@@ -176,3 +176,22 @@ fn exact_seconds_copy_needs_no_grid_and_can_be_pasted_twice() {
     assert!((regions[1].mix.offset - 0.0125).abs() < 1e-6);
     assert!((d.duration - (2.75 + 1.6 - 1.0125)).abs() < 1e-10);
 }
+
+#[test]
+fn selected_regions_keep_whole_edges_and_tracks_are_an_atomic_structural_edit() {
+    let original = song();
+    let mut d = Draft::new(original.clone(), 5., false);
+    d.cycle = Some(0.2..1.1);
+    d.call("select_regions_in_cycle", &json!({})).unwrap();
+    assert_eq!(d.selected, std::collections::BTreeSet::from(["s".into()]));
+    d.call("copy_selected_regions", &json!({})).unwrap();
+    d.call("paste_time_range", &json!({"destination_seconds":3.}))
+        .unwrap();
+    let copy = &d.song.tracks[0].regions[1];
+    assert_eq!((copy.start, copy.duration, copy.mix.offset), (3., 0.4, 0.));
+    let mut d = Draft::new(original.clone(), 5., false);
+    d.call("add_audio_tracks", &json!({"count":2})).unwrap();
+    assert!(d.structural_edit && d.changes(&original).unwrap().is_empty());
+    assert_eq!(d.song.tracks[3].name, "Audio 4");
+    assert!(d.changes(&d.song).is_err());
+}

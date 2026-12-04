@@ -1203,8 +1203,14 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
     let items = [
         (Control::History(Direction::Undo), "Undo", 50.),
         (Control::History(Direction::Redo), "Redo", 50.),
-        (Control::CopyTimeRange, "Copy Time Range", 112.),
+        (Control::CopyCycleRange, "Copy Cycle Range", 112.),
         (Control::PasteAtPlayhead, "Paste at Playhead", 118.),
+        (
+            Control::SelectRegionsInCycle,
+            "Select Regions in Cycle",
+            156.,
+        ),
+        (Control::CopySelectedRegions, "Copy Selected Regions", 150.),
         (Control::Zoom(NarrowerRegions), "Time −", 60.),
         (Control::Zoom(WiderRegions), "Time +", 60.),
         (Control::Zoom(ShorterRows), "Rows −", 60.),
@@ -2301,7 +2307,12 @@ impl StudioLayout {
             {
                 Disabled
             }
-            Control::CopyTimeRange
+            Control::CopySelectedRegions
+                if model.workspace.is_none() || model.selection.is_empty() =>
+            {
+                Disabled
+            }
+            Control::CopyCycleRange | Control::SelectRegionsInCycle
                 if model.workspace.is_none()
                     || !model.editable_arrangement
                     || model.cycle_range.is_none() =>
@@ -3269,6 +3280,21 @@ impl StudioLayout {
             canvas.restore();
         }
 
+        if let Some((kind, _, count)) = &model.metadata_input
+            && kind == "audio_track_count"
+        {
+            let r = self.transport;
+            ui.fill(r, SURFACE);
+            canvas.draw_str(
+                format!(
+                    "Add audio tracks   ·   Count: {}▏    Enter to add · Esc to cancel",
+                    count
+                ),
+                (16., r.center_y() + 4.),
+                &font,
+                &Ink::paint(TEXT),
+            );
+        }
         for (control, rect) in buttons {
             controls.draw_button(canvas, control, rect, state, 1., 1.);
         }
@@ -4853,9 +4879,9 @@ mod tests {
                 [
                     "Undo",
                     "Redo",
-                    "Copy Time Range",
+                    "Copy Cycle Range",
                     "Paste at Playhead",
-                    "Time −"
+                    "Select Regions in Cycle"
                 ]
             );
             assert!(

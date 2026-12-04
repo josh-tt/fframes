@@ -864,7 +864,7 @@ mod tests {
         let mut w = Workspace::for_export(base.join("prefs")).unwrap();
         w.open(super::super::document::new_project(&base.join("Song")).unwrap())
             .unwrap();
-        let track = w.add_track(Some("A".into())).unwrap();
+        let track = w.add_audio_tracks(1, Some("A".into())).unwrap().remove(0);
         let path = base.join("test.wav");
         let ch: Vec<_> = (0..24000).map(|i| (i as f32 * 0.06).sin() * 0.4).collect();
         wav(&path, &[ch.clone(), ch]).unwrap();

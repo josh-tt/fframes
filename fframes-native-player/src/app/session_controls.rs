@@ -166,6 +166,7 @@ impl App<'_, '_> {
             | LocateRecentProject { .. }
             | ImportAudio { .. }
             | RelinkAsset { .. }
+            | AddAudioTracks { .. }
             | AddAudioTrack { .. }
             | PlaceRegion { .. }
             | SetFileMenu { .. } => return self.project_command(command),
@@ -626,7 +627,9 @@ impl App<'_, '_> {
                 }
                 self.mark_cycle(Some(start as f64 / fps..end as f64 / fps), start);
             }
-            CopyTimeRange => self.copy_marked_range()?,
+            CopySelectedRegions => self.copy_selected_regions()?,
+            SelectRegionsInCycle => self.select_regions_in_cycle()?,
+            CopyCycleRange => self.copy_marked_range()?,
             PasteAtPlayhead => self.paste_at_playhead()?,
             SetCycleToSelection => {
                 let range = studio

@@ -50,7 +50,8 @@ impl NativeMenu {
         file.append(&Standard::separator()).unwrap();
         add(&file, "Save As…", open, SaveAs);
         add(&file, "Import Audio…", open, Import);
-        add(&track, "Add Audio Track", open, AddTrack);
+        add(&track, "Add Audio Track", open, AddSingleAudioTrack);
+        add(&track, "Add Audio Tracks…", open, PromptAudioTrackCount);
         let libraries = Submenu::new("Libraries", true);
         add(
             &libraries,

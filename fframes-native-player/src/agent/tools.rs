@@ -5,25 +5,31 @@ use std::collections::BTreeSet;
 
 pub struct Draft {
     clipboard: Option<crate::time_range::TimeRangeCopy>,
+    pub selected: BTreeSet<String>,
+    pub cycle: Option<std::ops::Range<f64>>,
+    pub selection_changed: bool,
     pub base: SampleArrangement,
     pub song: SampleArrangement,
     pub affected: BTreeSet<String>,
     pub plan: bool,
     pub duration: f64,
     pub failed: bool,
-    pub copied_regions: bool,
+    pub structural_edit: bool,
 }
 impl Draft {
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
         Self {
             clipboard: None,
+            selected: Default::default(),
+            cycle: None,
+            selection_changed: false,
             base: song.clone(),
             song,
             affected: Default::default(),
             duration,
             plan,
             failed: false,
-            copied_regions: false,
+            structural_edit: false,
         }
     }
     pub fn catalog(&self) -> Vec<Value> {
@@ -54,6 +60,15 @@ impl Draft {
         if !read_only {
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
+            v.push(tool("select_regions_in_cycle","Select every whole region overlapping the captured Cycle on all tracks, including when Cycle is disabled. Updates the Arrange selection on completion.",json!({}),json!([])));
+            v.push(tool(
+                "copy_cycle_range",
+                "Capture the marked Cycle into the private turn clipboard, trimming at its bounds.",
+                json!({}),
+                json!([]),
+            ));
+            v.push(tool("copy_selected_regions","Copy whole regions into the private turn clipboard, preserving gaps. Defaults to the captured selection or the result of select_regions_in_cycle. Optionally supply explicit region IDs.",json!({"regions":ids}),json!([])));
+            v.push(tool("add_audio_tracks","Append empty audio tracks in one undoable edit. Supply count=1 for a single track, optionally with a name.",json!({"count":{"type":"integer","minimum":1,"maximum":1024},"name":string}),json!(["count"])));
             v.push(tool("copy_time_range","Capture editable regions across all tracks into this turn’s private clipboard. Use first_bar and last_bar_inclusive (one-based), OR start_seconds and end_seconds (end exclusive). Does not edit the song or move transport.",json!({"first_bar":bar,"last_bar_inclusive":bar,"start_seconds":sec,"end_seconds":sec}),json!([])));
             v.push(tool("paste_time_range","Place the captured regions on their original tracks at destination_bar (one-based) OR destination_seconds. Preserves destination material, extends duration if needed, leaves playhead and Cycle alone.",json!({"destination_bar":bar,"destination_seconds":sec}),json!([])));
             v.push(tool(
@@ -69,7 +84,7 @@ impl Draft {
     pub fn call(&mut self, name: &str, a: &Value) -> Result<Value, String> {
         if name == "get_song" {
             return Ok(
-                json!({"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
+                json!({"selected_region_ids":self.selected,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
         }
         let ids: BTreeSet<String> =
@@ -102,6 +117,53 @@ impl Draft {
         result
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
+        match name {
+            "add_audio_tracks" => {
+                let count = a["count"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or("Expected track count")?;
+                let added = crate::projects::append_audio_tracks(
+                    &mut self.song,
+                    count,
+                    a.get("name")
+                        .map(|v| v.as_str().ok_or("Expected track name").map(str::to_owned))
+                        .transpose()?,
+                )?;
+                self.structural_edit = true;
+                return Ok(json!({"created_track_ids":added}));
+            }
+            "select_regions_in_cycle" => {
+                self.selected = crate::time_range::TimeRangeCopy::intersecting(
+                    &self.song,
+                    self.cycle.as_ref().ok_or("No marked Cycle")?,
+                );
+                self.selection_changed = true;
+                return Ok(json!({"selected_region_ids":self.selected}));
+            }
+            "copy_cycle_range" | "copy_selected_regions" => {
+                let c = if name == "copy_cycle_range" {
+                    crate::time_range::TimeRangeCopy::capture(
+                        &self.song,
+                        self.cycle.clone().ok_or("No marked Cycle")?,
+                        self.duration,
+                    )?
+                } else {
+                    crate::time_range::TimeRangeCopy::selected(
+                        &self.song,
+                        if a.get("regions").is_some() {
+                            ids
+                        } else {
+                            &self.selected
+                        },
+                    )?
+                };
+                let count = c.count();
+                self.clipboard = Some(c);
+                return Ok(json!({"copied_regions":count}));
+            }
+            _ => (),
+        }
         if matches!(name, "copy_time_range" | "paste_time_range") {
             let pos = |bar: &str, sec: &str, inclusive_end: bool| -> Result<f64, String> {
                 match (a.get(bar), a.get(sec)) {
@@ -138,7 +200,7 @@ impl Draft {
                 .paste(&mut self.song, at)?;
             let count = ids.len();
             self.affected.extend(ids);
-            self.copied_regions = true;
+            self.structural_edit = true;
             self.duration = self.duration.max(end);
             return Ok(
                 json!({"pasted_regions":count,"destination_seconds":at,"duration_seconds":self.duration}),
@@ -217,7 +279,7 @@ impl Draft {
         if self.failed {
             return Err("Discarded draft after a rejected edit".into());
         }
-        if self.affected.is_empty() {
+        if self.affected.is_empty() && !self.structural_edit && !self.selection_changed {
             return Ok(vec![]);
         }
         if serde_json::to_vec(live).unwrap() != serde_json::to_vec(&self.base).unwrap() {

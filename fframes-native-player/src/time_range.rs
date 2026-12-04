@@ -50,6 +50,51 @@ impl TimeRangeCopy {
         }
         Ok(Self { range, tracks })
     }
+    /// Copy entire placements relative to the earliest selected start.
+    pub fn selected(
+        song: &SampleArrangement,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Self, String> {
+        let mut range = f64::INFINITY..0.0_f64;
+        let mut tracks = Vec::new();
+        let mut count = 0;
+        for track in &song.tracks {
+            let regions: Vec<_> = track
+                .regions
+                .iter()
+                .filter(|r| ids.contains(&r.id))
+                .cloned()
+                .collect();
+            for r in &regions {
+                range.start = range.start.min(r.start);
+                range.end = range.end.max(r.start + r.duration);
+            }
+            count += regions.len();
+            if !regions.is_empty() {
+                tracks.push((track.id.clone(), regions));
+            }
+        }
+        if count == 0 || count != ids.len() {
+            return Err("Select existing regions to copy".into());
+        }
+        for (_, regions) in &mut tracks {
+            for r in regions {
+                r.start -= range.start;
+            }
+        }
+        Ok(Self { range, tracks })
+    }
+    pub fn intersecting(
+        song: &SampleArrangement,
+        range: &Range<f64>,
+    ) -> std::collections::BTreeSet<String> {
+        song.tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .filter(|r| r.start < range.end && r.start + r.duration > range.start)
+            .map(|r| r.id.clone())
+            .collect()
+    }
     pub fn count(&self) -> usize {
         self.tracks.iter().map(|(_, r)| r.len()).sum()
     }

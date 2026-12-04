@@ -215,8 +215,8 @@ impl App<'_, '_> {
                     }
                     let draft = run.draft.lock().unwrap();
                     let changes = draft.changes(&self.config.studio.arrangement)?;
-                    if !changes.is_empty() {
-                        if draft.copied_regions {
+                    if !changes.is_empty() || draft.structural_edit {
+                        if draft.structural_edit {
                             let mut workspace = self
                                 .config
                                 .studio
@@ -225,7 +225,10 @@ impl App<'_, '_> {
                                 .unwrap()
                                 .lock()
                                 .unwrap();
-                            workspace.save_range_paste(&draft.song, draft.duration)?;
+                            workspace.save_structural_edit(&draft.song, draft.duration)?;
+                            if draft.selection_changed {
+                                workspace.restored_region_selection = Some(draft.selected.clone());
+                            }
                             self.remember_transport(&mut workspace);
                         } else if !self.commit_arrangement(draft.song.clone(), changes) {
                             return Err(self
@@ -242,6 +245,13 @@ impl App<'_, '_> {
                             .unwrap()
                             .mark_agent_edit(run.id.clone());
                         chat.history.turns[i].affected = draft.affected.clone();
+                    }
+                    if draft.selection_changed && !draft.structural_edit {
+                        let s = &mut self.config.studio;
+                        s.selected_section = None;
+                        s.set_region_selection(draft.selected.clone());
+                        (self.config.on_selection)(&s.arrangement, &s.selection);
+                        self.needs_redraw = true;
                     }
                     Ok(())
                 });

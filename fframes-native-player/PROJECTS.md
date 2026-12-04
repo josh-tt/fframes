@@ -9,7 +9,7 @@ Build the native player with `cargo build --release -p signal-lab --bin fframes-
 
 1. Choose **New Project** and give the new folder a name. The song starts with one empty audio track, 120 BPM, 4/4 and 32 seconds.
 2. Open **Media**, click the **+** beside Project Media and pick a sample. The project owns its copy. Select the file, select the destination track in Regions view, and locate the playhead.
-3. On the sample detail page, choose **… → Place on Selected Track at Playhead**. Use **Track → Add Audio Track** for another track. Missing samples also show **Relink…** beside the file name. Placement extends the song if necessary. Undoing placement leaves the imported file available.
+3. On the sample detail page, choose **… → Place on Selected Track at Playhead**. Use **Track → Add Audio Track** for one track or **Add Audio Tracks…** to enter a count. Missing samples also show **Relink…** beside the file name. Placement extends the song if necessary. Undoing placement leaves the imported file available.
 4. Edits autosave. **Save As** makes an independent project including its available samples. To move a song, move its entire folder. Open the document at its new location or use Locate in Recent Projects. Remove only forgets the recent entry.
 
 ## Files and recovery

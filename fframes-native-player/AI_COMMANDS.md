@@ -52,13 +52,15 @@ The [host](../examples/signal-lab/examples/metro_contact_regions.rs) registers t
 
 The table below lists the live commands exposed by Metro Contact. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
 
-The Agent uses two tools with a private clipboard for the current turn. `copy_time_range` accepts either `first_bar` and `last_bar_inclusive` (one-based), or `start_seconds` and `end_seconds` (exclusive end). `paste_time_range` takes either `destination_bar` or `destination_seconds`. Both use the same capture and placement code as Arrange. Existing destination material stays in place. Paste rejects missing or locked destination tracks and includes trailing silence when extending the song. The Agent leaves the Arrange clipboard, playhead and Cycle alone. Copy creates no undo entry. The completed editing turn creates one.
+The Agent uses a private clipboard for the current turn. `select_regions_in_cycle` stages a visible cross-track selection using the captured marks. `copy_cycle_range` clips to those marks. `copy_selected_regions` copies whole placements from that selection or explicit region IDs. `copy_time_range` accepts either `first_bar` and `last_bar_inclusive` (one-based), or `start_seconds` and `end_seconds` (exclusive end). `paste_time_range` takes either `destination_bar` or `destination_seconds`. Both use the same capture and placement code as Arrange. Existing destination material stays in place. Paste rejects missing or locked destination tracks and includes trailing silence when extending the song. The Agent leaves the Arrange clipboard, playhead and Cycle alone. Copy creates no undo entry. The completed editing turn creates one.
 
 ### Read the session
 
 | Invocation | Result |
 | --- | --- |
-| `copy-time-range` | Capture regions intersecting the marked Cycle across tracks in the project clipboard, even when Cycle is disabled. Read `get-session-state.time_range_clipboard` for bounds and count. |
+| `copy-cycle-range` | Capture regions intersecting the marked Cycle across tracks in the project clipboard, even when Cycle is disabled. Read `get-session-state.time_range_clipboard` for bounds and count. |
+| `select-regions-in-cycle` | Select whole regions that overlap the marked interval across all tracks, even with Cycle disabled. Read `selected_region_ids`. |
+| `copy-selected-regions` | Copy whole selected regions, preserving gaps. Paste aligns the earliest start to the destination. |
 | `paste-at-playhead` | Paste the project clipboard at the current transport position as editable regions. Each paste is one undo step. |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
 | `get-agent-chat` | Read the current project's transcript, pending messages, captured references, and undoable agent turn ID. |
@@ -170,7 +172,8 @@ The Agent uses two tools with a private clipboard for the current turn. `copy_ti
 | `locate-recent-project ID PATH` | Open a moved document after verifying its identity. |
 | `import-audio PATH` | Copy and register a project-owned sample. |
 | `relink-asset ASSET_ID PATH` | Replace the asset file while retaining all region references. |
-| `add-audio-track [NAME]` | Create and select an empty track. |
+| `add-audio-track [NAME]` | Create and select one empty audio track. |
+| `add-audio-tracks COUNT` | Append empty audio tracks together, select the first, and return `created_track_ids`. One undo step. The sidebar tool `add_audio_tracks` accepts a count and an optional name for a single track. |
 | `place-region ASSET_ID TRACK_ID SECONDS` | Create and select a region at an exact position. |
 | `set-file-menu BOOL` | Open or close the project chooser. |
 

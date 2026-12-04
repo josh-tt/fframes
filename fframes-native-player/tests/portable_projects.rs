@@ -244,7 +244,7 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
     w.open(document::new_project(&dir.join("Song")).unwrap())
         .unwrap();
     let t = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
-    let other = w.add_track(None).unwrap();
+    let other = w.add_audio_tracks(1, None).unwrap().remove(0);
     let old = w.import(&dir.join("external.wav"), None).unwrap();
     let a = w.place(&old, &t, 0.01).unwrap();
     let b = w.place(&old, &t, 1.01).unwrap();

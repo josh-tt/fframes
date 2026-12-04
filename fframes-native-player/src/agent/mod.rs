@@ -239,7 +239,14 @@ impl Chat {
                 "These are all tools available to Implement. Check each requested outcome against them. State unsupported steps explicitly before proposing executable steps. Plan itself is read-only."
             );
         }
-        let draft = Arc::new(Mutex::new(Draft::new(song.clone(), duration, t.plan)));
+        let mut draft = Draft::new(song.clone(), duration, t.plan);
+        draft.selected = t.refs.selected.clone();
+        draft.cycle = t
+            .refs
+            .cycle
+            .as_ref()
+            .and_then(|c| Some(c["start_seconds"].as_f64()?..c["end_seconds"].as_f64()?));
+        let draft = Arc::new(Mutex::new(draft));
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, events) = mpsc::channel();
         let run = Run {

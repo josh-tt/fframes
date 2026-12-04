@@ -253,6 +253,7 @@ impl App<'_, '_> {
             .ok_or("This preview does not host portable projects")?;
         let mut w = host.lock().unwrap();
         let mut created = None;
+        let mut created_tracks = Vec::new();
         use crate::projects::library::{Source, parse};
         match cmd {
             RollRegions {
@@ -940,7 +941,16 @@ impl App<'_, '_> {
             LocateRecentProject { id, path } => w.locate_recent(&id, &path)?,
             ImportAudio { path } => created = Some(w.import(&path, None)?),
             RelinkAsset { asset_id, path } => created = Some(w.import(&path, Some(&asset_id))?),
-            AddAudioTrack { name } => created = Some(w.add_track(name)?),
+            AddAudioTrack { name } => {
+                created_tracks = w.add_audio_tracks(1, name)?;
+                created = created_tracks.first().cloned();
+                self.remember_transport(&mut w);
+            }
+            AddAudioTracks { count } => {
+                created_tracks = w.add_audio_tracks(count, None)?;
+                created = created_tracks.first().cloned();
+                self.remember_transport(&mut w);
+            }
             PlaceRegion {
                 asset_id,
                 track_id,
@@ -970,6 +980,9 @@ impl App<'_, '_> {
         value["roll_preparing"] = json!(self.pending_roll.is_some());
         value["file_menu_open"] = json!(self.config.studio.file_menu);
         value["created_id"] = json!(created);
+        if !created_tracks.is_empty() {
+            value["created_track_ids"] = json!(created_tracks);
+        }
         Ok(value)
     }
     fn library_browser_info(&self, w: &crate::projects::Workspace) -> serde_json::Value {
@@ -1774,7 +1787,18 @@ impl App<'_, '_> {
             New => dest().map(|folder| C::NewProject { folder }),
             Open => chooser().pick_file().map(|path| C::OpenProject { path }),
             SaveAs => dest().map(|folder| C::SaveProjectAs { folder }),
-            AddTrack => Some(C::AddAudioTrack { name: None }),
+            PromptAudioTrackCount => {
+                self.config.studio.library_search_focused = false;
+                self.config.studio.grid_edit = None;
+                self.config.studio.property_input = None;
+                self.config.studio.file_menu = false;
+                self.studio_open = true;
+                self.config.studio.metadata_input =
+                    Some(("audio_track_count".into(), String::new(), String::new()));
+                self.needs_redraw = true;
+                return;
+            }
+            AddSingleAudioTrack => Some(C::AddAudioTrack { name: None }),
             Import => source().map(|path| C::ImportAudio { path }),
             Recent(i) | Forget(i) => {
                 let recent = host.lock().unwrap().recents.get(i).cloned();

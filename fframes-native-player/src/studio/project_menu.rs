@@ -302,8 +302,8 @@ impl StudioLayout {
                 Rect::from_xywh(g.left + 186., g.top + 32., 74., 28.),
             ));
             out.push((
-                AddTrack,
-                "+ Track".into(),
+                PromptAudioTrackCount,
+                "+ Tracks…".into(),
                 Rect::from_xywh(g.left + 264., g.top + 32., 64., 28.),
             ));
         }

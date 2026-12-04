@@ -45,6 +45,7 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub(crate) restored_region_selection: Option<std::collections::BTreeSet<String>>,
     pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub(crate) resume_transport: Option<(f64, bool, Option<std::ops::Range<f64>>, bool)>,
     pub(crate) processing: processing::Jobs,
@@ -96,6 +97,36 @@ pub fn preferences() -> Result<PathBuf> {
         .ok_or("No user preference directory")?
         .join("fframes Projects"))
 }
+pub(crate) fn append_audio_tracks(
+    song: &mut SampleArrangement,
+    count: usize,
+    name: Option<String>,
+) -> Result<Vec<String>> {
+    if !(1..=1024).contains(&count) {
+        return Err("Choose between 1 and 1024 tracks per action".into());
+    }
+    if name
+        .as_ref()
+        .is_some_and(|n| n.trim().is_empty() || count != 1)
+    {
+        return Err("Supply a nonempty name for a single track only".into());
+    }
+    let mut ids = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = id();
+        let name = name
+            .clone()
+            .unwrap_or_else(|| format!("Audio {}", song.tracks.len() + 1));
+        song.tracks.push(SampleLane {
+            id: id.clone(),
+            name,
+            state: Default::default(),
+            regions: vec![],
+        });
+        ids.push(id);
+    }
+    Ok(ids)
+}
 impl Workspace {
     pub fn new(prefs: PathBuf) -> Result<Self> {
         Self::initialize(prefs, true)
@@ -112,6 +143,7 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            restored_region_selection: None,
             time_range_clipboard: None,
             resume_transport: None,
             processing: Default::default(),
@@ -205,6 +237,7 @@ impl Workspace {
         self.matches = Default::default();
         self.detail = Default::default();
         self.processing = Default::default();
+        self.restored_region_selection = None;
         self.time_range_clipboard = None;
         self.resume_transport = None;
         self.current = Some(song);
@@ -273,7 +306,7 @@ impl Workspace {
         r.arrangement = self.song()?.doc.translate(arr, true)?;
         self.edit(r)
     }
-    pub(crate) fn save_range_paste(
+    pub(crate) fn save_structural_edit(
         &mut self,
         arrangement: &SampleArrangement,
         duration: f64,
@@ -324,25 +357,15 @@ impl Workspace {
         }
         Ok(kind == RevisionKind::Sources)
     }
-    pub fn add_track(&mut self, name: Option<String>) -> Result<String> {
+    pub fn add_audio_tracks(&mut self, count: usize, name: Option<String>) -> Result<Vec<String>> {
         let mut next = self.revision()?;
-        let id = id();
-        let name = name.unwrap_or_else(|| format!("Audio {}", next.arrangement.tracks.len() + 1));
-        if name.trim().is_empty() {
-            return Err("Track name is empty".into());
-        }
-        next.arrangement.tracks.push(SampleLane {
-            id: id.clone(),
-            name,
-            state: Default::default(),
-            regions: vec![],
-        });
+        let ids = append_audio_tracks(&mut next.arrangement, count, name)?;
         self.edit(next)?;
-        self.track = Some(id.clone());
+        self.track = ids.first().cloned();
         self.selection = None;
         self.browser = None;
         self.reload = true;
-        Ok(id)
+        Ok(ids)
     }
     pub fn place(&mut self, asset: &str, track: &str, start: f64) -> Result<String> {
         let s = self.song()?;
@@ -468,7 +491,8 @@ pub(crate) enum MenuAction {
     #[cfg(any(target_os = "macos", windows))]
     SampleActions,
     Relink,
-    AddTrack,
+    AddSingleAudioTrack,
+    PromptAudioTrackCount,
     Place,
     Recent(usize),
     Forget(usize),
