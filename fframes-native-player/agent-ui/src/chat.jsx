@@ -20,23 +20,23 @@ import {
   CodeBlockActions,
   CodeBlockCopyButton,
   CodeBlockContent,
-} from "./ui/code-block";
-import { Message, MessageContent, MessageFooter } from "./ui/message";
-import { Bubble, BubbleContent } from "./ui/bubble";
+} from "@/components/ui/code-block";
+import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupTextarea,
   InputGroupInput,
-} from "./ui/input-group";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+} from "@/components/ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-} from "./ui/dropdown-menu";
+} from "@/components/ui/dropdown-menu";
 import {
   Trace,
   TraceLine,
@@ -45,9 +45,9 @@ import {
   TraceCollapsible,
   TraceCollapsibleTrigger,
   TraceCollapsibleContent,
-} from "./ui/trace";
-import { Marker, MarkerContent } from "./ui/marker";
-import { Button } from "./ui/button";
+} from "@/components/ui/trace";
+import { Marker, MarkerContent } from "@/components/ui/marker";
+import { Button } from "@/components/ui/button";
 const send = (command, args = {}) =>
   window.ipc.postMessage(JSON.stringify({ command, ...args }));
 function TraceSection({ title, children, defaultOpen, icon: Icon = Activity }) {

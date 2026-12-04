@@ -5,15 +5,15 @@ main {
   height: 100%;
 }
 body {
-  background: var(--color-background);
-  color: var(--color-foreground);
+  background: var(--background);
+  color: var(--foreground);
   color-scheme: dark;
-  font-family: var(--font-sans);
+  font-family: "Inter Variable", system-ui, sans-serif;
 }
 main {
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--color-border);
+  border-left: 1px solid var(--border);
 }
 header {
   padding: 0.875rem 1rem 0.5rem;
@@ -22,10 +22,10 @@ header {
 .empty {
   margin: 18% auto;
   max-width: 28ch;
-  color: var(--color-muted-foreground);
+  color: var(--muted-foreground);
 }
 .empty b {
-  color: var(--color-foreground);
+  color: var(--foreground);
 }
 .queue,
 aside {
@@ -48,12 +48,12 @@ aside {
   display: grid;
   padding: 0.25rem;
   border-radius: var(--radius);
-  background: var(--color-popover);
-  border: 1px solid var(--color-border);
+  background: var(--popover);
+  border: 1px solid var(--border);
 }
 .suggest .chosen {
-  background: var(--color-accent);
-  color: var(--color-accent-foreground);
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 .popup label {
   display: grid;
@@ -61,8 +61,8 @@ aside {
   padding: 0.25rem;
 }
 .popup select {
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
+  background: var(--background);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.25rem;
 }

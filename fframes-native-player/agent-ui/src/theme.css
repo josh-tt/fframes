@@ -1,26 +1,6 @@
 @import "tailwindcss" source(none);
-@source "./ui";
+@import "tw-animate-css";
+@import "../../../ui-lab/src/preset.css";
+@source "../../../ui-lab/src/components/ui/{message,bubble,input-group,input,textarea,button,dropdown-menu,popover,trace,marker,collapsible,code-block}.tsx";
 @source "./chat.jsx";
 @source "../node_modules/streamdown/dist/*.js";
-@theme {
-  --color-background: #181818;
-  --color-foreground: #eaeaea;
-  --color-muted: #363636;
-  --color-secondary: #383838;
-  --color-secondary-foreground: #eeeeee;
-  --color-muted-foreground: #bdbdbd;
-  --color-popover: #303030;
-  --color-popover-foreground: #eee;
-  --color-accent: #484848;
-  --color-accent-foreground: #fff;
-  --color-border: #505050;
-  --color-input: #505050;
-  --color-ring: #aaa;
-  --color-primary: #eee;
-  --color-primary-foreground: #181818;
-  --color-destructive: #ff9696;
-}
-:root {
-  --radius: 0.5rem;
-  font-size: 100%;
-}
