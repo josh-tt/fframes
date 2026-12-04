@@ -2,6 +2,7 @@
 use super::*;
 use fframes_skia_renderer::skia_safe::{PaintCap, PaintJoin, PaintStyle};
 use std::cell::LazyCell;
+pub(crate) const IDLE_FILL: Color = SURFACE;
 thread_local! {
     static ICONS: LazyCell<[Path;7]> = LazyCell::new(|| [
         include_str!("lucide/folder.path"),include_str!("lucide/panel-right.path"),
@@ -9,13 +10,14 @@ thread_local! {
         include_str!("lucide/expand.path"),include_str!("lucide/maximize.path"),include_str!("lucide/minimize.path"),
     ].map(|d|Path::from_svg(d).expect("valid Lucide geometry")));
 }
-pub(super) fn icon(
-    ui: &Ink<'_>,
+pub(crate) fn icon(
+    canvas: &Canvas,
     c: Control,
     r: Rect,
     on: bool,
     disabled: bool,
     state: &ControlsState,
+    opacity: f32,
 ) {
     let index = match c {
         Control::ProjectMedia => 0,
@@ -31,18 +33,19 @@ pub(super) fn icon(
     let bg = if on {
         Color::from_rgb(41, 41, 41)
     } else {
-        crate::controls::mix(SURFACE, LINE, hover)
+        crate::controls::mix(IDLE_FILL, LINE, hover)
     };
-    ui.canvas.save();
-    crate::controls::press_into(ui.canvas, r, state.motion.press(c));
-    ui.round(r, bg, 8.);
-    let mut border = Ink::paint(Color::from_argb(38, 255, 255, 255));
+    let paint = |color| Ink::paint(crate::controls::fade(color, opacity));
+    canvas.save();
+    crate::controls::press_into(canvas, r, state.motion.press(c));
+    canvas.draw_round_rect(r, 8., 8., &paint(bg));
+    let mut border = paint(Color::from_argb(38, 255, 255, 255));
     border.set_style(PaintStyle::Stroke).set_stroke_width(1.);
-    ui.canvas.draw_rrect(
+    canvas.draw_rrect(
         RRect::new_rect_xy(r.with_inset((0.5, 0.5)), 7.5, 7.5),
         &border,
     );
-    let mut p = Ink::paint(if disabled {
+    let mut p = paint(if disabled {
         QUIET.with_a(120)
     } else if on {
         TEXT
@@ -53,10 +56,10 @@ pub(super) fn icon(
         .set_stroke_width(2.)
         .set_stroke_cap(PaintCap::Round)
         .set_stroke_join(PaintJoin::Round);
-    ui.canvas.translate((r.center_x() - 7., r.center_y() - 7.));
-    ui.canvas.scale((14. / 24., 14. / 24.));
-    ICONS.with(|icons| ui.canvas.draw_path(&icons[index], &p));
-    ui.canvas.restore();
+    canvas.translate((r.center_x() - 7., r.center_y() - 7.));
+    canvas.scale((14. / 24., 14. / 24.));
+    ICONS.with(|icons| canvas.draw_path(&icons[index], &p));
+    canvas.restore();
 }
 pub(crate) fn label(c: Control) -> Option<&'static str> {
     Some(match c {

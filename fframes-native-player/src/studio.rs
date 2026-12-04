@@ -3300,12 +3300,13 @@ impl StudioLayout {
                     );
                 } else {
                     transport_buttons::icon(
-                        ui,
+                        canvas,
                         control,
                         rect,
                         button == TextButtonState::Active,
                         button == TextButtonState::Disabled,
                         state,
+                        1.,
                     );
                 }
                 continue;
@@ -3370,7 +3371,7 @@ impl StudioLayout {
                     Control::Fullscreen => state.fullscreen,
                     _ => false,
                 };
-                transport_buttons::icon(ui, control, rect, active, false, state);
+                transport_buttons::icon(canvas, control, rect, active, false, state, 1.);
                 if state.toolbar_focus == Some(control) {
                     focus_tip = Some((rect, label));
                 }

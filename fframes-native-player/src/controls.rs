@@ -169,10 +169,7 @@ pub(crate) struct Controls {
 struct IconPaths {
     back: Path,
     forward: Path,
-    cycle: Path,
     focus: Path,
-    expand: Path,
-    collapse: Path,
 }
 
 /// Where everything sits for a given window size, in physical pixels.
@@ -311,10 +308,7 @@ impl Controls {
             icons: IconPaths {
                 back: icon(icons::BACK),
                 forward: icon(icons::FORWARD),
-                cycle: icon(icons::CYCLE),
                 focus: icon(icons::FOCUS),
-                expand: icon(icons::EXPAND),
-                collapse: icon(icons::COLLAPSE),
             },
         }
     }
@@ -452,23 +446,32 @@ impl Controls {
             }
             Control::Back => &self.icons.back,
             Control::Forward => &self.icons.forward,
-            Control::Cycle => &self.icons.cycle,
-            Control::Focus => &self.icons.focus,
-            Control::Fullscreen => {
-                if state.fullscreen {
-                    &self.icons.collapse
+            Control::Cycle | Control::Fullscreen => {
+                let on = if control == Control::Cycle {
+                    motion.cycle_enabled > 0.5
                 } else {
-                    &self.icons.expand
-                }
+                    state.fullscreen
+                };
+                // Keep the dock's generous hit target around the 28pt toolbar toggle.
+                canvas.save();
+                canvas.translate((rect.center_x(), rect.center_y()));
+                canvas.scale((scale, scale));
+                crate::studio::transport_buttons::icon(
+                    canvas,
+                    control,
+                    Rect::from_xywh(-14., -14., 28., 28.),
+                    on,
+                    false,
+                    state,
+                    reveal,
+                );
+                canvas.restore();
+                return;
             }
+            Control::Focus => &self.icons.focus,
             _ => return,
         };
-        let on = if control == Control::Cycle {
-            motion.cycle_enabled
-        } else {
-            0.
-        };
-        self.ghost_button(canvas, rect, icon, hover, on, press, reveal, scale);
+        self.ghost_button(canvas, rect, icon, hover, 0., press, reveal, scale);
     }
 
     /// A quiet round button. `hover`, `on` (a toggle that is on) and `press` are each
@@ -795,6 +798,21 @@ mod tests {
 
         // the play button background, clear of the icon
         assert_eq!(pixel(layout.play.left + 5., layout.play.center_y()), BRAND);
+        // Probe clear of the glyph: the dock uses the same pressed and idle fills as Arrange.
+        assert_eq!(
+            pixel(
+                layout.cycle_button.center_x(),
+                layout.cycle_button.center_y() - 10.
+            ),
+            Color::from_rgb(41, 41, 41)
+        );
+        assert_eq!(
+            pixel(
+                layout.fullscreen.center_x(),
+                layout.fullscreen.center_y() - 10.
+            ),
+            crate::studio::transport_buttons::IDLE_FILL
+        );
         // the played part of the seek slider
         let played = layout.track.left + layout.track.width() * 0.25;
         assert_eq!(pixel(played, layout.track.center_y()), BRAND);
