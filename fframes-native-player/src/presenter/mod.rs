@@ -194,6 +194,11 @@ impl Presenter {
                         canvas,
                         picture,
                         &model.state.string_levels,
+                        model
+                            .arrangement
+                            .tracks
+                            .iter()
+                            .map(|t| (t.state.muted, t.state.solo)),
                         model.active_arrangement_track().and_then(|active| {
                             model
                                 .arrangement
@@ -382,6 +387,7 @@ fn draw_track_strings(
     canvas: &Canvas,
     area: Rect,
     levels: &[f32],
+    flags: impl IntoIterator<Item = (bool, bool)>,
     selected: Option<usize>,
     hits: &mut StringHits,
     pixel_scale: f32,
@@ -444,9 +450,36 @@ fn draw_track_strings(
         ink.set_stroke_width(width);
         canvas.draw_path(&path, &ink);
     }
+    // Separate rows keep simultaneous mute and solo readable even on a dense song.
+    ink.set_style(Style::Fill);
+    let radius = (pitch * 0.39)
+        .min(3.6 * pixel_scale)
+        .min(area.height() * 0.018);
+    let mute_y = area.top + area.height() * 0.035;
+    let solo_y = area.top + area.height() * 0.085;
+    hits.marker_top = mute_y - radius;
+    for (line, (muted, solo)) in hits.lines.iter().zip(flags) {
+        let x = line[0];
+        if muted {
+            ink.set_color(Color::from_rgb(248, 91, 94));
+            canvas.draw_rect(
+                Rect::from_ltrb(x - radius, mute_y - radius, x + radius, mute_y + radius),
+                &ink,
+            );
+        }
+        if solo {
+            ink.set_color(Color::from_rgb(255, 207, 76));
+            let mut triangle = PathBuilder::new();
+            triangle.move_to((x, solo_y - radius));
+            triangle.line_to((x + radius, solo_y + radius));
+            triangle.line_to((x - radius, solo_y + radius));
+            triangle.close();
+            canvas.draw_path(&triangle.detach(), &ink);
+        }
+    }
     if let Some(i) = selected.and_then(|i| hits.lines.get(i)) {
         ink.set_style(Style::Fill);
-        ink.set_color(Color::from_rgb(248, 244, 225));
+        ink.set_color(Color::from_rgb(97, 234, 162));
         canvas.draw_circle(
             (i[0], hits.dot_y),
             (pitch * 0.32).clamp(1.5 * pixel_scale, 3.3 * pixel_scale),
@@ -463,11 +496,12 @@ struct StringHits {
     top: f32,
     length: f32,
     dot_y: f32,
+    marker_top: f32,
     reach: f32,
 }
 impl StringHits {
     fn nearest(&self, x: f32, y: f32) -> Option<usize> {
-        if self.length <= 0. || y < self.top - self.reach || y > self.dot_y + self.reach {
+        if self.length <= 0. || y < self.marker_top - self.reach || y > self.dot_y + self.reach {
             return None;
         }
         let u = ((y - self.top) / self.length).clamp(0., 1.) * 32.;
@@ -505,6 +539,7 @@ mod string_selection_tests {
                 surface.canvas(),
                 area,
                 &[0., 0.9, 0.],
+                [(true, true), (true, false), (false, true)],
                 Some(selected),
                 &mut hits,
                 1.,
@@ -515,8 +550,19 @@ mod string_selection_tests {
                 let x = line[0];
                 let y = hits.dot_y;
                 assert_eq!(hits.nearest(x, y), Some(i));
+                for (fraction, expected, color) in [
+                    (0.035, i != 2, Color::from_rgb(248, 91, 94)),
+                    (0.085, i != 1, Color::from_rgb(255, 207, 76)),
+                ] {
+                    let marker_y = area.top + area.height() * fraction;
+                    assert_eq!(
+                        pixels.get_color((x as i32, marker_y as i32)) == color,
+                        expected
+                    );
+                    assert_eq!(hits.nearest(x, marker_y), Some(i));
+                }
                 assert_eq!(
-                    pixels.get_color((x as i32, y as i32)).r() > 220,
+                    pixels.get_color((x as i32, y as i32)).g() > 220,
                     i == selected
                 );
                 assert_eq!(
