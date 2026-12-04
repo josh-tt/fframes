@@ -288,6 +288,7 @@ impl Workspace {
 pub(crate) enum MenuAction {
     SongLibraries,
     TrackLibraries,
+    LibraryTrackTarget,
     HeaderRollMenu(usize),
     HeaderDice(usize),
     RollSelected(usize),

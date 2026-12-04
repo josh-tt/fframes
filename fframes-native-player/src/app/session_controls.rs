@@ -818,9 +818,10 @@ impl App<'_, '_> {
                 {
                     return Err("Invalid panel dimensions".into());
                 }
+                let header_width = header_width.map(|n| layout.clamp_header_width(n));
                 let state = &mut self.config.studio.state;
                 if let Some(n) = header_width {
-                    state.track_header_width = n.min(width - 160.);
+                    state.track_header_width = n;
                 }
                 if let Some(n) = inspector_limit {
                     state.inspector_width = n;

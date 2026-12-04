@@ -1488,8 +1488,7 @@ impl<'s, 'media> App<'s, 'media> {
         if self.drag == Some(Control::TrackHeaderDivider) {
             let x = self.pointer().x;
             if let Some(layout) = self.studio_layout() {
-                self.config.studio.state.track_header_width =
-                    x.clamp(48., layout.arrange_width() - 160.);
+                self.config.studio.state.track_header_width = layout.clamp_header_width(x);
                 self.refresh_lane_view();
                 self.needs_redraw = true;
             }

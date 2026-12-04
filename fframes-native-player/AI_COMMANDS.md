@@ -57,7 +57,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | Invocation | Result |
 | --- | --- |
 | `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |
-| `get-visible-arrangement` | Visible time span, rows and inspector contents for the open arrange view. |
+| `get-visible-arrangement` | Visible time span, rows and inspector contents. Landscape arrangement-track rows include the displayed `track_number` and responsive `header_label`. Commands still use the stable track ID. |
 | `get-interaction` | Pending gesture or field edit. Returns null when idle. |
 | `list-project-media` | Loaded project sample keys plus missing references, duration, sample rate, track IDs, names and region counts. Includes unused samples, inspected sample, expanded tracks, visible browser rows in display order with both timing labels, start_musical and duration_beats when a grid exists, selected region IDs, audition and locate state. |
 | `browse-project-media next_or_previous` | Focus Project Media and highlight the adjacent sample in catalog order. Honors Auto-preview, reveals the item, and preserves the current browser page. Read keyboard_focus and highlighted_key with list-project-media. |
@@ -163,7 +163,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Open the header menu on a track or dismiss. get-project reports roll_menu_track. |
-| `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder memberships, target pool and menu. Null when closed. |
+| `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder memberships, target pool, its numbered `track_target_label`, and the pool menu. Null when closed. |
 | `navigate-library-folder [FOLDER]` | Open a registered folder by library ID and relative path. Omit the folder to return to the roots. |
 | `set-library-layout LAYOUT` | Choose list or grid. |
 | `set-library-pool-menu BOOL` | Show or hide secondary pool actions. |

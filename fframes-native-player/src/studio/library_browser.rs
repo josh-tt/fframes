@@ -4,6 +4,18 @@ use crate::projects::{
     library::{Browser, LibraryLayout, TrackRollSource as RollSource},
 };
 
+impl Studio {
+    pub(crate) fn library_track_target_label(&self, b: &Browser) -> String {
+        let target = b
+            .track
+            .as_deref()
+            .or_else(|| self.active_arrangement_track().map(|t| t.id.as_str()));
+        target.and_then(|id| self.numbered_track(id)).map_or_else(
+            || "Track pool".into(),
+            |(index, t)| format!("Track {}: {}", audio_track_number(index), t.name),
+        )
+    }
+}
 impl StudioLayout {
     // Fixed header shared by both layouts. Only the entries / pool menu scroll.
     pub(super) const LIBRARY_ROWS_TOP: f32 = 150.;
@@ -69,28 +81,28 @@ impl StudioLayout {
             ),
             8.,
             top + 37.,
-            w - 97.,
+            w - 46.,
             22.,
         );
         add(
             StopListen,
             "Stop preview".into(),
-            w - 85.,
+            w - 34.,
             top + 37.,
-            77.,
+            26.,
             22.,
         );
         let track = b
             .track
             .as_ref()
             .and_then(|id| m.arrangement.tracks.iter().find(|t| &t.id == id));
+        let target = m.library_track_target_label(b);
         let inherited = track.is_some() && b.pool["mode"] == "song";
-        let target = track.map_or("Track", |t| &t.name);
         add(SongLibraries, "Song pool".into(), 8., top + 62., 64., 23.);
         add(
-            TrackLibraries,
+            LibraryTrackTarget,
             format!(
-                "{target} pool{}",
+                "{target}{}",
                 if inherited {
                     " · Inherited from Song"
                 } else {
@@ -194,7 +206,7 @@ impl StudioLayout {
         }
         out
     }
-    pub(super) fn draw_libraries(&self, ui: &Ink, m: &Studio, b: &Browser) {
+    pub(super) fn draw_libraries(&self, ui: &Ink, m: &Studio, b: &Browser, auditioning: bool) {
         use MenuAction::*;
         let Some(p) = self.media_panel() else { return };
         let top = Self::media_tab_height(m);
@@ -215,7 +227,7 @@ impl StudioLayout {
                     | LibrarySearch
                     | StopListen
                     | SongLibraries
-                    | TrackLibraries
+                    | LibraryTrackTarget
                     | LibraryPoolMenu
                     | LibraryBack
                     | LibraryBreadcrumb(_)
@@ -229,6 +241,7 @@ impl StudioLayout {
                 );
             }
             match a {
+                StopListen => Self::draw_speaker_button(ui, r, auditioning),
                 LibraryLayout(g) => Self::draw_media_layout_button(ui, r, g, grid),
                 OpenLibraryFolder(i) | LibraryListen(i) => {
                     let active = b.selected.as_ref() == Some(&b.entries[i].source);
@@ -290,7 +303,7 @@ impl StudioLayout {
                 _ => {
                     let active = match a {
                         SongLibraries => b.track.is_none(),
-                        TrackLibraries => b.track.is_some(),
+                        LibraryTrackTarget => b.track.is_some(),
                         LibraryPoolMenu => b.pool_menu,
                         _ => false,
                     };

@@ -115,6 +115,8 @@ Arrangement sections use stable IDs and start times. Each ends at the next start
 
 ### Track mute, solo and lock
 
+Libraries identifies its track pool as **Track A1: Foundation**, using the one-based arrangement track order. Its speaker button stops the current sample preview. In Regions and Tracks the resizable header shows **A1 Foundation** when at least 75 logical pixels are available for the label, and **A1** below that threshold. The number is a display label. Live edits continue to target track IDs.
+
 Editable track headers show **M**, **S**, and a padlock in the landscape timeline. Mute silences the track. Solo keeps all soloed arrangement tracks audible together, subject to their mute buttons. Muted voices also stop triggering ducking. Playback and export use the same settings. The Lanes view packs multiple instruments into a lane, so use Regions or Tracks to access individual headers.
 
 Lock protects the regions on that track. They remain selectable and inspectable. Moving a group into or out of a locked track or editing a selection containing locked regions leaves the whole group in place. Lock does not affect sound. These buttons save with the arrangement, support Undo/Redo, and leave each region’s gain, pan and processing intact.

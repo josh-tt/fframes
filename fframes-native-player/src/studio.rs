@@ -807,6 +807,13 @@ impl Studio {
         &self.view().lanes
     }
 
+    fn numbered_track(&self, id: &str) -> Option<(usize, &fframes::SampleLane)> {
+        self.arrangement
+            .tracks
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.id == id)
+    }
     pub(crate) fn active_arrangement_track(&self) -> Option<&fframes::SampleLane> {
         let id = self.state.selected_track_id.as_ref()?;
         self.arrangement.tracks.iter().find(|t| t.id == id.0)
@@ -1141,6 +1148,18 @@ const TRANSPORT: f32 = 50.;
 const RULER: f32 = 22.;
 const SCENE_HEIGHT: f32 = 24.;
 const LANE: f32 = 31.;
+fn audio_track_number(index: usize) -> String {
+    format!("A{}", index + 1)
+}
+fn audio_header_label(index: usize, name: &str, name_width: f32) -> String {
+    let number = audio_track_number(index);
+    if name_width >= 75. && !name.is_empty() {
+        format!("{number} {name}")
+    } else {
+        number
+    }
+}
+const HEADER_LABEL_LEFT: f32 = 8.;
 const MARGIN: f32 = 16.;
 pub(crate) const PORTRAIT_SIDEBAR_WIDTH: f32 = 360.;
 
@@ -1434,8 +1453,7 @@ impl StudioLayout {
         if self.portrait {
             return width;
         }
-        self.track_header_width =
-            width.clamp(48., self.timeline.width() - self.inspector_width - 160.);
+        self.track_header_width = self.clamp_header_width(width);
         self.timeline_cache = None;
         self.track_header_width
     }
@@ -1794,7 +1812,7 @@ impl StudioLayout {
 
     fn header_buttons(&self, top: f32, height: f32) -> [(crate::controls::TrackButton, Rect); 3] {
         use crate::controls::TrackButton::*;
-        let width = ((self.track_header_width - 8.) / 5.).clamp(7., 24.);
+        let width = ((self.track_header_width - 52.) / 5.).clamp(7., 24.);
         let size = (height - 4.).clamp(10., 22.);
         let left = self.track_header_width - 6. - 3. * width;
         [Mute, Solo, Lock].map(|button| {
@@ -1832,6 +1850,19 @@ impl StudioLayout {
             })
     }
 
+    pub(crate) fn clamp_header_width(&self, width: f32) -> f32 {
+        let max = (self.timeline.width() - self.inspector_width - 160.).max(48.);
+        width.clamp(112_f32.min(max), max)
+    }
+    fn header_label_width(&self, has_dice: bool) -> f32 {
+        let buttons = self.header_buttons(0., 20.);
+        let end = if has_dice {
+            self.roll_buttons(0., 20.).0.left
+        } else {
+            buttons[0].1.left
+        };
+        (end - 2. - HEADER_LABEL_LEFT).max(0.)
+    }
     pub fn arrange_width(&self) -> f32 {
         self.timeline.width()
     }
@@ -3447,24 +3478,19 @@ impl StudioLayout {
                     TEXT.with_a(27),
                 );
             }
-            let label = if model.audio_rows() > self.audio_slots {
-                format!("A{}/{}", row + 1, model.audio_rows())
-            } else {
-                format!("A{}", row + 1)
-            };
             if model.view().kind != TimelineViewMode::PackedLanes {
                 let mut label_end = track.left - 4.;
-                if let Some(t) = lane
+                let mut label = lane.label.clone();
+                if let Some((index, t)) = lane
                     .track_id
                     .as_ref()
-                    .and_then(|id| model.arrangement.tracks.iter().find(|t| t.id == id.0))
+                    .and_then(|id| model.numbered_track(&id.0))
                 {
                     use crate::controls::TrackButton::*;
                     let buttons = self.header_buttons(top, height);
-                    label_end = buttons[0].1.left - 2.;
-                    if model.workspace.is_some() {
-                        label_end -= 2. * (buttons[0].1.width() + 2.);
-                    }
+                    let width = self.header_label_width(model.workspace.is_some());
+                    label_end = HEADER_LABEL_LEFT + width;
+                    label = audio_header_label(index, &t.name, width);
                     for (button, rect) in buttons {
                         let (label, on) = match button {
                             Mute => ("M", t.state.muted),
@@ -3501,14 +3527,24 @@ impl StudioLayout {
                     }
                 }
                 ui.clipped_text(
-                    &lane.label,
-                    Rect::from_ltrb(MARGIN, top, label_end.max(MARGIN), top + height),
+                    &label,
+                    Rect::from_ltrb(
+                        HEADER_LABEL_LEFT,
+                        top,
+                        label_end.max(HEADER_LABEL_LEFT),
+                        top + height,
+                    ),
                     top + 14.,
                     12.,
                     TEXT,
                     false,
                 );
             } else {
+                let label = if model.audio_rows() > self.audio_slots {
+                    format!("A{}/{}", row + 1, model.audio_rows())
+                } else {
+                    format!("A{}", row + 1)
+                };
                 ui.text(&label, MARGIN, top + 14., 12., QUIET, false);
             }
             canvas.save();
@@ -3718,6 +3754,22 @@ impl<'a> Ink<'a> {
 mod tests {
     use super::*;
     use fframes::TimelineScene;
+
+    #[test]
+    fn track_number_survives_compact_header_with_dice() {
+        let mut layout = StudioLayout::new(1200., 720., 3, 1.6).unwrap();
+        for width in [112., 160., 218., 320.] {
+            layout.set_track_header_width(width);
+            let space = layout.header_label_width(true);
+            assert!(space >= 32.);
+            assert_eq!(
+                audio_header_label(47, "Kicks", space),
+                if width >= 218. { "A48 Kicks" } else { "A48" }
+            );
+        }
+        assert_eq!(audio_header_label(0, "Foundation", 74.9), "A1");
+        assert_eq!(audio_header_label(0, "Foundation", 75.), "A1 Foundation");
+    }
 
     fn studio() -> Studio {
         Studio {

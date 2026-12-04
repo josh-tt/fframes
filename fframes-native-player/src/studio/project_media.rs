@@ -257,6 +257,30 @@ impl StudioLayout {
             }
         }
     }
+    pub(super) fn draw_speaker_button(ui: &Ink, rect: Rect, active: bool) {
+        ui.round(rect, if active { LINE } else { CANVAS }, 5.);
+        let x = rect.center_x() - 7.;
+        let y = rect.center_y();
+        let color = if active { TEXT } else { QUIET };
+        let mut speaker = PathBuilder::new();
+        speaker
+            .move_to((x, y - 2.5))
+            .line_to((x + 3., y - 2.5))
+            .line_to((x + 8., y - 6.5))
+            .line_to((x + 8., y + 6.5))
+            .line_to((x + 3., y + 2.5))
+            .line_to((x, y + 2.5))
+            .close();
+        if active {
+            speaker
+                .move_to((x + 10., y - 5.))
+                .quad_to((x + 16., y), (x + 10., y + 5.))
+                .line_to((x + 10., y + 3.))
+                .quad_to((x + 13., y), (x + 10., y - 3.))
+                .close();
+        }
+        ui.canvas.draw_path(&speaker.detach(), &Ink::paint(color));
+    }
     pub(super) fn draw_audio_glyph(ui: &Ink, icon: Rect, grid: bool) {
         // Draw the audio waveform as geometry so it also works without symbol fonts.
         let scale = if grid { 1.25 } else { 1. };
@@ -533,40 +557,7 @@ impl StudioLayout {
         ui.fill(panel, SURFACE);
         let detail = model.media_detail.is_some();
         let auto = Self::auto_rect(panel, detail);
-        ui.round(
-            auto,
-            if model.media_auto_preview {
-                LINE
-            } else {
-                CANVAS
-            },
-            5.,
-        );
-        let x = auto.center_x() - 7.;
-        let y = auto.center_y();
-        let color = if model.media_auto_preview {
-            TEXT
-        } else {
-            QUIET
-        };
-        let mut speaker = PathBuilder::new();
-        speaker
-            .move_to((x, y - 2.5))
-            .line_to((x + 3., y - 2.5))
-            .line_to((x + 8., y - 6.5))
-            .line_to((x + 8., y + 6.5))
-            .line_to((x + 3., y + 2.5))
-            .line_to((x, y + 2.5))
-            .close();
-        if model.media_auto_preview {
-            speaker
-                .move_to((x + 10., y - 5.))
-                .quad_to((x + 16., y), (x + 10., y + 5.))
-                .line_to((x + 10., y + 3.))
-                .quad_to((x + 13., y), (x + 10., y - 3.))
-                .close();
-        }
-        ui.canvas.draw_path(&speaker.detach(), &Ink::paint(color));
+        Self::draw_speaker_button(ui, auto, model.media_auto_preview);
         if let Some(key) = &model.media_detail {
             ui.text("‹  Project Media", 12., 24., 13., TEXT, true);
             let entries = model.project_media.entries(&model.arrangement);

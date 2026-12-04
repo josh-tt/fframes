@@ -104,6 +104,10 @@ impl StudioLayout {
                         index,
                         height < self.zoom.lane * self.track_height_in_slots(model, index) as f32,
                     );
+                    if model.view_mode()!=TimelineViewMode::PackedLanes && let Some((index,t))=entry["track_id"].as_str().and_then(|id|model.numbered_track(id)) {
+                        entry["track_number"]=json!(audio_track_number(index));
+                        entry["header_label"]=json!(audio_header_label(index,&t.name,self.header_label_width(model.workspace.is_some())));
+                    }
                     if model.workspace.is_some() && matches!(model.view_mode(),TimelineViewMode::Regions|TimelineViewMode::Tracks) && let Some(track)=model.arrangement.tracks.iter().find(|t|entry["track_id"].as_str()==Some(&t.id)) {
                         let (menu,dice)=self.roll_buttons(top,height);
                         let count=track.regions.iter().filter(|r|model.selection.contains(&r.id)).count();

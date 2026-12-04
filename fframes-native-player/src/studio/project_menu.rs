@@ -269,7 +269,7 @@ impl StudioLayout {
                                     | MenuAction::LibrarySearch
                                     | MenuAction::StopListen
                                     | MenuAction::SongLibraries
-                                    | MenuAction::TrackLibraries
+                                    | MenuAction::LibraryTrackTarget
                                     | MenuAction::LibraryPoolMenu
                                     | MenuAction::LibraryBack
                                     | MenuAction::LibraryBreadcrumb(_)
@@ -301,8 +301,9 @@ impl StudioLayout {
                 Rect::from_xywh(0., 0., panel.width(), Self::media_tab_height(m)),
                 SURFACE,
             );
-            if let Some(b) = &host.lock().unwrap().browser {
-                self.draw_libraries(ui, m, b);
+            let workspace = host.lock().unwrap();
+            if let Some(b) = &workspace.browser {
+                self.draw_libraries(ui, m, b, workspace.auditioning.is_some());
             }
         }
         let widgets = self.project_widgets(m);

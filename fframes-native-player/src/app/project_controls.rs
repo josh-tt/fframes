@@ -259,7 +259,7 @@ impl App<'_, '_> {
                 created = Some(w.start_scan(&path)?);
                 w.refresh_browser()?;
             }
-            GetLibraryBrowser => return Ok(json!(w.browser)),
+            GetLibraryBrowser => return Ok(self.library_browser_info(&w)),
             NavigateLibraryFolder { folder } => {
                 w.navigate_folder(folder.as_deref().map(Source::parse).transpose()?)?;
                 self.config.studio.library_search_focused = false;
@@ -494,7 +494,7 @@ impl App<'_, '_> {
         let mut value = w.info();
         value["library_audition"] = json!(w.auditioning);
         value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":if w.browser.is_some(){"libraries"}else{"project"},"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
-        value["library_browser"] = json!(w.browser);
+        value["library_browser"] = self.library_browser_info(&w);
         value["roll_menu_track"] = json!(
             self.config
                 .studio
@@ -511,6 +511,13 @@ impl App<'_, '_> {
         value["file_menu_open"] = json!(self.config.studio.file_menu);
         value["created_id"] = json!(created);
         Ok(value)
+    }
+    fn library_browser_info(&self, w: &crate::projects::Workspace) -> serde_json::Value {
+        let mut value = json!(w.browser);
+        if let Some(b) = &w.browser {
+            value["track_target_label"] = json!(self.config.studio.library_track_target_label(b));
+        }
+        value
     }
     pub(super) fn project_menu_action(&mut self, a: MenuAction) {
         use MenuAction::*;
@@ -591,14 +598,23 @@ impl App<'_, '_> {
                     }
                     .into(),
                 }),
-                SongLibraries | TrackLibraries => {
-                    let track = if a == TrackLibraries {
+                SongLibraries | TrackLibraries | LibraryTrackTarget => {
+                    let active = || {
                         self.config
                             .studio
                             .active_arrangement_track()
                             .map(|t| t.id.clone())
-                    } else {
-                        None
+                    };
+                    let track = match a {
+                        TrackLibraries => active(),
+                        LibraryTrackTarget => host
+                            .lock()
+                            .unwrap()
+                            .browser
+                            .as_ref()
+                            .and_then(|b| b.track.clone())
+                            .or_else(active),
+                        _ => None,
                     };
                     Some(C::SetLibraryBrowser {
                         open: true,
