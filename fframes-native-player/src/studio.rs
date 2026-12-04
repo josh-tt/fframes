@@ -2364,7 +2364,7 @@ impl StudioLayout {
             .then(|| Rect::from_ltrb(self.stage.right, 0., self.timeline.right, self.stage.bottom))
     }
     fn panel_buttons(&self, model: &Studio) -> impl Iterator<Item = (Control, &'static str, Rect)> {
-        let (left, y, _) = self.view_button_geometry(model);
+        let (left, y) = self.view_button_geometry(model);
         [
             (Control::ProjectMedia, "Media"),
             (Control::ToggleInspector, "Inspector"),
@@ -2383,19 +2383,15 @@ impl StudioLayout {
             .chain([Control::Cycle, Control::Focus, Control::Fullscreen])
             .collect()
     }
-    fn view_button_geometry(&self, model: &Studio) -> (f32, f32, f32) {
-        let count = if model.has_custom_lanes() {
-            model.views.len()
-        } else {
-            0
-        };
+    fn view_button_geometry(&self, model: &Studio) -> (f32, f32) {
         let panels = if self.portrait { 0. } else { 100. };
-        let slot = if count == 0 {
-            60.
-        } else {
-            ((self.transport.width() - panels - 12.) / count as f32).clamp(1., 60.)
-        };
-        let width = panels + slot * count as f32;
+        let width = panels
+            + model
+                .views
+                .iter()
+                .filter(|_| model.has_custom_lanes())
+                .map(|v| transport_buttons::view_width(v.kind))
+                .sum::<f32>();
         let narrow = self.transport.width() < 1100.;
         let right = if narrow {
             self.transport.right - 6.
@@ -2409,30 +2405,26 @@ impl StudioLayout {
         } else {
             self.transport.center_y() - 14.
         };
-        (right - width, y, slot)
+        (right - width, y)
     }
     fn lane_buttons<'a>(
         &self,
         model: &'a Studio,
     ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
-        let (left, y, slot) = self.view_button_geometry(model);
-        let left = left + if self.portrait { 0. } else { 100. };
+        let (left, y) = self.view_button_geometry(model);
+        let mut left = left + if self.portrait { 0. } else { 100. };
         model
             .views
             .iter()
-            .enumerate()
             .filter(|_| model.has_custom_lanes())
-            .map(move |(i, view)| {
-                let label = match view.kind {
-                    TimelineViewMode::Regions => "Regions",
-                    TimelineViewMode::Tracks => "Tracks",
-                    TimelineViewMode::Stems => "Stems",
-                    TimelineViewMode::PackedLanes => "Lanes",
-                };
+            .map(move |view| {
+                let width = transport_buttons::view_width(view.kind);
+                let rect = Rect::from_xywh(left, y, width, 28.);
+                left += width;
                 (
                     view.kind,
-                    label,
-                    Rect::from_xywh(left + i as f32 * slot, y, slot, 28.),
+                    transport_buttons::label(Control::LaneView(view.kind)).unwrap(),
+                    rect,
                 )
             })
     }
@@ -3266,7 +3258,7 @@ impl StudioLayout {
                 }
                 if matches!(control, Control::LaneView(_)) {
                     canvas.save();
-                    canvas.clip_rrect(RRect::new_rect_xy(group.unwrap(), 14., 14.), None, true);
+                    canvas.clip_rrect(RRect::new_rect_xy(group.unwrap(), 10., 10.), None, true);
                     let active = button == TextButtonState::Active;
                     ui.fill(
                         rect,
@@ -3277,9 +3269,15 @@ impl StudioLayout {
                         },
                     );
                     if rect.left > group.unwrap().left {
-                        ui.fill(Rect::from_xywh(rect.left, rect.top + 4., 1., 20.), LINE);
+                        ui.fill(
+                            Rect::from_xywh(rect.left, rect.top, 1., rect.height()),
+                            LINE,
+                        );
                     }
-                    let f = ui.medium.with_size(14.).unwrap();
+                    let f = ui
+                        .medium
+                        .with_size(transport_buttons::VIEW_LABEL_SIZE)
+                        .unwrap();
                     canvas.draw_str(
                         label,
                         (
@@ -3344,6 +3342,16 @@ impl StudioLayout {
             canvas.restore();
         }
 
+        if let Some(r) = group {
+            let mut border = Ink::paint(LINE);
+            border
+                .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                .set_stroke_width(1.);
+            canvas.draw_rrect(
+                RRect::new_rect_xy(r.with_inset((0.5, 0.5)), 9.5, 9.5),
+                &border,
+            );
+        }
         if let Some((kind, _, count)) = &model.metadata_input
             && kind == "audio_track_count"
         {
@@ -5022,6 +5030,13 @@ mod tests {
         for width in [320., 800., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
+            let font = Controls::new()
+                .font(true, 1.)
+                .with_size(transport_buttons::VIEW_LABEL_SIZE)
+                .unwrap();
+            for (_, label, rect) in &buttons {
+                assert!(rect.width() >= font.measure_str(*label, None).0 + 20.);
+            }
             let panels = layout.panel_buttons(&model).collect::<Vec<_>>();
             let [media, inspector, agent] = panels.as_slice() else {
                 panic!("Expected three pane toggles")

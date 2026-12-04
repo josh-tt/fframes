@@ -67,3 +67,22 @@ pub(crate) fn label(c: Control) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+// Rhea small outline button: 0.8rem text, 10px inline padding, 1px border.
+// Measure each static label once so rendering and hit testing use identical bounds.
+pub(super) const VIEW_LABEL_SIZE: f32 = 12.8;
+const VIEW_MODES: [TimelineViewMode; 4] = [
+    TimelineViewMode::Regions,
+    TimelineViewMode::Tracks,
+    TimelineViewMode::Stems,
+    TimelineViewMode::PackedLanes,
+];
+pub(super) fn view_width(mode: TimelineViewMode) -> f32 {
+    thread_local! {
+        static WIDTHS: [f32;4] = {
+            let font = Controls::new().font(true, 1.).with_size(VIEW_LABEL_SIZE).unwrap();
+            VIEW_MODES.map(|m| font.measure_str(label(Control::LaneView(m)).unwrap(), None).0.ceil() + 22.)
+        };
+    }
+    WIDTHS.with(|w| w[VIEW_MODES.iter().position(|v| *v == mode).unwrap()])
+}
