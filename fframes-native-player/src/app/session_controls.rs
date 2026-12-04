@@ -446,6 +446,10 @@ impl App<'_, '_> {
                 let fps = self.config.fps as f64;
                 let seconds = self.transport_seconds();
                 let frame = ((seconds * fps).floor() as usize).min(self.last_frame());
+                let hovered = self.hovered_string_index();
+                let displayed = studio
+                    .displayed_string_index(hovered)
+                    .and_then(|i| studio.string_info(i, seconds));
                 let musical = |seconds| studio.arrangement.music.map(|grid| grid.position(seconds));
                 let (project_session, project_id) = studio
                     .workspace
@@ -467,7 +471,7 @@ impl App<'_, '_> {
                 let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
-                    json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"hovered_string":self.hovered_string_index().and_then(|i|studio.string_info(i,seconds)),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_region_ids":studio.selection,
+                    json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_region_ids":studio.selection,
                     "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"keyboard_focus":if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,

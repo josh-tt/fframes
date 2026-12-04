@@ -872,6 +872,18 @@ impl Studio {
             .enumerate()
             .find(|(_, t)| t.id == id)
     }
+    pub(crate) fn active_track_index(&self) -> Option<usize> {
+        let id = self.state.selected_track_id.as_ref()?;
+        self.arrangement.tracks.iter().position(|t| t.id == id.0)
+    }
+    pub(crate) fn displayed_string_index(&self, hover: Option<usize>) -> Option<usize> {
+        if !self.state.mix_visualizer || !self.state.string_style || self.file_menu {
+            return None;
+        }
+        hover
+            .filter(|i| *i < self.arrangement.tracks.len())
+            .or_else(|| self.active_track_index())
+    }
     pub(crate) fn active_arrangement_track(&self) -> Option<&fframes::SampleLane> {
         let id = self.state.selected_track_id.as_ref()?;
         self.arrangement.tracks.iter().find(|t| t.id == id.0)

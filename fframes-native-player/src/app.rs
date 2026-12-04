@@ -2591,14 +2591,16 @@ impl<'s, 'media> App<'s, 'media> {
             self.refresh_lane_view();
         }
         let seconds = self.transport_seconds();
-        let hover = self
-            .hovered_string_index()
+        let displayed_string = self
+            .config
+            .studio
+            .displayed_string_index(self.hovered_string_index())
             .and_then(|i| self.config.studio.string_info(i, seconds));
         if let Some(presenter) = self.presenter.as_mut() {
             presenter.present(
                 self.current.as_ref().map(|(_, tree)| tree),
                 &controls,
-                hover.as_ref(),
+                displayed_string.as_ref(),
                 &self.config.studio,
                 &self.config.studio.state.scroll,
             )?;

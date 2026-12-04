@@ -151,7 +151,7 @@ impl Presenter {
         &mut self,
         frame: Option<&usvgr::Tree>,
         controls: &ControlsState,
-        hover: Option<&crate::studio::StringInfo>,
+        displayed_string: Option<&crate::studio::StringInfo>,
         model: &Studio,
         scroll: &StudioScroll,
     ) -> PlayerResult<()> {
@@ -200,18 +200,12 @@ impl Presenter {
                             .tracks
                             .iter()
                             .map(|t| (t.state.muted, t.state.solo)),
-                        model.active_arrangement_track().and_then(|active| {
-                            model
-                                .arrangement
-                                .tracks
-                                .iter()
-                                .position(|t| t.id == active.id)
-                        }),
+                        model.active_track_index(),
                         string_hits,
                         pixel_scale,
                         controls.frame as f32 / controls.fps.max(1) as f32,
                     );
-                    if let Some(info) = hover {
+                    if let Some(info) = displayed_string {
                         draw_string_labels(canvas, picture, bar, info, pixel_scale);
                     }
                 } else if model.state.mix_visualizer
