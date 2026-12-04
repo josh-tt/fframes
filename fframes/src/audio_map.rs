@@ -269,6 +269,8 @@ pub struct TrackMix {
     pub voice: bool,
     /// Playback speed of the file, `1.0` is the original speed and pitch.
     pub rate: f32,
+    /// Read the placed source interval backwards before applying effects.
+    pub reverse: bool,
     /// Processing steps in order, see `Effect`.
     pub effects: Vec<Effect>,
 }
@@ -285,6 +287,7 @@ impl Default for TrackMix {
             duck: None,
             voice: false,
             rate: 1.,
+            reverse: false,
             effects: Vec::new(),
         }
     }

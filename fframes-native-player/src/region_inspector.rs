@@ -14,6 +14,7 @@ pub(crate) enum Property {
     FadeOut,
     Curve,
     Rate,
+    Reverse,
     Voice,
     Duck,
     DuckParam(&'static str),
@@ -156,6 +157,7 @@ impl Property {
             FadeOut => r.mix.fade_out.to_string(),
             Rate => r.mix.rate.to_string(),
             Curve => format!("{:?}", r.mix.fade_curve),
+            Reverse => on_off(r.mix.reverse),
             Voice => on_off(r.mix.voice),
             Duck => on_off(r.mix.duck.is_some()),
             DuckParam(name) => r
@@ -216,8 +218,13 @@ impl Property {
             FadeIn => r.mix.fade_in = number(0., song_seconds)? as f32,
             FadeOut => r.mix.fade_out = number(0., song_seconds)? as f32,
             Rate => r.mix.rate = number(0.01, 64.)? as f32,
-            Voice => {
-                r.mix.voice = if input.is_empty() {
+            Voice | Reverse => {
+                let flag = if matches!(self, Reverse) {
+                    &mut r.mix.reverse
+                } else {
+                    &mut r.mix.voice
+                };
+                *flag = if input.is_empty() {
                     current != "On"
                 } else {
                     input.parse().map_err(|_| "Expected true or false")?
@@ -322,6 +329,7 @@ pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Ve
         ("Duration s", Duration),
         ("Offset s", Offset),
         ("Rate ×", Rate),
+        ("Reverse", Reverse),
         ("Pan", Pan),
         ("Fade in s", FadeIn),
         ("Fade out s", FadeOut),

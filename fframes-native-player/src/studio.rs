@@ -233,6 +233,7 @@ impl Studio {
                                 data,
                                 f64::from(track.mix.offset),
                                 seconds * f64::from(track.mix.rate),
+                                track.mix.reverse,
                             ))
                         }
                         _ => None,
@@ -377,7 +378,7 @@ impl Studio {
                         frames: (start * fps).floor() as usize..(end * fps).ceil() as usize,
                         waveform: match audio {
                             Some(AudioData::Preloaded(data)) => {
-                                Some(waveform_bins(data, start, end - start, 32))
+                                Some(waveform_bins(data, start, end - start, 32, false))
                             }
                             _ => None,
                         },
@@ -704,6 +705,7 @@ impl Studio {
                         old.get(&r.id).is_some_and(|prev| {
                             prev.duration != r.duration
                                 || prev.sample != r.sample
+                                || prev.mix.reverse != r.mix.reverse
                                 || prev.mix.rate != r.mix.rate
                                 || prev.mix.offset != r.mix.offset
                         }),
@@ -726,6 +728,7 @@ impl Studio {
                             r.mix.offset.to_bits(),
                             r.duration.to_bits(),
                             r.mix.rate.to_bits(),
+                            r.mix.reverse,
                         );
                         clip.waveform = waveforms
                             .entry(key)
@@ -735,6 +738,7 @@ impl Studio {
                                         data,
                                         r.mix.offset.into(),
                                         r.duration * f64::from(r.mix.rate),
+                                        r.mix.reverse,
                                     )),
                                     _ => None,
                                 }
@@ -1048,8 +1052,8 @@ impl Waveform {
 
 // A source envelope in unit coordinates, computed once per clip. Include both channels
 // and keep silence past EOF when a cue extends beyond the source.
-fn waveform(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64) -> Waveform {
-    waveform_bins(data, offset, seconds, 512)
+fn waveform(data: &PreloadedAudioData<'_>, offset: f64, seconds: f64, reverse: bool) -> Waveform {
+    waveform_bins(data, offset, seconds, 512, reverse)
 }
 
 fn waveform_bins(
@@ -1057,6 +1061,7 @@ fn waveform_bins(
     offset: f64,
     seconds: f64,
     bins: usize,
+    reverse: bool,
 ) -> Waveform {
     let rate = f64::from(data.sample_rate);
     let (left, right) = data.channels();
@@ -1075,6 +1080,9 @@ fn waveform_bins(
             .min(1.);
         peaks.push(peak);
         maximum = maximum.max(peak);
+    }
+    if reverse {
+        peaks.reverse();
     }
     let mut path = PathBuilder::new();
     path.move_to((0., 0.));
@@ -5074,9 +5082,14 @@ mod tests {
             samples: vec![0.; 1024].into(),
             right: Some([vec![0.; 512], vec![0.75; 512]].concat().into()),
         };
-        assert_eq!(waveform(&data, 0., 1.).peak, 0.);
-        assert_eq!(waveform(&data, 1., 1.).peak, 0.75);
-        assert_eq!(waveform(&data, 2., 1.).peak, 0.);
+        assert_eq!(waveform(&data, 0., 1., false).peak, 0.);
+        assert_eq!(waveform(&data, 1., 1., false).peak, 0.75);
+        assert_eq!(waveform(&data, 2., 1., false).peak, 0.);
+        for (reverse, expected) in [(false, [0., -1.]), (true, [-1., 0.])] {
+            let shape = waveform_bins(&data, 0.5, 1., 2, reverse).shape;
+            let pts = shape.points();
+            assert_eq!([pts[1].y, pts[2].y], expected);
+        }
     }
 
     #[test]

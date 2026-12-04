@@ -305,6 +305,10 @@ struct PreparedTrack<'m> {
     duck_under: Vec<Range<f64>>,
 }
 
+/// The reverse of the same forward sample sequence, including any silence past EOF.
+fn source_position(offset: f64, ratio: f64, length: usize, index: usize, reverse: bool) -> f64 {
+    offset + (if reverse { length - 1 - index } else { index }) as f64 * ratio
+}
 impl PreparedTrack<'_> {
     /// Left sample and right sample (`None` for mono) at output sample `n`.
     fn frame(&self, n: usize) -> (f32, Option<f32>) {
@@ -312,7 +316,13 @@ impl PreparedTrack<'_> {
             let i = n - self.range.start;
             return (channels[0][i], channels.get(1).map(|right| right[i]));
         }
-        let position = self.source_start + (n - self.range.start) as f64 * self.ratio;
+        let position = source_position(
+            self.source_start,
+            self.ratio,
+            self.range.len(),
+            n - self.range.start,
+            self.mix.reverse,
+        );
         let resampler = self.resampler.as_deref();
         (
             read_sample(resampler, self.left, position),
@@ -495,7 +505,13 @@ impl<'m> AudioMixer<'m> {
                 let read = |channel: &[f32]| -> Vec<f32> {
                     (0..range.len())
                         .map(|i| {
-                            let position = source_start + i as f64 * ratio;
+                            let position = source_position(
+                                source_start,
+                                ratio,
+                                range.len(),
+                                i,
+                                track.mix.reverse,
+                            );
                             read_sample(resampler.as_deref(), channel, position)
                         })
                         .collect()
@@ -550,6 +566,8 @@ impl<'m> AudioMixer<'m> {
                 None => Vec::new(),
             };
 
+            let cut_start = track.mix.offset > 0.;
+            let cut_end = (range.end as f64) < natural_end - 1.;
             tracks.push(PreparedTrack {
                 muted: track.muted,
                 region_id: track.region_id.clone(),
@@ -566,8 +584,18 @@ impl<'m> AudioMixer<'m> {
                 mix: track.mix.clone(),
                 fade_in: f64::from(track.mix.fade_in) * rate,
                 fade_out: f64::from(track.mix.fade_out) * rate,
-                declick_in: options.declick && track.mix.offset > 0.,
-                declick_out: options.declick && (range.end as f64) < natural_end - 1.,
+                declick_in: options.declick
+                    && if track.mix.reverse {
+                        cut_end
+                    } else {
+                        cut_start
+                    },
+                declick_out: options.declick
+                    && if track.mix.reverse {
+                        cut_start
+                    } else {
+                        cut_end
+                    },
                 range,
                 duck_under,
             });
@@ -946,7 +974,11 @@ impl<'m> AudioMixer<'m> {
             Some(&map),
             Some(media),
             rate,
-            0..audible,
+            0..if region.mix.reverse && audible > 0 {
+                length
+            } else {
+                audible
+            },
             length,
             AudioMixOptions {
                 limiter: None,
@@ -983,7 +1015,13 @@ impl<'m> AudioMixer<'m> {
             .iter()
             .filter(|t| !t.muted && t.range.contains(&sample))
             .map(|t| {
-                let position = t.source_start + (sample - t.range.start) as f64 * t.ratio;
+                let position = source_position(
+                    t.source_start,
+                    t.ratio,
+                    t.range.len(),
+                    sample - t.range.start,
+                    t.mix.reverse,
+                );
                 let source_rate = t.ratio * rate / f64::from(t.mix.rate);
                 let gain = t.envelope(sample, rate);
                 ActiveTrack {
@@ -1323,6 +1361,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reverse_reads_only_the_placed_interval_before_effects_and_obeys_track_mute() {
+        let media = Media(HashMap::from([(
+            "ramp".into(),
+            audio((0..1024).map(|i| i as f32 / 1024.).collect(), RATE as u32),
+        )]));
+        for speed in [1., 1.5] {
+            for effects in [vec![], vec![crate::Effect::Width { width: 0. }]] {
+                let make = |reverse| {
+                    let mut t = AudioTrack::new("ramp", Second(0.)..ExactSecond(48. / RATE as f64))
+                        .offset(8. / RATE as f32)
+                        .rate(speed);
+                    t.region_id = Some("hit");
+                    t.mix.reverse = reverse;
+                    t.mix.effects = effects.clone();
+                    resolve(AudioMap::from([t]), &media)
+                };
+                let forward = make(false);
+                let reverse = make(true);
+                let mixer =
+                    |map| AudioMixer::new(Some(map), Some(&media), RATE, 0..48, 48, no_master());
+                let (mut expected, _) = mixer(&forward).render_all();
+                expected.reverse();
+                let mut live = mixer(&reverse);
+                assert_eq!(live.render_all().0, expected);
+                assert!(
+                    live.active_tracks_at(0)[0].file_seconds
+                        > live.active_tracks_at(47)[0].file_seconds
+                );
+                live.set_muted_regions(&["hit".into()].into());
+                assert_eq!(live.render_all().0, vec![0.; 48]);
+                live.set_muted_regions(&Default::default());
+                assert_eq!(live.render_all().0, expected);
+            }
+        }
+    }
     #[test]
     fn track_solo_mute_and_lock_preserve_regions_and_live_export_parity() {
         use crate::{SampleArrangement, SampleLane, SampleRegion};

@@ -225,3 +225,5 @@ The Libraries pool ellipsis opens a native dropdown on macOS and Windows. Dismis
 In Regions and Tracks, the track-header ellipsis opens a native menu on macOS and Windows. It applies to that track and checks its current Roll source. The dice remains a separate one-click Roll action. Packed Lanes has no track menu.
 
 Click the track name in Regions or Tracks to select that track and replace the region selection. With Cycle off this selects every region on the track. With Cycle on this selects any region sharing time with the marked range, including a region spanning the entire range. Touching only an endpoint does not count. Packed lane headers retain lane selection. The live equivalent is `select-track-regions TRACK`.
+
+**Reverse** beside **Rate ×** plays the placed source interval backwards before the ordered effects. Start, duration, offset and rate stay fixed. Fades remain at their timeline edges. A region extending past the source plays its padded silence first when reversed. Track Mute and Solo apply normally. Use `set-region-reverse true|false` on one or more selected regions. Undo and Redo use arrangement history.

@@ -410,8 +410,12 @@ impl App<'_, '_> {
                 self.edit_metadata("boundary", &id, &seconds.to_string())?
             }
             Navigate { action } => self.navigate(&action)?,
-            SetRegionVoice { .. } | SetRegionDucking { .. } | SetRegionFadeCurve { .. } => {
+            SetRegionReverse { .. }
+            | SetRegionVoice { .. }
+            | SetRegionDucking { .. }
+            | SetRegionFadeCurve { .. } => {
                 let (label, value) = match &command {
+                    SetRegionReverse { enabled } => ("Reverse", enabled.to_string()),
                     SetRegionVoice { enabled } => ("Voice", enabled.to_string()),
                     SetRegionDucking { enabled } => ("Ducking", enabled.to_string()),
                     SetRegionFadeCurve { curve } => ("Fade curve", curve.clone()),

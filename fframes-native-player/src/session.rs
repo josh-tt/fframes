@@ -420,6 +420,11 @@ pub enum SessionCommand {
         #[arg(long, allow_hyphen_values = true)]
         db: f32,
     },
+    /// Set backwards playback of the placed interval on every selected region.
+    SetRegionReverse {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
     /// Set the voice flag on every selected region.
     SetRegionVoice {
         #[arg(action=clap::ArgAction::Set)]
