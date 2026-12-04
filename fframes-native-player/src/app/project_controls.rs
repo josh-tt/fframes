@@ -214,6 +214,7 @@ impl App<'_, '_> {
                 cmd,
                 GetProject
                     | GetLibrarySampleMetadata { .. }
+                    | GetLibraryAnalysisCapabilities
                     | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
                     | GetLibraryBrowser
@@ -257,8 +258,35 @@ impl App<'_, '_> {
                 self.start_roll(track, entire_track, region, None)?;
                 return Ok(json!({"preparing":true}));
             }
-            GetLibrarySampleAnalysis { library, path } => {
-                return w.library_sample_analysis(&Source { library, path });
+            GetLibraryAnalysisCapabilities => {
+                return serde_json::from_str(include_str!("../../analysis_capabilities.json"))
+                    .map_err(|e| e.to_string());
+            }
+            GetLibrarySampleAnalysis {
+                library,
+                path,
+                slice,
+                summary_only,
+            } => {
+                if slice.is_some() && summary_only {
+                    return Err("Choose one slice or a whole-file summary".into());
+                }
+                let mut result = w.library_sample_analysis(&Source { library, path })?;
+                if let Some(data) = result["audio_file_analysis"].as_object_mut() {
+                    if let Some(index) = slice {
+                        let s = data
+                            .get_mut("slices")
+                            .and_then(|s| s.get_mut(index))
+                            .ok_or("Slice index unavailable for this record")?
+                            .take();
+                        data.remove("slices");
+                        data.remove("families");
+                        data.insert("slice".into(), s);
+                    } else if summary_only {
+                        data.remove("slices");
+                    }
+                }
+                return Ok(result);
             }
             GetLibrarySampleMetadata { library, path } => {
                 return w.library_sample_metadata(&Source { library, path });

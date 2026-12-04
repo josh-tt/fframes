@@ -68,6 +68,7 @@ impl App<'_, '_> {
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
             | GetLibrarySampleMetadata { .. }
+            | GetLibraryAnalysisCapabilities
             | GetLibrarySampleAnalysis { .. }
             | ListLibraries
             | GetLibraryBrowser
@@ -89,6 +90,7 @@ impl App<'_, '_> {
             }
             GetProject
             | GetLibrarySampleMetadata { .. }
+            | GetLibraryAnalysisCapabilities
             | GetLibrarySampleAnalysis { .. }
             | ListLibraries
             | GetLibraryBrowser

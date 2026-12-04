@@ -278,7 +278,7 @@ impl Workspace {
     }
     pub fn library_sample_analysis(&self, s: &Source) -> Result<Value> {
         let l = self.indexed_sample(s)?;
-        Ok(self.analysis.analysis_detail(l, &s.path))
+        self.analysis.analysis_detail(l, &s.path)
     }
     fn indexed_sample(&self, s: &Source) -> Result<&Library> {
         let l = self.catalog.get(&s.library)?;

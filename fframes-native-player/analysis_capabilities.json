@@ -1,0 +1,188 @@
+{
+  "schema_version": 3,
+  "scope": "library sample analysis",
+  "record_status": [
+    "pending",
+    "running",
+    "ready",
+    "failed",
+    "stale"
+  ],
+  "null_meaning": "Supported measurement without usable evidence. No onsets yields an empty list. Reserved capabilities are not computed.",
+  "families": {
+    "timing": {
+      "supported": [
+        "duration_seconds",
+        "onset_seconds",
+        "onset_count"
+      ],
+      "not_implemented": [
+        "tempo_bpm",
+        "beat_grid",
+        "downbeats",
+        "loop_length_bars"
+      ]
+    },
+    "level": {
+      "supported": [
+        "sample_peak_dbfs",
+        "maximum_frame_loudness_db",
+        "time_to_peak_seconds",
+        "peak_to_last_minus20db_seconds"
+      ],
+      "not_implemented": [
+        "integrated_lufs",
+        "true_peak_dbtp",
+        "envelope_curve"
+      ]
+    },
+    "timbre": {
+      "supported": [
+        "mean_centroid_hz",
+        "mean_spread_hz",
+        "mean_skewness",
+        "mean_kurtosis",
+        "mean_rolloff95_hz",
+        "mean_flatness_ratio",
+        "mean_crest_ratio",
+        "mean_mel_power",
+        "mean_mfcc"
+      ],
+      "not_implemented": [
+        "sinusoidal_partials",
+        "novelty_curve",
+        "spectral_feature_curves"
+      ]
+    },
+    "pitch": {
+      "supported": [
+        "median_voiced_pitch_hz",
+        "voiced_frame_fraction",
+        "chroma"
+      ],
+      "not_implemented": [
+        "pitch_contour",
+        "key",
+        "chords",
+        "midi_notes"
+      ]
+    },
+    "stereo": {
+      "supported": [],
+      "not_implemented": [
+        "width",
+        "correlation",
+        "channel_levels"
+      ]
+    },
+    "segmentation": {
+      "supported": [
+        "onset_slices"
+      ],
+      "not_implemented": [
+        "amplitude_slices",
+        "novelty_slices",
+        "transient_slices"
+      ]
+    },
+    "classification": {
+      "supported": [],
+      "not_implemented": [
+        "instrument_tags",
+        "mood_tags",
+        "loop_or_one_shot"
+      ]
+    },
+    "corpus": {
+      "supported": [],
+      "not_implemented": [
+        "descriptor_filtering",
+        "similarity_ranking",
+        "clusters",
+        "embeddings"
+      ]
+    },
+    "decomposition": {
+      "supported": [],
+      "not_implemented": [
+        "harmonic_percussive",
+        "sine_residual",
+        "transient_residual",
+        "nmf_components"
+      ]
+    },
+    "transformation": {
+      "supported": [],
+      "not_implemented": [
+        "spectral_morph",
+        "cross_synthesis",
+        "nmf_resynthesis"
+      ]
+    }
+  },
+  "scopes": {
+    "whole_file": "families",
+    "per_onset_slice": "slices[].families, same timing, level, timbre and pitch descriptors except for whole-file onset_count and onset_seconds. Starts at an actual detected attack. End is exclusive."
+  },
+  "algorithms": {
+    "source": "44.1 kHz mono, 1024-sample Hann STFT, 256-sample hop. Authored tags never enter analysis.",
+    "onset_slices": "FluCoMa OnsetSlice power spectrum, threshold 0.15",
+    "mean_mel_power": "FluCoMa MelBands, 40 triangular bands from 20 to 22050 Hz, linear unnormalized power, mean over active frames.",
+    "mean_mfcc": "fframes orthonormal DCT-II of natural log mel powers (floor 1e-12). 13 coefficients starting at C0, averaged over active frames.",
+    "chroma": "fframes interpolated spectral peak power from 55 to 5000 Hz, A4=440 Hz, L1-normalized; 12 bins C through B. No key inference.",
+    "pitch": "FluCoMa YINFFT; only 50\u20132000 Hz with confidence >= 0.85. Median requires 3 frames and at least 50% coverage.",
+    "level": "FluCoMa K-weighted frame loudness; sample peak and envelope timings calculated from mono PCM.",
+    "spectral_shape": "fframes spectral moments on FluCoMa STFT magnitudes; no SpectralShape binding."
+  },
+  "bindings": {
+    "used_directly": [
+      "OnsetSlice",
+      "STFT",
+      "Loudness",
+      "YINFFT",
+      "MelBands"
+    ],
+    "implemented_in_fframes": [
+      "spectral shape summaries from STFT",
+      "MFCC from MelBands and orthonormal DCT-II",
+      "chroma from spectral peak power"
+    ],
+    "available_in_binding_unused": [
+      "AmpFeature",
+      "AmpSlice",
+      "CepstrumF0",
+      "HPS",
+      "HPSS",
+      "ISTFT",
+      "NMF",
+      "NMFFilter",
+      "NMFMorph",
+      "NoveltyFeature",
+      "NoveltySlice",
+      "OnsetFeature curve",
+      "SineFeature",
+      "SineExtraction",
+      "TransientExtraction",
+      "TransientSlice",
+      "AudioTransport"
+    ],
+    "upstream_objects_without_direct_app_bindings": {
+      "descriptors": [
+        "ChromaFilterBank",
+        "DCT",
+        "SpectralShape",
+        "MFCC client",
+        "NMFMatch",
+        "BufNMFSeed"
+      ],
+      "slicing": [
+        "AmpGate"
+      ],
+      "transformation": [
+        "BufNMFCross"
+      ],
+      "corpus_and_statistics": "See the public toolkit inventory in FLUCOMA.md. No dataset, statistics or ML object is exposed as a library operation.",
+      "utilities": "No buffer utility is exposed as an app action."
+    }
+  }
+}

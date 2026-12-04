@@ -113,6 +113,7 @@ enum Update {
 }
 #[derive(Debug)]
 pub(super) struct FileCache {
+    analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     jobs: mpsc::Sender<Job>,
@@ -123,6 +124,7 @@ pub(super) struct FileCache {
 impl FileCache {
     pub fn idle() -> Self {
         Self {
+            analysis_reader: None,
             jobs_pending: 0,
             running: Default::default(),
             jobs: mpsc::channel().0,
@@ -167,6 +169,14 @@ impl FileCache {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            analysis_reader: if analysis {
+                Some(
+                    Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                        .map_err(|e| e.to_string())?,
+                )
+            } else {
+                None
+            },
             jobs_pending: 0,
             running,
             jobs,
@@ -261,9 +271,37 @@ impl FileCache {
             "pending"
         }
     }
-    pub fn analysis_detail(&self, l: &Library, p: &str) -> Value {
-        let r = self.get(l, p);
-        json!({"library":l.id,"path":p,"analysis_version":r.and_then(|r|r.stale_version).unwrap_or(super::file_analysis::VERSION),"current_analysis_version":super::file_analysis::VERSION,"audio_file_analysis_status":self.status(l,p),"audio_file_analysis":r.and_then(|r|r.analysis.as_ref()),"error":r.and_then(|r|r.error.as_ref())})
+    pub fn analysis_detail(&self, l: &Library, p: &str) -> Result<Value> {
+        let stamp = l.file_stamps.as_ref().and_then(|s| s.get(p));
+        let reader = self
+            .analysis_reader
+            .as_ref()
+            .ok_or("Analysis cache unavailable")?;
+        let saved: Option<(i32, String)> = reader
+            .query_row(
+                "SELECT version,data FROM records WHERE library=? AND path=? AND stamp=?",
+                params![&l.id, p, serde_json::to_string(&stamp).unwrap()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let current = super::file_analysis::VERSION;
+        let (version, data, error, status) = if let Some((v, s)) = saved {
+            let record: Record = serde_json::from_str(&s).map_err(|e| e.to_string())?;
+            let status = if v != current {
+                "stale"
+            } else if record.error.is_some() {
+                "failed"
+            } else {
+                "ready"
+            };
+            (v, record.analysis, record.error, status)
+        } else {
+            (current, None, None, self.status(l, p))
+        };
+        Ok(
+            json!({"library":l.id,"path":p,"analysis_version":version,"current_analysis_version":current,"audio_file_analysis_status":status,"audio_file_analysis":data,"error":error}),
+        )
     }
     pub fn detail(&self, l: &Library, p: &str) -> Value {
         let r = self.get(l, p);
@@ -322,6 +360,7 @@ fn process(
             .and_then(|(v, s)| {
                 serde_json::from_str::<Record>(&s).ok().map(|mut r| {
                     r.stale_version = (v != version).then_some(v);
+                    r.analysis = None;
                     r
                 })
             })
@@ -336,7 +375,7 @@ fn process(
                 continue;
             }
         }
-        let record = if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
+        let mut record = if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
             r
         } else {
             if !l.root.is_dir() {
@@ -384,6 +423,8 @@ fn process(
             .map_err(err)?;
             r
         };
+        // Keep progress in memory. Slice vectors stay in SQLite until explicitly requested.
+        record.analysis = None;
         rows.push((p.clone(), stamp, record));
         if rows.len() >= 64 || last.elapsed() > Duration::from_millis(150) {
             tx.send(Update::Rows(key.into(), std::mem::take(&mut rows)))

@@ -86,10 +86,19 @@ pub enum SessionCommand {
         library: String,
         path: String,
     },
+    /// List supported measurement families, scopes, algorithms and reserved capabilities.
+    GetLibraryAnalysisCapabilities,
     /// Read measured signal descriptors and onset times for one indexed file.
     GetLibrarySampleAnalysis {
         library: String,
         path: String,
+        /// Return only one detected slice, using a zero-based index.
+        #[arg(long, conflicts_with = "summary_only")]
+        slice: Option<usize>,
+        /// Omit the per-slice vectors.
+        #[arg(long)]
+        #[serde(default)]
+        summary_only: bool,
     },
     /// Rescan a registered root and refresh changed file metadata.
     RefreshLibrary {
