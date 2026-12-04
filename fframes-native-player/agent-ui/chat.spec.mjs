@@ -114,7 +114,10 @@ test("stored plan, activity and undo retain their native actions", async ({
   await expect(page.getByText("bridge", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Activity · 1" }).click();
   await expect(page.getByText("Read timeline")).toBeVisible();
-  await page.getByRole("button", { name: "Implement" }).click();
+  const implement = page.getByRole("button", { name: "Implement" });
+  expect(await implement.evaluate(el => getComputedStyle(el).borderTopWidth)).toBe("1px");
+  expect(await implement.evaluate(el => getComputedStyle(el.closest("article")).gap)).toBe("16px");
+  await implement.click();
   await page.getByRole("button", { name: "Undo" }).click();
   expect(await page.evaluate(() => window.calls.slice(-2))).toEqual([
     { command: "implement_agent_plan", id: "turn" },

@@ -1,10 +1,13 @@
 @import "tailwindcss" source(none);
 @source "./ui";
+@source "./chat.jsx";
 @source "../node_modules/streamdown/dist/*.js";
 @theme {
   --color-background: #181818;
   --color-foreground: #eaeaea;
   --color-muted: #363636;
+  --color-secondary: #383838;
+  --color-secondary-foreground: #eeeeee;
   --color-muted-foreground: #bdbdbd;
   --color-popover: #303030;
   --color-popover-foreground: #eee;
@@ -17,4 +20,7 @@
   --color-primary-foreground: #181818;
   --color-destructive: #ff9696;
 }
-:root { --radius: .5rem; font-size: 14px; }
+:root {
+  --radius: 0.5rem;
+  font-size: 100%;
+}
