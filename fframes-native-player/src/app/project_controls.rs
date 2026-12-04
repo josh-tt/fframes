@@ -216,6 +216,7 @@ impl App<'_, '_> {
                     | ListLibraries
                     | ListLibraryTree
                     | GetLibraryPool { .. }
+                    | GetTrackRollSource { .. }
                     | SearchLibrary { .. }
                     | GetSessionState
                     | GetVisibleArrangement
@@ -313,6 +314,20 @@ impl App<'_, '_> {
                 }
             }
             ListLibraries => return Ok(w.list_libraries()),
+            GetTrackRollSource { track } => {
+                return Ok(json!({"track_id":track, "roll_source":w.track_roll_source(&track)?}));
+            }
+            SetTrackRollSource { track, source } => {
+                w.set_track_roll_source(&track, source)?;
+                if let Some(b) = &mut w.browser
+                    && b.track.as_ref() == Some(&track)
+                {
+                    b.page["track_roll_source"] = json!(source);
+                }
+                self.needs_redraw = true;
+                self.config.studio.timeline_revision += 1;
+                return Ok(json!({"track_id":track, "roll_source":w.track_roll_source(&track)?}));
+            }
             GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
             SearchLibrary {
                 track,
@@ -529,6 +544,17 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            TrackRollSource(i, source) => {
+                self.config
+                    .studio
+                    .arrangement
+                    .tracks
+                    .get(i)
+                    .map(|t| C::SetTrackRollSource {
+                        track: t.id.clone(),
+                        source,
+                    })
+            }
             HeaderDice(i) | RollAll(i) | RollSelected(i) | HeaderLibraries(i)
             | HeaderRollMenu(i) => {
                 let s = &self.config.studio;

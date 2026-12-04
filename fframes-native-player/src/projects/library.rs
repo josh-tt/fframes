@@ -21,10 +21,28 @@ pub struct Assignment {
     pub scopes: Vec<Source>,
     pub grant: String,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrackRollSource {
+    #[default]
+    AssignedPool,
+    SampleFolder,
+}
+impl TrackRollSource {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::AssignedPool => "Assigned pool",
+            Self::SampleFolder => "Sample’s own folder",
+        }
+    }
+    pub(crate) const CHOICES: [Self; 2] = [Self::AssignedPool, Self::SampleFolder];
+}
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pools {
     pub song: Assignment,
     pub tracks: BTreeMap<String, Assignment>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub track_roll_sources: BTreeMap<String, TrackRollSource>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Library {
@@ -40,7 +58,7 @@ pub struct Catalog {
     pub libraries: Vec<Library>,
     grants: BTreeMap<String, Vec<Source>>,
 }
-fn safe(path: &str) -> bool {
+pub(super) fn safe(path: &str) -> bool {
     path.is_empty()
         || path
             .split('/')
@@ -253,6 +271,40 @@ impl Workspace {
             return Err("Unknown track".into());
         }
         Ok(())
+    }
+    pub fn track_roll_source(&self, track: &str) -> Result<TrackRollSource> {
+        self.track_exists(Some(track))?;
+        Ok(self
+            .song()?
+            .doc
+            .pools
+            .track_roll_sources
+            .get(track)
+            .copied()
+            .unwrap_or_default())
+    }
+    pub fn set_track_roll_source(&mut self, track: &str, source: TrackRollSource) -> Result<()> {
+        let current = self.track_roll_source(track)?;
+        if self
+            .song()?
+            .doc
+            .arrangement
+            .tracks
+            .iter()
+            .any(|t| t.id == track && t.state.locked)
+        {
+            return Err("Track is locked".into());
+        }
+        if current == source {
+            return Ok(());
+        }
+        let mut next = self.revision()?;
+        if source == TrackRollSource::AssignedPool {
+            next.pools.track_roll_sources.remove(track);
+        } else {
+            next.pools.track_roll_sources.insert(track.into(), source);
+        }
+        self.edit(next)
     }
     pub fn set_pool(&mut self, track: Option<&str>, scopes: Option<Vec<Source>>) -> Result<()> {
         self.track_exists(track)?;
@@ -485,6 +537,12 @@ impl Workspace {
             offset,
             6,
         )?;
+        page["track_roll_source"] = json!(
+            track
+                .as_deref()
+                .map(|t| self.track_roll_source(t))
+                .transpose()?
+        );
         page["scans"] = json!(self.scan_status);
         let tree = self
             .tree()

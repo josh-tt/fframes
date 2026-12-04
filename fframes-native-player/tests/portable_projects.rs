@@ -298,3 +298,79 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
         new
     );
 }
+
+#[test]
+fn sample_folder_roll_uses_direct_siblings_per_asset_without_a_pool() {
+    use fframes_native_player::projects::library::TrackRollSource::{AssignedPool, SampleFolder};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pack = root.join("Pack");
+    for (folder, level) in [("Kicks", 10), ("Claps", 20), ("Kicks/Sub", 30)] {
+        let folder = pack.join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        wave(&folder.join("a.wav"), level);
+        if level != 20 {
+            wave(&folder.join("b.wav"), level + 1);
+        }
+    }
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    w.register_library(&pack).unwrap();
+    let t = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    let kick = w.import(&pack.join("Kicks/a.wav"), None).unwrap();
+    let clap = w.import(&pack.join("Claps/a.wav"), None).unwrap();
+    for (i, id) in [&kick, &kick, &clap].into_iter().enumerate() {
+        w.place(id, &t, i as f64).unwrap();
+    }
+    assert_eq!(w.track_roll_source(&t).unwrap(), AssignedPool);
+    let pool = w.pool_info(Some(&t), None).unwrap();
+    w.set_track_roll_source(&t, SampleFolder).unwrap();
+    w.replay(false).unwrap();
+    assert_eq!(w.track_roll_source(&t).unwrap(), AssignedPool);
+    w.replay(true).unwrap();
+    assert_eq!(w.pool_info(Some(&t), None).unwrap(), pool);
+    let before = w.song().unwrap().bytes.clone();
+    assert!(
+        w.roll(&t, true, &[])
+            .unwrap_err()
+            .contains("No alternative")
+    );
+    assert_eq!(before, w.song().unwrap().bytes);
+    wave(&pack.join("Claps/b.wav"), 21);
+    w.register_library(&pack).unwrap();
+    let changes = w.roll(&t, true, &[]).unwrap()["changes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(changes.len(), 3);
+    assert_eq!(changes[0]["new_asset_id"], changes[1]["new_asset_id"]);
+    for c in changes {
+        let a = w
+            .song()
+            .unwrap()
+            .doc
+            .assets
+            .iter()
+            .find(|a| c["new_asset_id"] == a.id)
+            .unwrap();
+        assert_eq!(
+            a.origin.as_ref().unwrap().path,
+            if c["old_asset_id"] == kick {
+                "Kicks/b.wav"
+            } else {
+                "Claps/b.wav"
+            }
+        );
+    }
+    assert_eq!(
+        Loaded::open(&root.join("Song"))
+            .unwrap()
+            .doc
+            .pools
+            .track_roll_sources[&t],
+        SampleFolder
+    );
+    fs::rename(&pack, root.join("offline")).unwrap();
+    assert!(w.roll(&t, true, &[]).unwrap_err().contains("offline"));
+}

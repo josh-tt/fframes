@@ -70,6 +70,7 @@ impl App<'_, '_> {
             | ListLibraries
             | ListLibraryTree
             | GetLibraryPool { .. }
+            | GetTrackRollSource { .. }
             | SearchLibrary { .. }
             | GetSessionState
             | ListRegions { .. }
@@ -88,6 +89,7 @@ impl App<'_, '_> {
             | ListLibraries
             | ListLibraryTree
             | GetLibraryPool { .. }
+            | GetTrackRollSource { .. }
             | SearchLibrary { .. }
             | SetMediaTab { .. }
             | SetLibraryViewport { .. }
@@ -96,6 +98,7 @@ impl App<'_, '_> {
             | SetRollMenu { .. }
             | RollRegions { .. }
             | RegisterLibrary { .. }
+            | SetTrackRollSource { .. }
             | SetLibraryPool { .. }
             | ImportLibrarySample { .. }
             | SetLibraryBrowser { .. }

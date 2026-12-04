@@ -1,7 +1,7 @@
 //! Choose replacements once per source, stage their files, then publish one document revision.
 use super::{
     Workspace, document,
-    library::{Catalog, Source},
+    library::{Catalog, Source, TrackRollSource},
 };
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +21,7 @@ pub(crate) struct RollInput {
     catalog: Arc<Catalog>,
     mode: String,
     scopes: Vec<Source>,
+    roll_source: TrackRollSource,
     media: Arc<fframes::ProjectAudioBank>,
 }
 pub(crate) struct PreparedRoll {
@@ -28,6 +29,7 @@ pub(crate) struct PreparedRoll {
     original: Vec<u8>,
     doc: document::Document,
     scopes: Vec<Source>,
+    roll_source: TrackRollSource,
     chosen: Vec<Source>,
     staged: Vec<(
         tempfile::NamedTempFile,
@@ -74,8 +76,12 @@ impl Workspace {
         if selected.is_empty() {
             return Err("No regions to roll".into());
         }
-        let (mode, scopes, approved) = self.resolved(Some(track), None)?;
-        if !approved || scopes.is_empty() {
+        let roll_source = self.track_roll_source(track)?;
+        let (mode, scopes, approved) = match roll_source {
+            TrackRollSource::AssignedPool => self.resolved(Some(track), None)?,
+            TrackRollSource::SampleFolder => ("sample-folder", &[][..], true),
+        };
+        if !approved || (roll_source == TrackRollSource::AssignedPool && scopes.is_empty()) {
             return Err("Assign an approved library pool first".into());
         }
         Ok(RollInput {
@@ -88,6 +94,7 @@ impl Workspace {
             catalog: self.catalog.clone(),
             mode: mode.into(),
             scopes: scopes.to_vec(),
+            roll_source,
             media: song.media.clone(),
         })
     }
@@ -114,6 +121,7 @@ impl RollInput {
             mode,
             media,
             scopes,
+            roll_source,
         } = self;
         for s in &scopes {
             let l = catalog.get(&s.library)?;
@@ -122,7 +130,11 @@ impl RollInput {
             }
         }
         let mut candidates = vec![];
-        for l in &catalog.libraries {
+        for l in catalog
+            .libraries
+            .iter()
+            .filter(|_| roll_source == TrackRollSource::AssignedPool)
+        {
             for f in &l.files {
                 if scopes
                     .iter()
@@ -151,6 +163,43 @@ impl RollInput {
                 .ok_or("Missing original asset")?;
             let original = fs::read(document::checked_file(&root, a)?)
                 .map_err(|e| format!("Original sample unavailable: {e}"))?;
+            let siblings;
+            let candidates = if roll_source == TrackRollSource::SampleFolder {
+                let origin = a
+                    .origin
+                    .as_ref()
+                    .ok_or_else(|| format!("{} has no recorded library source folder", a.name))?;
+                let library = catalog.get(&origin.library)?;
+                let folder = origin
+                    .path
+                    .rsplit_once('/')
+                    .map_or("", |(parent, _)| parent);
+                if !super::library::safe(&origin.path) || !catalog.owns(library, &origin.path) {
+                    return Err(format!(
+                        "Source folder for {} is no longer owned by this library",
+                        a.name
+                    ));
+                }
+                let dir = library.root.join(folder);
+                if !dir.is_dir() || dir.canonicalize().ok().as_ref() != Some(&dir) {
+                    return Err(format!("Source folder for {} is offline or moved", a.name));
+                }
+                siblings = library
+                    .files
+                    .iter()
+                    .filter(|f| {
+                        f.rsplit_once('/').map_or("", |(p, _)| p) == folder
+                            && catalog.owns(library, f)
+                    })
+                    .map(|f| Source {
+                        library: library.id.clone(),
+                        path: f.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                &siblings
+            } else {
+                &candidates
+            };
             let mut choices = candidates
                 .iter()
                 .filter(|c| a.origin.as_ref() != Some(*c))
@@ -226,9 +275,10 @@ impl RollInput {
             original: original_bytes,
             doc,
             scopes,
+            roll_source,
             chosen,
             staged,
-            result: json!({"track_id":track,"scope":mode,"changes":changes}),
+            result: json!({"track_id":track,"roll_source":roll_source,"scope":mode,"changes":changes}),
         })
     }
 }
@@ -242,13 +292,16 @@ impl Workspace {
             staged,
             result,
             scopes,
+            roll_source,
         } = prepared;
         if self.session != session || self.song()?.bytes != original {
             return Err("Project changed while preparing Roll. Try again.".into());
         }
-        let (_, current, approved) = self.resolved(result["track_id"].as_str(), None)?;
-        if !approved || current != scopes {
-            return Err("Library assignment changed during Roll".into());
+        if roll_source == TrackRollSource::AssignedPool {
+            let (_, current, approved) = self.resolved(result["track_id"].as_str(), None)?;
+            if !approved || current != scopes {
+                return Err("Library assignment changed during Roll".into());
+            }
         }
         for source in &chosen {
             self.catalog.indexed_path(source)?;

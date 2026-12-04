@@ -149,11 +149,32 @@ impl StudioLayout {
                     out.push((HeaderRollMenu(i), "…".into(), menu));
                     out.push((HeaderDice(i), String::new(), dice));
                     if m.roll_menu == Some(i) {
-                        let y = (menu.bottom + 1.).min(self.timeline.bottom - 79.);
+                        let y = (menu.bottom + 1.).min(self.timeline.bottom - 131.).max(0.);
+                        let source = host
+                            .lock()
+                            .unwrap()
+                            .track_roll_source(&id.0)
+                            .unwrap_or_default();
+                        use crate::projects::library::TrackRollSource as Source;
+                        let choice = |s: Source| {
+                            format!(
+                                "{}Roll source · {}",
+                                if s == source { "✓ " } else { "" },
+                                s.label()
+                            )
+                        };
                         for (j, (a, label)) in [
                             (RollSelected(i), "Roll Selected Regions"),
                             (RollAll(i), "Roll Entire Track"),
                             (HeaderLibraries(i), "Sample Libraries…"),
+                            (
+                                TrackRollSource(i, Source::AssignedPool),
+                                &choice(Source::AssignedPool),
+                            ),
+                            (
+                                TrackRollSource(i, Source::SampleFolder),
+                                &choice(Source::SampleFolder),
+                            ),
                         ]
                         .into_iter()
                         .enumerate()
@@ -161,7 +182,7 @@ impl StudioLayout {
                             popup.push((
                                 a,
                                 label.into(),
-                                Rect::from_xywh(menu.left.max(0.), y + j as f32 * 26., 160., 25.),
+                                Rect::from_xywh(menu.left.max(0.), y + j as f32 * 26., 213., 25.),
                             ));
                         }
                     }

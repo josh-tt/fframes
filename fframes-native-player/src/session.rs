@@ -109,6 +109,15 @@ pub enum SessionCommand {
         #[arg(long)]
         scope: Vec<String>,
     },
+    /// Read which source the track dice and roll-regions use.
+    GetTrackRollSource {
+        track: String,
+    },
+    /// Choose candidates for future Rolls without replacing samples or changing pool assignments.
+    SetTrackRollSource {
+        track: String,
+        source: crate::projects::library::TrackRollSource,
+    },
     GetLibraryPool {
         #[arg(long)]
         track: Option<String>,

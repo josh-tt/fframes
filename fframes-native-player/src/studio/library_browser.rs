@@ -3,7 +3,7 @@ use crate::projects::{MenuAction, library::Browser};
 
 impl StudioLayout {
     // Six folders and six results per page, as in the live library browser.
-    const LIBRARY_HEIGHT: f32 = 363.;
+    const LIBRARY_HEIGHT: f32 = 411.;
     pub(crate) fn library_scroll_limit(&self) -> f32 {
         self.media_panel().map_or(0., |p| {
             (Self::LIBRARY_HEIGHT - (p.height() - 32. - 6.)).max(0.)
@@ -21,11 +21,32 @@ impl StudioLayout {
         let width = panel.width();
         let top =
             Self::media_tab_height(m) + 15. - m.library_scroll.min(self.library_scroll_limit());
+        let track_index = b
+            .track
+            .as_ref()
+            .and_then(|id| m.arrangement.tracks.iter().position(|t| &t.id == id));
+        let top = top + if track_index.is_some() { 48. } else { 0. };
         let mut items = Vec::new();
         let mut push = |a, label: String, x, y, w, h| {
             items.push((a, label, Rect::from_xywh(x, top + y, w, h)))
         };
         let half = (width - 20.) / 2.;
+        if let Some(index) = track_index {
+            for (i, source) in crate::projects::library::TrackRollSource::CHOICES
+                .into_iter()
+                .enumerate()
+            {
+                let active = b.page["track_roll_source"] == serde_json::json!(source);
+                push(
+                    TrackRollSource(index, source),
+                    format!("{}{}", if active { "✓ " } else { "" }, source.label()),
+                    8. + i as f32 * (half + 4.),
+                    -2.,
+                    half,
+                    23.,
+                );
+            }
+        }
         for (i, (a, label)) in [
             (LibraryRegister, "Register folder…"),
             (LibraryAddFolder, "Add folder to pool…"),
@@ -193,6 +214,12 @@ impl StudioLayout {
                 false,
             );
         }
+        let extra = if b.track.is_some() {
+            ui.text("Roll source", 10., top + 53., 12., QUIET, true);
+            48.
+        } else {
+            0.
+        };
         let pool = &b.page["pool"];
         let scopes = pool["scopes"]
             .as_array()
@@ -227,8 +254,8 @@ impl StudioLayout {
                     ""
                 }
             ),
-            line(318.),
-            top + 333.,
+            line(318. + extra),
+            top + 333. + extra,
             12.,
             QUIET,
             false,
@@ -243,8 +270,8 @@ impl StudioLayout {
                 } else {
                     "Scan failed · previous index retained"
                 },
-                line(339.),
-                top + 355.,
+                line(339. + extra),
+                top + 355. + extra,
                 12.,
                 QUIET,
                 false,

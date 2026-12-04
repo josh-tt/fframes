@@ -263,11 +263,15 @@ impl Workspace {
         Ok(rid)
     }
     pub fn import(&mut self, path: &Path, relink: Option<&str>) -> Result<String> {
+        let origin = self
+            .folder_scope(path)
+            .ok()
+            .filter(|s| self.catalog.indexed_path(s).is_ok());
         let id = self
             .current
             .as_mut()
             .ok_or("Open a project first")?
-            .asset_copy(path, relink)?;
+            .asset_copy_origin(path, relink, origin)?;
         self.reload = true;
         Ok(id)
     }
@@ -282,6 +286,7 @@ pub(crate) enum MenuAction {
     HeaderRollMenu(usize),
     HeaderDice(usize),
     RollSelected(usize),
+    TrackRollSource(usize, library::TrackRollSource),
     RollAll(usize),
     HeaderLibraries(usize),
     LibraryRegister,

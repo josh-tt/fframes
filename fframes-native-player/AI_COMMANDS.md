@@ -159,6 +159,8 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 
 | Command | Result |
 | --- | --- |
+| `get-track-roll-source TRACK` | Read the persisted source used by the dice and roll-regions. |
+| `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `sample-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region. Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Open the header menu on a track or dismiss. get-project reports roll_menu_track. |
 | `list-library-tree` | Read owned folders, expansion and paging. |

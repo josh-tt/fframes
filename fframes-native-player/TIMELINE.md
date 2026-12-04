@@ -155,6 +155,11 @@ Click the audio icon to audition the original sample once, or click it again to 
 
 Agents can use `inspect-project-media [KEY]`, `list-regions --sample-key KEY`, `set-media-track-expanded TRACK_ID BOOL`, `reveal-region ID [--selection MODE] [--audition] [--locate]`, `set-media-locate-region BOOL`, `audition-project-media [KEY]`, and `set-media-auto-preview BOOL`. Omit KEY from inspect to go back, or from audition to stop. Read browser state and visible placement IDs from `list-project-media`.
 
+The track menu and Libraries → Selected track pool share **Roll source**. Read it with
+`get-track-roll-source TRACK` and set it with `set-track-roll-source TRACK assigned-pool`
+or `set-track-roll-source TRACK sample-folder`. Setting the source is undoable and leaves
+the sounds and pool assignment unchanged. The dice and `roll-regions` use the same setting.
+
 ## Internal model
 
 A track identifies an instrument, a lane is a display row, and a stem is a rendered audio file. A `SampleRegion` is a playable placement with a stable project-wide ID, a start and a duration in seconds. A `PreviewRegionLane` can still supply display-only ranges. A scene or section has a start and end. A marker denotes a point.
