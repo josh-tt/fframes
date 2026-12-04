@@ -127,6 +127,7 @@ pub(crate) struct TimelineViewState {
     pub viewport: TimelineViewport,
     pub scroll: StudioScroll,
     pub media_open: bool,
+    pub agent_open: bool,
     pub inspector_open: bool,
     pub inspector_width: f32,
     pub track_header_width: f32,
@@ -139,6 +140,7 @@ impl Default for TimelineViewState {
             selected_packed_lane: None,
             selected_track_id: None,
             media_open: false,
+            agent_open: false,
             inspector_open: false,
             inspector_width: 232.,
             mix_visualizer: false,
@@ -1466,6 +1468,16 @@ impl StudioLayout {
         } else {
             0.
         };
+        // Keep Agent independent of the browser, inspector and arrangement layout.
+        let width = self.timeline.width();
+        self.stage.right = width
+            - if state.agent_open {
+                (width * 0.26)
+                    .clamp(100., 360.)
+                    .min((width - self.stage.left) * 0.5)
+            } else {
+                0.
+            };
         self.zoom = state.viewport;
         let stage_height = state
             .preview_height_fraction
@@ -2222,6 +2234,7 @@ impl StudioLayout {
             {
                 Disabled
             }
+            Control::AgentPane if model.state.agent_open => Active,
             Control::ProjectMedia if model.state.media_open => Active,
             Control::ToggleInspector if model.state.inspector_open => Active,
             Control::Ruler | Control::Snap | Control::SectionLaunch
@@ -2259,11 +2272,16 @@ impl StudioLayout {
         toolbar_buttons(self.transport.width(), self.transport.bottom).filter(|_| !self.portrait)
     }
 
+    pub(crate) fn agent_panel(&self) -> Option<Rect> {
+        (!self.portrait && self.stage.right < self.timeline.right)
+            .then(|| Rect::from_ltrb(self.stage.right, 0., self.timeline.right, self.stage.bottom))
+    }
     fn panel_buttons(&self, model: &Studio) -> impl Iterator<Item = (Control, &'static str, Rect)> {
         let (left, y, slot) = self.view_button_geometry(model);
         [
             (Control::ToggleInspector, "Inspector"),
             (Control::ProjectMedia, "Media"),
+            (Control::AgentPane, "Agent"),
         ]
         .into_iter()
         .enumerate()
@@ -2283,7 +2301,7 @@ impl StudioLayout {
             model.views.len()
         } else {
             0
-        } + 2 * usize::from(!self.portrait))
+        } + 3 * usize::from(!self.portrait))
         .max(1) as f32;
         let fits = right - count * 62. >= transport[2].1.right + 6.;
         let slot = if fits {
@@ -2310,7 +2328,7 @@ impl StudioLayout {
         model: &'a Studio,
     ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
         let (left, y, slot) = self.view_button_geometry(model);
-        let left = left + if self.portrait { 0. } else { 2. * slot };
+        let left = left + if self.portrait { 0. } else { 3. * slot };
         model
             .views
             .iter()
@@ -2566,6 +2584,9 @@ impl StudioLayout {
         if let Some((control, _)) = self.buttons().into_iter().find(|(_, r)| r.contains(point)) {
             return Some(control);
         }
+        if self.agent_panel().is_some_and(|r| r.contains(point)) {
+            return Some(Control::Bar);
+        }
         if let Some(panel) = self.inspector() {
             if point.y >= panel.top && (point.x - panel.left).abs() <= 5. {
                 return Some(Control::InspectorDivider);
@@ -2804,6 +2825,10 @@ impl StudioLayout {
                 model,
                 model.cycle_drag.as_ref().and_then(|g| g.pending.as_ref()),
             );
+        }
+        if let Some(r) = self.agent_panel() {
+            ui.fill(r, SURFACE);
+            ui.fill(Rect::from_xywh(r.left, r.top, 1., r.height()), LINE);
         }
         self.draw_arriving_thumbnails(&ui, state, model);
         self.draw_scene_hover(&ui, state, model);
@@ -4658,6 +4683,38 @@ mod tests {
     }
 
     #[test]
+    fn agent_pane_only_reserves_picture_space() {
+        for width in [320., 800., 1200.] {
+            let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
+            let mut state = TimelineViewState {
+                media_open: true,
+                inspector_open: true,
+                ..Default::default()
+            };
+            layout.apply_view_state(&state, 720., 8);
+            let original = (
+                layout.stage,
+                layout.timeline,
+                layout.media_panel(),
+                layout.inspector(),
+            );
+            state.agent_open = true;
+            layout.apply_view_state(&state, 720., 8);
+            let panel = layout.agent_panel().unwrap();
+            assert_eq!(panel.left, layout.stage.right);
+            assert_eq!(panel.bottom, layout.timeline.top);
+            assert!(layout.stage.width() > 0.);
+            assert_eq!(
+                (layout.timeline, layout.media_panel(), layout.inspector()),
+                (original.1, original.2, original.3)
+            );
+            state.agent_open = false;
+            layout.apply_view_state(&state, 720., 8);
+            assert_eq!(layout.stage, original.0);
+        }
+    }
+
+    #[test]
     fn media_drawer_does_not_shift_inspector_resize_coordinates() {
         let mut layout = StudioLayout::new(1200., 720., 8, 16. / 9.).unwrap();
         for media_open in [false, true] {
@@ -4728,15 +4785,20 @@ mod tests {
         for width in [320., 800., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
-            if let [inspector, media] = layout.panel_buttons(&model).collect::<Vec<_>>().as_slice()
+            let panels = layout.panel_buttons(&model).collect::<Vec<_>>();
+            let [inspector, media, agent] = panels.as_slice() else {
+                panic!("Expected three pane toggles")
+            };
             {
+                assert_eq!(agent.0, Control::AgentPane);
+                assert!(media.2.right <= agent.2.left && agent.2.right <= buttons[0].2.left);
                 assert_eq!(
                     (inspector.0, media.0),
                     (Control::ToggleInspector, Control::ProjectMedia)
                 );
                 assert!(inspector.2.right <= media.2.left && media.2.right <= buttons[0].2.left);
                 assert_eq!(inspector.2.top, buttons[0].2.top);
-                for (c, _, r) in [inspector, media] {
+                for (c, _, r) in [inspector, media, agent] {
                     assert_eq!(
                         layout.hit(r.center(), &model),
                         Some(layout.text_button_state(*c, &model).hit(*c))

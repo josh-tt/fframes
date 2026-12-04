@@ -628,6 +628,11 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
+    /// Show or hide the empty Agent pane.
+    SetAgentPane {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
     SetInspector {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,

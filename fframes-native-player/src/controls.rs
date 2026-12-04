@@ -48,6 +48,7 @@ pub(crate) enum Control {
     GainUp,
     EnterGain,
     ProjectMedia,
+    AgentPane,
     ProjectAction(crate::projects::MenuAction),
     MediaGrid(bool),
     MediaItem(usize),

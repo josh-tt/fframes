@@ -239,3 +239,5 @@ Use `set-mix-visualizer true|false` on a live session and read `get-session-stat
 **Strings** switches the live visualizer to one vertical string per arrangement track, ordered A1, A2, and so on from left to right. An audible region excites its track's string according to its processed stereo peak before master gain and limiting. Overlapping hits use the strongest region contribution. Silent tracks remain visible. **Rings** returns to the master mix display. These controls affect only the current preview.
 
 Use `set-mix-visualizer true --style strings` or `--style rings`. The session reports `mix_visualizer.style` and, in Strings, `track_peaks` keyed by track ID. The three-band `levels` readout belongs to Rings.
+
+**Agent** beside **Media** opens an empty sidebar to the right of the picture. The arrangement retains its full width. Agent is independent of Media and Inspector. It starts closed and does not change the project or undo history. Use `set-agent-pane true|false` and read `get-session-state.agent_pane_open`.

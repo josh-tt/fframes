@@ -465,7 +465,7 @@ impl App<'_, '_> {
                         "start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled})),
                     "viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
-                    "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"inspector":studio.state.inspector_open,
+                    "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"inspector":studio.state.inspector_open,"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
                     "layout":{"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
                     "video_scenes":scenes,"arrangement_sections":sections,"sections":if sections.is_empty(){scenes}else{sections},
@@ -861,6 +861,7 @@ impl App<'_, '_> {
             SetNormalizeDisplay { enabled } => {
                 self.config.studio.state.track_waveform_display_normalized = enabled
             }
+            SetAgentPane { enabled } => self.set_agent_pane(enabled),
             SetInspector { enabled } => {
                 self.config.studio.state.inspector_open = enabled;
                 self.refresh_lane_view();

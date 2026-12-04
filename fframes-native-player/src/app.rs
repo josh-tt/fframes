@@ -1237,6 +1237,10 @@ impl<'s, 'media> App<'s, 'media> {
             Err("Audio output unavailable".into())
         }
     }
+    fn set_agent_pane(&mut self, open: bool) {
+        self.config.studio.state.agent_open = open;
+        self.refresh_lane_view();
+    }
     fn set_project_media_view(
         &mut self,
         open: Option<bool>,
@@ -1679,6 +1683,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
                     | Control::SetCycleToSelectedRegions
+                    | Control::AgentPane
                     | Control::ProjectMedia
                     | Control::ToggleInspector
                     | Control::GainDown
@@ -1697,6 +1702,7 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
             Some(Control::ProjectAction(action)) => self.project_menu_action(action),
+            Some(Control::AgentPane) => self.set_agent_pane(!self.config.studio.state.agent_open),
             Some(Control::ProjectMedia) => {
                 self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
             }

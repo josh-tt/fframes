@@ -159,11 +159,12 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 30] = [
+const BUTTONS: [Control; 31] = [
     Control::Ruler,
     Control::Snap,
     Control::SetCycleToSelectedRegions,
     Control::ProjectMedia,
+    Control::AgentPane,
     Control::ToggleInspector,
     Control::GainDown,
     Control::GainUp,
