@@ -32,6 +32,7 @@
 //! [`play`] must be called from the main thread and only once per process (a winit
 //! requirement on macOS).
 
+mod agent;
 mod app;
 #[cfg(feature = "audio")]
 mod audio;
@@ -255,6 +256,7 @@ impl ProjectWindow {
             app.audition_output = audio.as_ref().or(audition_only.as_ref());
         }
         app.generation = generation;
+        app.agent.wake = Some(event_loop.create_proxy());
         let identity = workspace
             .as_ref()
             .map(|w| w.lock().unwrap().session.clone());

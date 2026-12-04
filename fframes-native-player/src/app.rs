@@ -1,3 +1,4 @@
+mod agent_controls;
 #[cfg(any(target_os = "macos", windows))]
 mod native_menu;
 pub(crate) mod project_controls;
@@ -56,6 +57,7 @@ pub(crate) enum FrameReady {
 }
 
 pub(crate) enum PlayerEvent {
+    AgentWake,
     #[cfg(any(target_os = "macos", windows))]
     NativeMenu(muda::MenuId),
     Frame(u64, FrameReady),
@@ -124,6 +126,7 @@ pub(crate) struct AppConfig<'a, 'media> {
 
 pub(crate) struct App<'s, 'media> {
     pub(crate) generation: u64,
+    pub(crate) agent: agent_controls::AgentPanel,
     #[cfg(any(target_os = "macos", windows))]
     native_menu: Option<native_menu::NativeMenu>,
     #[cfg(any(target_os = "macos", windows))]
@@ -200,6 +203,7 @@ impl<'s, 'media> App<'s, 'media> {
 
         let mut app = Self {
             generation: 0,
+            agent: Default::default(),
             #[cfg(any(target_os = "macos", windows))]
             native_menu: None,
             #[cfg(any(target_os = "macos", windows))]
@@ -2675,6 +2679,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     }
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerEvent) {
         match event {
+            PlayerEvent::AgentWake => {}
             #[cfg(any(target_os = "macos", windows))]
             PlayerEvent::NativeMenu(id) => {
                 if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {
@@ -2890,6 +2895,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             self.show_pool_popup();
         }
         self.tick();
+        self.tick_agent();
 
         let now = Instant::now();
         let next_motion_frame = if self.is_animating(now) || self.pending_roll.is_some() {
@@ -2901,6 +2907,11 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 .is_some()
                 .then(|| now + Duration::from_millis(40))
         };
+        let next_motion_frame = next_motion_frame.or_else(|| {
+            self.agent
+                .polling()
+                .then(|| now + Duration::from_millis(40))
+        });
         let next_motion_frame = next_motion_frame.or_else(|| {
             self.config
                 .studio

@@ -249,3 +249,11 @@ In Strings, **⌘-click** toggles track solo and **Option-click** toggles track 
 String markers use color, shape and position: an off-white dot below marks the selected track, a red square below the dot marks track mute, and a yellow triangle below the square marks solo. Mute and solo occupy separate rows and can both be visible while playing or paused. The flags and active track come directly from `get-session-state`.
 
 Strings shows the selected track number and name on the left and its sample at the playhead on the right. Hovering another string temporarily shows that track instead. Leaving it restores the current selection. In gaps the label holds the last region’s sample on that track. Before the first region it is blank. Seeking or cycling resolves the label at the new position. For overlaps the newest start is shown, followed by +N for the other regions. Hovering leaves selection and playback unchanged. Inspect the same information with `get-track-string-info TRACK`.
+
+## Agent sidebar
+
+Open **Agent** beside Media in the native landscape workspace. The local Codex or Claude CLI uses its existing login. Choose the provider in the composer, type a message and press Enter. Shift+Enter inserts a line break. Messages sent while busy are queued. Stop discards the current draft and pauses subsequent work. Plan is read-only until Implement starts a new turn.
+
+Use `@selected`, a track such as `@A1`, and `@cycle` to capture the current region IDs, track ID, and marked seconds when sending. A reference survives later selection changes. Changed or removed targets can cause the edit to be refused. Each completed edit is one project undo step. The transcript and queue are saved in AgentChat.json beside Project.json. Opening a project never automatically resumes its pending messages.
+
+The first provider tools read track/section state and pages of regions. They adjust relative gain and set absolute region gain, pan, rate, start, duration, source offset, fades, mute, or reverse. Writes are staged on a private copy until provider completion. The local CLI sends the request and relevant song context to its configured provider. Audio files are not sent by these tools. See the [command inventory](AI_COMMANDS.md) for direct live access.

@@ -63,6 +63,42 @@ pub enum RegionSelectionMode {
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
+    /// Read project conversation, queue, and currently undoable agent turn.
+    GetAgentChat,
+    /// Set the project composer preferences without starting a provider.
+    SetAgentComposer {
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long,action=clap::ArgAction::Set)]
+        plan: Option<bool>,
+    },
+    /// Send or queue a project message with frozen references.
+    SendAgentMessage {
+        text: String,
+        #[arg(long, default_value = "codex")]
+        provider: String,
+        #[arg(long, default_value = "")]
+        model: String,
+        #[arg(long)]
+        plan: bool,
+    },
+    EditQueuedAgentMessage {
+        id: String,
+        text: String,
+    },
+    RemoveQueuedAgentMessage {
+        id: String,
+    },
+    ImplementAgentPlan {
+        id: String,
+    },
+    UndoAgentTurn {
+        id: String,
+    },
+    StopAgentTurn,
+    ResumeAgentQueue,
     /// Current project, document session, assets, and recent projects.
     GetProject,
     /// Register a local audio folder or rescan its existing index.

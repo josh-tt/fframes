@@ -7,6 +7,20 @@ impl App<'_, '_> {
     ) -> crate::session::Reply {
         use crate::session::SessionCommand::*;
         use serde_json::json;
+        if matches!(
+            command,
+            GetAgentChat
+                | SetAgentComposer { .. }
+                | SendAgentMessage { .. }
+                | EditQueuedAgentMessage { .. }
+                | RemoveQueuedAgentMessage { .. }
+                | ImplementAgentPlan { .. }
+                | UndoAgentTurn { .. }
+                | StopAgentTurn
+                | ResumeAgentQueue
+        ) {
+            return self.agent_command(command);
+        }
         self.advance_section_launch();
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
@@ -90,6 +104,15 @@ impl App<'_, '_> {
             _ => {}
         }
         match command {
+            GetAgentChat
+            | SetAgentComposer { .. }
+            | SendAgentMessage { .. }
+            | EditQueuedAgentMessage { .. }
+            | RemoveQueuedAgentMessage { .. }
+            | ImplementAgentPlan { .. }
+            | UndoAgentTurn { .. }
+            | StopAgentTurn
+            | ResumeAgentQueue => unreachable!(),
             ListProjectMedia | GetVisibleArrangement | GetInteraction | ListLanes { .. } => {
                 unreachable!()
             }

@@ -1,0 +1,368 @@
+use super::*;
+use crate::{
+    agent::{Chat, Event, References},
+    session::{Reply, SessionCommand},
+};
+use serde_json::{Value, json};
+use std::sync::mpsc;
+#[derive(Default)]
+pub(crate) struct AgentPanel {
+    chat: Option<Chat>,
+    error: Option<String>,
+    last_undo: Option<String>,
+    #[cfg(any(target_os = "macos", windows))]
+    web: Option<wry::WebView>,
+    pub(crate) wake: Option<winit::event_loop::EventLoopProxy<PlayerEvent>>,
+    inbox: Option<mpsc::Receiver<String>>,
+    ready: bool,
+    visible: bool,
+    bounds: Option<[i32; 4]>,
+}
+impl AgentPanel {
+    pub fn polling(&self) -> bool {
+        self.chat.as_ref().is_some_and(|c| {
+            c.run.is_some()
+                || !c.history.paused && c.history.turns.iter().any(|t| t.status == "queued")
+        })
+    }
+}
+impl App<'_, '_> {
+    fn init_chat(&mut self) -> Result<(), String> {
+        if self.agent.chat.is_none() {
+            let w = self
+                .config
+                .studio
+                .workspace
+                .as_ref()
+                .ok_or("Open a song to chat")?
+                .lock()
+                .unwrap();
+            let path = w
+                .song()?
+                .path
+                .parent()
+                .ok_or("Missing project folder")?
+                .join("AgentChat.json");
+            self.agent.chat = Some(Chat::open(path)?);
+        }
+        Ok(())
+    }
+    fn agent_state(&self) -> Value {
+        let studio = &self.config.studio;
+        json!({"webview_ready":self.agent.ready,"history":self.agent.chat.as_ref().map(|c|&c.history),"error":self.agent.error,"undo":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().agent_undo().map(str::to_owned)),"tracks":studio.arrangement.tracks.iter().enumerate().map(|(i,t)|format!("A{} {}",i+1,t.name)).collect::<Vec<_>>()})
+    }
+    pub(super) fn agent_command(&mut self, cmd: SessionCommand) -> Reply {
+        use SessionCommand::*;
+        self.init_chat()?;
+        let studio = &self.config.studio;
+        let cycle = studio.cycle_range.as_ref().map(
+            |r| json!({"start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled}),
+        );
+        let chat = self.agent.chat.as_mut().unwrap();
+        match cmd {
+            GetAgentChat => (),
+            SetAgentComposer {
+                provider,
+                model,
+                plan,
+            } => {
+                let mut next = chat.history.composer.clone();
+                if let Some(p) = provider {
+                    if !matches!(p.as_str(), "codex" | "claude") {
+                        return Err("Choose Codex or Claude".into());
+                    }
+                    if next.provider != p {
+                        next.model.clear()
+                    }
+                    next.provider = p;
+                }
+                if let Some(m) = model {
+                    next.model = m
+                }
+                if let Some(p) = plan {
+                    next.plan = p
+                }
+                chat.history.composer = next;
+                chat.save()?;
+            }
+            SendAgentMessage {
+                text,
+                provider,
+                model,
+                plan,
+            } => {
+                let refs = References::capture(
+                    &text,
+                    &studio.arrangement,
+                    &studio.selection,
+                    cycle,
+                    None,
+                )?;
+                chat.enqueue(text, provider, model, plan, refs)?;
+            }
+            ImplementAgentPlan { id } => {
+                let t = chat
+                    .history
+                    .turns
+                    .iter()
+                    .find(|t| t.id == id && t.plan && t.status == "complete")
+                    .ok_or("No completed plan")?
+                    .clone();
+                if t.plan_base.as_ref() != Some(&crate::agent::fingerprint(&studio.arrangement)) {
+                    return Err("The song changed since this plan. Ask for an updated plan.".into());
+                }
+                let base = t.plan_base;
+                chat.enqueue(
+                    format!("Implement this plan:\n{}", t.answer),
+                    t.provider,
+                    t.model,
+                    false,
+                    t.refs,
+                )?;
+                chat.history.turns.last_mut().unwrap().plan_base = base;
+                chat.save()?;
+            }
+            RemoveQueuedAgentMessage { id } => {
+                let i = chat
+                    .history
+                    .turns
+                    .iter()
+                    .position(|t| t.id == id && t.status == "queued")
+                    .ok_or("Message is no longer queued")?;
+                chat.history.turns.remove(i);
+                chat.save()?;
+            }
+            EditQueuedAgentMessage { id, text } => {
+                if text.trim().is_empty() || text.len() > 32000 {
+                    return Err("Invalid message length".into());
+                }
+                let t = chat
+                    .history
+                    .turns
+                    .iter_mut()
+                    .find(|t| t.id == id && t.status == "queued")
+                    .ok_or("Message is no longer queued")?;
+                t.refs = References::capture(
+                    &text,
+                    &studio.arrangement,
+                    &studio.selection,
+                    cycle,
+                    Some((&t.text, &t.refs)),
+                )?;
+                t.text = text;
+                chat.save()?;
+            }
+            StopAgentTurn => {
+                if let Some(r) = chat.run.take() {
+                    if let Some(t) = chat.history.turns.iter_mut().find(|t| t.id == r.id) {
+                        t.status = "stopped".into();
+                    }
+                }
+                chat.history.paused = true;
+                chat.save()?;
+            }
+            ResumeAgentQueue => {
+                chat.history.paused = false;
+                chat.save()?;
+            }
+            UndoAgentTurn { id } => {
+                if studio
+                    .workspace
+                    .as_ref()
+                    .is_none_or(|w| w.lock().unwrap().agent_undo() != Some(id.as_str()))
+                {
+                    return Err("A different edit is next in undo history".into());
+                }
+                self.apply_history(Direction::Undo);
+                if let Some(err) = &self.region_save_error {
+                    return Err(err.clone());
+                }
+            }
+            _ => return Err("Unknown Agent action".into()),
+        }
+        Ok(self.agent_state())
+    }
+    fn poll_turn(&mut self) {
+        let Some(mut chat) = self.agent.chat.take() else {
+            return;
+        };
+        if let Some(run) = &chat.run {
+            let i = chat
+                .history
+                .turns
+                .iter()
+                .position(|t| t.id == run.id)
+                .unwrap();
+            let mut done = None;
+            while let Ok(e) = run.events.try_recv() {
+                match e {
+                    Event::Activity(a) => chat.history.turns[i].activity.push(a),
+                    Event::Answer(a) => chat.history.turns[i].answer = a,
+                    Event::Done(result) => done = Some(result),
+                }
+                chat.dirty = true;
+            }
+            if let Some(result) = done {
+                let result = result.and_then(|_| {
+                    if self
+                        .config
+                        .studio
+                        .workspace
+                        .as_ref()
+                        .is_none_or(|w| w.lock().unwrap().reload)
+                    {
+                        return Err("Project is changing. Draft discarded.".into());
+                    }
+                    let draft = run.draft.lock().unwrap();
+                    let changes = draft.changes(&self.config.studio.arrangement)?;
+                    if !changes.is_empty() {
+                        if !self.commit_arrangement(draft.song.clone(), changes) {
+                            return Err(self
+                                .region_save_error
+                                .clone()
+                                .unwrap_or_else(|| "Could not apply turn".into()));
+                        }
+                        self.config
+                            .studio
+                            .workspace
+                            .as_ref()
+                            .unwrap()
+                            .lock()
+                            .unwrap()
+                            .mark_agent_edit(run.id.clone());
+                        chat.history.turns[i].affected = draft.affected.clone();
+                    }
+                    Ok(())
+                });
+                match result {
+                    Ok(()) => chat.history.turns[i].status = "complete".into(),
+                    Err(e) => {
+                        chat.history.turns[i].status = "failed".into();
+                        chat.history.turns[i].activity.push(e);
+                        chat.history.paused = true;
+                    }
+                }
+                chat.run.take();
+                if let Err(e) = chat.save() {
+                    self.agent.error = Some(e);
+                    chat.history.paused = true
+                }
+            }
+        }
+        if let Err(e) = chat.start(
+            &self.config.studio.arrangement,
+            self.config.studio.duration_seconds(),
+        ) {
+            if let Some(t) = chat.history.turns.iter_mut().find(|t| t.status == "queued") {
+                t.status = "failed".into();
+                t.activity.push(e);
+            }
+            chat.history.paused = true;
+            if let Err(e) = chat.save() {
+                self.agent.error = Some(e)
+            }
+        }
+        self.agent.chat = Some(chat);
+    }
+    pub(super) fn tick_agent(&mut self) {
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let panel = self
+                .studio_layout()
+                .filter(|_| self.studio_open && self.config.studio.state.agent_open)
+                .and_then(|l| l.agent_panel());
+            if let Some(r) = panel {
+                let coords = [
+                    r.left.round() as i32,
+                    r.top.round() as i32,
+                    r.width().round() as i32,
+                    r.height().round() as i32,
+                ];
+                let bounds = wry::Rect {
+                    position: wry::dpi::LogicalPosition::new(coords[0], coords[1]).into(),
+                    size: wry::dpi::LogicalSize::new(coords[2] as u32, coords[3] as u32).into(),
+                };
+                if self.agent.web.is_none()
+                    && self.agent.bounds.is_none()
+                    && let Some(window) = &self.window
+                {
+                    let (tx, rx) = mpsc::channel();
+                    self.agent.inbox = Some(rx);
+                    let wake = self.agent.wake.clone();
+                    let web = wry::WebViewBuilder::new()
+                        .with_bounds(bounds)
+                        .with_html(include_str!("../../agent-ui/bundle.html"))
+                        .with_navigation_handler(|url| url == "about:blank")
+                        .with_ipc_handler(move |r| {
+                            let _ = tx.send(r.body().clone());
+                            if let Some(w) = &wake {
+                                let _ = w.send_event(PlayerEvent::AgentWake);
+                            }
+                        })
+                        .build_as_child(window.as_ref());
+                    match web {
+                        Ok(web) => self.agent.web = Some(web),
+                        Err(e) => {
+                            self.region_save_error = Some(format!("Agent webview: {e}"));
+                        }
+                    }
+                }
+                if let Some(web) = &self.agent.web {
+                    if self.agent.bounds != Some(coords) {
+                        let _ = web.set_bounds(bounds);
+                    }
+                    if !self.agent.visible {
+                        let _ = web.set_visible(true);
+                    }
+                }
+                self.agent.bounds = Some(coords);
+                self.agent.visible = true;
+            } else if self.agent.visible {
+                if let Some(w) = &self.agent.web {
+                    let _ = w.set_visible(false);
+                }
+                self.agent.visible = false;
+            }
+        }
+        let mut publish = false;
+        while let Some(s) = self.agent.inbox.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.agent.ready = true;
+            match serde_json::from_str::<SessionCommand>(&s) {
+                Ok(c) => {
+                    let submitted = matches!(
+                        c,
+                        SessionCommand::SendAgentMessage { .. }
+                            | SessionCommand::EditQueuedAgentMessage { .. }
+                    );
+                    let result = self.agent_command(c);
+                    #[cfg(any(target_os = "macos", windows))]
+                    if submitted && let Some(web) = &self.agent.web {
+                        let _ = web.evaluate_script(&format!(
+                            "window.agentSubmitted?.({})",
+                            result.is_ok()
+                        ));
+                    }
+                    self.agent.error = result.err();
+                }
+                Err(e) => self.agent.error = Some(e.to_string()),
+            }
+            publish = true;
+        }
+        self.poll_turn();
+        let undo = self
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .and_then(|w| w.lock().unwrap().agent_undo().map(str::to_owned));
+        publish |= self.agent.last_undo != undo;
+        self.agent.last_undo = undo;
+        if let Some(c) = &mut self.agent.chat {
+            publish |= std::mem::take(&mut c.dirty);
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if publish && let Some(web) = &self.agent.web {
+            let _ = web.evaluate_script(&format!("window.agentState?.({})", self.agent_state()));
+        }
+    }
+}

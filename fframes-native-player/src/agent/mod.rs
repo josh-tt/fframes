@@ -1,0 +1,261 @@
+//! Per-project conversation. Only the window thread can commit an agent draft.
+pub mod provider;
+mod tools;
+use crate::projects::document::{atomic, id};
+use fframes::SampleArrangement;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+};
+pub use tools::Draft;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct References {
+    pub selected: BTreeSet<String>,
+    pub tracks: BTreeMap<String, String>,
+    pub cycle: Option<Value>,
+}
+impl References {
+    pub fn capture(
+        text: &str,
+        song: &SampleArrangement,
+        selection: &BTreeSet<String>,
+        cycle: Option<Value>,
+        prior: Option<(&str, &Self)>,
+    ) -> Result<Self, String> {
+        let mut r = Self {
+            selected: selection.clone(),
+            cycle,
+            ..Default::default()
+        };
+        let tokens = |s: &str| {
+            s.split(|c: char| !(c.is_alphanumeric() || c == '@' || c == '_'))
+                .filter(|s| s.starts_with('@'))
+                .map(str::to_ascii_lowercase)
+                .collect::<BTreeSet<_>>()
+        };
+        if let Some((s, p)) = prior
+            && (tokens(s).contains("@selected") || !tokens(text).contains("@selected"))
+        {
+            r.selected = p.selected.clone();
+        }
+        for t in tokens(text) {
+            let previous = prior
+                .filter(|(s, _)| tokens(s).contains(&t))
+                .map(|(_, p)| p);
+            if t == "@selected" && r.selected.is_empty() {
+                return Err("No regions selected".into());
+            }
+            if t == "@cycle" {
+                if let Some(p) = previous {
+                    r.cycle = p.cycle.clone()
+                }
+                if r.cycle.is_none() {
+                    return Err("No Cycle range marked".into());
+                }
+            }
+            if let Some(n) = t.strip_prefix("@a").and_then(|v| v.parse::<usize>().ok()) {
+                let id = previous
+                    .and_then(|p| p.tracks.get(&t))
+                    .cloned()
+                    .or_else(|| song.tracks.get(n.checked_sub(1)?).map(|t| t.id.clone()))
+                    .ok_or_else(|| format!("Unknown track {t}"))?;
+                r.tracks.insert(t, id);
+            }
+        }
+        Ok(r)
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Turn {
+    pub id: String,
+    pub text: String,
+    pub provider: String,
+    pub model: String,
+    pub plan: bool,
+    pub refs: References,
+    pub status: String,
+    #[serde(default)]
+    pub plan_base: Option<String>,
+    pub answer: String,
+    pub activity: Vec<String>,
+    pub affected: BTreeSet<String>,
+}
+// Only used to detect changes between a plan and its implementation, never as an identity.
+pub fn fingerprint(song: &SampleArrangement) -> String {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    h.write(&serde_json::to_vec(song).expect("serializable arrangement"));
+    format!("{:016x}", h.finish())
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Composer {
+    pub provider: String,
+    pub model: String,
+    pub plan: bool,
+}
+impl Default for Composer {
+    fn default() -> Self {
+        Self {
+            provider: "codex".into(),
+            model: String::new(),
+            plan: false,
+        }
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+pub struct History {
+    pub turns: Vec<Turn>,
+    pub paused: bool,
+    #[serde(default)]
+    pub composer: Composer,
+}
+pub enum Event {
+    Activity(String),
+    Answer(String),
+    Done(Result<(), String>),
+}
+pub struct Run {
+    pub id: String,
+    pub draft: Arc<Mutex<Draft>>,
+    pub cancel: Arc<AtomicBool>,
+    pub events: mpsc::Receiver<Event>,
+}
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+pub struct Chat {
+    pub history: History,
+    path: PathBuf,
+    pub run: Option<Run>,
+    pub dirty: bool,
+}
+impl Chat {
+    pub fn open(path: PathBuf) -> Result<Self, String> {
+        let mut h: History = match std::fs::read(&path) {
+            Ok(b) => {
+                serde_json::from_slice(&b).map_err(|e| format!("Cannot read Agent history: {e}"))?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => History::default(),
+            Err(e) => return Err(e.to_string()),
+        };
+        for t in &mut h.turns {
+            if t.status == "running" {
+                t.status = "interrupted".into()
+            }
+        }
+        h.paused = h.turns.iter().any(|t| t.status == "queued");
+        Ok(Self {
+            history: h,
+            path,
+            run: None,
+            dirty: true,
+        })
+    }
+    pub fn save(&mut self) -> Result<(), String> {
+        self.dirty = true;
+        atomic(
+            &self.path,
+            &serde_json::to_vec(&self.history).map_err(|e| e.to_string())?,
+        )
+    }
+    pub fn enqueue(
+        &mut self,
+        text: String,
+        provider: String,
+        model: String,
+        plan: bool,
+        refs: References,
+    ) -> Result<(), String> {
+        if text.trim().is_empty() || text.len() > 32000 {
+            return Err("Enter a message of up to 32000 bytes".into());
+        }
+        if !matches!(provider.as_str(), "codex" | "claude") {
+            return Err("Choose Codex or Claude".into());
+        }
+        self.history.turns.push(Turn {
+            id: id(),
+            text,
+            provider,
+            model,
+            plan,
+            refs,
+            plan_base: None,
+            status: "queued".into(),
+            answer: String::new(),
+            activity: vec![],
+            affected: Default::default(),
+        });
+        if let Err(e) = self.save() {
+            self.history.turns.pop();
+            return Err(e);
+        }
+        Ok(())
+    }
+    pub fn start(&mut self, song: &SampleArrangement, duration: f64) -> Result<(), String> {
+        if self.run.is_some() || self.history.paused {
+            return Ok(());
+        }
+        let Some(i) = self.history.turns.iter().position(|t| t.status == "queued") else {
+            return Ok(());
+        };
+        let t = &self.history.turns[i];
+        for id in t.refs.tracks.values() {
+            if !song.tracks.iter().any(|s| &s.id == id) {
+                return Err("Referenced track no longer exists".into());
+            }
+        }
+        if !t.refs.selected.is_empty()
+            && song
+                .tracks
+                .iter()
+                .flat_map(|t| &t.regions)
+                .filter(|r| t.refs.selected.contains(&r.id))
+                .count()
+                != t.refs.selected.len()
+        {
+            return Err("Referenced region no longer exists".into());
+        }
+        if t.plan_base
+            .as_ref()
+            .is_some_and(|base| base != &fingerprint(song))
+        {
+            return Err("The song changed since this plan. Ask for an updated plan.".into());
+        }
+        let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"user":t.text,"assistant":t.answer,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
+        let input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
+        let draft = Arc::new(Mutex::new(Draft::new(song.clone(), duration, t.plan)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, events) = mpsc::channel();
+        let run = Run {
+            id: t.id.clone(),
+            draft: draft.clone(),
+            cancel: cancel.clone(),
+            events,
+        };
+        let (p, m) = (t.provider.clone(), t.model.clone());
+        if t.plan {
+            self.history.turns[i].plan_base = Some(fingerprint(song));
+        }
+        self.history.turns[i].status = "running".into();
+        self.save()?;
+        self.run = Some(run);
+        std::thread::spawn(move || {
+            let result = provider::run(&p, &m, input, draft, cancel, tx.clone());
+            let _ = tx.send(Event::Done(result));
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

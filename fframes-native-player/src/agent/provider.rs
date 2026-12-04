@@ -1,0 +1,287 @@
+//! Local CLI transport adapted from Editroom Audio's MagicAgent. Read-only tools in Plan.
+use super::{Draft, Event};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
+    time::Duration,
+};
+use tiny_http::{Header, Response, Server};
+fn cli(name: &str) -> Result<Command, String> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let paths = [
+        home.join(".local/bin"),
+        home.join(".cargo/bin"),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+    ];
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).chain(paths) {
+        let p = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if p.is_file() {
+            return Ok(Command::new(p));
+        }
+        #[cfg(windows)]
+        if name == "codex" {
+            let js = dir.join("node_modules/@openai/codex/bin/codex.js");
+            if js.is_file() {
+                let mut cmd = Command::new("node.exe");
+                cmd.arg(js);
+                return Ok(cmd);
+            }
+        }
+    }
+    Err(format!("Install the {name} CLI and sign in, then retry."))
+}
+fn serve(
+    server: Server,
+    path: String,
+    draft: Arc<Mutex<Draft>>,
+    closed: Arc<AtomicBool>,
+    tx: Sender<Event>,
+) {
+    while !closed.load(Ordering::Acquire) {
+        let Ok(Some(mut req)) = server.recv_timeout(Duration::from_millis(50)) else {
+            continue;
+        };
+        if req.url() != path
+            || req.method() != &tiny_http::Method::Post
+            || req.headers().iter().any(|h| h.field.equiv("Origin"))
+        {
+            let _ = req.respond(Response::empty(404));
+            continue;
+        }
+        let mut data = String::new();
+        let msg = req
+            .as_reader()
+            .take(1_048_577)
+            .read_to_string(&mut data)
+            .ok()
+            .filter(|n| *n <= 1_048_576)
+            .and_then(|_| serde_json::from_str::<Value>(&data).ok());
+        let Some(m) = msg else {
+            let _ = req.respond(Response::empty(400));
+            continue;
+        };
+        let Some(id) = m.get("id") else {
+            let _ = req.respond(Response::empty(202));
+            continue;
+        };
+        let result = match m["method"].as_str() {
+            Some("initialize") => Ok(
+                json!({"protocolVersion":m["params"]["protocolVersion"].as_str().unwrap_or("2025-03-26"),"serverInfo":{"name":"fframes","version":"1"},"capabilities":{"tools":{}}}),
+            ),
+            Some("ping") => Ok(json!({})),
+            Some("tools/list") => Ok(json!({"tools":draft.lock().unwrap().catalog()})),
+            Some("tools/call") => {
+                let n = m["params"]["name"].as_str().unwrap_or("");
+                let r = draft.lock().unwrap().call(n, &m["params"]["arguments"]);
+                let error = r.is_err();
+                let text = match r {
+                    Ok(v) => v.to_string(),
+                    Err(e) => e,
+                };
+                let _ = tx.send(Event::Activity(format!(
+                    "{}{}",
+                    n,
+                    if error { " · failed" } else { "" }
+                )));
+                Ok(json!({"content":[{"type":"text","text":text}],"isError":error}))
+            }
+            _ => Err(json!({"code":-32601,"message":"Unknown method"})),
+        };
+        let reply = match result {
+            Ok(v) => json!({"jsonrpc":"2.0","id":id,"result":v}),
+            Err(e) => json!({"jsonrpc":"2.0","id":id,"error":e}),
+        };
+        let _ = req.respond(
+            Response::from_string(reply.to_string())
+                .with_header(Header::from_bytes("Content-Type", "application/json").unwrap()),
+        );
+    }
+}
+pub fn run(
+    p: &str,
+    model: &str,
+    input: Value,
+    draft: Arc<Mutex<Draft>>,
+    cancel: Arc<AtomicBool>,
+    tx: Sender<Event>,
+) -> Result<(), String> {
+    let mut cmd = cli(p)?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let path = format!("/{}", crate::projects::document::id());
+    let url = format!("http://{}{}", server.server_addr(), path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.current_dir(tmp.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if p == "codex" {
+        cmd.args([
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "-s",
+            "read-only",
+            "-c",
+            "features.shell_tool=false",
+            "-c",
+            "features.unified_exec=false",
+            "-c",
+            "mcp_servers.fframes.required=true",
+            "-c",
+            "mcp_servers.fframes.default_tools_approval_mode=\"approve\"",
+            "-c",
+            "approval_policy=\"never\"",
+            "-c",
+            &format!("mcp_servers.fframes.url={url:?}"),
+        ]);
+        if !model.is_empty() {
+            cmd.args(["-m", model]);
+        }
+        cmd.arg("-");
+    } else {
+        cmd.args([
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--mcp-config",
+            &json!({"mcpServers":{"fframes":{"type":"http","url":url}}}).to_string(),
+            "--permission-mode",
+            "dontAsk",
+            "--tools",
+            "",
+            "--allowedTools",
+            "mcp__fframes",
+        ]);
+        if !model.is_empty() {
+            cmd.args(["--model", model]);
+        }
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let err = std::thread::spawn(move || {
+        let mut tail = Vec::new();
+        let mut reader = BufReader::new(stderr);
+        let mut buf = [0; 4096];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            tail.extend_from_slice(&buf[..n]);
+            if tail.len() > 8192 {
+                tail.drain(..tail.len() - 8192);
+            }
+        }
+        String::from_utf8_lossy(&tail).into_owned()
+    });
+    let updates = tx.clone();
+    let out = std::thread::spawn(move || {
+        let mut answer = String::new();
+        let mut failure = None;
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let text = match v["type"].as_str() {
+                Some("item.completed") if v["item"]["type"] == "agent_message" => {
+                    v["item"]["text"].as_str().map(str::to_owned)
+                }
+                Some("assistant") => v["message"]["content"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v["text"].as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .filter(|s| !s.is_empty()),
+                Some("result") if v["is_error"] != true => v["result"].as_str().map(str::to_owned),
+                Some("result" | "error" | "turn.failed") => {
+                    failure = Some(
+                        v["result"]
+                            .as_str()
+                            .or(v["message"].as_str())
+                            .or(v["error"]["message"].as_str())
+                            .unwrap_or("Provider failed")
+                            .to_owned(),
+                    );
+                    None
+                }
+                _ => None,
+            };
+            if let Some(s) = text {
+                answer = s;
+                let _ = updates.send(Event::Answer(answer.clone()));
+            }
+        }
+        (answer, failure)
+    });
+    let stop = Arc::new(AtomicBool::new(false));
+    let done = stop.clone();
+    std::thread::spawn(move || serve(server, path, draft, done, tx));
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(input.to_string().as_bytes());
+    });
+    let status = loop {
+        if cancel.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            stop.store(true, Ordering::Release);
+            return Err("Stopped".into());
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+            Err(e) => {
+                stop.store(true, Ordering::Release);
+                let _ = child.kill();
+                return Err(e.to_string());
+            }
+        }
+    };
+    stop.store(true, Ordering::Release);
+    let (answer, failure) = out.join().map_err(|_| "Provider output interrupted")?;
+    let details = err.join().unwrap_or_default();
+    let details = details
+        .lines()
+        .filter(|l| !l.contains("127.0.0.1") && !l.contains(" WARN "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !status.success() || failure.is_some() || answer.trim().is_empty() {
+        return Err(format!(
+            "{} · Check sign-in with {}.",
+            failure.unwrap_or_else(|| if details.trim().is_empty() {
+                format!("{p} returned no usable response ({status})")
+            } else {
+                details
+            }),
+            if p == "codex" {
+                "codex login"
+            } else {
+                "claude auth login"
+            }
+        ));
+    }
+    Ok(())
+}

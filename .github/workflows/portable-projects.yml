@@ -48,6 +48,19 @@ jobs:
         run: cargo test -p fframes_native_player --test portable_projects --test command_reference
       - if: ${{ !inputs.match_scale }}
         run: cargo build -p signal-lab --bin fframes-projects
+      - if: ${{ !inputs.match_scale }}
+        run: cargo test -p fframes_native_player --lib agent::
+      - name: Open the Agent webview on a disposable project
+        if: ${{ !inputs.match_scale }}
+        run: python fframes-native-player/agent-ui/native_smoke.py target/debug/fframes-projects.exe
+      - name: Check bundled Agent sidebar and keyboard behavior
+        if: ${{ !inputs.match_scale }}
+        working-directory: fframes-native-player/agent-ui
+        run: |
+          npm ci
+          npm run build
+          npx playwright install chromium
+          npm test
       - name: Benchmark million-file search
         if: github.event_name == 'workflow_dispatch' && inputs.match_scale
         env:

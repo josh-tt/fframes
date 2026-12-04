@@ -56,6 +56,15 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 
 | Invocation | Result |
 | --- | --- |
+| `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
+| `get-agent-chat` | Read the current project's transcript, pending messages, captured references, and undoable agent turn ID. |
+| `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan exposes only read tools. |
+| `edit-queued-agent-message ID TEXT` | Update a pending message and resolve newly added references. |
+| `remove-queued-agent-message ID` | Remove a pending message. |
+| `stop-agent-turn` | Discard the active draft and pause the queue. |
+| `resume-agent-queue` | Resume pending messages in order. |
+| `implement-agent-plan ID` | Start an editing turn using the plan and its captured targets. |
+| `undo-agent-turn ID` | Undo only if this turn owns the top native undo entry. |
 | `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |
 | `get-track-string-info TRACK` | Read the track number, track name, most recently started region at the playhead, source sample name and overlapping region count. In gaps, active region fields are null and `display_sample_name` holds the last region’s sample. The selected-or-hovered label is available at `get-session-state.mix_visualizer.displayed_string`. The actual pointer hover is available at `get-session-state.mix_visualizer.hovered_string`. |
 | `get-visible-arrangement` | Visible time span, rows and inspector contents. Landscape arrangement-track rows include the displayed `track_number` and responsive `header_label`. Commands still use the stable track ID. |

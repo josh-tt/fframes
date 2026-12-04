@@ -37,6 +37,7 @@ enum RevisionKind {
 }
 #[derive(Debug, Clone)]
 struct Revision {
+    agent_turn: Option<String>,
     kind: RevisionKind,
     pools: library::Pools,
     arrangement: SampleArrangement,
@@ -238,6 +239,7 @@ impl Workspace {
     fn revision(&self) -> Result<Revision> {
         let d = &self.song()?.doc;
         Ok(Revision {
+            agent_turn: None,
             kind: RevisionKind::Arrangement,
             pools: d.pools.clone(),
             arrangement: d.arrangement.clone(),
@@ -265,6 +267,14 @@ impl Workspace {
         r.arrangement = self.song()?.doc.translate(arr, true)?;
         self.edit(r)
     }
+    pub(crate) fn agent_undo(&self) -> Option<&str> {
+        self.undo.last()?.agent_turn.as_deref()
+    }
+    pub(crate) fn mark_agent_edit(&mut self, id: String) {
+        if let Some(entry) = self.undo.last_mut() {
+            entry.agent_turn = Some(id)
+        }
+    }
     pub fn history(&self) -> (bool, bool) {
         (!self.undo.is_empty(), !self.redo.is_empty())
     }
@@ -275,6 +285,7 @@ impl Workspace {
             .ok_or("No history entry")?
             .clone();
         let kind = next.kind;
+        before.agent_turn = next.agent_turn.clone();
         before.kind = kind;
         self.write(next)?;
         if redo {

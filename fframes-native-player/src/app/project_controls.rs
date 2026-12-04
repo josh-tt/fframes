@@ -212,7 +212,8 @@ impl App<'_, '_> {
             }
             let read = matches!(
                 cmd,
-                GetProject
+                GetAgentChat
+                    | GetProject
                     | GetLibrarySampleMetadata { .. }
                     | FindLibraryMatches { .. }
                     | GetLibraryMatches { .. }
