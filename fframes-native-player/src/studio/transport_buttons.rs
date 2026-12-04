@@ -19,16 +19,6 @@ pub(crate) fn icon(
     state: &ControlsState,
     opacity: f32,
 ) {
-    let index = match c {
-        Control::ProjectMedia => 0,
-        Control::ToggleInspector => 1,
-        Control::AgentPane => 2,
-        Control::Cycle => 3,
-        Control::Focus => 4,
-        Control::Fullscreen if on => 6,
-        Control::Fullscreen => 5,
-        _ => return,
-    };
     let hover = state.motion.hover(c);
     let bg = if on {
         Color::from_rgb(41, 41, 41)
@@ -45,19 +35,35 @@ pub(crate) fn icon(
         RRect::new_rect_xy(r.with_inset((0.5, 0.5)), 7.5, 7.5),
         &border,
     );
-    let mut p = paint(if disabled {
+    let color = if disabled {
         QUIET.with_a(120)
     } else if on {
         TEXT
     } else {
         Color::from_rgb(200, 200, 200)
-    });
+    };
+    glyph(canvas, c, on, r, 14., crate::controls::fade(color, opacity));
+    canvas.restore();
+}
+pub(crate) fn glyph(canvas: &Canvas, c: Control, on: bool, r: Rect, size: f32, color: Color) {
+    let index = match c {
+        Control::ProjectMedia => 0,
+        Control::ToggleInspector => 1,
+        Control::AgentPane => 2,
+        Control::Cycle => 3,
+        Control::Focus => 4,
+        Control::Fullscreen if on => 6,
+        Control::Fullscreen => 5,
+        _ => return,
+    };
+    canvas.save();
+    let mut p = Ink::paint(color);
     p.set_style(PaintStyle::Stroke)
         .set_stroke_width(2.)
         .set_stroke_cap(PaintCap::Round)
         .set_stroke_join(PaintJoin::Round);
-    canvas.translate((r.center_x() - 7., r.center_y() - 7.));
-    canvas.scale((14. / 24., 14. / 24.));
+    canvas.translate((r.center_x() - size / 2., r.center_y() - size / 2.));
+    canvas.scale((size / 24., size / 24.));
     ICONS.with(|icons| canvas.draw_path(&icons[index], &p));
     canvas.restore();
 }

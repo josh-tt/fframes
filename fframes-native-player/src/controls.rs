@@ -216,7 +216,7 @@ impl ControlsLayout {
         let play = square(back.right + px(GAP), PRIMARY_BUTTON);
         let forward = square(play.right + px(GAP), BUTTON);
         let fullscreen = square(bar.right - px(BAR_PADDING) - px(BUTTON), BUTTON);
-        let cycle_button = square(fullscreen.left - px(GAP) - px(BUTTON), BUTTON);
+        let cycle_button = square(fullscreen.left - px(BUTTON), BUTTON);
 
         let baseline = center_y + font.metrics().1.cap_height / 2.;
         let current_time = Point::new(forward.right + px(LABEL_PADDING), baseline);
@@ -452,18 +452,29 @@ impl Controls {
                 } else {
                     state.fullscreen
                 };
-                // Keep the dock's generous hit target around the 28pt toolbar toggle.
                 canvas.save();
-                canvas.translate((rect.center_x(), rect.center_y()));
-                canvas.scale((scale, scale));
-                crate::studio::transport_buttons::icon(
+                press_into(canvas, rect, press);
+                let (background, foreground) = ghost_colors(
+                    hover,
+                    if control == Control::Cycle && on {
+                        1.
+                    } else {
+                        0.
+                    },
+                );
+                if background.a() > 0 {
+                    let mut paint = Paint::default();
+                    paint.set_anti_alias(true);
+                    paint.set_color(fade(background, reveal));
+                    canvas.draw_circle(rect.center(), rect.width() / 2., &paint);
+                }
+                crate::studio::transport_buttons::glyph(
                     canvas,
                     control,
-                    Rect::from_xywh(-14., -14., 28., 28.),
                     on,
-                    false,
-                    state,
-                    reveal,
+                    rect,
+                    ICON * scale,
+                    fade(foreground, reveal),
                 );
                 canvas.restore();
                 return;
@@ -798,20 +809,21 @@ mod tests {
 
         // the play button background, clear of the icon
         assert_eq!(pixel(layout.play.left + 5., layout.play.center_y()), BRAND);
-        // Probe clear of the glyph: the dock uses the same pressed and idle fills as Arrange.
-        assert_eq!(
-            pixel(
-                layout.cycle_button.center_x(),
-                layout.cycle_button.center_y() - 10.
-            ),
-            Color::from_rgb(41, 41, 41)
-        );
+        // Full screen leaves the dock surface exposed. Cycle has a visible active fill.
+        let plain = pixel(layout.back.center_x(), layout.back.center_y() - 12.);
         assert_eq!(
             pixel(
                 layout.fullscreen.center_x(),
-                layout.fullscreen.center_y() - 10.
+                layout.fullscreen.center_y() - 12.
             ),
-            crate::studio::transport_buttons::IDLE_FILL
+            plain
+        );
+        assert_ne!(
+            pixel(
+                layout.cycle_button.center_x(),
+                layout.cycle_button.center_y() - 12.
+            ),
+            plain
         );
         // the played part of the seek slider
         let played = layout.track.left + layout.track.width() * 0.25;
