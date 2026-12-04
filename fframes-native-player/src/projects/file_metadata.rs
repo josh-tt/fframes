@@ -48,6 +48,8 @@ pub struct Record {
     pub analysis: Option<Value>,
     #[serde(skip)]
     pub stale_version: Option<i32>,
+    #[serde(skip)]
+    pub nearest_midi_note: Option<i32>,
     pub audio_file_properties: Option<AudioFileProperties>,
     pub audio_file_metadata: Option<AudioFileMetadata>,
     pub error: Option<String>,
@@ -58,6 +60,7 @@ impl Record {
             Ok((p, m)) => Self {
                 analysis: None,
                 stale_version: None,
+                nearest_midi_note: None,
                 audio_file_properties: Some(p),
                 audio_file_metadata: Some(m),
                 error: None,
@@ -65,6 +68,7 @@ impl Record {
             Err(e) => Self {
                 analysis: None,
                 stale_version: None,
+                nearest_midi_note: None,
                 audio_file_properties: None,
                 audio_file_metadata: None,
                 error: Some(e),
@@ -142,6 +146,7 @@ impl FileCache {
         let conn = Connection::open(&path).map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         if analysis {
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS file_note_lookup(library TEXT,path TEXT,stamp TEXT,version INTEGER,midi INTEGER,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS replace_file_note BEFORE INSERT ON records BEGIN DELETE FROM file_note_lookup WHERE library=NEW.library AND path=NEW.path; END; CREATE TRIGGER IF NOT EXISTS retire_file_note AFTER DELETE ON records BEGIN DELETE FROM file_note_lookup WHERE library=OLD.library AND path=OLD.path; END;").map_err(|e|e.to_string())?;
             super::key_estimate::init(&conn).map_err(|e| e.to_string())?;
             super::matching::index::init(&conn).map_err(|e| e.to_string())?;
         }
@@ -404,6 +409,7 @@ fn process(
                     super::file_analysis::measure(&path).map(|data| Record {
                         analysis: Some(data),
                         stale_version: None,
+                        nearest_midi_note: None,
                         audio_file_metadata: None,
                         audio_file_properties: None,
                         error: None,
@@ -439,6 +445,20 @@ fn process(
             super::matching::index::store(conn, key, p, &sig, version, &data).map_err(err)?;
         }
         if analysis {
+            // Hydrate the lightweight browser rows on the existing background worker. Read
+            // the exact f64 measurement once per revision, even for a pre-feature cache.
+            let cached:Option<Option<i32>>=conn.prepare_cached("SELECT midi FROM file_note_lookup WHERE library=? AND path=? AND stamp=? AND version=?").map_err(err)?.query_row(params![key,p,sig,version],|r|r.get(0)).optional().map_err(err)?;
+            record.nearest_midi_note = if let Some(m) = cached {
+                m
+            } else {
+                let hz:Option<f64>=conn.prepare_cached("SELECT json_extract(data,'$.analysis.families.pitch.median_voiced_pitch_hz') FROM records WHERE library=? AND path=? AND stamp=? AND version=?").map_err(err)?.query_row(params![key,p,sig,version],|r|r.get(0)).optional().map_err(err)?.flatten();
+                let m = hz.and_then(super::note::midi);
+                conn.prepare_cached("INSERT OR REPLACE INTO file_note_lookup VALUES(?,?,?,?,?)")
+                    .map_err(err)?
+                    .execute(params![key, p, sig, version, m])
+                    .map_err(err)?;
+                m
+            };
             super::key_estimate::ensure(conn, key, p, &sig, &l.root.join(p)).map_err(err)?;
         }
         rows.push((p.clone(), stamp, record));

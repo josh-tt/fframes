@@ -213,6 +213,7 @@ pub enum SessionCommand {
         #[arg(long)]
         inherit: bool,
     },
+    /// Search file paths and tags. A4 also matches whole-file pitch. Use note:A4 for measured pitch only.
     SearchLibrary {
         #[arg(long)]
         track: Option<String>,

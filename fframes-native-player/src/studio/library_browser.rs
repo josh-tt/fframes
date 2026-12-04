@@ -534,7 +534,11 @@ impl StudioLayout {
             LibrarySearch,
             format!(
                 "Search   {}{}",
-                b.query,
+                if b.query.is_empty() && !m.library_search_focused {
+                    "Name, tag, A4 or note:A4"
+                } else {
+                    &b.query
+                },
                 if m.library_search_focused { "│" } else { "" }
             ),
             8.,

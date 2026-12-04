@@ -1,7 +1,7 @@
 //! Read-time note labels for the existing measured pitch. No changes to cached audio analysis.
 use serde_json::{Value, json};
 
-fn nearest(hz: f64) -> Option<(String, i32, f64)> {
+fn pitch_number(hz: f64) -> Option<(i32, f64)> {
     if !hz.is_finite() || hz <= 0.0 {
         return None;
     }
@@ -10,14 +10,17 @@ fn nearest(hz: f64) -> Option<(String, i32, f64)> {
     if !(0..=127).contains(&note) {
         return None;
     }
+    Some((note, (fractional - note as f64) * 100.))
+}
+pub(super) fn midi(hz: f64) -> Option<i32> {
+    pitch_number(hz).map(|p| p.0)
+}
+fn nearest(hz: f64) -> Option<(String, i32, f64)> {
+    let (note, cents) = pitch_number(hz)?;
     let name = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ][note as usize % 12];
-    Some((
-        format!("{name}{}", note / 12 - 1),
-        note,
-        (fractional - note as f64) * 100.0,
-    ))
+    Some((format!("{name}{}", note / 12 - 1), note, cents))
 }
 
 pub(crate) fn annotate(families: &mut Value) {
@@ -39,6 +42,72 @@ pub(crate) fn annotate(families: &mut Value) {
     );
 }
 
+/// Bare note names also match text. The explicit prefix reserves measured pitch only.
+pub(super) struct LibraryQuery {
+    text: String,
+    note: Option<i32>,
+    only_note: bool,
+}
+impl LibraryQuery {
+    pub fn new(input: &str) -> Self {
+        let text = input.trim().to_lowercase();
+        let token = text.strip_prefix("note:");
+        let note = parse_note(token.unwrap_or(&text).trim());
+        Self {
+            only_note: token.is_some(),
+            note,
+            text,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+    pub fn matches(
+        &self,
+        name: &str,
+        metadata: Option<&super::file_metadata::Record>,
+        measured: Option<i32>,
+    ) -> bool {
+        self.note.is_some() && self.note == measured
+            || !self.only_note
+                && (self.is_empty()
+                    || name.to_lowercase().contains(&self.text)
+                    || metadata.is_some_and(|r| r.matches(&self.text)))
+    }
+    pub fn matched_pitch(&self, measured: Option<i32>) -> bool {
+        self.note.is_some() && self.note == measured
+    }
+}
+fn parse_note(s: &str) -> Option<i32> {
+    let mut chars = s.chars();
+    let pitch = match chars.next()? {
+        'c' => 0,
+        'd' => 2,
+        'e' => 4,
+        'f' => 5,
+        'g' => 7,
+        'a' => 9,
+        'b' => 11,
+        _ => return None,
+    };
+    let mut rest = chars.as_str();
+    let accidental = match rest.chars().next()? {
+        a @ ('#' | '♯' | 'b' | '♭') => {
+            rest = &rest[a.len_utf8()..];
+            if matches!(a, '#' | '♯') { 1 } else { -1 }
+        }
+        _ => 0,
+    };
+    if rest.len() > 2 {
+        return None;
+    }
+    let octave = rest.parse::<i32>().ok()?;
+    if octave.to_string() != rest {
+        return None;
+    }
+    let midi = (octave + 1) * 12 + pitch + accidental;
+    (0..=127).contains(&midi).then_some(midi)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +129,19 @@ mod tests {
         for hz in [f64::NAN, 0., -1., f64::INFINITY, 1.] {
             assert!(nearest(hz).is_none());
         }
+    }
+    #[test]
+    fn query_matches_note_or_text_with_octave_and_accidentals() {
+        for q in [" A#4 ", "Bb4", "a♯4", "b♭4"] {
+            assert!(LibraryQuery::new(q).matches("hit", None, Some(70)));
+        }
+        assert!(LibraryQuery::new("A4").matches("pad a4", None, None));
+        assert!(LibraryQuery::new("NOTE:a4").matches("pad", None, Some(69)));
+        for q in ["note:A4", "note:H4", "note:", "note:C500"] {
+            assert!(!LibraryQuery::new(q).matches("note:a4 pad", None, None));
+        }
+        assert!(!LibraryQuery::new("A4 bass").matches("bass", None, Some(69)));
+        assert!(!LibraryQuery::new("a4").matches("pad", None, Some(57)));
     }
     #[test]
     fn unknown_pitch_has_three_explicit_nulls() {

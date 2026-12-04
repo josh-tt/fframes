@@ -617,7 +617,7 @@ impl Workspace {
         let (mut measured, mut analysis_failed) = (0, 0);
         let mut total = 0;
         let (mut eligible, mut ready, mut failed) = (0, 0, 0);
-        let q = query.to_lowercase();
+        let q = super::note::LibraryQuery::new(query);
         if approved {
             for l in &self.catalog.libraries {
                 let dirs = scopes
@@ -652,10 +652,14 @@ impl Workspace {
                                 ready += 1
                             }
                         }
-                        if !q.is_empty()
-                            && !f.to_lowercase().contains(&q)
-                            && !r.is_some_and(|v| v.matches(&q))
-                        {
+                        if !q.matches(
+                            f,
+                            r,
+                            self.analysis
+                                .get(l, f)
+                                .filter(|r| r.stale_version.is_none())
+                                .and_then(|r| r.nearest_midi_note),
+                        ) {
                             continue;
                         }
                         if total >= offset && results.len() < limit.min(200) {
@@ -888,7 +892,7 @@ impl Workspace {
                 crumbs.push((Some(dir.clone()), part.into()));
             }
         }
-        let query = b.query.to_lowercase();
+        let query = super::note::LibraryQuery::new(&b.query);
         let mut entries = vec![];
         let mut add = |s: Source, is_dir: bool, root_name: &str| {
             let relative = match folder {
@@ -916,10 +920,15 @@ impl Workspace {
             };
             let l = self.catalog.get(&s.library).expect("registered library");
             let record = (!is_dir).then(|| self.metadata.get(l, &s.path)).flatten();
-            if !query.is_empty()
-                && !name.to_lowercase().contains(&query)
-                && !record.is_some_and(|r| r.matches(&query))
-            {
+            let measured = if is_dir {
+                None
+            } else {
+                self.analysis
+                    .get(l, &s.path)
+                    .filter(|r| r.stale_version.is_none())
+                    .and_then(|r| r.nearest_midi_note)
+            };
+            if !query.matches(&name, record, measured) {
                 return;
             }
             let membership = is_dir.then(|| a.folder_state(&s));
@@ -941,7 +950,12 @@ impl Workspace {
                     String::new()
                 } else {
                     format!(
-                        "{} · Analysis {}",
+                        "{}{} · Analysis {}",
+                        if query.matched_pitch(measured) {
+                            "Measured note · "
+                        } else {
+                            ""
+                        },
                         record.map_or_else(|| "Metadata pending".into(), |r| r.summary()),
                         self.analysis.status(l, &s.path)
                     )
