@@ -289,20 +289,20 @@ pub(crate) fn preview(
     let rate = 44100;
     let (mut left, mut right) = (Vec::<f32>::new(), Vec::<f32>::new());
     for (p, start, end, _) in ranges {
-        let data = PreloadedAudioData::decode_raw_file_stereo(Some(rate), p)
+        let lo = (*start * rate as f64).round() as usize;
+        let hi = (*end * rate as f64).round() as usize;
+        let data = PreloadedAudioData::decode_stereo_interval(rate, p, lo..hi)
             .map_err(|e| format!("Cannot audition source: {e:?}"))?;
         let (a, b) = data.channels();
-        let lo = (*start * rate as f64).round() as usize;
-        let hi = ((*end * rate as f64).round() as usize).min(a.len());
-        if hi <= lo {
+        let len = a.len();
+        if len == 0 {
             return Err("Audition interval is unavailable".into());
         }
-        let len = hi - lo;
         left.resize(left.len().max(len), 0.);
         right.resize(left.len(), 0.);
         for i in 0..len {
-            left[i] += 0.5 * a[i + lo];
-            right[i] += 0.5 * b[i + lo]
+            left[i] += 0.5 * a[i];
+            right[i] += 0.5 * b[i]
         }
     }
     for x in left.iter_mut().chain(&mut right) {

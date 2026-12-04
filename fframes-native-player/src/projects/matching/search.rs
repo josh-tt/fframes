@@ -130,7 +130,7 @@ fn evaluate(
             sum += rule.weight * if pure { d * d } else { s }
         }
         if details {
-            out.push(json!({"field":rule.field,"direction":rule.direction,"required":rule.required,"weight":rule.weight,"reference":values(&r[i..i+group]),"candidate":values(&v[i..i+group]),"standardized_distance":d,"preference_score":s,"constant":n==0}))
+            out.push(json!({"field":rule.field,"unit":super::index::unit(&rule.field),"direction":rule.direction,"required":rule.required,"weight":rule.weight,"reference":values(&r[i..i+group]),"candidate":values(&v[i..i+group]),"standardized_distance":d,"preference_score":s,"constant":n==0}))
         }
     }
     let x = if weight > 0. { sum / weight } else { 0. };
@@ -230,7 +230,24 @@ pub(super) fn run(
     };
     let rv = unpack(&blob)?;
     let hits = q.hits.unwrap_or(slice >= 0);
-    let rules = q.rules();
+    let mut rules = q.rules();
+    rules.sort_by_key(|rule| !rule.required);
+    for rule in &rules {
+        if rule.direction != Direction::Range
+            && rv[field(&rule.field).unwrap()]
+                .iter()
+                .any(|v| !v.is_finite())
+        {
+            return Err(format!(
+                "Reference has no usable {} measurement",
+                rule.field
+            ));
+        }
+    }
+    let mut missing = 0usize;
+    let mut required_filtered = 0usize;
+    let mut text_filtered = 0usize;
+    let mut indexed_files = 0usize;
     let mut stats = Moments::default();
     let mut best: Vec<(f64, String, String, i64, Value)> = vec![];
     let mut matched = 0;
@@ -279,7 +296,7 @@ pub(super) fn run(
         for &id in &ids {
             let l = catalog.get(id)?;
             let mut paths = db
-                .prepare_cached("SELECT path,stamp,version,error FROM match_status WHERE library=?")
+                .prepare_cached("SELECT s.path,s.stamp,s.version,s.error,m.path IS NOT NULL FROM match_status s LEFT JOIN match_files m USING(library,path,stamp,version) WHERE s.library=?")
                 .map_err(err)?;
             if pass == 0 {
                 let mut rr = paths.query([id]).map_err(err)?;
@@ -298,6 +315,7 @@ pub(super) fn run(
                     } else if row.get::<_, Option<String>>(3).map_err(err)?.is_some() {
                         failed += 1
                     } else {
+                        indexed_files += usize::from(row.get::<_, bool>(4).map_err(err)?);
                         ready_files += 1
                     }
                 }
@@ -353,11 +371,13 @@ pub(super) fn run(
                     ready_rows += 1;
                     continue;
                 }
-                if !filter {
-                    continue;
-                }
+
                 let ix: i64 = row.get(1).map_err(err)?;
                 if id == source.library && p == source.path && ix == slice {
+                    continue;
+                }
+                if !filter {
+                    text_filtered += 1;
                     continue;
                 }
                 if let Some((score, distance, _)) = evaluate(&rules, &rv, &f, &inv, false) {
@@ -383,6 +403,14 @@ pub(super) fn run(
                     };
                     best.insert(pos,(score,id.into(),p.into(),ix,json!({"interval":interval,"source_stamp":row.get::<_,String>(5).map_err(err)?,"score":score,"distance":distance,"contributions":evaluate(&rules,&rv,&f,&inv,true).unwrap().2})));
                     best.truncate(q.k);
+                } else if rules.iter().any(|rule| {
+                    f[field(&rule.field).unwrap()]
+                        .iter()
+                        .any(|v| !v.is_finite())
+                }) {
+                    missing += 1;
+                } else {
+                    required_filtered += 1;
                 }
             }
         }
@@ -414,6 +442,6 @@ pub(super) fn run(
         })
         .collect();
     Ok(
-        json!({"status":"complete","query":q,"criteria":rules,"reference":reference,"reference_stamp":stamp,"analysis_version":version,"reused_scaling":reused,"results":results,"evidence_used":{"measurements":!rules.is_empty(),"metadata":tag.is_some(),"names":name.is_some()},"coverage":{"eligible_files":files,"ready_files":ready_files,"stale_files":stale,"failed_files":failed,"pending_files":files-ready_files-stale-failed,"ready_rows":ready_rows,"passed_criteria":usable,"matched":matched}}),
+        json!({"status":"complete","query":q,"criteria":rules,"reference":reference,"reference_stamp":stamp,"analysis_version":version,"reused_scaling":reused,"results":results,"evidence_used":{"measurements":!rules.is_empty(),"metadata":tag.is_some(),"names":name.is_some()},"coverage":{"eligible_files":files,"indexed_files":indexed_files,"pending_index_files":ready_files-indexed_files,"missing_measurement_rows":missing,"required_filter_rejections":required_filtered,"text_filter_rejections":text_filtered,"radius_rejections":usable-matched,"ready_files":ready_files,"stale_files":stale,"failed_files":failed,"pending_files":files-ready_files-stale-failed,"ready_rows":ready_rows,"passed_criteria":usable,"matched":matched}}),
     )
 }

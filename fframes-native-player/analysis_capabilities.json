@@ -94,7 +94,10 @@
       ]
     },
     "corpus": {
-      "supported": ["descriptor_filtering", "similarity_ranking"],
+      "supported": [
+        "descriptor_filtering",
+        "similarity_ranking"
+      ],
       "not_implemented": [
         "clusters",
         "embeddings"
@@ -126,9 +129,9 @@
     "source": "44.1 kHz mono, 1024-sample Hann STFT, 256-sample hop. Authored tags never enter analysis.",
     "onset_slices": "FluCoMa OnsetSlice power spectrum, threshold 0.15",
     "mean_mel_power": "FluCoMa MelBands, 40 triangular bands from 20 to 22050 Hz, linear unnormalized power, mean over active frames.",
-    "mean_mfcc": "FluCoMa MFCCClient, 40 bands from 20 Hz to 20 kHz, coefficients C0\u2013C12.",
+    "mean_mfcc": "FluCoMa MFCCClient, 40 bands from 20 Hz to 20 kHz, coefficients C0–C12.",
     "chroma": "FluCoMa ChromaClient, 12 bins starting at A, A4=440 Hz, full spectrum, per-frame sum normalization.",
-    "pitch": "FluCoMa YINFFT; only 50\u20132000 Hz with confidence >= 0.85. Median requires 3 frames and at least 50% coverage.",
+    "pitch": "FluCoMa YINFFT; only 50–2000 Hz with confidence >= 0.85. Median requires 3 frames and at least 50% coverage.",
     "level": "FluCoMa K-weighted frame loudness; sample peak and envelope timings calculated from mono PCM.",
     "spectral_shape": "FluCoMa SpectralShapeClient, magnitude, Hz, 95% rolloff, flatness and crest in dB.",
     "client_summary": "Mean of upstream client frames, 1024 window, 256 hop, CLI default half-window padding, with latency discarded. Same policy independently for each slice. No active signal yields null."
@@ -181,5 +184,45 @@
       "corpus_and_statistics": "See the public toolkit inventory in FLUCOMA.md. No dataset, statistics or ML object is exposed as a library operation.",
       "utilities": "No buffer utility is exposed as an app action."
     }
+  },
+  "library_matching": {
+    "provider": "fframes exact scorer over cached measurements",
+    "fields": [
+      "duration_seconds",
+      "time_to_peak_seconds",
+      "peak_to_last_minus20db_seconds",
+      "mean_centroid_hz",
+      "mean_spread_hz",
+      "mean_skewness",
+      "mean_kurtosis",
+      "mean_rolloff95_hz",
+      "mean_flatness_db",
+      "mean_crest_db",
+      "median_voiced_pitch_hz",
+      "voiced_frame_fraction",
+      "sample_peak_dbfs",
+      "maximum_frame_loudness_db",
+      "onset_count",
+      "mean_mfcc",
+      "mean_mel_power",
+      "chroma"
+    ],
+    "directions": [
+      "match",
+      "contrast",
+      "higher",
+      "lower",
+      "range"
+    ],
+    "vector_directions": [
+      "match",
+      "contrast"
+    ],
+    "presets": [
+      "similar",
+      "contrast",
+      "layer"
+    ],
+    "max_results": 200
   }
 }

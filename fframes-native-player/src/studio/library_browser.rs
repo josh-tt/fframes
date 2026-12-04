@@ -220,7 +220,12 @@ impl StudioLayout {
                         k,
                         format!(
                             "{label} · {}",
-                            if q[k].is_null() {
+                            if k == "scope" && q[k].is_null() {
+                                q["track"].as_str().map_or_else(
+                                    || "Song pool".to_owned(),
+                                    |t| format!("Track {t}"),
+                                )
+                            } else if q[k].is_null() {
                                 "—".into()
                             } else {
                                 q[k].as_str()

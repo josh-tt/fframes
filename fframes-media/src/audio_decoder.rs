@@ -314,6 +314,52 @@ impl AudioDecoder {
         }
     }
 
+    /// Decode an interval in output sample frames. Decoding from the beginning preserves
+    /// codec delay and resampler phase. Only the interval and one packet are retained.
+    pub fn decode_interval(&mut self, range: std::ops::Range<usize>) -> Result<Vec<Vec<f32>>> {
+        let mut output = vec![Vec::new(); self.out_channels];
+        let mut chunk = output.clone();
+        let mut pos = 0usize;
+        while pos < range.end {
+            for ch in &mut chunk {
+                ch.clear();
+            }
+            let eof = unsafe {
+                if av_read_frame(self.fmt_context, self.avpkt) < 0 {
+                    self.decode_packet(&mut chunk)?;
+                    av_frame_unref(self.frame);
+                    let delay = swr_get_delay(self.swr_ctx, self.out_sample_rate.into());
+                    if delay > 0 {
+                        self.convert_into(&mut chunk, delay as i32, ptr::null_mut(), 0)?
+                    }
+                    true
+                } else {
+                    let result = if (*self.avpkt).stream_index == self.stream_idx {
+                        self.decode_packet(&mut chunk)
+                    } else {
+                        Ok(())
+                    };
+                    av_packet_unref(self.avpkt);
+                    result?;
+                    false
+                }
+            };
+            let n = chunk[0].len();
+            let a = range.start.saturating_sub(pos).min(n);
+            let b = (range.end - pos).min(n);
+            if a < b {
+                for (out, ch) in output.iter_mut().zip(&chunk) {
+                    out.extend_from_slice(&ch[a..b])
+                }
+            }
+            pos += n;
+            if eof {
+                break;
+            }
+        }
+        Ok(output)
+    }
+
     /// Decodes the whole file into one mono channel (see `ChannelMode`).
     pub fn decode_all_samples(&mut self) -> Result<(u32, Vec<f32>)> {
         let (sample_rate, mut channels) = self.decode_all_channels()?;

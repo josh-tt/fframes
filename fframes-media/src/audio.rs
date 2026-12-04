@@ -76,6 +76,25 @@ impl PreloadedAudioData<'_> {
         })
     }
 
+    /// Read an exclusive source interval expressed in sample frames at the requested output rate.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn decode_stereo_interval(
+        rate: u32,
+        path: &std::path::Path,
+        range: std::ops::Range<usize>,
+    ) -> crate::error::Result<Self> {
+        use crate::audio_decoder::{AudioDecoder, ChannelMode};
+        let mut decoder =
+            AudioDecoder::new_with_channels(path, Some(rate), ChannelMode::KeepStereo)?;
+        let mut channels = decoder.decode_interval(range)?;
+        let right = (channels.len() > 1).then(|| Cow::Owned(channels.pop().unwrap_or_default()));
+        Ok(Self {
+            samples: channels.pop().unwrap_or_default().into(),
+            right,
+            sample_rate: rate,
+        })
+    }
+
     /// Decodes a file keeping stereo: mono files stay mono, stereo files keep both channels
     /// and files with more channels are downmixed to stereo.
     #[cfg(not(target_arch = "wasm32"))]

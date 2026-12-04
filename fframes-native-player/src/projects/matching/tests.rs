@@ -163,3 +163,38 @@ fn scale() {
         )
     }
 }
+
+#[test]
+#[cfg(feature = "audio")]
+fn auditions_align_nonzero_source_offsets_and_keep_the_longer_tail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("mono.wav");
+    let samples = [0i16, 8192, 16384, -8192, -16384, 24576, 0, 0];
+    let bytes = (samples.len() * 2) as u32;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(44100u32.to_le_bytes());
+    wav.extend(88200u32.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(bytes.to_le_bytes());
+    for s in samples {
+        wav.extend(s.to_le_bytes())
+    }
+    std::fs::write(&p, wav).unwrap();
+    let source = Source::parse("root/mono.wav").unwrap();
+    let a = (p.clone(), 1. / 44100., 3. / 44100., source.clone());
+    let b = (p, 3. / 44100., 6. / 44100., source);
+    let v = super::preview(&[a, b]).unwrap();
+    for ch in [v.channels().0, v.channels().1] {
+        assert_eq!(ch.len(), 3);
+        for (got, want) in ch.iter().zip([0., 0., 0.375]) {
+            assert!((got - want).abs() < 0.00001)
+        }
+    }
+}

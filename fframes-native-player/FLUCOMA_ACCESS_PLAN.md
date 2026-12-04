@@ -34,6 +34,14 @@ Here **k** is the maximum number of ranked results requested. For a similarity q
 - For Layer, offer **Reference**, **Candidate** and **Together** audition so users can hear what the candidate adds. Together starts the two requested intervals at the same preview time, respecting their source offsets. Enable it when one playable reference and one playable candidate are identified. Otherwise explain what is missing. Keep solo audition available in every preset. Expose the same audition choices and stop action live. Previewing a pair never imports it, places a region or moves the transport.
 - Verify on a small hand-checkable fixture and the RDAM set. Exercise shorter-tail filtering, off-scope files, identical vectors, nulls, incomplete caches and deterministic ordering. Verify that changing only timbre from match to contrast changes the ranking while required tail limits still hold. Confirm identical UI and AI criteria yield the same order. Test Together on two slices with nonzero offsets and an offline candidate, and verify the arrangement and playhead remain unchanged. Benchmark whole-file and slice queries separately before adding an index.
 
+### Large-library release checks
+
+The [FluCoMa batch-processing guide](https://learn.flucoma.org/learn/batch-processing/) treats a segment as a source interval with an independently summarized descriptor. Preserve those identities across search and audition. Keep analysis jobs bounded and resumable. Test progress, cancellation and playback under load before raising worker concurrency.
+
+The [FluCoMa KDTree reference](https://learn.flucoma.org/reference/kdtree/) requires fitting a dataset before querying it and warns that increasing dimension reduces the advantage over exact search. Benchmark fit time, memory and query latency on both file and hit populations. Keep the public radius semantics stable when adapting to FluCoMa, whose example uses zero to disable the radius limit. Our exact query uses an omitted radius for unlimited distance and zero for exact matches.
+
+Use the [measured search fixtures and outstanding release checks](LIBRARY_MATCHES.md#scale-and-remaining-work) when evaluating large libraries. Report file count, slice count, cache size and storage medium alongside source bytes. Whole-library startup and initial signal analysis require separate tests from cached search latency.
+
 ## 3. Expand signal analysis and slicing
 
 - Add remaining descriptor outputs, alternative pitch estimators, envelopes, novelty and sinusoidal features, other slice detectors and upstream statistics. Expose file, slice and explicit time ranges. Store alternate segmentations under their own method and settings so existing slice numbers retain their meaning within their analysis version.

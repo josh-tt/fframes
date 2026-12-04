@@ -21,6 +21,26 @@ pub(super) const FIELDS: &[(&str, usize)] = &[
     ("mean_mel_power", 40),
     ("chroma", 12),
 ];
+pub(super) fn unit(field: &str) -> &'static str {
+    if field.ends_with("_seconds") {
+        "seconds"
+    } else if field.ends_with("_hz") {
+        "Hz"
+    } else if field.ends_with("_dbfs") {
+        "dBFS"
+    } else if field.ends_with("_db") {
+        "dB"
+    } else {
+        match field {
+            "onset_count" => "count",
+            "voiced_frame_fraction" => "fraction",
+            "mean_mel_power" => "power",
+            "chroma" => "pitch-class weight",
+            "mean_mfcc" => "coefficient",
+            _ => "dimensionless",
+        }
+    }
+}
 pub(super) const DIM: usize = 80;
 pub(super) fn field(key: &str) -> Option<std::ops::Range<usize>> {
     let mut n = 0;
@@ -33,7 +53,8 @@ pub(super) fn field(key: &str) -> Option<std::ops::Range<usize>> {
     None
 }
 pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS match_rows(library TEXT NOT NULL,path TEXT NOT NULL,slice INTEGER NOT NULL,start REAL NOT NULL,end REAL NOT NULL,features BLOB NOT NULL,PRIMARY KEY(library,path,slice)) WITHOUT ROWID;
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS match_rows(library TEXT NOT NULL,path TEXT NOT NULL,slice INTEGER NOT NULL,start REAL NOT NULL,end REAL NOT NULL,features BLOB NOT NULL,PRIMARY KEY(library,path,slice)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS match_files(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(library,path)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS match_status(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,error TEXT,PRIMARY KEY(library,path)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS match_generation(n INTEGER NOT NULL);
@@ -42,7 +63,17 @@ pub(crate) fn init(db: &Connection) -> rusqlite::Result<()> {
  CREATE TRIGGER IF NOT EXISTS match_status_insert AFTER INSERT ON records BEGIN INSERT OR REPLACE INTO match_status VALUES(NEW.library,NEW.path,NEW.stamp,NEW.version,json_extract(NEW.data,'$.error')); UPDATE match_generation SET n=n+1;END;
  CREATE TRIGGER IF NOT EXISTS match_index_generation AFTER INSERT ON match_files BEGIN UPDATE match_generation SET n=n+1;END;
  CREATE TRIGGER IF NOT EXISTS match_retire BEFORE DELETE ON records BEGIN DELETE FROM match_rows WHERE library=OLD.library AND path=OLD.path;DELETE FROM match_files WHERE library=OLD.library AND path=OLD.path;END;
- CREATE TRIGGER IF NOT EXISTS match_replace BEFORE INSERT ON records BEGIN DELETE FROM match_rows WHERE library=NEW.library AND path=NEW.path;DELETE FROM match_files WHERE library=NEW.library AND path=NEW.path;END;")
+ CREATE TRIGGER IF NOT EXISTS match_replace BEFORE INSERT ON records BEGIN DELETE FROM match_rows WHERE library=NEW.library AND path=NEW.path;DELETE FROM match_files WHERE library=NEW.library AND path=NEW.path;END;")?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS match_format(version INTEGER NOT NULL)")?;
+    // Bump independently of the FluCoMa analysis version when columns or units change.
+    const FORMAT: i32 = 1;
+    let format: Option<i32> =
+        tx.query_row("SELECT max(version) FROM match_format", [], |r| r.get(0))?;
+    if format != Some(FORMAT) {
+        tx.execute_batch("DELETE FROM match_rows; DELETE FROM match_files; DELETE FROM match_format; UPDATE match_generation SET n=n+1")?;
+        tx.execute("INSERT INTO match_format VALUES(?)", [FORMAT])?;
+    }
+    tx.commit()
 }
 pub(crate) fn store(
     db: &Connection,
