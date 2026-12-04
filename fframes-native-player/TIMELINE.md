@@ -240,7 +240,9 @@ Use `set-mix-visualizer true|false` on a live session and read `get-session-stat
 
 Use `set-mix-visualizer true --style strings` or `--style rings`. The session reports `mix_visualizer.style` and, in Strings, `track_peaks` keyed by track ID. The three-band `levels` readout belongs to Rings.
 
-**Agent** beside **Media** opens an empty sidebar to the right of the picture. The arrangement retains its full width. Agent is independent of Media and Inspector. It starts closed and does not change the project or undo history. Use `set-agent-pane true|false` and read `get-session-state.agent_pane_open`.
+The native transport groups **Regions**, **Tracks** and **Lanes** into a single-choice control. The folder (Media), right panel (Inspector), and speech bubble (Agent) toggle independently. Repeat toggles Cycle, the diagonal arrows expand the preview, and the corners toggle full screen. Hover to see a label. With the Arrange window focused, Tab or Shift+Tab moves through enabled toolbar controls, Enter or Space activates one, and Escape releases toolbar focus. The macOS and Windows **View** menu provides the same named controls with native checked and disabled states. Live session commands remain unchanged. Read the keyboard target in `get-session-state.toolbar_focus`.
+
+**Agent** opens the chat sidebar to the right of the picture. The arrangement retains its full width. Agent is independent of Media and Inspector. It starts closed and does not change the project or undo history. Use `set-agent-pane true|false` and read `get-session-state.agent_pane_open`.
 
 In **Strings**, click a string or its base to select its track with the same Cycle rules as the track header. A dot below the active track follows arrangement selection, including while paused. Clicking a string in packed Lanes opens Regions to reveal the actual track. The existing `select-track-regions TRACK` command follows the same rule; `get-session-state.active_track_id` identifies the highlighted string.
 

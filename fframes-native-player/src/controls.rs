@@ -90,6 +90,7 @@ pub(crate) enum Control {
 
 /// Everything the bar shows, gathered by the app every frame.
 pub(crate) struct ControlsState {
+    pub toolbar_focus: Option<Control>,
     pub frame: usize,
     pub duration_in_frames: usize,
     pub fps: usize,
@@ -764,6 +765,7 @@ mod tests {
         let layout = ControlsLayout::new(&controls, "00:30", width as f32, height as f32, 1.);
         let mut surface = surfaces::raster_n32_premul((width, height)).expect("raster surface");
         let state = ControlsState {
+            toolbar_focus: None,
             frame: 450,
             duration_in_frames: 900,
             fps: 30,

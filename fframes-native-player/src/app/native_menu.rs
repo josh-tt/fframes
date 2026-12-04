@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(crate) struct NativeMenu {
+    view_items: Vec<(Control, muda::CheckMenuItem, Option<(bool, bool)>)>,
     root: Menu,
     recent: Submenu,
     actions: HashMap<muda::MenuId, MenuAction>,
@@ -67,7 +68,35 @@ impl NativeMenu {
             true,
             SpliceFolder,
         );
-        root.append_items(&[&file, &track, &libraries]).unwrap();
+        let view = Submenu::new("View", true);
+        use crate::studio::TimelineViewMode::*;
+        let mut view_items = Vec::new();
+        for c in [
+            Control::ProjectMedia,
+            Control::ToggleInspector,
+            Control::AgentPane,
+            Control::LaneView(Regions),
+            Control::LaneView(Tracks),
+            Control::LaneView(PackedLanes),
+            Control::LaneView(Stems),
+            Control::Cycle,
+            Control::Focus,
+            Control::Fullscreen,
+        ] {
+            if matches!(c, Control::Cycle | Control::LaneView(Regions)) {
+                view.append(&Standard::separator()).unwrap();
+            }
+            let item = muda::CheckMenuItem::new(
+                crate::studio::transport_buttons::label(c).unwrap(),
+                open,
+                false,
+                None,
+            );
+            view.append(&item).unwrap();
+            view_items.push((c, item, None));
+        }
+        root.append_items(&[&file, &track, &view, &libraries])
+            .unwrap();
         #[cfg(windows)]
         let hwnd = {
             let RawWindowHandle::Win32(h) = window.window_handle()?.as_raw() else {
@@ -83,6 +112,7 @@ impl NativeMenu {
             root.init_for_nsapp();
         }
         let mut menu = Self {
+            view_items,
             root,
             recent,
             actions,
@@ -93,6 +123,24 @@ impl NativeMenu {
         };
         menu.update_recent(w);
         Ok(menu)
+    }
+    pub(super) fn sync_view(&mut self, mut state: impl FnMut(Control) -> (bool, bool)) {
+        for (c, item, previous) in &mut self.view_items {
+            let next = state(*c);
+            if *previous != Some(next) {
+                item.set_checked(next.0);
+                item.set_enabled(next.1);
+                *previous = Some(next);
+            }
+        }
+    }
+    pub(super) fn view_action(&mut self, id: &muda::MenuId) -> Option<Control> {
+        let (c, _, cache) = self
+            .view_items
+            .iter_mut()
+            .find(|(_, item, _)| item.id() == id)?;
+        *cache = None;
+        Some(*c)
     }
     pub(super) fn update_recent(&mut self, w: &crate::projects::Workspace) {
         while self.recent.remove_at(0).is_some() {}

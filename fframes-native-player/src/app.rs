@@ -164,6 +164,7 @@ pub(crate) struct App<'s, 'media> {
     cursor_hidden: bool,
     last_pointer_activity: Instant,
     last_grid_click: Option<(GridField, Point, Instant)>,
+    toolbar_focus: Option<Control>,
     hovered: Option<Control>,
     /// The button under a held pointer.
     pressed: Option<Control>,
@@ -242,6 +243,7 @@ impl<'s, 'media> App<'s, 'media> {
             cursor_hidden: false,
             last_pointer_activity: now,
             last_grid_click: None,
+            toolbar_focus: None,
             hovered: None,
             pressed: None,
             drag: None,
@@ -999,6 +1001,51 @@ impl<'s, 'media> App<'s, 'media> {
             }
             return;
         }
+        if self.studio_open
+            && !self.config.studio.file_menu
+            && !self.modifiers.alt_key()
+            && !self.modifiers.super_key()
+            && !self.modifiers.control_key()
+        {
+            let key = event.logical_key.as_ref();
+            if matches!(key, Key::Named(NamedKey::Tab))
+                || (self.toolbar_focus.is_some()
+                    && matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)))
+            {
+                if let Some(layout) = self.studio_layout() {
+                    let items = layout.toolbar_focus_order(&self.config.studio);
+                    let back = matches!(key, Key::Named(NamedKey::ArrowLeft))
+                        || (matches!(key, Key::Named(NamedKey::Tab)) && self.modifiers.shift_key());
+                    self.toolbar_focus = match self
+                        .toolbar_focus
+                        .and_then(|c| items.iter().position(|v| *v == c))
+                    {
+                        None => if back { items.last() } else { items.first() }.copied(),
+                        Some(i) => items
+                            .get(if back { i.wrapping_sub(1) } else { i + 1 })
+                            .copied(),
+                    };
+                    self.needs_redraw = true;
+                    return;
+                }
+            }
+            if let Some(c) = self.toolbar_focus {
+                match key {
+                    Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                        if !event.repeat {
+                            self.toolbar_action(c);
+                        }
+                        return;
+                    }
+                    Key::Named(NamedKey::Escape) => {
+                        self.toolbar_focus = None;
+                        self.needs_redraw = true;
+                        return;
+                    }
+                    _ => (),
+                }
+            }
+        }
         if matches!(self.drag, Some(Control::Region(..))) {
             self.config.studio.preview_move(0.);
             self.set_drag(None);
@@ -1700,6 +1747,7 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn on_pointer_pressed(&mut self) {
+        self.toolbar_focus = None;
         let control = self.control_under_cursor().map(|control| {
             string_press_control(control, self.modifiers, cfg!(target_os = "macos"))
         });
@@ -1804,10 +1852,15 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
             Some(Control::ProjectAction(action)) => self.project_menu_action(action),
-            Some(Control::AgentPane) => self.set_agent_pane(!self.config.studio.state.agent_open),
-            Some(Control::ProjectMedia) => {
-                self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
-            }
+            Some(
+                c @ (Control::AgentPane
+                | Control::ProjectMedia
+                | Control::ToggleInspector
+                | Control::Cycle
+                | Control::Focus
+                | Control::Fullscreen
+                | Control::LaneView(_)),
+            ) => self.toolbar_action(c),
             Some(
                 c @ (Control::MediaBack
                 | Control::MediaLocate
@@ -1879,10 +1932,6 @@ impl<'s, 'media> App<'s, 'media> {
                 }
             }
             Some(Control::MediaGrid(grid)) => self.set_project_media_view(None, Some(grid), None),
-            Some(Control::ToggleInspector) => {
-                self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
-                self.refresh_lane_view();
-            }
             Some(Control::GainDown) => self.edit_region_gain(-1., false),
             Some(Control::GainUp) => self.edit_region_gain(1., false),
             Some(Control::RegionProperty(i)) => {
@@ -2047,9 +2096,6 @@ impl<'s, 'media> App<'s, 'media> {
                 }
                 self.set_drag(Some(control));
             }
-            Some(Control::Focus) => self.toggle_studio(),
-            Some(Control::Cycle) => self.toggle_cycle(),
-            Some(Control::Fullscreen) => self.toggle_fullscreen(),
             Some(Control::TrackButton(index, button)) => {
                 use crate::controls::TrackButton::*;
                 let track = &self.config.studio.arrangement.tracks[index];
@@ -2092,10 +2138,6 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::ToggleSelectedTrackHeight) => {}
             Some(Control::History(direction)) => self.apply_history(direction),
             Some(Control::Zoom(action)) => self.apply_zoom(action),
-            Some(Control::LaneView(kind)) => {
-                self.config.studio.select_lane_view(kind);
-                self.refresh_lane_view();
-            }
             Some(
                 control @ (Control::PreviewTimelineDivider
                 | Control::TrackHeaderDivider
@@ -2699,9 +2741,60 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn toolbar_action(&mut self, c: Control) {
+        match c {
+            Control::ProjectMedia => {
+                self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
+            }
+            Control::ToggleInspector => {
+                self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
+                self.refresh_lane_view();
+            }
+            Control::AgentPane => self.set_agent_pane(!self.config.studio.state.agent_open),
+            Control::Cycle => self.toggle_cycle(),
+            Control::Focus => {
+                self.toolbar_focus = None;
+                self.toggle_studio();
+            }
+            Control::Fullscreen => self.toggle_fullscreen(),
+            Control::LaneView(v) => {
+                self.config.studio.select_lane_view(v);
+                self.refresh_lane_view();
+            }
+            _ => unreachable!(),
+        }
+        self.needs_redraw = true;
+    }
     fn redraw(&mut self) -> Result<(), PlayerError> {
         self.redraw_pending = false;
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            let full = self.is_fullscreen();
+            let layout = self.studio_layout();
+            let narrow = layout.is_none_or(|l| l.portrait);
+            let inspector_enabled =
+                layout.is_some_and(|l| l.inspector_toggle_available(&self.config.studio));
+            let s = &self.config.studio;
+            if let Some(menu) = &mut self.native_menu {
+                menu.sync_view(|c| match c {
+                    Control::LaneView(v) => (
+                        s.view_mode() == v,
+                        s.has_custom_lanes() && s.supports_view(v),
+                    ),
+                    Control::ProjectMedia => (s.state.media_open, !narrow),
+                    Control::ToggleInspector => {
+                        (s.state.inspector_open, !narrow && inspector_enabled)
+                    }
+                    Control::AgentPane => (s.state.agent_open, !narrow),
+                    Control::Focus => (!self.studio_open, true),
+                    Control::Fullscreen => (full, true),
+                    Control::Cycle => (self.cycle_enabled, true),
+                    _ => unreachable!(),
+                });
+            }
+        }
         let controls = ControlsState {
+            toolbar_focus: self.toolbar_focus,
             frame: self.playhead(),
             duration_in_frames: self.config.duration_in_frames,
             fps: self.config.fps,
@@ -2810,7 +2903,9 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             PlayerEvent::AgentWake => {}
             #[cfg(any(target_os = "macos", windows))]
             PlayerEvent::NativeMenu(id) => {
-                if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {
+                if let Some(c) = self.native_menu.as_mut().and_then(|m| m.view_action(&id)) {
+                    self.toolbar_action(c);
+                } else if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {
                     self.project_menu_action(a);
                 }
             }
@@ -2984,6 +3079,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.toolbar_focus = None;
                 self.config.studio.metadata_input = None;
                 self.config.studio.grid_edit = None;
                 self.config.studio.property_input = None;

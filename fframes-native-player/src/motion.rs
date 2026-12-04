@@ -314,7 +314,7 @@ impl Motion {
     pub(crate) fn sample(&self, now: Instant) -> Sample {
         let mut hover = [0.; BUTTONS.len()];
         let mut press = [0.; BUTTONS.len()];
-        for index in 0..7 {
+        for index in 0..BUTTONS.len() {
             hover[index] = self.hover[index].value(now);
             press[index] = self.press[index].value(now);
         }

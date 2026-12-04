@@ -1,0 +1,69 @@
+//! Small native buttons use the Rhea sm/icon-sm metrics. Lucide geometry is vendored alongside its license.
+use super::*;
+use fframes_skia_renderer::skia_safe::{PaintCap, PaintJoin, PaintStyle};
+use std::cell::LazyCell;
+thread_local! {
+    static ICONS: LazyCell<[Path;7]> = LazyCell::new(|| [
+        include_str!("lucide/folder.path"),include_str!("lucide/panel-right.path"),
+        include_str!("lucide/message-square.path"),include_str!("lucide/repeat-2.path"),
+        include_str!("lucide/expand.path"),include_str!("lucide/maximize.path"),include_str!("lucide/minimize.path"),
+    ].map(|d|Path::from_svg(d).expect("valid Lucide geometry")));
+}
+pub(super) fn icon(
+    ui: &Ink<'_>,
+    c: Control,
+    r: Rect,
+    on: bool,
+    disabled: bool,
+    state: &ControlsState,
+) {
+    let index = match c {
+        Control::ProjectMedia => 0,
+        Control::ToggleInspector => 1,
+        Control::AgentPane => 2,
+        Control::Cycle => 3,
+        Control::Focus => 4,
+        Control::Fullscreen if on => 6,
+        Control::Fullscreen => 5,
+        _ => return,
+    };
+    let hover = state.motion.hover(c);
+    let bg = if on {
+        Color::from_rgb(65, 65, 65)
+    } else {
+        crate::controls::mix(SURFACE, LINE, hover)
+    };
+    ui.canvas.save();
+    crate::controls::press_into(ui.canvas, r, state.motion.press(c));
+    ui.round(r, bg, 14.);
+    let mut p = Ink::paint(if disabled {
+        QUIET.with_a(120)
+    } else if on {
+        TEXT
+    } else {
+        Color::from_rgb(200, 200, 200)
+    });
+    p.set_style(PaintStyle::Stroke)
+        .set_stroke_width(2.)
+        .set_stroke_cap(PaintCap::Round)
+        .set_stroke_join(PaintJoin::Round);
+    ui.canvas.translate((r.center_x() - 8., r.center_y() - 8.));
+    ui.canvas.scale((16. / 24., 16. / 24.));
+    ICONS.with(|icons| ui.canvas.draw_path(&icons[index], &p));
+    ui.canvas.restore();
+}
+pub(crate) fn label(c: Control) -> Option<&'static str> {
+    Some(match c {
+        Control::ProjectMedia => "Media",
+        Control::ToggleInspector => "Inspector",
+        Control::AgentPane => "Agent",
+        Control::Cycle => "Cycle",
+        Control::Focus => "Expand preview",
+        Control::Fullscreen => "Full screen",
+        Control::LaneView(TimelineViewMode::Regions) => "Regions",
+        Control::LaneView(TimelineViewMode::Tracks) => "Tracks",
+        Control::LaneView(TimelineViewMode::PackedLanes) => "Lanes",
+        Control::LaneView(TimelineViewMode::Stems) => "Stems",
+        _ => return None,
+    })
+}

@@ -22,6 +22,7 @@ pub(crate) use crate::session::ViewportAction;
 mod library_browser;
 mod project_media;
 mod project_menu;
+pub(crate) mod transport_buttons;
 pub(crate) use project_media::ProjectMedia;
 mod session_view;
 use crate::edit_history::{Direction, EditHistory};
@@ -1067,6 +1068,9 @@ impl Studio {
         }
     }
 
+    pub(crate) fn supports_view(&self, v: TimelineViewMode) -> bool {
+        self.views.iter().any(|e| e.kind == v)
+    }
     pub fn has_custom_lanes(&self) -> bool {
         self.views.len() > 1
     }
@@ -1236,7 +1240,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
     ];
-    let (mut x, mut y) = (4., top + 1.);
+    let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
     items.into_iter().map(move |(control, label, w)| {
         if x > 4. && x + w > width - 4. {
             x = 4.;
@@ -1848,15 +1852,15 @@ impl StudioLayout {
         let y = self.transport.center_y();
         let button = |x, w, h| Rect::from_xywh(x, y - h / 2., w, h);
         let play = button(mid - play_size / 2., play_size, play_size);
-        let focus = button(width - margin - size, size, size);
-        let full = button(focus.left - gap - size, size, size);
+        let full = button(width - margin - 28., 28., 28.);
+        let focus = button(full.left - gap - 28., 28., 28.);
         [
             (Control::Back, button(play.left - gap - size, size, size)),
             (Control::PlayPause, play),
             (Control::Forward, button(play.right + gap, size, size)),
-            (Control::Cycle, button(full.left - gap - size, size, size)),
-            (Control::Fullscreen, full),
+            (Control::Cycle, button(focus.left - gap - 28., 28., 28.)),
             (Control::Focus, focus),
+            (Control::Fullscreen, full),
         ]
     }
 
@@ -2283,6 +2287,9 @@ impl StudioLayout {
         ui.canvas.restore();
     }
 
+    pub(crate) fn inspector_toggle_available(&self, model: &Studio) -> bool {
+        self.text_button_state(Control::ToggleInspector, model) != TextButtonState::Disabled
+    }
     fn text_button_state(&self, control: Control, model: &Studio) -> TextButtonState {
         use TextButtonState::*;
         match control {
@@ -2357,58 +2364,59 @@ impl StudioLayout {
             .then(|| Rect::from_ltrb(self.stage.right, 0., self.timeline.right, self.stage.bottom))
     }
     fn panel_buttons(&self, model: &Studio) -> impl Iterator<Item = (Control, &'static str, Rect)> {
-        let (left, y, slot) = self.view_button_geometry(model);
+        let (left, y, _) = self.view_button_geometry(model);
         [
-            (Control::ToggleInspector, "Inspector"),
             (Control::ProjectMedia, "Media"),
+            (Control::ToggleInspector, "Inspector"),
             (Control::AgentPane, "Agent"),
         ]
         .into_iter()
         .enumerate()
         .filter(|_| !self.portrait)
-        .map(move |(i, (control, label))| {
-            (
-                control,
-                label,
-                Rect::from_xywh(left + i as f32 * slot, y, slot - 2., 28.),
-            )
-        })
+        .map(move |(i, (c, l))| (c, l, Rect::from_xywh(left + 32. * i as f32, y, 28., 28.)))
+    }
+    pub(crate) fn toolbar_focus_order(&self, m: &Studio) -> Vec<Control> {
+        self.panel_buttons(m)
+            .filter(|(c, _, _)| self.text_button_state(*c, m) != TextButtonState::Disabled)
+            .map(|(c, _, _)| c)
+            .chain(self.lane_buttons(m).map(|(v, _, _)| Control::LaneView(v)))
+            .chain([Control::Cycle, Control::Focus, Control::Fullscreen])
+            .collect()
     }
     fn view_button_geometry(&self, model: &Studio) -> (f32, f32, f32) {
-        let transport = self.buttons();
-        let right = transport[3].1.left - 6.;
-        let count = (if model.has_custom_lanes() {
+        let count = if model.has_custom_lanes() {
             model.views.len()
         } else {
             0
-        } + 3 * usize::from(!self.portrait))
-        .max(1) as f32;
-        let fits = right - count * 62. >= transport[2].1.right + 6.;
-        let slot = if fits {
-            62.
-        } else {
-            ((self.stage.width() - 12.) / count).clamp(1., 62.)
         };
-        let left = if fits {
-            right - count * slot
-        } else if !model.has_custom_lanes() {
-            self.stage.left + 6.
+        let panels = if self.portrait { 0. } else { 100. };
+        let slot = if count == 0 {
+            60.
         } else {
-            self.stage.right - count * slot - 6.
+            ((self.transport.width() - panels - 12.) / count as f32).clamp(1., 60.)
         };
-        let y = if fits {
-            self.transport.center_y() - 14.
+        let width = panels + slot * count as f32;
+        let narrow = self.transport.width() < 1100.;
+        let right = if narrow {
+            self.transport.right - 6.
         } else {
+            self.buttons()[3].1.left - 8.
+        };
+        let y = if self.portrait {
             self.stage.top + 8.
+        } else if narrow {
+            self.transport.bottom + 2.
+        } else {
+            self.transport.center_y() - 14.
         };
-        (left, y, slot)
+        (right - width, y, slot)
     }
     fn lane_buttons<'a>(
         &self,
         model: &'a Studio,
     ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
         let (left, y, slot) = self.view_button_geometry(model);
-        let left = left + if self.portrait { 0. } else { 3. * slot };
+        let left = left + if self.portrait { 0. } else { 100. };
         model
             .views
             .iter()
@@ -2424,7 +2432,7 @@ impl StudioLayout {
                 (
                     view.kind,
                     label,
-                    Rect::from_xywh(left + i as f32 * slot, y, slot - 2., 28.),
+                    Rect::from_xywh(left + i as f32 * slot, y, slot, 28.),
                 )
             })
     }
@@ -3217,6 +3225,12 @@ impl StudioLayout {
         let views = self
             .lane_buttons(model)
             .map(|(mode, label, rect)| (Control::LaneView(mode), label, rect));
+        let group = self
+            .lane_buttons(model)
+            .map(|(_, _, r)| r)
+            .reduce(|a, b| Rect::from_ltrb(a.left, a.top, b.right, b.bottom));
+        let mut tip = None;
+        let mut focus_tip = None;
         let gain_buttons = self
             .inspector()
             .into_iter()
@@ -3242,6 +3256,56 @@ impl StudioLayout {
             .chain(gain_buttons)
         {
             let button = self.text_button_state(control, model);
+            if let Some(label) = transport_buttons::label(control) {
+                let hover = state.motion.hover(control);
+                if state.toolbar_focus == Some(control) {
+                    focus_tip = Some((rect, label));
+                }
+                if hover > 0.98 {
+                    tip = Some((rect, label));
+                }
+                if matches!(control, Control::LaneView(_)) {
+                    canvas.save();
+                    canvas.clip_rrect(RRect::new_rect_xy(group.unwrap(), 14., 14.), None, true);
+                    let active = button == TextButtonState::Active;
+                    ui.fill(
+                        rect,
+                        if active {
+                            Color::from_rgb(68, 68, 68)
+                        } else {
+                            crate::controls::mix(Color::from_rgb(35, 35, 35), LINE, hover)
+                        },
+                    );
+                    if rect.left > group.unwrap().left {
+                        ui.fill(Rect::from_xywh(rect.left, rect.top + 4., 1., 20.), LINE);
+                    }
+                    let f = ui.medium.with_size(14.).unwrap();
+                    canvas.draw_str(
+                        label,
+                        (
+                            rect.center_x() - f.measure_str(label, None).0 / 2.,
+                            rect.center_y() + f.metrics().1.cap_height / 2.,
+                        ),
+                        &f,
+                        &Ink::paint(if active {
+                            TEXT
+                        } else {
+                            Color::from_rgb(200, 200, 200)
+                        }),
+                    );
+                    canvas.restore();
+                } else {
+                    transport_buttons::icon(
+                        ui,
+                        control,
+                        rect,
+                        button == TextButtonState::Active,
+                        button == TextButtonState::Disabled,
+                        state,
+                    );
+                }
+                continue;
+            }
             let (background, foreground) = button.colors(state.motion.hover(control));
             canvas.save();
             if button != TextButtonState::Disabled {
@@ -3296,7 +3360,42 @@ impl StudioLayout {
             );
         }
         for (control, rect) in buttons {
-            controls.draw_button(canvas, control, rect, state, 1., 1.);
+            if let Some(label) = transport_buttons::label(control) {
+                let active = match control {
+                    Control::Cycle => state.motion.cycle_enabled > 0.5,
+                    Control::Fullscreen => state.fullscreen,
+                    _ => false,
+                };
+                transport_buttons::icon(ui, control, rect, active, false, state);
+                if state.toolbar_focus == Some(control) {
+                    focus_tip = Some((rect, label));
+                }
+                if state.motion.hover(control) > 0.98 {
+                    tip = Some((
+                        rect,
+                        if control == Control::Fullscreen && active {
+                            "Exit full screen"
+                        } else {
+                            label
+                        },
+                    ));
+                }
+            } else {
+                controls.draw_button(canvas, control, rect, state, 1., 1.);
+            }
+        }
+        if let Some((r, _)) = focus_tip {
+            let mut p = Ink::paint(TEXT);
+            p.set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                .set_stroke_width(2.);
+            canvas.draw_rrect(RRect::new_rect_xy(r.with_inset((1., 1.)), 13., 13.), &p);
+        }
+        if let Some((r, label)) = focus_tip.or(tip) {
+            let w = font.measure_str(label, None).0 + 16.;
+            let x = (r.center_x() - w / 2.).clamp(2., (self.timeline.right - w - 2.).max(2.));
+            let t = Rect::from_xywh(x, r.bottom + 3., w, 22.);
+            ui.round(t, TEXT, 8.);
+            ui.text(label, x + 8., t.top + 15., 12., SURFACE, false);
         }
         ui.fill(
             Rect::from_xywh(0., self.transport.bottom - 1., self.transport.width(), 1.),
@@ -4924,7 +5023,7 @@ mod tests {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
             let panels = layout.panel_buttons(&model).collect::<Vec<_>>();
-            let [inspector, media, agent] = panels.as_slice() else {
+            let [media, inspector, agent] = panels.as_slice() else {
                 panic!("Expected three pane toggles")
             };
             {
@@ -4934,7 +5033,7 @@ mod tests {
                     (inspector.0, media.0),
                     (Control::ToggleInspector, Control::ProjectMedia)
                 );
-                assert!(inspector.2.right <= media.2.left && media.2.right <= buttons[0].2.left);
+                assert!(media.2.right <= inspector.2.left && media.2.right <= buttons[0].2.left);
                 assert_eq!(inspector.2.top, buttons[0].2.top);
                 for (c, _, r) in [inspector, media, agent] {
                     assert_eq!(
@@ -4987,6 +5086,7 @@ mod tests {
             .collect();
         let mut scroll = StudioScroll::default();
         let mut state = ControlsState {
+            toolbar_focus: None,
             frame: 0,
             duration_in_frames: 100,
             fps: 30,
