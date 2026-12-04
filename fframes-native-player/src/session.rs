@@ -420,6 +420,11 @@ pub enum SessionCommand {
         #[arg(long, allow_hyphen_values = true)]
         db: f32,
     },
+    /// Mute or unmute each selected region independently of track mute and solo.
+    SetRegionMute {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
     /// Set backwards playback of the placed interval on every selected region.
     SetRegionReverse {
         #[arg(action=clap::ArgAction::Set)]

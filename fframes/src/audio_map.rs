@@ -271,6 +271,8 @@ pub struct TrackMix {
     pub rate: f32,
     /// Read the placed source interval backwards before applying effects.
     pub reverse: bool,
+    /// Silence this placement independently of its owning track.
+    pub muted: bool,
     /// Processing steps in order, see `Effect`.
     pub effects: Vec<Effect>,
 }
@@ -288,6 +290,7 @@ impl Default for TrackMix {
             voice: false,
             rate: 1.,
             reverse: false,
+            muted: false,
             effects: Vec::new(),
         }
     }

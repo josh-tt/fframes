@@ -176,6 +176,7 @@ impl SampleArrangement {
         })
     }
 
+    /// Placement IDs gated by track mute or solo. Each placement also retains its own mix mute.
     pub fn muted_regions(&self) -> HashSet<String> {
         let any_solo = self.tracks.iter().any(|t| t.state.solo);
         self.tracks

@@ -105,6 +105,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-region-property INDEX LABEL [VALUE]` | Apply the matching actionable inspector row to the selection. Read the current index and label together. See the property inventory below. |
 | `set-region-gain DB` | Set the same absolute gain on all selected regions. |
 | `adjust-region-gain --db DELTA` | Apply a relative dB change to each selected region in one undo step. |
+| `set-region-mute BOOL` | Mute or unmute all selected regions in one undo step. Read mix.muted with get-region-properties. Track mute and solo are independent. |
 | `set-region-reverse BOOL` | Set the playback direction of every selected region. Read mix.reverse with get-region-properties. |
 | `set-region-voice BOOL` | Set the selected regions’ voice flags. |
 | `set-region-ducking BOOL` | Enable or disable ducking on the selection. |
