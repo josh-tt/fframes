@@ -348,7 +348,28 @@ impl Workspace {
             }
         }
         let detail = self.poll_inspection();
-        self.refresh_match() || updated || detail
+        let corpus = self.corpus.poll();
+        if corpus && let Some(b) = &mut self.browser {
+            b.corpus_state = self.corpus.state.clone();
+            if let Some(id) = b.corpus_state["result"]["deleted"].as_str() {
+                if b.corpus_dataset.as_deref() == Some(id) {
+                    b.corpus_dataset = None;
+                    b.corpus_model = None
+                } else if b.corpus_model.as_deref() == Some(id) {
+                    b.corpus_model = None
+                }
+            }
+            if let Some(h) = b.corpus_state["result"]["dataset"].as_str() {
+                if b.corpus_dataset.as_deref() != Some(h) {
+                    b.corpus_model = None
+                }
+                b.corpus_dataset = Some(h.to_owned());
+            }
+            if let Some(h) = b.corpus_state["result"]["model_id"].as_str() {
+                b.corpus_model = Some(h.to_owned());
+            }
+        }
+        self.refresh_match() || updated || detail || corpus
     }
     pub fn tree(&self) -> Vec<Source> {
         let mut tree = vec![];
@@ -756,6 +777,10 @@ pub enum LibraryLayout {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    pub corpus_open: bool,
+    pub corpus_dataset: Option<String>,
+    pub corpus_model: Option<String>,
+    pub corpus_state: Value,
     pub inspection: Value,
     #[serde(skip)]
     pub inspection_scroll: f32,

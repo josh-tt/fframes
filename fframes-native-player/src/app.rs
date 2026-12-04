@@ -2064,6 +2064,12 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if kind == "corpus" {
+            self.project_command(crate::session::SessionCommand::RunCorpusOperation {
+                request: crate::projects::corpus::entered(id, value)?,
+            })?;
+            return Ok(());
+        }
         if kind == "inspection" {
             let v = value
                 .split_whitespace()

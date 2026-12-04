@@ -35,14 +35,22 @@ impl StudioLayout {
     }
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
-        let height = if !b.match_search.is_null() {
+        let height = if b.corpus_open {
+            (24 + b.corpus_state["result"].as_object().map_or(0, |o| {
+                o.values()
+                    .filter_map(|v| v.as_array())
+                    .map(Vec::len)
+                    .sum::<usize>()
+            })) as f32
+                * 27.
+        } else if !b.match_search.is_null() {
             (12 + b.match_search["criteria"].as_array().map_or(0, Vec::len) * 2
                 + b.match_search["results"].as_array().map_or(0, Vec::len)) as f32
                 * 27.
         } else if !b.inspection.is_null() {
             (9 + self.inspection_rows(&b.inspection).len()) as f32 * 27.
         } else if b.pool_menu {
-            (1 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
+            (2 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
                 * 27.
         } else {
             b.entries.len().div_ceil(cols) as f32 * h
@@ -204,6 +212,100 @@ impl StudioLayout {
                 out.push((a, t, r))
             }
         };
+        if b.corpus_open {
+            add(
+                CorpusOpen(false),
+                "‹ Libraries".into(),
+                8.,
+                top + 36.,
+                85.,
+                22.,
+            );
+            let state = &b.corpus_state;
+            let r = &state["result"];
+            let editing = m
+                .metadata_input
+                .as_ref()
+                .filter(|(kind, _, _)| kind == "corpus");
+            add(
+                MatchLabel,
+                editing
+                    .map(|(_, q, s)| {
+                        let v = serde_json::from_str(q).unwrap_or_default();
+                        format!(
+                            "{} · {s}│",
+                            crate::projects::corpus::input(crate::projects::corpus::input_key(&v))
+                                .0
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        state["error"]
+                            .as_str()
+                            .or(state["status"].as_str())
+                            .unwrap_or("Choose a corpus operation")
+                            .into()
+                    }),
+                8.,
+                top + 65.,
+                w - 16.,
+                24.,
+            );
+            let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
+            let mut item = |a, t: String| {
+                if y + 25. > Self::LIBRARY_ROWS_TOP {
+                    add(a, t, 8., y, w - 16., 25.)
+                }
+                y += 27.;
+            };
+            if state["status"] == "running" {
+                item(CorpusAction("cancel"), "Cancel operation".into())
+            }
+            let mut i = 0;
+            for key in ["datasets", "models"] {
+                for v in r[key].as_array().into_iter().flatten() {
+                    item(
+                        CorpusChoose(i),
+                        format!("Open · {}", v["name"].as_str().unwrap_or("")),
+                    );
+                    i += 1;
+                }
+            }
+            for key in ["neighbors", "rows", "frames", "preview", "values"] {
+                for v in r[key].as_array().into_iter().flatten() {
+                    let t = if let Some(p) = v["identity"]["source"]["path"].as_str() {
+                        format!(
+                            "#{} · {} {}",
+                            v["row"],
+                            p.rsplit('/').next().unwrap_or(p),
+                            v.get("distance")
+                                .or(v.get("value"))
+                                .map_or(String::new(), ToString::to_string)
+                        )
+                    } else {
+                        v.to_string()
+                    };
+                    item(MatchLabel, t);
+                }
+            }
+            for key in ["name", "rows", "total", "prediction"] {
+                if let Some(v) = r.get(key).filter(|v| !v.is_array()) {
+                    item(MatchLabel, format!("{key} · {v}"));
+                }
+            }
+            for &(key, label) in crate::projects::corpus::ACTIONS {
+                if b.corpus_dataset.is_none() && !matches!(key, "list" | "fit" | "hits" | "custom")
+                {
+                    continue;
+                }
+                if b.corpus_model.is_none()
+                    && matches!(key, "model_rows" | "predict" | "delete_model")
+                {
+                    continue;
+                }
+                item(CorpusAction(key), label.into());
+            }
+            return out;
+        }
         if !b.match_search.is_null() {
             let state = &b.match_search;
             let q = &state["query"];
@@ -594,7 +696,7 @@ impl StudioLayout {
         let scroll = b.scroll.min(self.library_scroll_limit(b));
         let mut y = Self::LIBRARY_ROWS_TOP - scroll;
         if b.pool_menu {
-            let mut actions = vec![];
+            let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
             if b.location.is_some() {
                 actions.push((LibraryRefresh, "Refresh library".into()));
                 actions.push((ReplaceSongPool, "Replace song pool".into()));
@@ -709,7 +811,9 @@ impl StudioLayout {
         ui.fill(p, SURFACE);
         Self::draw_media_title(
             ui,
-            if b.match_search.is_null() && !b.inspection.is_null() {
+            if b.corpus_open {
+                "Corpus tools"
+            } else if b.match_search.is_null() && !b.inspection.is_null() {
                 "Sample inspection"
             } else if b.match_search.is_null() {
                 "Libraries"
@@ -717,7 +821,7 @@ impl StudioLayout {
                 "Library matches"
             },
             top,
-            if b.inspection.is_null() {
+            if b.inspection.is_null() && !b.corpus_open {
                 (Self::media_speaker_rect(p, false).left - 28.).min(80.)
             } else {
                 p.right - 8.
@@ -727,7 +831,8 @@ impl StudioLayout {
         for (a, label, r) in self.library_widgets(m, b) {
             let header = matches!(
                 a,
-                InspectGraph
+                CorpusOpen(false)
+                    | InspectGraph
                     | InspectBack
                     | InspectHit(_)
                     | InspectStep(_)
@@ -942,7 +1047,8 @@ impl StudioLayout {
             }
             ui.canvas.restore();
         }
-        if b.match_search.is_null()
+        if !b.corpus_open
+            && b.match_search.is_null()
             && b.inspection.is_null()
             && !b.pool_menu
             && b.entries.is_empty()

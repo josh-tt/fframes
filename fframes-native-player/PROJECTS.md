@@ -71,3 +71,5 @@ Registration starts discovery, then one background worker reads every supported 
 The browser and live search match filenames and recognized tag values. Use [the command inventory](AI_COMMANDS.md) for per-file lookup and scoped search coverage.
 
 See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.
+
+[Optional corpus tools](CORPUS_TOOLS.md) fit datasets and models on demand. The existing exact Similar, Contrast and Layer searches and random Roll retain their behavior.

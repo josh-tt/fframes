@@ -108,11 +108,19 @@
     "corpus": {
       "supported": [
         "descriptor_filtering",
-        "similarity_ranking"
+        "similarity_ranking",
+        "standardized_datasets",
+        "indexed_neighbors",
+        "kmeans_clusters",
+        "pca_projection",
+        "knn_classification",
+        "knn_regression",
+        "descriptor_buffer_flatten"
       ],
       "not_implemented": [
-        "clusters",
-        "embeddings"
+        "umap",
+        "mlp_classifier",
+        "mlp_regressor"
       ]
     },
     "decomposition": {
@@ -193,8 +201,8 @@
       "transformation": [
         "BufNMFCross"
       ],
-      "corpus_and_statistics": "Upstream Stats is used per curve page. Dataset and ML operations remain pending.",
-      "utilities": "No buffer utility is exposed as an app action."
+      "corpus_and_statistics": "Bound DataSet, DataSetQuery, Standardize, KDTree, Stats, KMeans, KNNClassifier, KNNRegressor, PCA. Other corpus clients remain unbound.",
+      "utilities": "BufFlatten is available on descriptor buffers. Other buffer utilities remain unbound."
     }
   },
   "library_matching": {
@@ -297,5 +305,33 @@
     },
     "missing_evidence": "A filter with no supporting value does not match.",
     "audition": "audition-library-sample SOURCE --slice INDEX"
+  },
+  "corpus_operations": {
+    "provider": "optional pinned upstream FluCoMa C++ core",
+    "command": "run-corpus-operation",
+    "catalog": "CORPUS_TOOLS.md",
+    "operations": [
+      "list",
+      "fit",
+      "describe",
+      "rows",
+      "neighbors",
+      "stats",
+      "filter",
+      "buffer",
+      "fit_model",
+      "predict",
+      "model_rows",
+      "delete_model",
+      "delete"
+    ],
+    "models": [
+      "kmeans",
+      "pca",
+      "classify",
+      "regress"
+    ],
+    "default_library_matching": "unchanged exact scorer",
+    "affects_background_analysis": false
   }
 }

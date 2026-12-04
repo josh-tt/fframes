@@ -88,6 +88,22 @@ pub enum SessionCommand {
     },
     /// List supported measurement families, scopes, algorithms and reserved capabilities.
     GetLibraryAnalysisCapabilities,
+    /// Submit an explicit optional corpus operation. Ordinary library search stays exact.
+    RunCorpusOperation {
+        request: String,
+    },
+    /// Read the latest corpus job, optionally checking its ID.
+    GetCorpusJob {
+        id: Option<String>,
+    },
+    CancelCorpusJob {
+        id: String,
+    },
+    SetCorpusBrowser {
+        #[arg(action=clap::ArgAction::Set)]
+        open: bool,
+    },
+
     /// Inspect a library file, a zero-based hit, or a region's original source. No arguments closes the inspector.
     SetLibraryInspection {
         source: Option<String>,

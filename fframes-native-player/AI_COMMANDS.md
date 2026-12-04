@@ -173,6 +173,10 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `list-libraries` | Registered roots, discovery status, availability and counts of ready, pending and failed metadata reads. |
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
+| `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
+| `run-corpus-operation JSON` | Submit a typed dataset or model job. See [Corpus tools](CORPUS_TOOLS.md) for requests, units and outputs. |
+| `get-corpus-job [ID]` | Read the latest job, including results or errors. An explicitly different ID fails. |
+| `cancel-corpus-job ID` | Request cooperative cancellation of the current job. |
 | `get-library-analysis-capabilities` | Discover supported and reserved measurements, output scopes and algorithm conventions. |
 | `set-library-inspection [SOURCE] [--region ID] [--slice N] [--slice-set JSON]` | Open the source, region or named detector hit. No arguments closes it. Read through get-library-browser. |
 | `set-library-inspection-detail [REQUEST_JSON]` | Request a curve page, range measurement or alternate slice set for the inspected file. No argument cancels. |

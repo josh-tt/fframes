@@ -68,6 +68,7 @@ impl App<'_, '_> {
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
             | GetLibrarySampleMetadata { .. }
+            | GetCorpusJob { .. }
             | GetLibraryAnalysisCapabilities
             | FindLibraryMatches { .. }
             | GetLibraryMatches { .. }
@@ -92,6 +93,7 @@ impl App<'_, '_> {
             }
             GetProject
             | GetLibrarySampleMetadata { .. }
+            | GetCorpusJob { .. }
             | GetLibraryAnalysisCapabilities
             | FindLibraryMatches { .. }
             | GetLibraryMatches { .. }
@@ -101,6 +103,9 @@ impl App<'_, '_> {
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
+            | RunCorpusOperation { .. }
+            | CancelCorpusJob { .. }
+            | SetCorpusBrowser { .. }
             | SetLibraryInspectionDetail { .. }
             | SetLibraryInspection { .. }
             | AuditionLibraryInspection { .. }

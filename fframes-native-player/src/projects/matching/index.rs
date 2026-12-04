@@ -42,7 +42,7 @@ pub(super) fn unit(field: &str) -> &'static str {
     }
 }
 pub(super) const DIM: usize = 80;
-pub(super) fn field(key: &str) -> Option<std::ops::Range<usize>> {
+pub(crate) fn field(key: &str) -> Option<std::ops::Range<usize>> {
     let mut n = 0;
     for &(k, w) in FIELDS {
         if key == k {
@@ -142,7 +142,7 @@ pub(crate) fn store_rows(
     )?;
     Ok(())
 }
-pub(super) fn unpack(b: &[u8]) -> Result<[f64; DIM], String> {
+pub(crate) fn unpack(b: &[u8]) -> Result<[f64; DIM], String> {
     if b.len() != 4 * DIM {
         return Err("Invalid library search vector".into());
     }

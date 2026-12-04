@@ -23,7 +23,7 @@ Turning either choice off leaves automatic collection, stored records and other 
 
 ## 2. Deliver useful similarity search first
 
-Here **k** is the maximum number of ranked results requested. For a similarity query these are the nearest eligible samples under the chosen criteria. Return up to k and explain shortfalls. Phase 2 provides exact ranked results. Phase 4 can accelerate repeat queries with a fitted KDTree behind the same operation. Musical-key inference is independent and does not gate this release.
+Here **k** is the maximum number of ranked results requested. For a similarity query these are the nearest eligible samples under the chosen criteria. Return up to k and explain shortfalls. Phase 2 provides exact ranked results. Phase 4 offers a separate, opt-in KDTree operation on an explicitly fitted dataset. Musical-key inference is independent and does not gate this release.
 
 - Add a read-only ranked query over the existing cache. Support song pool, track pool and explicit approved scope. Identify the reference file or slice, candidate granularity, hard filters, feature groups and weights, and maximum result count. Carry region source offsets through to the reference. Keep file matches and slice matches identifiable with source bounds and analysis version.
 - Offer **Similar**, **Contrast** and **Layer** as editable starting points for one query. The Libraries UI and the AI can start from a preset or build the same query directly. Show and return the effective criteria so the user can see what a preset or chat request chose.
@@ -59,6 +59,8 @@ Expose three distinct records in Libraries and live reads. An embedded musical k
 Evaluate the estimator on labeled tonal loops, ambiguous material, single notes, drums and silence. Document what confidence means, its scale and the threshold for withholding a key. Do not present an uncalibrated score as a probability. Return an unknown value and reason when evidence is insufficient. If whole-file chroma means prove inadequate, evaluate time-resolved inputs before shipping. Verify offline cache reuse, stale detection, and that disabling analysis excludes both the measurements and their musical estimates from a query.
 
 ## 4. Bind upstream dataset, model and utility operations
+
+[Optional corpus tools](CORPUS_TOOLS.md) fit datasets and models on demand. The existing exact Similar, Contrast and Layer searches and random Roll retain their behavior.
 
 - Start with FluCoMa DataSet, Standardize and KDTree. Define a dataset row as a stable file or versioned slice identity plus a named, ordered feature vector. Store the fitted scaler, feature choices, corpus scope and analysis versions with each saved search preset. Rebuild or mark it stale when its inputs change.
 - Use the exact query in phase 2 for arbitrary weights. Try a fitted upstream KDTree for recurring nearest-neighbor queries. Keep mixed match/contrast requests on the exact scorer unless indexed results demonstrate equivalent rankings. Compare returned neighbors with the exact calculation on the same transformed points, including filters and ties, and measure latency. Keep the public search behavior independent of the chosen implementation.

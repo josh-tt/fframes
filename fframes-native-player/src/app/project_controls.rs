@@ -216,6 +216,7 @@ impl App<'_, '_> {
                     | GetLibrarySampleMetadata { .. }
                     | FindLibraryMatches { .. }
                     | GetLibraryMatches { .. }
+                    | GetCorpusJob { .. }
                     | GetLibraryAnalysisCapabilities
                     | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
@@ -479,6 +480,39 @@ impl App<'_, '_> {
                     self.needs_redraw = true;
                     return Ok(json!({"audition":w.match_audition}));
                 }
+            }
+            RunCorpusOperation { request } => {
+                let op = serde_json::from_str(&request)
+                    .map_err(|e| format!("Invalid corpus operation: {e}"))?;
+                let prefs = w.prefs.clone();
+                let c = w.catalog.clone();
+                let state = w.corpus.submit(prefs, c, op)?;
+                if let Some(b) = &mut w.browser {
+                    b.corpus_state = state.clone();
+                }
+                self.needs_redraw = true;
+                return Ok(state);
+            }
+            GetCorpusJob { id } => {
+                if id.is_some_and(|i| w.corpus.state["id"] != i) {
+                    return Err("Unknown corpus job".into());
+                }
+                return Ok(w.corpus.state.clone());
+            }
+            CancelCorpusJob { id } => {
+                w.corpus.cancel(&id)?;
+                return Ok(w.corpus.state.clone());
+            }
+            SetCorpusBrowser { open } => {
+                w.select_media_tab(true)?;
+                let state = w.corpus.state.clone();
+                let b = w.browser.as_mut().unwrap();
+                b.corpus_open = open;
+                b.corpus_state = state;
+                b.scroll = 0.;
+                self.config.studio.state.media_open = true;
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
             }
             GetLibraryAnalysisCapabilities => {
                 return serde_json::from_str(include_str!("../../analysis_capabilities.json"))
@@ -862,6 +896,62 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            CorpusOpen(open) => Some(C::SetCorpusBrowser { open }),
+            CorpusChoose(i) => {
+                let w = host.lock().unwrap();
+                let b = w.browser.as_ref().unwrap();
+                let r = &b.corpus_state["result"];
+                let ds = r["datasets"].as_array().map_or(&[][..], Vec::as_slice);
+                let q = if let Some(e) = ds.get(i) {
+                    json!({"operation":"describe","dataset":e["dataset"]})
+                } else if let Some(e) = r["models"].get(i - ds.len()) {
+                    json!({"operation":"model_rows","dataset":e["dataset"],"model_id":e["model_id"]})
+                } else {
+                    return;
+                };
+                Some(C::RunCorpusOperation {
+                    request: q.to_string(),
+                })
+            }
+            CorpusAction(key) => {
+                let w = host.lock().unwrap();
+                let Some(b) = &w.browser else { return };
+                if key == "cancel" {
+                    Some(C::CancelCorpusJob {
+                        id: b.corpus_state["id"].as_str().unwrap_or("").into(),
+                    })
+                } else {
+                    let scopes = b
+                        .location
+                        .as_ref()
+                        .map(|s| vec![s.spec()])
+                        .unwrap_or_else(|| {
+                            w.catalog.libraries.iter().map(|l| l.id.clone()).collect()
+                        });
+                    let q = crate::projects::corpus::template(
+                        key,
+                        b.corpus_dataset.as_deref(),
+                        b.corpus_model.as_deref(),
+                        scopes,
+                    );
+                    if matches!(
+                        key,
+                        "list" | "rows" | "model_rows" | "fit" | "hits" | "buffer"
+                    ) {
+                        Some(C::RunCorpusOperation {
+                            request: q.to_string(),
+                        })
+                    } else {
+                        self.config.studio.metadata_input = Some((
+                            "corpus".into(),
+                            q.to_string(),
+                            crate::projects::corpus::input(key).1.into(),
+                        ));
+                        self.needs_redraw = true;
+                        None
+                    }
+                }
+            }
             TrackRollSource(i, source) => {
                 self.config
                     .studio

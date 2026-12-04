@@ -105,3 +105,5 @@ python3 fframes-native-player/experiments/library_analysis_demo.py PLAYER OUTPUT
 Select a hit to see its four measurement families. Expand a vector to read the signed values. Bar heights show magnitude. The chroma bars run from A to G♯ and their tooltips give the note names.
 
 For planned user and AI access beyond the cached measurements, see the [FluCoMa access and library search plan](FLUCOMA_ACCESS_PLAN.md).
+
+[Optional corpus tools](CORPUS_TOOLS.md) fit datasets and models on demand. The existing exact Similar, Contrast and Layer searches and random Roll retain their behavior.

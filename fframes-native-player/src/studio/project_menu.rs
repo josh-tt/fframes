@@ -274,6 +274,7 @@ impl StudioLayout {
                                     | MenuAction::InspectStep(_)
                                     | MenuAction::InspectMatch
                                     | MenuAction::MatchPreset(_)
+                                    | MenuAction::CorpusOpen(false)
                                     | MenuAction::MatchLabel
                                     | MenuAction::MatchPlay(_)
                                     | MenuAction::LibraryRegister

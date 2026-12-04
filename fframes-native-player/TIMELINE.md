@@ -207,3 +207,7 @@ Dragging region edges to trim is a potential future feature.
 See [Find matching library files and hits](LIBRARY_MATCHES.md) for region source matching, interval audition and direct session commands.
 
 See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.
+
+## Optional library corpus operations
+
+The Libraries menu opens [Corpus tools](CORPUS_TOOLS.md). Its dataset and model operations are also available through the live session.

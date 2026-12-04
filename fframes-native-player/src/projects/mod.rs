@@ -1,4 +1,5 @@
 //! The native song workspace and document lifecycle.
+pub(crate) mod corpus;
 pub mod document;
 mod file_analysis;
 mod file_metadata;
@@ -42,6 +43,7 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub(crate) corpus: corpus::Jobs,
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
     pub matches: matching::Jobs,
@@ -57,7 +59,7 @@ pub struct Workspace {
     pub current: Option<Loaded>,
     pub session: String,
     pub recents: Vec<Recent>,
-    prefs: PathBuf,
+    pub(crate) prefs: PathBuf,
     undo: Vec<Revision>,
     redo: Vec<Revision>,
     pub(crate) reload: bool,
@@ -104,6 +106,7 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            corpus: Default::default(),
             detail: Default::default(),
             match_audition: Value::Null,
             matches: Default::default(),
@@ -160,7 +163,8 @@ impl Workspace {
                 b.match_search["status"].as_str(),
                 Some("queued" | "running")
             )
-        }) || self.detail.busy()
+        }) || self.corpus.busy()
+            || self.detail.busy()
             || !self.pending.is_empty()
             || self.metadata.jobs_pending > 0
             || self.analysis.jobs_pending > 0
@@ -388,6 +392,9 @@ pub(crate) enum MenuAction {
     InspectStep(bool),
     InspectDetail(&'static str),
     InspectGraph,
+    CorpusOpen(bool),
+    CorpusAction(&'static str),
+    CorpusChoose(usize),
     MatchFile(usize),
     MatchRegion(bool),
     MatchBack,
