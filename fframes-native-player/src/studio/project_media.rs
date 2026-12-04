@@ -213,6 +213,17 @@ impl PlacementTime {
     }
 }
 impl StudioLayout {
+    pub(super) fn draw_media_title(ui: &Ink, title: &str, top: f32, right: f32) {
+        ui.clipped_text(
+            title,
+            Rect::from_ltrb(10., top, right, top + 40.),
+            top + 24.,
+            14.,
+            TEXT,
+            true,
+        );
+    }
+
     pub fn media_panel(&self) -> Option<Rect> {
         (!self.portrait && self.stage.left > 0.)
             .then(|| Rect::from_ltrb(0., 0., self.stage.left, self.stage.bottom))
@@ -648,22 +659,15 @@ impl StudioLayout {
             ui.canvas.restore();
             return;
         }
-        ui.clipped_text(
+        Self::draw_media_title(
+            ui,
             "Project Media",
-            Rect::from_ltrb(
-                10.,
-                0.,
-                if model.workspace.is_some() {
-                    (panel.right - 118.).min(112.)
-                } else {
-                    auto.left
-                },
-                40.,
-            ),
-            24.,
-            14.,
-            TEXT,
-            true,
+            0.,
+            if model.workspace.is_some() {
+                (panel.right - 118.).min(112.)
+            } else {
+                auto.left
+            },
         );
         for (grid, r) in Self::media_layout_buttons(panel) {
             ui.round(

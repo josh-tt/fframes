@@ -3814,7 +3814,7 @@ mod tests {
             Some(Control::ProjectAction(MenuAction::ProjectTab))
         );
         assert_eq!(
-            button(100., 68.),
+            button(100., 82.),
             Some(Control::ProjectAction(MenuAction::LibrarySearch))
         );
         assert_eq!(
