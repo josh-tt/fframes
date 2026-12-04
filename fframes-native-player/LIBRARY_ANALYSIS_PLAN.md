@@ -1,6 +1,6 @@
 # Plan for automatic sample library analysis
 
-**Status:** Discovery, metadata extraction, technical file properties, shared cache, Refresh and live queries are implemented. Automatic signal analysis remains deferred. No signal analyzer has been selected.
+**Status:** Discovery, metadata extraction, technical file properties, shared cache, Refresh and live queries are implemented. Automatic signal analysis remains deferred. An offline FluCoMa trial is recorded below. No signal analyzer has been integrated.
 
 Adding a library should prepare every supported audio file for future browsing, Roll and AI queries, including kicks and other one-shots. Discovery makes the library usable. Analysis continues in the background without a user or AI request.
 
@@ -43,6 +43,21 @@ Keep existing scope and approval rules for AI searches and Roll. Verify UI actio
 - Interrupt analysis, reopen with a different project and confirm completed files are reused and pending work resumes. Check playback stays responsive during scanning.
 - Refresh after adding, changing and removing files. Unchanged current results survive. Disconnect a root mid-scan and verify its catalog survives. Register a nested root and verify each file appears under its correct owner.
 - Compare UI and AI status and filtered search results before and after completion. Verify that assignments, existing region edits and project-owned samples remain unchanged.
+
+## FluCoMa trial on Night Carrier source material
+
+The [repeatable offline experiment](experiments/flucoma_samples.py) uses the [official FluCoMa CLI 1.0.10](https://github.com/flucoma/flucoma-cli/releases/tag/1.0.10) on eight Cooh drum loops and eight RDAM one-shots used in Night Carrier’s percussion edits. It writes a JSON report and two audition WAVs outside the project. The app has no new runtime dependency.
+
+| Check | Observed on macOS arm64 |
+| --- | --- |
+| OnsetSlice, default settings | 24–65 returned markers per loop and 1–4 per one-shot. Of 96 energetic sixteenth-cell cuts from the Night Carrier method, 71 had a FluCoMa marker within 20 ms. Median nearest distance was 5.6 ms. This measures agreement with earlier creative choices, not accuracy against labeled drum hits. |
+| Six off-grid control hits, including a quiet hit and a 29 ms flam | Default threshold 0.5 found five hits, including both flam hits. Threshold 0.15 also caught the quiet hit. All six landed within 6 ms of their known positions. This does not establish a universal threshold for noisy material. |
+| Identical PCM with and without an embedded BPM tag | The two FLAC files had different tags and produced exactly equal onset lists and spectral summaries after decoding. Digital silence produced no usable onsets. |
+| Whole-file spectral comparison | Seven spectral measures were finite for all 16 files. Comparing standardized median centroid, spread, rolloff and flatness on the first channel ranked StormShadow Perc 16, StormShadow Perc 8, and Cwejman Clap nearest to AnalogueMesh Snare among the other seven one-shots. The audition WAV plays the reference then these three. It is a shortlist for listening, not a validated classifier. |
+
+Integration findings: pass decoded PCM to the analyzer. In the tested CLI, direct FLAC input could exit successfully without writing output. Never accept a previous file as a fresh result. Do not discard the first and last indices by position: on the click control these were real hits. A sole negative index on silence means no detected hits.
+
+**Decision to revisit:** proceed with an in-process prototype for onsets and spectral features. Before enabling it for all libraries, verify cut quality by ear, test the Rust/C++ binding and both platforms, and measure background throughput during playback. The remaining app work is a separately versioned analysis pass with persistent results, progress, refresh/resume, and UI/AI readback. Derived BPM is a separate detector decision. Signalsmith Stretch is independent of this plan.
 
 ## Separate experiments for later
 
