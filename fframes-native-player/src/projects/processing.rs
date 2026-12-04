@@ -83,6 +83,24 @@ struct Resolved {
     stamp: super::FileStamp,
 }
 impl Workspace {
+    pub(crate) fn editor_source_label(&self, i: &Input) -> Result<String> {
+        let source = self.audio_input(i)?;
+        let name = source
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        Ok(if let Some(s) = &i.library {
+            let s = Source::parse(s)?;
+            format!(
+                "Libraries › {} › {}",
+                self.catalog.get(&s.library)?.name,
+                s.path
+            )
+        } else {
+            format!("Project Media › {name}")
+        })
+    }
     fn audio_input(&self, i: &Input) -> Result<Resolved> {
         let (mut start, mut end) = (0., None);
         let song = self.song()?;
@@ -534,6 +552,7 @@ impl Jobs {
         let (s, p) = (stop.clone(), prog.clone());
         let (tx, rx) = mpsc::channel();
         let method = q.method;
+        let input = json!(q.input);
         std::thread::Builder::new()
             .name("audio-processing".into())
             .spawn(move || {
@@ -544,7 +563,7 @@ impl Jobs {
         self.rx = Some(rx);
         self.stop = stop;
         self.progress = prog;
-        self.state = json!({"id":id(),"method":method,"status":"running"});
+        self.state = json!({"id":id(),"method":method,"input":input,"status":"running"});
         Ok(self.info())
     }
     pub fn info(&self) -> Value {

@@ -198,9 +198,9 @@ pub enum SessionCommand {
     },
     /// Read the current folder, contents, target and effective folder memberships.
     GetLibraryBrowser,
-    /// Show the Project or Libraries tab in the media pane.
+    /// Show the Project, Libraries or Sample Editor tab in the media pane.
     SetMediaTab {
-        #[arg(value_parser=["libraries","project"])]
+        #[arg(value_parser=["libraries","project","editor"])]
         tab: String,
     },
     /// Scroll the Libraries tab or focus its search field.

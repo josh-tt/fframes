@@ -489,12 +489,28 @@ impl App<'_, '_> {
                 };
                 let a = input.as_deref().map(parse).transpose()?;
                 let second = other.as_deref().map(parse).transpose()?;
-                w.select_media_tab(true)?;
+                if !open {
+                    let libraries = w
+                        .sample_editor()
+                        .is_some_and(|b| b.processing_input["library"].is_string());
+                    w.select_media_tab(libraries)?;
+                    self.needs_redraw = true;
+                    return Ok(self.library_browser_info(&w));
+                }
+                let label = a.as_ref().map(|i| w.editor_source_label(i)).transpose()?;
+                w.select_editor()?;
                 let state = w.processing.info();
                 let b = w.browser.as_mut().unwrap();
                 b.processing_open = open;
                 b.processing_state = state;
                 if let Some(i) = a {
+                    b.source_label = label.unwrap_or_default();
+                    if b.inspection["source"] != json!(i.library)
+                        || b.inspection["start"] != json!(i.start)
+                        || b.inspection["end"] != json!(i.end)
+                    {
+                        b.inspection = serde_json::Value::Null;
+                    }
                     b.processing_input = json!(i);
                     b.processing_other = json!(second)
                 } else if let Some(i) = second {
@@ -807,12 +823,13 @@ impl App<'_, '_> {
                 )?);
             }
             SetMediaTab { tab } => {
-                let libraries = match tab.as_str() {
-                    "project" => false,
-                    "libraries" => true,
+                match tab.as_str() {
+                    "project" => w.select_media_tab(false)?,
+                    "libraries" => w.select_media_tab(true)?,
+                    "editor" => w.select_editor()?,
                     _ => return Err("Unknown media tab".into()),
                 };
-                w.select_media_tab(libraries)?;
+
                 self.config.studio.library_search_focused = false;
                 self.config.studio.file_menu = false;
                 if !self.config.studio.state.media_open {
@@ -921,7 +938,8 @@ impl App<'_, '_> {
         let mut value = w.info();
         value["library_audition_default_slice_index"] = json!(w.auditioning_default_slice);
         value["library_audition"] = json!(w.auditioning);
-        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":if w.browser.is_some(){"libraries"}else{"project"},"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
+        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":w.media_tab(),"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
+        value["sample_editor"] = w.sample_editor().map_or(serde_json::Value::Null, |b|json!({"source_label":b.source_label,"input":b.processing_input,"other":b.processing_other,"view":if b.processing_open {"process"} else {"inspect"}}));
         value["library_browser"] = self.library_browser_info(&w);
         value["roll_menu_track"] = json!(
             self.config
@@ -973,6 +991,46 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            ProcessView("analyze" | "matches" | "listen") => {
+                let w = host.lock().unwrap();
+                let b = w.browser.as_ref().unwrap();
+                let input = &b.processing_input;
+                if let Some(s) = input["library"].as_str() {
+                    let scope = s.split('/').next().unwrap().to_owned();
+                    match a {
+                        ProcessView("analyze") => Some(C::SetLibraryInspection {
+                            source: Some(s.into()),
+                            region: None,
+                            slice: input["slice"].as_u64().map(|v| v as usize),
+                            slice_set: None,
+                        }),
+                        ProcessView("matches") => Some(C::SetLibraryMatchSearch {
+                            query: Some(
+                                json!({"source":s,"scope":scope,"slice":b.inspection["slice"].as_u64().or(input["slice"].as_u64()),"slice_set":b.inspection.get("slice_set").cloned().unwrap_or_else(||json!(crate::projects::inspection::detail::SliceSet::default()))})
+                                    .to_string(),
+                            ),
+                        }),
+                        _ => Some(C::AuditionLibrarySample {
+                            sample: Some(s.into()),
+                            slice: input["slice"].as_u64().map(|v| v as usize),
+                            track: None,
+                            scope: vec![scope],
+                        }),
+                    }
+                } else {
+                    w.song()
+                        .ok()
+                        .and_then(|song| {
+                            song.doc
+                                .assets
+                                .iter()
+                                .find(|a| Some(a.id.as_str()) == input["asset"].as_str())
+                        })
+                        .map(|a| C::AuditionProjectMedia {
+                            key: Some(a.name.clone()),
+                        })
+                }
+            }
             ProcessView(how) => {
                 let picked = if matches!(how, "input" | "other") {
                     let Some(p) = source() else { return };
@@ -1201,6 +1259,39 @@ impl App<'_, '_> {
                         })
                     }
                 }
+            }
+            ProjectEditor => {
+                let key = self.config.studio.media_detail.as_ref().or(self
+                    .config
+                    .studio
+                    .media_highlight
+                    .as_ref());
+                let w = host.lock().unwrap();
+                w.song()
+                    .ok()
+                    .and_then(|song| song.doc.assets.iter().find(|a| Some(&a.name) == key))
+                    .map(|a| C::SetAudioProcessingBrowser {
+                        open: true,
+                        input: Some(json!({"asset":a.id}).to_string()),
+                        other: None,
+                    })
+            }
+            LibraryEditor(i) => {
+                let w = host.lock().unwrap();
+                w.browser.as_ref().and_then(|b| b.entries.get(i)).map(|e| {
+                    C::SetAudioProcessingBrowser {
+                        open: true,
+                        input: Some(json!({"library":e.source.spec()}).to_string()),
+                        other: None,
+                    }
+                })
+            }
+            #[cfg(any(target_os = "macos", windows))]
+            LibrarySampleMenu(i) => {
+                if let Some(win) = &self.window {
+                    super::native_menu::NativeMenu::library_sample(win, i);
+                }
+                None
             }
             InspectFile(i) => {
                 let w = host.lock().unwrap();
@@ -1442,6 +1533,9 @@ impl App<'_, '_> {
                 scroll: None,
                 search_focus: Some(true),
             }),
+            EditorTab => Some(C::SetMediaTab {
+                tab: "editor".into(),
+            }),
             ProjectTab | LibrariesTab => Some(C::SetMediaTab {
                 tab: if a == ProjectTab {
                     "project"
@@ -1627,6 +1721,7 @@ impl App<'_, '_> {
                 if let Some(win) = &self.window {
                     super::native_menu::NativeMenu::sample(
                         win,
+                        available,
                         available
                             && s.active_arrangement_track()
                                 .is_some_and(|t| !t.state.locked),
@@ -1658,7 +1753,12 @@ impl App<'_, '_> {
             }
         };
         if let Some(cmd) = cmd {
-            if let Err(e) = self.project_command(cmd) {
+            let result = if matches!(cmd, C::AuditionProjectMedia { .. }) {
+                self.session_command(cmd)
+            } else {
+                self.project_command(cmd)
+            };
+            if let Err(e) = result {
                 self.region_save_error = Some(e.clone());
                 rfd::MessageDialog::new()
                     .set_title("Project")

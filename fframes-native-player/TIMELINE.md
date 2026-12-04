@@ -215,3 +215,7 @@ The Libraries menu opens [Corpus tools](CORPUS_TOOLS.md). Its dataset and model 
 ## Offline audio processing
 
 [Audio processing jobs](AUDIO_PROCESSING.md) can audition a selected source interval and explicitly import or apply the resulting audio. Groove application creates editable regions in a single undo step.
+
+## Sample Editor tab
+
+Open a library sample or a Project Media detail through **… → Open in Sample Editor**. The popup uses the platform menu on macOS and Windows. Find Matches opens the results in Libraries. Use `set-media-tab editor` to return to the retained sound, or `set-audio-processing-browser true --input JSON` to choose a source. Read `get-project.media_pane.tab` and `get-project.sample_editor` to see what the user opened. Processing previews leave the source and arrangement unchanged.

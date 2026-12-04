@@ -223,10 +223,14 @@ impl Workspace {
         };
         let id = self.matches.submit(req, browser)?;
         if browser {
+            if self.media_tab() == "editor" {
+                self.select_media_tab(true)?;
+            }
             if self.browser.is_none() {
                 self.library_browser(true, q.track.clone(), String::new())?
             }
             let b = self.browser.as_mut().unwrap();
+            b.corpus_open = false;
             if b.match_search.is_null() {
                 b.match_saved_scroll = b.scroll;
                 b.scroll = 0.

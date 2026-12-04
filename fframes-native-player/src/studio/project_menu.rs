@@ -50,6 +50,16 @@ impl StudioLayout {
                 let tabs = [
                     (LibrariesTab, "Libraries", 8., 70.),
                     (ProjectTab, "Project", 80., 60.),
+                    (
+                        EditorTab,
+                        if self.media_panel().unwrap().width() >= 235. {
+                            "Sample Editor"
+                        } else {
+                            "Editor"
+                        },
+                        142.,
+                        (self.media_panel().unwrap().width() - 146.).clamp(34., 92.),
+                    ),
                 ];
                 for (action, label, x, w) in tabs {
                     out.push((action, label.into(), Rect::from_xywh(x, 3., w, 26.)));
@@ -73,6 +83,12 @@ impl StudioLayout {
                         Place,
                         "Place".into(),
                         Rect::from_xywh(p.right - 100., 46. + Self::media_tab_height(m), 48., 24.),
+                    ));
+                    #[cfg(not(any(target_os = "macos", windows)))]
+                    out.push((
+                        ProjectEditor,
+                        "Editor".into(),
+                        Rect::from_xywh(p.right - 153., 46. + Self::media_tab_height(m), 48., 24.),
                     ));
                     if missing || cfg!(not(any(target_os = "macos", windows))) {
                         out.push((
@@ -308,7 +324,7 @@ impl StudioLayout {
     }
     pub(super) fn draw_project_menu(&self, ui: &Ink, m: &Studio) {
         let Some(host) = &m.workspace else { return };
-        let library = host.lock().unwrap().browser.is_some();
+        let tab = host.lock().unwrap().media_tab();
         if !m.file_menu
             && let Some(panel) = self.media_panel()
         {
@@ -435,7 +451,11 @@ impl StudioLayout {
             if !quiet {
                 ui.round(
                     r,
-                    if a == New || (a == LibrariesTab && library) || (a == ProjectTab && !library) {
+                    if a == New
+                        || (a == LibrariesTab && tab == "libraries")
+                        || (a == EditorTab && tab == "editor")
+                        || (a == ProjectTab && tab == "project")
+                    {
                         LINE
                     } else {
                         AUDIO

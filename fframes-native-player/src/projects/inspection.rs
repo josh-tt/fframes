@@ -20,6 +20,9 @@ impl Workspace {
                 && !b.inspection.is_null()
             {
                 b.inspection = Value::Null;
+                if b.editor {
+                    b.processing_open = true;
+                }
                 b.scroll = b.inspection_scroll;
             }
             return Ok(());
@@ -100,11 +103,14 @@ impl Workspace {
             .map(|h| json!([h["start_seconds"], h["end_seconds"]]))
             .collect::<Vec<_>>();
         let v = json!({"source":s.spec(),"source_stamp":self.catalog.get(&s.library)?.file_stamps.as_ref().and_then(|m|m.get(&s.path)),"slice":hit,"slice_set":set,"default_bounds":raw["audio_file_analysis"]["families"]["timing"]["onset_seconds"],"musical_estimate":raw["musical_estimate"],"source_offset":offset,"start":start,"end":end,"duration":data["families"]["timing"]["duration_seconds"],"bounds":bounds,"families":families,"status":raw["audio_file_analysis_status"],"version":raw["analysis_version"],"error":raw["error"],"online":self.catalog.indexed_path(&s).is_ok(),"metadata":self.library_sample_metadata(&s)?});
-        self.select_media_tab(true)?;
+        self.select_editor()?;
         let b = self.browser.as_mut().unwrap();
         if b.inspection.is_null() {
             b.inspection_scroll = b.scroll
         }
+        b.processing_open = false;
+        b.source_label = format!("Libraries › {}", s.path);
+        b.processing_input = json!({"library":s.spec(),"start":start,"end":end});
         b.inspection = v;
         super::note::annotate(&mut b.inspection["families"]);
         b.scroll = 0.;

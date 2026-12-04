@@ -3870,6 +3870,25 @@ mod tests {
             layout.hit(layout.buttons()[1].1.center(), &m),
             Some(Control::PlayPause)
         );
+        assert_eq!(
+            button(162., 12.),
+            Some(Control::ProjectAction(MenuAction::EditorTab))
+        );
+        {
+            let mut w = m.workspace.as_ref().unwrap().lock().unwrap();
+            w.select_editor().unwrap();
+            assert_eq!(w.media_tab(), "editor");
+            w.browser.as_mut().unwrap().source_label = "Project Media › Kick.wav".into();
+            w.select_media_tab(false).unwrap();
+            assert_eq!(w.media_tab(), "project");
+            w.select_editor().unwrap();
+            assert_eq!(
+                w.browser.as_ref().unwrap().source_label,
+                "Project Media › Kick.wav"
+            );
+            w.select_media_tab(false).unwrap();
+            w.browser = Some(Default::default());
+        }
         let speaker =
             StudioLayout::media_speaker_rect(layout.media_panel().unwrap(), false).center();
         let speaker_hit = || button(speaker.x, speaker.y + StudioLayout::media_tab_height(&m));

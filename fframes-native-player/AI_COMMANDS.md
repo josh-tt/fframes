@@ -174,7 +174,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
-| `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Show or hide the processing view and set source references. Read the view through get-library-browser. |
+| `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Open Sample Editor with a library, project asset or region input, or return to the source browser. Read the active tab and retained sample_editor input through get-project. |
 | `run-audio-processing JSON` | Start an offline [audio processing job](AUDIO_PROCESSING.md). Returns a job ID. |
 | `get-audio-processing [ID]` | Read progress, errors, channel handling, source bounds, output indices and NMF events. |
 | `cancel-audio-processing ID` | Cancel the pending job and discard its temporary outputs. |
@@ -198,7 +198,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `audition-library-match ID MODE [--result INDEX]` | Play reference, candidate, together, or stop. Result indices start at zero. |
 | `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible files by text and combined measurement or tag filters. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
-| `set-media-tab TAB` | Open libraries or project, preserving browser context. |
+| `set-media-tab TAB` | Open libraries, project or editor. Switching tabs preserves the editor source and the browsing location. |
 | `set-library-viewport [--scroll PX] [--search-focus BOOL]` | Scroll the Libraries tab or focus its search field. Read back through get-project.media_pane. |
 | `set-library-browser BOOL [--track ID] [--query TEXT]` | Open or close Libraries, choose a pool target, and search beneath the current location. Browsing and search are independent of pool assignments. |
 

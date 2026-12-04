@@ -783,6 +783,8 @@ pub enum LibraryLayout {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    pub editor: bool,
+    pub source_label: String,
     pub processing_open: bool,
     pub processing_input: Value,
     pub processing_other: Value,
@@ -829,7 +831,40 @@ impl Browser {
     }
 }
 impl Workspace {
+    pub fn media_tab(&self) -> &'static str {
+        match self.browser.as_ref() {
+            Some(b) if b.editor => "editor",
+            Some(_) => "libraries",
+            None => "project",
+        }
+    }
+    pub fn sample_editor(&self) -> Option<&Browser> {
+        self.browser
+            .as_ref()
+            .filter(|b| b.editor)
+            .or(self.saved_editor.as_ref())
+    }
+    pub fn select_editor(&mut self) -> Result<()> {
+        if self.media_tab() != "editor" {
+            self.select_media_tab(false)?;
+            let mut b = self.saved_editor.take().unwrap_or_default();
+            b.editor = true;
+            b.processing_open = b.inspection.is_null() || b.processing_open;
+            b.processing_state = self.processing.info();
+            self.browser = Some(b);
+        }
+        Ok(())
+    }
     pub fn select_media_tab(&mut self, libraries: bool) -> Result<()> {
+        if self.media_tab() == "editor" {
+            self.detail.stop();
+            if let Some(b) = &mut self.browser
+                && b.inspection["detail"]["status"] == "running"
+            {
+                b.inspection["detail"] = json!({"status":"cancelled"});
+            }
+            self.saved_editor = self.browser.take();
+        }
         if libraries && self.browser.is_none() {
             self.browser = Some(self.last_library_view.take().unwrap_or_default());
             self.refresh_browser()?;
@@ -865,6 +900,9 @@ impl Workspace {
         self.refresh_browser()
     }
     pub fn navigate_folder(&mut self, folder: Option<Source>) -> Result<()> {
+        if self.media_tab() == "editor" {
+            self.select_media_tab(true)?;
+        }
         if folder.as_ref().is_some_and(|s| !self.tree().contains(s)) {
             return Err("Unknown library folder".into());
         }
@@ -900,6 +938,9 @@ impl Workspace {
         let Some(b) = &self.browser else {
             return Ok(());
         };
+        if b.editor {
+            return Ok(());
+        }
         let folder = b.location.as_ref();
         let a = self.effective_assignment(b.track.as_deref())?;
         let pool = self.pool_info(b.track.as_deref(), None)?;

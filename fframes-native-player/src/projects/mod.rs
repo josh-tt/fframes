@@ -57,6 +57,7 @@ pub struct Workspace {
     pub auditioning_default_slice: Option<usize>,
     pub catalog: Arc<library::Catalog>,
     pub browser: Option<library::Browser>,
+    saved_editor: Option<library::Browser>,
     last_library_view: Option<library::Browser>,
     pub current: Option<Loaded>,
     pub session: String,
@@ -124,6 +125,7 @@ impl Workspace {
                 file_metadata::FileCache::idle()
             },
             browser: None,
+            saved_editor: None,
             last_library_view: None,
             pending: Default::default(),
             scan_status: Default::default(),
@@ -201,6 +203,7 @@ impl Workspace {
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;
+        self.saved_editor = None;
         self.session = id();
         self.undo.clear();
         self.redo.clear();
@@ -416,6 +419,11 @@ pub(crate) enum MenuAction {
     StopListen,
     InheritSongPool,
     ClearLibraryPool,
+    EditorTab,
+    ProjectEditor,
+    LibraryEditor(usize),
+    #[cfg(any(target_os = "macos", windows))]
+    LibrarySampleMenu(usize),
     LibrariesTab,
     ProjectTab,
     LibrarySearch,

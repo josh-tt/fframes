@@ -112,12 +112,35 @@ impl NativeMenu {
     }
     pub(super) fn action(&self, id: &muda::MenuId) -> Option<MenuAction> {
         self.actions.get(id).copied().or(match id.0.as_str() {
+            "sample-editor" => Some(MenuAction::ProjectEditor),
             "sample-place" => Some(MenuAction::Place),
             "sample-relink" => Some(MenuAction::Relink),
-            _ => None,
+            id => id.split_once(':').and_then(|(action, index)| {
+                let i = index.parse().ok()?;
+                Some(match action {
+                    "library-editor" => MenuAction::LibraryEditor(i),
+                    "library-inspect" => MenuAction::InspectFile(i),
+                    "library-matches" => MenuAction::MatchFile(i),
+                    "library-import" => MenuAction::LibraryImport(i),
+                    _ => return None,
+                })
+            }),
         })
     }
-    pub(super) fn sample(window: &Window, place: bool) {
+    pub(super) fn library_sample(window: &Window, i: usize) {
+        let menu = Menu::new();
+        for (key, label) in [
+            ("library-editor", "Open in Sample Editor"),
+            ("library-inspect", "Inspect Analysis"),
+            ("library-matches", "Find Matches…"),
+            ("library-import", "Import into Project Media"),
+        ] {
+            menu.append(&MenuItem::with_id(format!("{key}:{i}"), label, true, None))
+                .unwrap();
+        }
+        Self::popup(window, &menu);
+    }
+    pub(super) fn sample(window: &Window, available: bool, place: bool) {
         let menu = Menu::new();
         let a = MenuItem::with_id(
             "sample-place",
@@ -126,7 +149,11 @@ impl NativeMenu {
             None,
         );
         let b = MenuItem::with_id("sample-relink", "Relink File…", true, None);
-        menu.append_items(&[&a, &b]).unwrap();
+        let editor = MenuItem::with_id("sample-editor", "Open in Sample Editor", available, None);
+        menu.append_items(&[&editor, &a, &b]).unwrap();
+        Self::popup(window, &menu);
+    }
+    fn popup(window: &Window, menu: &Menu) {
         let Ok(h) = window.window_handle() else {
             return;
         };

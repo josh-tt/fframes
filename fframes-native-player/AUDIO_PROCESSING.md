@@ -1,6 +1,6 @@
 # Audio processing jobs
 
-Open **Inspect → Process this sound…** for a library file or hit, or **Process selected region…** in the track menu. **Libraries → … → Audio processing…** also opens the job view. No work runs until requested. Choose a method, listen to individual results, then explicitly import, place at the playhead, or replace a selected region. The original recording stays available. A second sound can come from registered libraries or project media. The custom request accepts the same JSON as the live command.
+Open **Sample Editor** from the media tabs. In Libraries, a sample’s **…** menu offers **Open in Sample Editor**, **Inspect Analysis**, **Find Matches…** and **Import into Project Media**. In Project, open the sample’s details and choose **… → Open in Sample Editor**. Project sources use the project-owned file even if the original library is offline. **Find Matches…** opens results in Libraries. File and hit analysis uses registered library sources. From inspection, **Process this sound…** carries the selected bounds into processing. The track menu also offers **Process selected region…**. No work runs until requested. Choose a method, listen to individual results, then explicitly import, place at the playhead, or replace a selected region. The original recording stays available. A second sound can come from registered libraries or project media. The custom request accepts the same JSON as the live command.
 
 | Method | Audible result |
 |---|---|

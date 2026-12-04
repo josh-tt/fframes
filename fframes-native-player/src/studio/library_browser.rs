@@ -239,13 +239,24 @@ impl StudioLayout {
             };
             add(
                 MatchLabel,
-                source(&b.processing_input),
+                if b.source_label.is_empty() {
+                    "Choose a sound".into()
+                } else {
+                    b.source_label.clone()
+                },
                 74.,
                 top + 36.,
                 w - 82.,
                 22.,
             );
-            let state = &b.processing_state;
+            let state = if b.processing_state["input"] == b.processing_input
+                || b.processing_state["status"] == "running"
+                || b.processing_state["status"] == "cancelling"
+            {
+                &b.processing_state
+            } else {
+                &serde_json::Value::Null
+            };
             let editing = m
                 .metadata_input
                 .as_ref()
@@ -287,6 +298,21 @@ impl StudioLayout {
                 row(ProcessAction("cancel", 0), "Cancel job".into());
                 return out;
             }
+            if b.processing_input.is_null() {
+                row(
+                    ProcessView("input"),
+                    "Choose a library or project sample…".into(),
+                );
+                return out;
+            }
+            if b.processing_input["library"].is_string() {
+                row(ProcessView("analyze"), "Inspect file and hits".into());
+                row(ProcessView("matches"), "Find matches…".into());
+            }
+            if b.processing_input["asset"].is_string() || b.processing_input["library"].is_string()
+            {
+                row(ProcessView("listen"), "Audition source file".into());
+            }
             row(ProcessView("input"), "Choose source…".into());
             row(
                 ProcessView("other"),
@@ -310,7 +336,10 @@ impl StudioLayout {
                 for (i, name) in outputs.iter().enumerate() {
                     let name = name.as_str().unwrap_or("");
                     row(ProcessAction("play", i), format!("Listen · {name}"));
-                    row(ProcessAction("import", i), format!("Import · {name}"));
+                    row(
+                        ProcessAction("import", i),
+                        format!("Add to Project Media · {name}"),
+                    );
                     row(
                         ProcessAction("place", i),
                         format!("Place at playhead · {name}"),
@@ -827,10 +856,7 @@ impl StudioLayout {
         let scroll = b.scroll.min(self.library_scroll_limit(b));
         let mut y = Self::LIBRARY_ROWS_TOP - scroll;
         if b.pool_menu {
-            let mut actions = vec![
-                (ProcessView("browse"), "Audio processing…".into()),
-                (CorpusOpen(true), "Corpus tools…".into()),
-            ];
+            let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
             if b.location.is_some() {
                 actions.push((LibraryRefresh, "Refresh library".into()));
                 actions.push((ReplaceSongPool, "Replace song pool".into()));
@@ -895,38 +921,50 @@ impl StudioLayout {
                         20.,
                     );
                 } else {
+                    #[cfg(any(target_os = "macos", windows))]
                     add(
-                        InspectFile(i),
-                        "Inspect".into(),
-                        x + col - 105.,
+                        LibrarySampleMenu(i),
+                        "…".into(),
+                        x + col - 34.,
                         y + 5.,
-                        50.,
-                        20.,
+                        26.,
+                        23.,
                     );
-                    add(
-                        MatchFile(i),
-                        "Match…".into(),
-                        x + col - 50.,
-                        y + if b.layout == crate::projects::library::LibraryLayout::Grid {
-                            29.
-                        } else {
-                            23.
-                        },
-                        43.,
-                        if b.layout == crate::projects::library::LibraryLayout::Grid {
-                            21.
-                        } else {
-                            16.
-                        },
-                    );
-                    add(
-                        LibraryImport(i),
-                        "Import".into(),
-                        x + col - 50.,
-                        y + 5.,
-                        43.,
-                        21.,
-                    );
+                    #[cfg(not(any(target_os = "macos", windows)))]
+                    {
+                        add(
+                            LibraryEditor(i),
+                            "Edit".into(),
+                            x + col - 85.,
+                            y + 3.,
+                            40.,
+                            18.,
+                        );
+                        add(
+                            MatchFile(i),
+                            "Match".into(),
+                            x + col - 45.,
+                            y + 3.,
+                            40.,
+                            18.,
+                        );
+                        add(
+                            InspectFile(i),
+                            "Inspect".into(),
+                            x + col - 85.,
+                            y + 22.,
+                            40.,
+                            17.,
+                        );
+                        add(
+                            LibraryImport(i),
+                            "Import".into(),
+                            x + col - 45.,
+                            y + 22.,
+                            40.,
+                            17.,
+                        );
+                    }
                 }
             }
         }
@@ -946,7 +984,7 @@ impl StudioLayout {
         Self::draw_media_title(
             ui,
             if b.processing_open {
-                "Audio processing"
+                "Sample Editor"
             } else if b.corpus_open {
                 "Corpus tools"
             } else if b.match_search.is_null() && !b.inspection.is_null() {
