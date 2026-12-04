@@ -3870,6 +3870,13 @@ mod tests {
             layout.hit(layout.buttons()[1].1.center(), &m),
             Some(Control::PlayPause)
         );
+        let speaker =
+            StudioLayout::media_speaker_rect(layout.media_panel().unwrap(), false).center();
+        let speaker_hit = || button(speaker.x, speaker.y + StudioLayout::media_tab_height(&m));
+        assert_eq!(
+            speaker_hit(),
+            Some(Control::ProjectAction(MenuAction::StopListen))
+        );
         m.workspace
             .as_ref()
             .unwrap()
@@ -3877,6 +3884,7 @@ mod tests {
             .unwrap()
             .select_media_tab(false)
             .unwrap();
+        assert_eq!(speaker_hit(), Some(Control::MediaAuto));
         assert_eq!(
             button(122., 52.),
             Some(Control::ProjectAction(MenuAction::Import))

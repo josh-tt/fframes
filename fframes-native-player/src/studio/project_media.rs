@@ -311,7 +311,9 @@ impl StudioLayout {
             .project_body(model)
             .filter(|p| p.contains(point) && point.y < p.bottom - 6.)?;
         let entries = model.project_media.entries(&model.arrangement);
-        if point.y < 40. && Self::auto_rect(panel, model.media_detail.is_some()).contains(point) {
+        if point.y < 40.
+            && Self::media_speaker_rect(panel, model.media_detail.is_some()).contains(point)
+        {
             return Some(Control::MediaAuto);
         }
         if let Some(key) = &model.media_detail {
@@ -407,7 +409,7 @@ impl StudioLayout {
     fn locate_rect(p: Rect) -> Rect {
         Rect::from_xywh(p.right - 105., 74., 97., 22.)
     }
-    fn auto_rect(panel: Rect, detail: bool) -> Rect {
+    pub(super) fn media_speaker_rect(panel: Rect, detail: bool) -> Rect {
         Rect::from_xywh(panel.right - if detail { 34. } else { 90. }, 8., 26., 24.)
     }
     fn play_icon(ui: &Ink, center: Point, playing: bool, missing: bool) {
@@ -556,7 +558,7 @@ impl StudioLayout {
         ui.canvas.clip_rect(panel, None, false);
         ui.fill(panel, SURFACE);
         let detail = model.media_detail.is_some();
-        let auto = Self::auto_rect(panel, detail);
+        let auto = Self::media_speaker_rect(panel, detail);
         Self::draw_speaker_button(ui, auto, model.media_auto_preview);
         if let Some(key) = &model.media_detail {
             ui.text("‹  Project Media", 12., 24., 13., TEXT, true);

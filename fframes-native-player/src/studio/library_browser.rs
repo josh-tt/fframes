@@ -61,7 +61,24 @@ impl StudioLayout {
                 out.push((a, t, r))
             }
         };
-        add(LibraryRegister, "+".into(), 80., top + 6., 24., 24.);
+        let speaker = Self::media_speaker_rect(p, false);
+        let register_x = (speaker.left - 28.).min(80.);
+        add(
+            LibraryRegister,
+            "+".into(),
+            register_x,
+            top + speaker.top,
+            24.,
+            24.,
+        );
+        add(
+            StopListen,
+            "Stop preview".into(),
+            speaker.left,
+            top + speaker.top,
+            speaker.width(),
+            speaker.height(),
+        );
         for (grid, r) in Self::media_layout_buttons(p) {
             add(
                 LibraryLayout(grid),
@@ -81,15 +98,7 @@ impl StudioLayout {
             ),
             8.,
             top + 37.,
-            w - 46.,
-            22.,
-        );
-        add(
-            StopListen,
-            "Stop preview".into(),
-            w - 34.,
-            top + 37.,
-            26.,
+            w - 16.,
             22.,
         );
         let track = b
@@ -217,7 +226,12 @@ impl StudioLayout {
             false,
         );
         ui.fill(p, SURFACE);
-        Self::draw_media_title(ui, "Libraries", top, 80.);
+        Self::draw_media_title(
+            ui,
+            "Libraries",
+            top,
+            (Self::media_speaker_rect(p, false).left - 28.).min(80.),
+        );
         let grid = b.layout == crate::projects::library::LibraryLayout::Grid;
         for (a, label, r) in self.library_widgets(m, b) {
             let header = matches!(
