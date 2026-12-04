@@ -32,7 +32,9 @@
       ],
       "not_implemented": [
         "integrated_lufs",
-        "true_peak_dbtp",
+        "true_peak_dbtp"
+      ],
+      "on_demand": [
         "envelope_curve"
       ]
     },
@@ -48,7 +50,8 @@
         "mean_mel_power",
         "mean_mfcc"
       ],
-      "not_implemented": [
+      "not_implemented": [],
+      "on_demand": [
         "sinusoidal_partials",
         "novelty_curve",
         "spectral_feature_curves"
@@ -61,10 +64,12 @@
         "chroma"
       ],
       "not_implemented": [
-        "pitch_contour",
         "key",
         "chords",
         "midi_notes"
+      ],
+      "on_demand": [
+        "pitch_contour"
       ]
     },
     "stereo": {
@@ -79,10 +84,12 @@
       "supported": [
         "onset_slices"
       ],
-      "not_implemented": [
+      "not_implemented": [],
+      "on_demand": [
         "amplitude_slices",
         "novelty_slices",
-        "transient_slices"
+        "transient_slices",
+        "amplitude_gate_intervals"
       ]
     },
     "classification": {
@@ -145,7 +152,17 @@
       "MelBands",
       "MFCCClient",
       "ChromaClient",
-      "SpectralShapeClient"
+      "SpectralShapeClient",
+      "AmpSlice",
+      "CepstrumF0",
+      "HPS",
+      "NoveltyFeature",
+      "NoveltySlice",
+      "OnsetFeature curve",
+      "SineFeature",
+      "TransientSlice",
+      "AmpGateClient",
+      "Stats"
     ],
     "implemented_in_fframes": [
       "PCM level and envelope timings",
@@ -153,21 +170,13 @@
     ],
     "available_in_binding_unused": [
       "AmpFeature",
-      "AmpSlice",
-      "CepstrumF0",
-      "HPS",
       "HPSS",
       "ISTFT",
       "NMF",
       "NMFFilter",
       "NMFMorph",
-      "NoveltyFeature",
-      "NoveltySlice",
-      "OnsetFeature curve",
-      "SineFeature",
       "SineExtraction",
       "TransientExtraction",
-      "TransientSlice",
       "AudioTransport"
     ],
     "upstream_objects_without_direct_app_bindings": {
@@ -175,13 +184,11 @@
         "NMFMatch",
         "BufNMFSeed"
       ],
-      "slicing": [
-        "AmpGate"
-      ],
+      "slicing": [],
       "transformation": [
         "BufNMFCross"
       ],
-      "corpus_and_statistics": "See the public toolkit inventory in FLUCOMA.md. No dataset, statistics or ML object is exposed as a library operation.",
+      "corpus_and_statistics": "Upstream Stats is used per curve page. Dataset and ML operations remain pending.",
       "utilities": "No buffer utility is exposed as an app action."
     }
   },
@@ -224,5 +231,46 @@
       "layer"
     ],
     "max_results": 200
+  },
+  "inspection": {
+    "commands": [
+      "set-library-inspection",
+      "set-library-inspection-detail",
+      "get-library-browser",
+      "audition-library-inspection"
+    ],
+    "curve_channels": [
+      "envelope",
+      "loudness",
+      "pitch",
+      "confidence",
+      "centroid",
+      "spread",
+      "skewness",
+      "kurtosis",
+      "rolloff",
+      "flatness",
+      "crest",
+      "mfcc",
+      "chroma",
+      "mel",
+      "onset",
+      "novelty",
+      "sines",
+      "hps",
+      "cepstrum"
+    ],
+    "curve_page_frames": 256,
+    "custom_range": "source seconds, exclusive end",
+    "detectors": [
+      "onset",
+      "amplitude",
+      "novelty",
+      "transient",
+      "gate"
+    ],
+    "sensitivity": "integer -2 through 2, onset fixed at 0",
+    "page_statistics": "Upstream Stats for each numeric component with valid observations. Sinusoidal peak lists have no fixed component statistics.",
+    "musical_estimate": "Separate experimental whole-file estimate with abstention, evidence and estimator version. Never used implicitly for matching."
   }
 }

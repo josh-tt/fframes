@@ -69,3 +69,5 @@ Registration starts discovery, then one background worker reads every supported 
 - `audio_file_analysis` contains independently cached measurements of the decoded signal. Each owned file is automatically queued when a library is registered, refreshed or opened with an outdated cache. A dedicated worker analyzes one file at a time. See [every measured field and the FluCoMa toolkit inventory](FLUCOMA.md).
 
 The browser and live search match filenames and recognized tag values. Use [the command inventory](AI_COMMANDS.md) for per-file lookup and scoped search coverage.
+
+See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.

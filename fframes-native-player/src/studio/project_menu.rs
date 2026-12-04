@@ -167,6 +167,7 @@ impl StudioLayout {
                             (RollSelected(i), "Roll Selected Regions"),
                             (RollAll(i), "Roll Entire Track"),
                             (HeaderLibraries(i), "Sample Libraries…"),
+                            (InspectRegion, "Inspect source…"),
                             (MatchRegion(false), "Match region’s source file…"),
                             (MatchRegion(true), "Match source hit at region start…"),
                             (
@@ -267,6 +268,11 @@ impl StudioLayout {
                             || matches!(
                                 a,
                                 MenuAction::MatchBack
+                                    | MenuAction::InspectBack
+                                    | MenuAction::InspectPlay(_)
+                                    | MenuAction::InspectHit(_)
+                                    | MenuAction::InspectStep(_)
+                                    | MenuAction::InspectMatch
                                     | MenuAction::MatchPreset(_)
                                     | MenuAction::MatchLabel
                                     | MenuAction::MatchPlay(_)

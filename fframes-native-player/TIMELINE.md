@@ -205,3 +205,5 @@ Dragging region edges to trim is a potential future feature.
 ## Library matching
 
 See [Find matching library files and hits](LIBRARY_MATCHES.md) for region source matching, interval audition and direct session commands.
+
+See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.

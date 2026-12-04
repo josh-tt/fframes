@@ -3,6 +3,8 @@ pub mod document;
 mod file_analysis;
 mod file_metadata;
 mod flucoma_clients;
+pub(crate) mod inspection;
+mod key_estimate;
 pub mod library;
 pub mod matching;
 mod roll;
@@ -38,6 +40,7 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
     pub matches: matching::Jobs,
     metadata: file_metadata::FileCache,
@@ -57,6 +60,10 @@ pub struct Workspace {
     pub(crate) reload: bool,
     pub(crate) selection: Option<String>,
     pub(crate) track: Option<String>,
+}
+pub(crate) use file_metadata::FileStamp;
+pub(crate) fn inspection_stamp(p: &Path) -> Option<FileStamp> {
+    FileStamp::read(p)
 }
 pub type Shared = Arc<Mutex<Workspace>>;
 pub fn preferences() -> Result<PathBuf> {
@@ -94,6 +101,7 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            detail: Default::default(),
             match_audition: Value::Null,
             matches: Default::default(),
             analysis: if index_libraries {
@@ -148,7 +156,8 @@ impl Workspace {
                 b.match_search["status"].as_str(),
                 Some("queued" | "running")
             )
-        }) || !self.pending.is_empty()
+        }) || self.detail.busy()
+            || !self.pending.is_empty()
             || self.metadata.jobs_pending > 0
             || self.analysis.jobs_pending > 0
     }
@@ -175,6 +184,7 @@ impl Workspace {
         self.recent_list(list)?;
         self.match_audition = Value::Null;
         self.matches = Default::default();
+        self.detail = Default::default();
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;
@@ -365,6 +375,15 @@ pub(crate) enum MenuAction {
     ReplaceSongPool,
     ReplaceTrackPool,
     LibraryListen(usize),
+    InspectFile(usize),
+    InspectRegion,
+    InspectBack,
+    InspectHit(Option<usize>),
+    InspectPlay(bool),
+    InspectMatch,
+    InspectStep(bool),
+    InspectDetail(&'static str),
+    InspectGraph,
     MatchFile(usize),
     MatchRegion(bool),
     MatchBack,

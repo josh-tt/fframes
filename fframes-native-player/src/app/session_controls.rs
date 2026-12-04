@@ -101,6 +101,9 @@ impl App<'_, '_> {
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
+            | SetLibraryInspectionDetail { .. }
+            | SetLibraryInspection { .. }
+            | AuditionLibraryInspection { .. }
             | SelectLibraryMatchResult { .. }
             | CancelLibraryMatches { .. }
             | SetLibraryMatchSearch { .. }

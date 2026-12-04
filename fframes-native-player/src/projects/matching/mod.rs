@@ -61,6 +61,8 @@ impl Rule {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
+    #[serde(default)]
+    pub slice_set: super::inspection::detail::SliceSet,
     pub source: Option<String>,
     pub slice: Option<usize>,
     pub region: Option<String>,
@@ -156,6 +158,7 @@ impl Query {
 impl Workspace {
     pub fn start_match(&mut self, q: Query, browser: bool) -> Result<Value> {
         q.validate()?;
+        q.slice_set.validate()?;
         let mut q = q;
         let mut offset = None;
         let source = if let Some(id) = &q.region {

@@ -44,6 +44,8 @@ Use the [measured search fixtures and outstanding release checks](LIBRARY_MATCHE
 
 ## 3. Expand signal analysis and slicing
 
+Delivered features and measured validation live in [Inspect a library sound](LIBRARY_INSPECTION.md). Library-wide alternate indexing, disk retention policy and long-file benchmarks remain release follow-ups.
+
 - Add remaining descriptor outputs, alternative pitch estimators, envelopes, novelty and sinusoidal features, other slice detectors and upstream statistics. Expose file, slice and explicit time ranges. Store alternate segmentations under their own method and settings so existing slice numbers retain their meaning within their analysis version.
 - Apply each enabled automatic summary pass to **every** owned sample. Version changes, cache invalidation and progress must be visible. Keep compact summaries in the shared cache. Expose frame curves with timestamps, units, parameters and bounded range reads. Benchmark disk cost before choosing which curves to retain for all files. Allow on-demand recomputation for custom settings. Publisher metadata remains independently readable.
 - Give users a measurement and slice inspector with interval audition and curve display. Give AI the same values and controls without screenshots. Compare frame counts, curves, boundaries and summaries against official tools on tones, impulses, silence, the Cooh loop and short slices. Report unsupported estimates explicitly.

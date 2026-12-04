@@ -311,7 +311,8 @@ impl Workspace {
         if updated {
             let _ = self.refresh_browser();
         }
-        self.refresh_match() || updated
+        let detail = self.poll_inspection();
+        self.refresh_match() || updated || detail
     }
     pub fn tree(&self) -> Vec<Source> {
         let mut tree = vec![];
@@ -719,6 +720,9 @@ pub enum LibraryLayout {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    pub inspection: Value,
+    #[serde(skip)]
+    pub inspection_scroll: f32,
     pub match_search: Value,
     pub match_selected: Option<usize>,
     #[serde(skip)]
@@ -971,7 +975,7 @@ pub fn parse(scopes: &[String]) -> Result<Vec<Source>> {
 }
 
 impl Catalog {
-    pub(super) fn indexed_path(&self, s: &Source) -> Result<PathBuf> {
+    pub(crate) fn indexed_path(&self, s: &Source) -> Result<PathBuf> {
         let l = self.get(&s.library)?;
         if !self.owns(l, &s.path) || l.files.binary_search(&s.path).is_err() {
             return Err("Sample not indexed".into());

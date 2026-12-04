@@ -266,6 +266,82 @@ impl App<'_, '_> {
                     false,
                 );
             }
+            SetLibraryInspectionDetail { request } => {
+                if let Some(r) = request {
+                    w.request_detail(
+                        serde_json::from_str(&r)
+                            .map_err(|e| format!("Invalid detail request: {e}"))?,
+                    )?
+                } else {
+                    w.detail.stop();
+                    let state = w.detail.state.clone();
+                    if let Some(b) = &mut w.browser
+                        && !b.inspection.is_null()
+                    {
+                        b.inspection["detail"] = state;
+                    }
+                }
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
+            }
+            SetLibraryInspection {
+                source,
+                region,
+                slice,
+                slice_set,
+            } => {
+                w.inspect_source(
+                    source,
+                    region,
+                    slice,
+                    slice_set
+                        .map(|s| serde_json::from_str(&s))
+                        .transpose()
+                        .map_err(|e| e.to_string())?
+                        .unwrap_or_default(),
+                )?;
+                self.config.studio.state.media_open = true;
+                self.config.studio.roll_menu = None;
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
+            }
+            AuditionLibraryInspection { playing } => {
+                #[cfg(not(feature = "audio"))]
+                return Err("Audio unavailable".into());
+                #[cfg(feature = "audio")]
+                {
+                    let audio = self.audition_output.ok_or("Audio unavailable")?;
+                    if playing {
+                        let v = &w.browser.as_ref().ok_or("Open Libraries")?.inspection;
+                        let s = Source::parse(v["source"].as_str().ok_or("Inspect a file first")?)?;
+                        if v["status"] != "ready" {
+                            return Err("Current analysis required for audition".into());
+                        }
+                        let l = w.catalog.get(&s.library)?;
+                        let path = w.catalog.indexed_path(&s)?;
+                        if json!(crate::projects::inspection_stamp(&path)) != v["source_stamp"]
+                            || l.file_stamps.as_ref().and_then(|m| m.get(&s.path)).copied()
+                                != crate::projects::inspection_stamp(&path)
+                        {
+                            return Err("Refresh the changed library source".into());
+                        }
+                        let buf = crate::projects::matching::preview(&[(
+                            path,
+                            v["start"].as_f64().ok_or("Missing start")?,
+                            v["end"].as_f64().ok_or("Missing end")?,
+                            s.clone(),
+                        )])?;
+                        audio.audition(Some(&buf));
+                        w.auditioning = Some(s);
+                    } else {
+                        audio.audition(None);
+                        w.auditioning = None
+                    }
+                    w.match_audition = serde_json::Value::Null;
+                    self.needs_redraw = true;
+                    return Ok(json!({"auditioning":w.auditioning}));
+                }
+            }
             GetLibraryMatches { id } => return w.match_status(&id),
             CancelLibraryMatches { id } => {
                 w.matches.cancel(&id)?;
@@ -371,7 +447,7 @@ impl App<'_, '_> {
                             )?;
                             if !w.match_stamp_current(&s, &path, stamp.as_str().unwrap_or("")) {
                                 return Err(
-                                    "Sample changed since search. Refresh before audition.".into()
+                                    "Sample changed since search. Refresh before audition.".into(),
                                 );
                             }
                             ranges.push((
@@ -764,6 +840,147 @@ impl App<'_, '_> {
                             region: if entire { vec![] } else { selected },
                         })
                     }
+                }
+            }
+            InspectFile(i) => {
+                let w = host.lock().unwrap();
+                w.browser
+                    .as_ref()
+                    .and_then(|b| b.entries.get(i))
+                    .map(|e| C::SetLibraryInspection {
+                        source: Some(e.source.spec()),
+                        region: None,
+                        slice: None,
+                        slice_set: None,
+                    })
+            }
+            InspectRegion => {
+                let sel = &self.config.studio.selection;
+                if sel.len() != 1 {
+                    self.region_save_error = Some("Select exactly one region".into());
+                    self.needs_redraw = true;
+                    return;
+                }
+                Some(C::SetLibraryInspection {
+                    source: None,
+                    region: sel.iter().next().cloned(),
+                    slice: None,
+                    slice_set: None,
+                })
+            }
+            InspectBack => Some(C::SetLibraryInspection {
+                source: None,
+                region: None,
+                slice: None,
+                slice_set: None,
+            }),
+            InspectPlay(playing) => Some(C::AuditionLibraryInspection { playing }),
+            InspectGraph => None,
+            InspectDetail(action) => {
+                use crate::projects::inspection::detail::{CHANNELS, Detector, SliceSet};
+                let w = host.lock().unwrap();
+                let Some(b) = &w.browser else { return };
+                let v = &b.inspection;
+                let set: SliceSet =
+                    serde_json::from_value(v["slice_set"].clone()).unwrap_or_default();
+                let req = &v["detail"]["request"];
+                match action {
+                    "detector" | "sensitivity" => {
+                        let detectors = [
+                            Detector::Onset,
+                            Detector::Amplitude,
+                            Detector::Novelty,
+                            Detector::Transient,
+                            Detector::Gate,
+                        ];
+                        let mut next = set;
+                        if action == "detector" {
+                            next.detector = detectors[(detectors
+                                .iter()
+                                .position(|d| *d == set.detector)
+                                .unwrap_or(0)
+                                + 1)
+                                % 5]
+                        } else {
+                            next.sensitivity = if set.sensitivity == 2 {
+                                -2
+                            } else {
+                                set.sensitivity + 1
+                            }
+                        }
+                        if next.detector == Detector::Onset {
+                            Some(C::SetLibraryInspection {
+                                source: v["source"].as_str().map(str::to_owned),
+                                region: None,
+                                slice: None,
+                                slice_set: None,
+                            })
+                        } else {
+                            Some(C::SetLibraryInspectionDetail {
+                                request: Some(json!({"set":next}).to_string()),
+                            })
+                        }
+                    }
+                    "range" => {
+                        self.config.studio.metadata_input =
+                            Some(("inspection".into(), "range".into(), String::new()));
+                        self.needs_redraw = true;
+                        None
+                    }
+                    "cancel" => Some(C::SetLibraryInspectionDetail { request: None }),
+                    _ => {
+                        let ch = req["channel"].as_str();
+                        let mut page = req["page"].as_u64().unwrap_or(0);
+                        let channel = if action == "curve" {
+                            page = 0;
+                            CHANNELS[ch
+                                .and_then(|c| CHANNELS.iter().position(|&s| s == c))
+                                .map_or(0, |i| (i + 1) % CHANNELS.len())]
+                        } else {
+                            page = if action == "component" {
+                                page
+                            } else if action == "prev" {
+                                page.saturating_sub(1)
+                            } else {
+                                (page + 1).min(
+                                    v["detail"]["pages"].as_u64().unwrap_or(1).saturating_sub(1),
+                                )
+                            };
+                            ch.unwrap_or("envelope")
+                        };
+                        let r = &v["custom_range"];
+                        Some(C::SetLibraryInspectionDetail{request:Some(json!({"channel":channel,"component":if action=="component"{(1+req["component"].as_u64().unwrap_or(0))%v["detail"]["components"].as_u64().unwrap_or(1).max(1)}else if action=="curve"{0}else{req["component"].as_u64().unwrap_or(0)},"start":r.get(0).unwrap_or(&v["start"]),"end":r.get(1).unwrap_or(&v["end"]),"page":page}).to_string())})
+                    }
+                }
+            }
+            InspectHit(_) | InspectStep(_) | InspectMatch => {
+                let w = host.lock().unwrap();
+                let Some(b) = &w.browser else { return };
+                let v = &b.inspection;
+                let Some(s) = v["source"].as_str() else {
+                    return;
+                };
+                let ix = v["slice"].as_u64().map(|n| n as usize);
+                if matches!(a, InspectMatch) && v["custom_range"].is_array() {
+                    self.region_save_error =
+                        Some("Select the whole file or a detector hit for matching".into());
+                    self.needs_redraw = true;
+                    return;
+                }
+                if matches!(a, InspectMatch) {
+                    Some(C::SetLibraryMatchSearch{query:Some(json!({"source":s,"scope":s.rsplit_once('/').map(|v|v.0),"slice":ix,"slice_set":v["slice_set"]}).to_string())})
+                } else {
+                    let slice = match a {
+                        InspectHit(i) => i,
+                        InspectStep(true) => Some(ix.map_or(0, |n| n + 1)),
+                        _ => ix.and_then(|n| n.checked_sub(1)),
+                    };
+                    Some(C::SetLibraryInspection {
+                        source: Some(s.into()),
+                        slice,
+                        region: None,
+                        slice_set: Some(v["slice_set"].to_string()),
+                    })
                 }
             }
             MatchFile(i) => {

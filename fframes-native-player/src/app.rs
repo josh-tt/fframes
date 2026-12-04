@@ -2063,6 +2063,20 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if kind == "inspection" {
+            let v = value
+                .split_whitespace()
+                .map(str::parse::<f64>)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| "Enter start and end seconds")?;
+            if v.len() != 2 {
+                return Err("Enter start and exclusive end in seconds".into());
+            }
+            self.project_command(crate::session::SessionCommand::SetLibraryInspectionDetail {
+                request: Some(serde_json::json!({"start":v[0],"end":v[1]}).to_string()),
+            })?;
+            return Ok(());
+        }
         if kind == "match" {
             let mut q = {
                 let w = self

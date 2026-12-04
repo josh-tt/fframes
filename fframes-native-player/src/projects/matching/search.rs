@@ -178,7 +178,7 @@ pub(super) fn run(
     };
     check()?;
     let mut db = Connection::open_with_flags(
-        prefs.join("audio-file-analysis.sqlite"),
+        q.slice_set.database(&prefs),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(err)?;
@@ -260,7 +260,7 @@ pub(super) fn run(
     let generation: i64 = db
         .query_row("SELECT n FROM match_generation", [], |r| r.get(0))
         .map_err(err)?;
-    let cache_key = serde_json::to_string(&(&inc, &exc, hits)).map_err(err)?;
+    let cache_key = serde_json::to_string(&(&inc, &exc, hits, q.slice_set)).map_err(err)?;
     let ids: BTreeSet<_> = inc.iter().map(|s| s.library.as_str()).collect();
     let mut inv = [0.; DIM];
     let name = q.name.as_ref().map(|s| s.to_lowercase());

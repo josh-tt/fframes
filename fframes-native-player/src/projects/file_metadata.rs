@@ -142,6 +142,7 @@ impl FileCache {
         let conn = Connection::open(&path).map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         if analysis {
+            super::key_estimate::init(&conn).map_err(|e| e.to_string())?;
             super::matching::index::init(&conn).map_err(|e| e.to_string())?;
         }
         let (jobs, rx) = mpsc::channel::<Job>();
@@ -303,7 +304,7 @@ impl FileCache {
             (current, None, None, self.status(l, p))
         };
         Ok(
-            json!({"library":l.id,"path":p,"analysis_version":version,"current_analysis_version":current,"audio_file_analysis_status":status,"audio_file_analysis":data,"error":error}),
+            json!({"library":l.id,"path":p,"musical_estimate":super::key_estimate::read(reader,&l.id,p,&serde_json::to_string(&stamp).unwrap()).map_err(|e|e.to_string())?,"analysis_version":version,"current_analysis_version":current,"audio_file_analysis_status":status,"audio_file_analysis":data,"error":error}),
         )
     }
     pub fn detail(&self, l: &Library, p: &str) -> Value {
@@ -436,6 +437,9 @@ fn process(
         // Keep progress in memory. Slice vectors stay in SQLite until explicitly requested.
         if analysis && let Some(data) = record.analysis.take() {
             super::matching::index::store(conn, key, p, &sig, version, &data).map_err(err)?;
+        }
+        if analysis {
+            super::key_estimate::ensure(conn, key, p, &sig, &l.root.join(p)).map_err(err)?;
         }
         rows.push((p.clone(), stamp, record));
         if rows.len() >= 64 || last.elapsed() > Duration::from_millis(150) {

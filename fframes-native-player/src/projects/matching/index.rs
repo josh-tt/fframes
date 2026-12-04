@@ -84,6 +84,17 @@ pub(crate) fn store(
     a: &Value,
 ) -> rusqlite::Result<()> {
     let tx = db.unchecked_transaction()?;
+    store_rows(&tx, lib, path, stamp, version, a)?;
+    tx.commit()
+}
+pub(crate) fn store_rows(
+    tx: &Connection,
+    lib: &str,
+    path: &str,
+    stamp: &str,
+    version: i32,
+    a: &Value,
+) -> rusqlite::Result<()> {
     {
         let mut sql = tx.prepare_cached("INSERT OR REPLACE INTO match_rows VALUES(?,?,?,?,?,?)")?;
         let mut row = |slice: i64, start: f64, end: f64, f: &Value| -> rusqlite::Result<()> {
@@ -129,7 +140,7 @@ pub(crate) fn store(
         "INSERT OR REPLACE INTO match_files VALUES(?,?,?,?)",
         params![lib, path, stamp, version],
     )?;
-    tx.commit()
+    Ok(())
 }
 pub(super) fn unpack(b: &[u8]) -> Result<[f64; DIM], String> {
     if b.len() != 4 * DIM {

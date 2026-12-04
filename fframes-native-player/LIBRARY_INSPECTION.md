@@ -1,0 +1,42 @@
+# Inspect a library sound
+
+Open Libraries and choose **Inspect** next to a sample. In the arrange view, select one region and choose **Inspect source** to inspect the library hit containing its original source offset. A region without a library origin cannot identify a source. File, previous hit, next hit and Back change the view. Audition plays the displayed interval on the preview output. It leaves the song, assignments, undo history and playhead alone. Match opens the existing search with the file or detector hit as its reference.
+
+## Measurements and evidence
+
+| Record | Meaning |
+| --- | --- |
+| Embedded metadata | Publisher tags, including any claimed key. |
+| File and hit families | Version 4 measurements. Timing, level, timbre and pitch are measured independently for each interval. |
+| Musical estimate | A versioned machine-local inference for the whole file. It can disagree with the publisher or return unknown. |
+
+The time range uses source seconds and an exclusive end. Choose **Range** and enter two numbers separated by a space. A custom range has its own summary and audition. Matching currently accepts named hits and whole files. Choose a curve to graph a measurement, change component for vector measurements, and page through up to 256 frames at a time. Page statistics summarize valid numeric observations per component. Sinusoidal frames carry up to 16 peaks with frequency and magnitude. Their ordering can change between frames.
+
+The inventory returned by `get-library-analysis-capabilities` lists all 19 channels. MFCC, chroma and spectral shape use the upstream clients and their centered padding. Other curves use forward 1024-sample frames at a 256-sample hop, including a final zero-padded frame. The envelope is a PCM peak calculated by fframes. Loudness, YINFFT, alternative pitch estimators, Mel, onset, novelty and sinusoidal features call FluCoMa. Upstream Stats supplies the seven page statistics.
+
+## Live examples
+
+Substitute a registered library ID and indexed relative path. Hit indexes and page numbers start at zero. Wait for inspection.detail.status to become ready or failed before requesting the next page.
+
+```sh
+session set-library-inspection 'LIBRARY_ID/Drums/loop.wav' --slice 5
+session set-library-inspection --region REGION_ID
+session audition-library-inspection true
+session audition-library-inspection false
+session set-library-inspection-detail '{"channel":"mfcc","component":3,"start":0.2,"end":0.4,"page":0}'
+session get-library-browser
+session set-library-inspection-detail '{"set":{"detector":"gate","sensitivity":0}}'
+session set-library-inspection 'LIBRARY_ID/Drums/loop.wav' --slice 0 --slice-set '{"detector":"gate","sensitivity":0}'
+```
+
+Omit the detail request to cancel. Omit the inspection source to go back. Changing a detector calculates and opens its whole-file hit list. Alternate match queries accept the same `slice_set` and search only sources indexed with those settings. Unmeasured candidates cannot contribute hits. A gate returns activity intervals with gaps. The other detectors return attack-to-next-attack intervals.
+
+## Cache and verification
+
+Default summaries still run automatically for every owned file. The default onset indices remain unchanged. Requested waveforms, range summaries and curve pages are cached separately by source revision and parameters. Amplitude, novelty, transient and gate segmentations each have their own versioned cache and matching index. Alternate passes run on request. No curve or alternate pass is enabled for an entire library by default. Decode runs on a background worker. A long source still requires a full decoded buffer. Cancellation suppresses publication and is checked between processing steps. It cannot interrupt an FFmpeg decode already in progress.
+
+On Cooh Chipbeat, the default set contains 87 hits. At sensitivity zero the amplitude, novelty, transient and gate sets contained 268, 235, 134 and 105 intervals. Their boundaries were checked against the official CLI on the same mono input. We also compared 962 frames from the whole loop and 9 from a short hit against the official MFCC, chroma and spectral shape outputs, including across page boundaries (absolute and relative tolerance 0.00003). These checks do not establish parity with the CLI presets for the other curve types.
+
+The experimental key estimator uses Krumhansl–Kessler major/minor profiles. If mean chroma is inconclusive on a file of at least one second, it tries a separate 22.05 kHz YINFFT pitch-class histogram with a 4096-sample window and 1024-sample hop. Both inputs use the same abstention criteria. At least 18% voiced coverage, best correlation of 0.65 and a margin of 0.08 are required. A near-single pitch class is rejected. The returned confidence is the difference between the two highest correlations. It is not a probability. Search does not currently rank by estimated key.
+
+The [synthetic fixture generator](experiments/tonal_fixtures.py) produces 12 development tonal phrases, 12 held-out tonal phrases with a different contour, register and timbre, and four abstention cases. The estimator identified all 24 labeled phrases and withheld a key on drums, a single note, silence and a chromatic exercise. No accuracy claim is made for commercial mixes or polyphonic material. Key results live in their own table and include their input, estimator version and v4 analysis version. They are never written to the source or project.

@@ -174,6 +174,9 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `get-library-analysis-capabilities` | Discover supported and reserved measurements, output scopes and algorithm conventions. |
+| `set-library-inspection [SOURCE] [--region ID] [--slice N] [--slice-set JSON]` | Open the source, region or named detector hit. No arguments closes it. Read through get-library-browser. |
+| `set-library-inspection-detail [REQUEST_JSON]` | Request a curve page, range measurement or alternate slice set for the inspected file. No argument cancels. |
+| `audition-library-inspection BOOL` | Play the exact inspected interval or stop independent audition. |
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Effective pool with its origin, subfolders, local approval and availability. |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
@@ -221,3 +224,5 @@ For portable songs, `get-project` includes `roll_preparing` and `preview_generat
 With audio enabled, `get-project.audio_unfilled_frames` counts output frames that the playing transport requested when no eligible mixed frame was queued. Compare two reads during steady playback. Startup, seeks and the end of a song can also advance the counter.
 
 In a portable song, `set-library-browser true` opens Libraries in the upper-left Media pane. Use `set-library-browser false` to show Project. `set-project-media --open false` hides the pane. `get-project.media_pane` reports the selected tab, visibility and search focus.
+
+See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.

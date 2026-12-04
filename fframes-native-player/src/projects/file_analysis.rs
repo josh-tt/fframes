@@ -55,7 +55,7 @@ fn fill(frame: &mut [f64; N], samples: &[f32]) {
         *a = *b as f64
     }
 }
-struct Descriptors {
+pub(super) struct Descriptors {
     sr: f64,
     stft: Stft,
     pitch: YinFft,
@@ -64,7 +64,7 @@ struct Descriptors {
     clients: super::flucoma_clients::Clients,
 }
 impl Descriptors {
-    fn new(sr: f64) -> Result<Self, String> {
+    pub(super) fn new(sr: f64) -> Result<Self, String> {
         Ok(Self {
             sr,
             stft: Stft::new(N, N, H, WindowType::Hann)?,
@@ -74,7 +74,7 @@ impl Descriptors {
             clients: super::flucoma_clients::Clients::new(sr)?,
         })
     }
-    fn summarize(&mut self, samples: &[f32]) -> Result<Value, String> {
+    pub(super) fn summarize(&mut self, samples: &[f32]) -> Result<Value, String> {
         let sr = self.sr;
         self.loud.reset();
         let mut mel_sum = [0.; B];

@@ -88,6 +88,25 @@ pub enum SessionCommand {
     },
     /// List supported measurement families, scopes, algorithms and reserved capabilities.
     GetLibraryAnalysisCapabilities,
+    /// Inspect a library file, a zero-based hit, or a region's original source. No arguments closes the inspector.
+    SetLibraryInspection {
+        source: Option<String>,
+        #[arg(long)]
+        region: Option<String>,
+        #[arg(long)]
+        slice: Option<usize>,
+        #[arg(long)]
+        slice_set: Option<String>,
+    },
+    /// Submit an inspection curve, range or detector request as JSON. Omit to cancel.
+    SetLibraryInspectionDetail {
+        request: Option<String>,
+    },
+    /// Start or stop audition of the inspected source interval.
+    AuditionLibraryInspection {
+        #[arg(action=clap::ArgAction::Set)]
+        playing: bool,
+    },
     /// Start a read-only ranked search. Supply a JSON query, then poll by request ID.
     FindLibraryMatches {
         query: String,

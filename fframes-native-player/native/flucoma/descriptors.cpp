@@ -5,6 +5,7 @@
 #include <flucoma/clients/rt/ChromaClient.hpp>
 #include <flucoma/clients/rt/MFCCClient.hpp>
 #include <flucoma/clients/rt/SpectralShapeClient.hpp>
+#include <flucoma/clients/rt/AmpGateClient.hpp>
 #include <vector>
 
 namespace {
@@ -38,7 +39,7 @@ struct Clients {
   Clients(double sr) : m(ctx, sr), c(ctx, sr), s(ctx, sr) {
     c.params.template get<chroma::kNorm>() = 1; // Sum normalization.
   }
-  void run(const float *pcm, size_t length, double *sums) {
+  void run(const float *pcm, size_t length, double *sums, double *trajectory=nullptr) {
     m.client.reset(ctx);
     c.client.reset(ctx);
     s.client.reset(ctx);
@@ -60,6 +61,12 @@ struct Clients {
       m.step(input, ctx, keep, sums);
       c.step(input, ctx, keep, sums + 13);
       s.step(input, ctx, keep, sums + 25);
+      if (trajectory && keep) {
+        double *dst=trajectory+(j-window/hop)*32;
+        std::copy(m.frame.begin(),m.frame.end(),dst);
+        std::copy(c.frame.begin(),c.frame.end(),dst+13);
+        std::copy(s.frame.begin(),s.frame.end(),dst+25);
+      }
     }
     for (int k = 0; k < 32; ++k)
       sums[k] /= double(frames);
@@ -84,4 +91,64 @@ extern "C" bool ff_fluid_means(void *p, const float *pcm, size_t n,
   } catch (...) {
     return false;
   }
+}
+
+extern "C" bool ff_fluid_frames(void *p,const float *pcm,size_t n,double *out,size_t count) noexcept {
+  if(count!=1+n/hop)return false;
+  try {double sums[32];static_cast<Clients*>(p)->run(pcm,n,sums,out);return true;} catch(...){return false;}
+}
+extern "C" bool ff_fluid_gate(const float *pcm,size_t n,float *out,double db) noexcept {
+  try {
+    using namespace fluid;using namespace fluid::client;
+    using Client=ampgate::AmpGateClient;
+    ParameterSet<Client::ParamDescType> params{Client::getParameterDescriptors(), FluidDefaultAllocator()};
+    params.get<ampgate::kOnThreshold>()=db;params.get<ampgate::kOffThreshold>()=db-6;
+    FluidContext ctx{hop,FluidDefaultAllocator()};Client gate(params,ctx);gate.sampleRate(44100);
+    const size_t latency=gate.latency();
+    std::array<float,hop> input{},output{};
+    std::vector<HostVector<float>> src{HostVector<float>(input.data(),0,hop)},dst{HostVector<float>(output.data(),0,hop)};
+    for(size_t at=0;at<n+latency;at+=hop){
+      for(size_t i=0;i<hop;++i)input[i]=at+i<n?pcm[at+i]:0.f;
+      gate.process(src,dst,ctx);
+      for(size_t i=0;i<hop;++i)if(at+i>=latency && at+i-latency<n)out[at+i-latency]=output[i];
+    }
+    return true;
+  }catch(...){return false;}
+}
+
+#include <flucoma/algorithms/util/Stats.hpp>
+extern "C" bool ff_fluid_stats(double *x,size_t n,double *out) noexcept {
+  if(!n)return false;
+  try{Eigen::Map<Eigen::ArrayXd> input(x,n);
+    auto result=fluid::algorithm::Stats().process(input,0.,0.5,1.);
+    std::copy(result.data(),result.data()+7,out);return true;
+  }catch(...){return false;}
+}
+
+#include <flucoma/clients/rt/NoveltySliceClient.hpp>
+#include <flucoma/clients/rt/TransientSliceClient.hpp>
+namespace {
+template<class Client,class Configure>
+void spikes(const float *pcm,size_t n,float *out,Configure configure){
+  using namespace fluid;using namespace fluid::client;
+  constexpr size_t block=64;
+  ParameterSet<typename Client::ParamDescType> params{Client::getParameterDescriptors(),FluidDefaultAllocator()};
+  configure(params);FluidContext ctx{block,FluidDefaultAllocator()};Client c(params,ctx);c.sampleRate(44100);c.reset(ctx);
+  const size_t delay=c.latency();bool before=false;
+  std::array<float,block> in{},res{};
+  std::vector<HostVector<float>> src{HostVector<float>(in.data(),0,block)},dst{HostVector<float>(res.data(),0,block)};
+  for(size_t k=0;k<n+delay;k+=block){
+    for(size_t i=0;i<block;++i) in[i]=i+k<n?pcm[i+k]:0;
+    c.process(src,dst,ctx);
+    for(size_t i=0;i<block;++i){size_t t=i+k;if(t<delay){before|=res[i]>0;}else if(t-delay<n){out[t-delay]=res[i];}}
+  }
+  if(before&&n)out[0]=1;
+}
+}
+extern "C" bool ff_fluid_spikes(const float *pcm,size_t n,float *out,double scale,bool novelty) noexcept{
+ try{using namespace fluid::client;
+   if(novelty){spikes<noveltyslice::NoveltySliceClient>(pcm,n,out,[&](auto& p){p.template get<noveltyslice::kFFT>().setHop(256);p.template get<noveltyslice::kThreshold>()=0.15*scale;});}
+   else {spikes<transientslice::TransientSliceClient>(pcm,n,out,[&](auto& p){p.template get<transientslice::kThreshFwd>()=scale;p.template get<transientslice::kThreshBack>()=0.5*scale;p.template get<transientslice::kMinSeg>()=50;});}
+   return true;
+ }catch(...){return false;}
 }

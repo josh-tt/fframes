@@ -39,6 +39,8 @@ impl StudioLayout {
             (12 + b.match_search["criteria"].as_array().map_or(0, Vec::len) * 2
                 + b.match_search["results"].as_array().map_or(0, Vec::len)) as f32
                 * 27.
+        } else if !b.inspection.is_null() {
+            (9 + self.inspection_rows(&b.inspection).len()) as f32 * 27.
         } else if b.pool_menu {
             (1 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
                 * 27.
@@ -46,6 +48,120 @@ impl StudioLayout {
             b.entries.len().div_ceil(cols) as f32 * h
         };
         (Self::LIBRARY_ROWS_TOP + height + 6. - self.media_panel().map_or(0., |r| r.bottom)).max(0.)
+    }
+    fn inspection_rows(&self, v: &serde_json::Value) -> Vec<String> {
+        let mut out = vec![format!(
+            "{} · {}",
+            v["source"]
+                .as_str()
+                .unwrap_or("")
+                .split('/')
+                .next_back()
+                .unwrap_or(""),
+            v["status"].as_str().unwrap_or("")
+        )];
+        if v["online"] == false {
+            out.push("Offline · cached measurements".into())
+        }
+        if let Some(e) = v["error"].as_str() {
+            out.push(e.into())
+        }
+        out.push(format!(
+            "{}  {:.3}–{:.3} s",
+            v["slice"].as_u64().map_or(
+                if v["custom_range"].is_array() {
+                    "Custom range".into()
+                } else {
+                    "Whole file".into()
+                },
+                |n| format!("Hit {}", n + 1)
+            ),
+            v["start"].as_f64().unwrap_or_default(),
+            v["end"].as_f64().unwrap_or_default()
+        ));
+        let key = &v["musical_estimate"];
+        if !key.is_null() {
+            out.push(format!(
+                "Estimated key · {}",
+                key["likely_musical_key"]
+                    .as_str()
+                    .or(key["reason"].as_str())
+                    .unwrap_or("Unknown")
+            ));
+            out.push(format!(
+                "Experimental score · {:.2}",
+                key["likely_musical_key_confidence"]
+                    .as_f64()
+                    .unwrap_or_default()
+            ));
+        }
+        let d = &v["detail"];
+        if let Some(ch) = d["channel"].as_str() {
+            out.push(format!(
+                "{ch} ({}) · page {} of {}",
+                d["unit"].as_str().unwrap_or(""),
+                1 + d["page"].as_u64().unwrap_or(0),
+                d["pages"]
+            ));
+            let n = d["request"]["component"].as_u64().unwrap_or(0) as usize;
+            if let Some(stats) = d["page_statistics"].get(n).and_then(|v| v.as_array()) {
+                for (k, val) in d["statistics_fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .zip(stats)
+                {
+                    out.push(format!(
+                        "{}   {:.3}",
+                        k.as_str().unwrap_or(""),
+                        val.as_f64().unwrap_or(0.)
+                    ))
+                }
+            }
+        }
+        for g in ["timing", "level", "pitch", "timbre"] {
+            if let Some(m) = v["families"][g].as_object() {
+                out.push(g.to_uppercase());
+                for (k, val) in m {
+                    if k == "onset_seconds" {
+                        continue;
+                    }
+                    let label = match k.as_str() {
+                        "peak_to_last_minus20db_seconds" => "Tail to −20 dB (s)".into(),
+                        "time_to_peak_seconds" => "Time to peak (s)".into(),
+                        _ => k.replace('_', " "),
+                    };
+                    if let Some(a) = val.as_array() {
+                        out.push(label);
+                        for (j, c) in a.chunks(4).enumerate() {
+                            out.push(format!(
+                                "{}   {}",
+                                j * 4,
+                                c.iter()
+                                    .map(|x| format!("{:.3}", x.as_f64().unwrap_or_default()))
+                                    .collect::<Vec<_>>()
+                                    .join("  ")
+                            ))
+                        }
+                    } else {
+                        out.push(format!(
+                            "{label}   {}",
+                            val.as_f64()
+                                .map_or("No reliable estimate".into(), |x| format!("{x:.3}"))
+                        ))
+                    }
+                }
+            }
+        }
+        out.push("Embedded metadata".into());
+        if let Some(m) = v["metadata"]["audio_file_metadata"]["tags"].as_object() {
+            for (k, x) in m {
+                out.push(format!("{k}   {x}"))
+            }
+        } else {
+            out.push("No tags available".into())
+        }
+        out
     }
     pub(super) fn library_widgets(
         &self,
@@ -272,6 +388,97 @@ impl StudioLayout {
             line(MatchAdd, edit("add", "Add criterion…".into()));
             return out;
         }
+        if !b.inspection.is_null() {
+            for (i, (act, t)) in [
+                (InspectBack, "‹ Back"),
+                (InspectHit(None), "File"),
+                (InspectStep(false), "‹ Hit"),
+                (InspectStep(true), "Hit ›"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                add(
+                    act,
+                    t.into(),
+                    8. + (w - 16.) * i as f32 / 4.,
+                    top + 36.,
+                    (w - 16.) / 4. - 2.,
+                    22.,
+                )
+            }
+            for (i, (act, t)) in [
+                (InspectPlay(true), "Audition"),
+                (InspectPlay(false), "Stop"),
+                (InspectMatch, "Match…"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                add(
+                    act,
+                    t.into(),
+                    8. + (w - 16.) * i as f32 / 3.,
+                    top + 62.,
+                    (w - 16.) / 3. - 2.,
+                    22.,
+                )
+            }
+            let v = &b.inspection;
+            let d = &v["detail"];
+            let req = &d["request"];
+            let off = b.scroll;
+            add(InspectGraph, String::new(), 8., top + 87., w - 16., 28.);
+            let range = m
+                .metadata_input
+                .as_ref()
+                .filter(|(k, _, _)| k == "inspection")
+                .map(|(_, _, v)| format!("{v}│"))
+                .unwrap_or_else(|| format!("Range (start end) · {}", v["custom_range"]));
+            for (i, (key, label)) in [
+                (
+                    "detector",
+                    format!("Detector · {}", v["slice_set"]["detector"]),
+                ),
+                (
+                    "sensitivity",
+                    format!("Sensitivity · {}", v["slice_set"]["sensitivity"]),
+                ),
+                (
+                    "curve",
+                    format!("Curve · {}", req["channel"].as_str().unwrap_or("Choose")),
+                ),
+                (
+                    "component",
+                    format!("Component · {}", req["component"].as_u64().unwrap_or(0)),
+                ),
+                ("range", range),
+                ("prev", "Previous curve page".into()),
+                ("next", "Next curve page".into()),
+                (
+                    "cancel",
+                    format!(
+                        "{} · Cancel",
+                        d["error"].as_str().or(d["status"].as_str()).unwrap_or("")
+                    ),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let y = Self::LIBRARY_ROWS_TOP + i as f32 * 27. - off;
+                if y >= Self::LIBRARY_ROWS_TOP - 1. {
+                    add(InspectDetail(key), label, 8., y, w - 16., 24.)
+                }
+            }
+            for (i, t) in self.inspection_rows(&b.inspection).into_iter().enumerate() {
+                let y = Self::LIBRARY_ROWS_TOP + (8 + i) as f32 * 27. - b.scroll;
+                if y >= Self::LIBRARY_ROWS_TOP - 1. {
+                    add(MatchLabel, t, 8., y, w - 16., 24.)
+                }
+            }
+            return out;
+        }
         let speaker = Self::media_speaker_rect(p, false);
         let register_x = (speaker.left - 28.).min(80.);
         add(
@@ -415,6 +622,14 @@ impl StudioLayout {
                     );
                 } else {
                     add(
+                        InspectFile(i),
+                        "Inspect".into(),
+                        x + col - 105.,
+                        y + 5.,
+                        50.,
+                        20.,
+                    );
+                    add(
                         MatchFile(i),
                         "Match…".into(),
                         x + col - 50.,
@@ -456,7 +671,9 @@ impl StudioLayout {
         ui.fill(p, SURFACE);
         Self::draw_media_title(
             ui,
-            if b.match_search.is_null() {
+            if b.match_search.is_null() && !b.inspection.is_null() {
+                "Sample inspection"
+            } else if b.match_search.is_null() {
                 "Libraries"
             } else {
                 "Library matches"
@@ -468,7 +685,13 @@ impl StudioLayout {
         for (a, label, r) in self.library_widgets(m, b) {
             let header = matches!(
                 a,
-                MatchBack
+                InspectGraph
+                    | InspectBack
+                    | InspectHit(_)
+                    | InspectStep(_)
+                    | InspectPlay(_)
+                    | InspectMatch
+                    | MatchBack
                     | MatchLabel
                     | MatchPreset(_)
                     | MatchPlay(_)
@@ -491,6 +714,58 @@ impl StudioLayout {
                 );
             }
             match a {
+                InspectGraph => {
+                    ui.round(r, LINE, 3.);
+                    let v = &b.inspection;
+                    let curve = v["detail"]["values"].as_array();
+                    if let Some(vals) = curve.or_else(|| v["waveform"].as_array()) {
+                        let n = v["detail"]["request"]["component"].as_u64().unwrap_or(0) as usize;
+                        let points = vals
+                            .iter()
+                            .map(|x| {
+                                x.as_f64()
+                                    .or_else(|| x.get(n)?.as_f64())
+                                    .or_else(|| x["hz"].get(n)?.as_f64())
+                            })
+                            .collect::<Vec<_>>();
+                        let lo = points.iter().flatten().copied().fold(0., f64::min);
+                        let hi = points.iter().flatten().copied().fold(lo + 1e-6, f64::max);
+                        for (i, x) in points.iter().enumerate() {
+                            if let Some(x) = x {
+                                let h = ((x - lo) / (hi - lo)) as f32 * r.height();
+                                ui.round(
+                                    Rect::from_xywh(
+                                        r.left + i as f32 * r.width() / points.len() as f32,
+                                        r.bottom - h,
+                                        (r.width() / points.len() as f32).max(1.),
+                                        h,
+                                    ),
+                                    AUDIO,
+                                    0.,
+                                )
+                            }
+                        }
+                        if curve.is_none() {
+                            let a = v["start"].as_f64().unwrap_or(0.);
+                            let dur = v["end"].as_f64().unwrap_or(0.) - a;
+                            for bounds in v["bounds"].as_array().into_iter().flatten() {
+                                let x = (bounds[0].as_f64().unwrap_or(0.) - a) / dur;
+                                if (0.0..1.0).contains(&x) {
+                                    ui.round(
+                                        Rect::from_xywh(
+                                            r.left + x as f32 * r.width(),
+                                            r.top,
+                                            1.,
+                                            r.height(),
+                                        ),
+                                        QUIET,
+                                        0.,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 StopListen => Self::draw_speaker_button(ui, r, auditioning),
                 LibraryLayout(g) => Self::draw_media_layout_button(ui, r, g, grid),
                 OpenLibraryFolder(i) | LibraryListen(i) => {
@@ -588,7 +863,11 @@ impl StudioLayout {
             }
             ui.canvas.restore();
         }
-        if b.match_search.is_null() && !b.pool_menu && b.entries.is_empty() {
+        if b.match_search.is_null()
+            && b.inspection.is_null()
+            && !b.pool_menu
+            && b.entries.is_empty()
+        {
             ui.text(
                 if !b.query.is_empty() {
                     "No matches"
