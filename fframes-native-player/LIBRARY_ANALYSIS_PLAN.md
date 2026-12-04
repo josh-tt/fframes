@@ -1,6 +1,18 @@
 # Plan for automatic sample library analysis
 
-**Status:** Metadata extraction and native background signal analysis are integrated. [Output inventory](FLUCOMA.md) describes the enabled measurements and their limits. Tempo detection and Signalsmith Stretch remain separate experiments.
+**Complete — automatic library analysis, version 4.** Reviewed 2026-12-04. The sections below preserve the original plan and trial results. Future work starts in the [FluCoMa access and library search plan](FLUCOMA_ACCESS_PLAN.md). See the [shipped output inventory](FLUCOMA.md) for the current contract.
+
+## Completion evidence
+
+| Original milestone | Evidence at closeout |
+| --- | --- |
+| Catalog, discovery and ownership | The [library implementation](src/projects/library.rs) publishes successful scans, resolves nested roots and exposes scoped coverage. [Portable project tests](tests/portable_projects.rs) exercise nested ownership, approvals and refresh. |
+| Metadata and analysis for every owned sample | The [cache workers](src/projects/file_metadata.rs) store separate SQLite records. The integration fixture checks identical signal measurements for tagged and untagged audio and independent failures for a broken file. Live readback reported 1,441 of 1,441 ready, zero pending, stale or failed. |
+| Incremental work and offline reuse | Workers check the file stamp before committing, reuse current records and pick up missing or outdated work. The integration test reopens a different song with the drive offline, reads cached values, reconnects, refreshes a changed file and retires a removed file without importing assets. |
+| Browser and AI | The Libraries browser shows readiness from the same cache used by live list, refresh, search, capability and sample-detail operations. The [command inventory](AI_COMMANDS.md) documents those reads and actions. Whole-file and individual slice measurements are available separately. |
+| Measurement quality and portability | The [Cooh reference check](FLUCOMA.md#reference-check-on-cooh-chipbeat) compared 2,816 stored means against the official CLI. All 84 native macOS tests passed at closeout. The [Windows build and tests](https://github.com/josh-tt/fframes/actions/runs/47275370923) passed on the implementation commit. |
+
+**Verification limits.** This closeout did not repeat a physical drive disconnect mid-scan, a forced quit mid-write or an instrumented playback-underrun test. Offline reopen and refresh are covered by tests. Worker isolation and stamp checks were reviewed in code. Those stress cases remain release-regression checks in the follow-on plan. There is no measured guarantee of glitch-free playback under all loads.
 
 Adding a library should prepare every supported audio file for future browsing, Roll and AI queries, including kicks and other one-shots. Discovery makes the library usable. Analysis continues in the background without a user or AI request.
 
@@ -57,10 +69,4 @@ The [repeatable offline experiment](experiments/flucoma_samples.py) uses the [of
 
 Integration findings: pass decoded PCM to the analyzer. In the tested CLI, direct FLAC input could exit successfully without writing output. Never accept a previous file as a fresh result. Do not discard the first and last indices by position: on the click control these were real hits. A sole negative index on silence means no detected hits.
 
-**Decision at trial time:** proceed with an in-process prototype for onsets and spectral features. Before enabling it for all libraries, verify cut quality by ear, test the Rust/C++ binding and both platforms, and measure background throughput during playback. The remaining app work is a separately versioned analysis pass with persistent results, progress, refresh/resume, and UI/AI readback. Derived BPM is a separate detector decision. Signalsmith Stretch is independent of this plan.
-
-## Separate experiments for later
-
-**FluCoMa analysis.** Try its folder batch workflow on Cooh breaks and RDAM one-shots, compare slice positions with Night Carrier’s cuts, and audition matches by ear. Revisit BPM Tempo Lab’s offline detector separately for tempo. The catalog can be designed without committing to either backend.
-
-**Signalsmith Stretch.** Run an independent pitch-preserving stretch test on a 172 BPM break at 160 BPM. Check attacks, duration and the loop seam. Signalsmith Plot could visualize the comparison. Stretching belongs to playback and export and is not required for library scanning. See [Audio ideas](AUDIO_IDEAS.md) for references.
+**Trial outcome.** The native integration shipped and supersedes the prototype proposal. Derived BPM remains a separate detector decision. Signalsmith Stretch and Plot remain independent experiments for playback, export and visualization. See [Audio ideas](AUDIO_IDEAS.md).
