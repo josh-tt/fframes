@@ -607,8 +607,30 @@ impl<'s, 'media> App<'s, 'media> {
     fn tick(&mut self) {
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
-            let state = &mut self.config.studio.state;
-            let levels = audio.visualizer_levels(state.mix_visualizer);
+            let studio = &mut self.config.studio;
+            let state = &mut studio.state;
+            let strings = state.mix_visualizer && state.string_style;
+            if strings || !state.string_levels.is_empty() {
+                let owners = studio.string_owners.get_or_init(|| {
+                    studio
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(i, t)| t.regions.iter().map(move |r| (r.id.clone(), i)))
+                        .collect()
+                });
+                state.string_levels.resize(
+                    if strings {
+                        studio.arrangement.tracks.len()
+                    } else {
+                        0
+                    },
+                    0.,
+                );
+                audio.track_string_levels(strings, owners, &mut state.string_levels);
+            }
+            let levels = audio.visualizer_levels(state.mix_visualizer && !strings);
             if state.mix_visualizer && state.mix_levels != levels {
                 state.mix_levels = levels;
                 self.needs_redraw = true;

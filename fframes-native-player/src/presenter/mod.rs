@@ -153,7 +153,7 @@ impl Presenter {
         scroll: &StudioScroll,
     ) -> PlayerResult<()> {
         use fframes_skia_renderer::skia_safe::{Data, Paint, RuntimeEffect};
-        if model.state.mix_visualizer && self.mix_shader.is_none() {
+        if model.state.mix_visualizer && !model.state.string_style && self.mix_shader.is_none() {
             self.mix_shader = Some(
                 RuntimeEffect::make_for_shader(include_str!("mix_visualizer.sksl"), None)
                     .map_err(crate::PlayerError::Window)?,
@@ -185,7 +185,14 @@ impl Presenter {
                 pixel_scale,
             );
             if let (Some(tree), Some(picture)) = (frame, picture) {
-                if model.state.mix_visualizer
+                if model.state.mix_visualizer && model.state.string_style {
+                    draw_track_strings(
+                        canvas,
+                        picture,
+                        &model.state.string_levels,
+                        controls.frame as f32 / controls.fps.max(1) as f32,
+                    );
+                } else if model.state.mix_visualizer
                     && let Some(effect) = mix_shader.as_ref()
                 {
                     let [a, b, c] = model.state.mix_levels;
@@ -355,4 +362,47 @@ mod visualizer_tests {
                 .is_some()
         );
     }
+}
+
+/// One fixed-end string per arrangement track in header order, left to right.
+fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32) {
+    use fframes_skia_renderer::skia_safe::{Paint, PathBuilder, paint::Style};
+    canvas.save();
+    canvas.clip_rect(area, None, false);
+    let mut ink = Paint::default();
+    ink.set_color(Color::from_rgb(13, 21, 25));
+    canvas.draw_rect(area, &ink);
+    let n = levels.len().max(1) as f32;
+    let pitch = area.width() * 0.92 / n;
+    let top = area.top + area.height() * 0.12;
+    let length = area.height() * 0.73;
+    ink.set_anti_alias(true);
+    ink.set_style(Style::Stroke);
+    for (i, &peak) in levels.iter().enumerate() {
+        let v = peak.clamp(0., 1.).sqrt();
+        let x = area.left + area.width() * 0.04 + (i as f32 + 0.5) * pitch;
+        let warm = i % 12 == 0;
+        ink.set_color(Color::from_rgb(
+            (if warm { 120. } else { 65. } + v * 125.) as u8,
+            (105. + v * 140.) as u8,
+            (108. + v * 100.) as u8,
+        ));
+        ink.set_stroke_width((area.height() * 0.003).clamp(1., 4.) * (1. + v * 0.8));
+        if v < 0.005 {
+            canvas.draw_line((x, top), (x, top + length), &ink);
+            continue;
+        }
+        let phase = seconds * (17. + (i % 7) as f32) + i as f32;
+        let amp = (pitch * 1.4).min(length * 0.12) * v;
+        let mut path = PathBuilder::new();
+        path.move_to((x, top));
+        for j in 1..=32 {
+            let u = j as f32 / 32.;
+            let a = u * std::f32::consts::PI;
+            let dx = amp * (a.sin() * phase.sin() + 0.38 * (2. * a).sin() * (phase * 1.53).sin());
+            path.line_to((x + dx, top + length * u));
+        }
+        canvas.draw_path(&path.detach(), &ink);
+    }
+    canvas.restore();
 }

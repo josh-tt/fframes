@@ -74,6 +74,7 @@ pub(crate) struct Studio {
     pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
+    pub string_owners: std::cell::OnceCell<std::collections::HashMap<String, usize>>,
     packed_lane_tracks: std::cell::OnceCell<Vec<usize>>,
     inspector_rows: std::cell::OnceCell<Vec<crate::region_inspector::Row>>,
     pub gain_input: Option<String>,
@@ -116,6 +117,8 @@ pub(crate) struct TimelineViewState {
     selected_track_id: Option<fframes::PreviewTrackId>,
     pub mix_visualizer: bool,
     pub mix_levels: [f32; 3],
+    pub string_style: bool,
+    pub string_levels: Vec<f32>,
     pub follow_playhead: bool,
     /// Track view setting: scale each drawn waveform to its own peak.
     pub track_waveform_display_normalized: bool,
@@ -140,6 +143,8 @@ impl Default for TimelineViewState {
             inspector_width: 232.,
             mix_visualizer: false,
             mix_levels: [0.; 3],
+            string_style: false,
+            string_levels: vec![],
             follow_playhead: false,
             track_waveform_display_normalized: false,
             selected_track_height_expanded: false,
@@ -299,6 +304,7 @@ impl Studio {
             available_sources,
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
+            string_owners: Default::default(),
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
@@ -495,6 +501,7 @@ impl Studio {
                 "Section outside song".into(),
             ));
         }
+        self.string_owners.take();
         self.arrangement = arrangement.clone();
         self.refresh_metadata();
         Ok(self)
@@ -795,6 +802,7 @@ impl Studio {
         self.inspector_rows.take();
         self.packed_lane_tracks.take();
         self.project_media.invalidate();
+        self.string_owners.take();
         self.arrangement = project;
         self.preview_move(0.);
     }
@@ -3870,6 +3878,7 @@ mod tests {
             available_sources: Vec::new(),
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
+            string_owners: Default::default(),
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,

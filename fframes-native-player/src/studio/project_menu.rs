@@ -121,6 +121,18 @@ impl StudioLayout {
                     Rect::from_xywh(self.stage.right - 110., self.stage.bottom - 34., 104., 26.),
                 ));
             }
+            if m.state.mix_visualizer && self.stage.width() > 230. {
+                out.push((
+                    VisualizerStyle,
+                    if m.state.string_style {
+                        "Rings"
+                    } else {
+                        "Strings"
+                    }
+                    .into(),
+                    Rect::from_xywh(self.stage.right - 181., self.stage.bottom - 34., 67., 26.),
+                ));
+            }
             #[cfg(not(any(target_os = "macos", windows)))]
             out.push((
                 Menu,

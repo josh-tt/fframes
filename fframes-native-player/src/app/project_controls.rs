@@ -1056,7 +1056,19 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            VisualizerStyle => Some(C::SetMixVisualizer {
+                enabled: true,
+                style: Some(
+                    if self.config.studio.state.string_style {
+                        "rings"
+                    } else {
+                        "strings"
+                    }
+                    .into(),
+                ),
+            }),
             MixVisualizer => Some(C::SetMixVisualizer {
+                style: None,
                 enabled: !self.config.studio.state.mix_visualizer,
             }),
             ProcessView("analyze" | "matches" | "listen") => {

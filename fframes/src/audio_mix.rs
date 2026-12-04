@@ -857,7 +857,13 @@ impl<'m> AudioMixer<'m> {
     }
 
     /// Sums all tracks for `start..start + left.len()` without the master bus.
-    fn mix_raw(&self, start: usize, left: &mut [f32], right: &mut [f32]) {
+    fn mix_raw<const METER: bool>(
+        &self,
+        start: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+        tap: &mut impl FnMut(&str, usize, usize, f32),
+    ) {
         left.fill(0.);
         right.fill(0.);
         let end = start + left.len();
@@ -873,6 +879,7 @@ impl<'m> AudioMixer<'m> {
                 continue;
             }
 
+            let mut peak = 0f32;
             for n in from..to {
                 let gain = track.envelope(n, rate);
                 if gain == 0. {
@@ -881,13 +888,18 @@ impl<'m> AudioMixer<'m> {
 
                 let i = n - start;
                 let (l, r) = track.frame(n);
-                if let Some(r) = r {
-                    left[i] += l * gain * track.pan.0;
-                    right[i] += r * gain * track.pan.1;
-                } else {
-                    left[i] += l * gain * track.pan.0;
-                    right[i] += l * gain * track.pan.1;
+                let (l, r) = (l * gain * track.pan.0, r.unwrap_or(l) * gain * track.pan.1);
+                left[i] += l;
+                right[i] += r;
+                if METER {
+                    peak = peak.max(l.abs()).max(r.abs());
                 }
+            }
+            if METER
+                && peak > 0.
+                && let Some(id) = &track.region_id
+            {
+                tap(id, from, to, peak);
             }
         }
 
@@ -903,6 +915,27 @@ impl<'m> AudioMixer<'m> {
 
     /// Fills `left`/`right` with the final mix of the timeline samples starting at `start`.
     pub fn render(&mut self, start: usize, left: &mut [f32], right: &mut [f32]) {
+        self.render_inner::<false>(start, left, right, &mut |_, _, _, _| ());
+    }
+
+    /// Render once and report each contributing region's stereo peak before master processing.
+    /// Sample bounds refer to the raw timeline, including the limiter lookahead.
+    pub fn render_with_region_peaks(
+        &mut self,
+        start: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+        mut tap: impl FnMut(&str, usize, usize, f32),
+    ) {
+        self.render_inner::<true>(start, left, right, &mut tap);
+    }
+    fn render_inner<const METER: bool>(
+        &mut self,
+        start: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+        tap: &mut impl FnMut(&str, usize, usize, f32),
+    ) {
         let len = left.len().min(right.len());
         let (left, right) = (&mut left[..len], &mut right[..len]);
 
@@ -916,14 +949,14 @@ impl<'m> AudioMixer<'m> {
             if self.next_raw != Some(start + latency) {
                 let mut prime_l = vec![0.; latency];
                 let mut prime_r = vec![0.; latency];
-                self.mix_raw(start, &mut prime_l, &mut prime_r);
+                self.mix_raw::<METER>(start, &mut prime_l, &mut prime_r, tap);
                 limiter.reset();
                 for (l, r) in prime_l.into_iter().zip(prime_r) {
                     limiter.process(l, r);
                 }
             }
 
-            self.mix_raw(start + latency, &mut raw_l, &mut raw_r);
+            self.mix_raw::<METER>(start + latency, &mut raw_l, &mut raw_r, tap);
             for i in 0..len {
                 let (l, r) = limiter.process(raw_l[i], raw_r[i]);
                 left[i] = l;
@@ -932,7 +965,7 @@ impl<'m> AudioMixer<'m> {
             self.next_raw = Some(start + latency + len);
             self.limiter = Some(limiter);
         } else {
-            self.mix_raw(start, left, right);
+            self.mix_raw::<METER>(start, left, right, tap);
         }
 
         if self.declick {
@@ -1366,6 +1399,35 @@ mod tests {
             );
             assert_eq!(mixer.render_all().0.iter().any(|v| v.abs() > 0.01), audible);
         }
+    }
+
+    #[test]
+    fn region_meter_reports_processed_peaks_without_changing_output() {
+        let media = Media(HashMap::from([(
+            "pulse".into(),
+            audio(vec![0.8; 1024], RATE as u32),
+        )]));
+        let mut t =
+            AudioTrack::new("pulse", Second(0.)..ExactSecond(48. / RATE as f64)).gain_db(-6.);
+        t.region_id = Some("pluck");
+        let map = resolve(AudioMap::from([t]), &media);
+        let make = || AudioMixer::new(Some(&map), Some(&media), RATE, 0..48, 48, no_master());
+        let mut live = make();
+        let expected = make().render_all();
+        let (mut l, mut r) = (vec![0.; 48], vec![0.; 48]);
+        let mut peaks = vec![];
+        live.render_with_region_peaks(0, &mut l, &mut r, |id, a, b, v| {
+            peaks.push((id.to_owned(), a, b, v))
+        });
+        assert_eq!(
+            peaks,
+            vec![("pluck".into(), 0, 48, l.iter().copied().fold(0., f32::max))]
+        );
+        assert_eq!((l.clone(), r.clone()), expected);
+        live.set_muted_regions(&["pluck".into()].into());
+        live.render_with_region_peaks(0, &mut l, &mut r, |_, _, _, _| {
+            panic!("silent placement excited a string")
+        });
     }
 
     #[test]

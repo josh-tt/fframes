@@ -420,6 +420,7 @@ pub(crate) enum MenuAction {
     InheritSongPool,
     ClearLibraryPool,
     MixVisualizer,
+    VisualizerStyle,
     EditorTab,
     ProjectEditor,
     LibraryEditor(usize),

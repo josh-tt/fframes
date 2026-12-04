@@ -619,6 +619,8 @@ pub enum SessionCommand {
         enabled: bool,
     },
     SetMixVisualizer {
+        #[arg(long,value_parser=["strings","rings"])]
+        style: Option<String>,
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },

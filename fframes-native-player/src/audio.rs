@@ -83,7 +83,11 @@ impl MixBands {
         bits
     }
 }
+type RegionPeakBlock = (u64, Vec<(String, usize, usize, f32)>);
 struct Shared {
+    strings: AtomicBool,
+    consumed_position: AtomicU64,
+    peaks: Mutex<std::collections::VecDeque<RegionPeakBlock>>,
     visualize: AtomicBool,
     mix_bands: AtomicU64,
     audition: Mutex<Option<Audition>>,
@@ -177,6 +181,9 @@ impl AudioOutput {
         let target_len = sample_rate / 10;
 
         let shared = Arc::new(Shared {
+            strings: AtomicBool::new(false),
+            consumed_position: AtomicU64::new(u64::MAX),
+            peaks: Default::default(),
             visualize: AtomicBool::new(false),
             mix_bands: AtomicU64::new(0),
             audition: Mutex::new(None),
@@ -233,6 +240,38 @@ impl AudioOutput {
         })
     }
 
+    pub(crate) fn track_string_levels(
+        &self,
+        on: bool,
+        owners: &std::collections::HashMap<String, usize>,
+        levels: &mut [f32],
+    ) {
+        self.shared.strings.store(on, Ordering::Relaxed);
+        levels.fill(0.);
+        if !on || !self.shared.playing.load(Ordering::Acquire) {
+            return;
+        }
+        let played = self.shared.consumed_position.load(Ordering::Relaxed);
+        if played == u64::MAX {
+            return;
+        }
+        let sample = played as usize;
+        let epoch = self.shared.epoch.load(Ordering::Acquire);
+        let blocks = self.shared.peaks.lock().unwrap();
+        for (_, events) in blocks.iter().filter(|(e, _)| *e == epoch) {
+            for (id, from, to, peak) in events {
+                if *from > sample {
+                    continue;
+                }
+                let age = sample.saturating_sub(*to) as f32 / self.sample_rate as f32;
+                if age < 0.15
+                    && let Some(v) = owners.get(id).and_then(|i| levels.get_mut(*i))
+                {
+                    *v = v.max(peak * (-age * 32.).exp());
+                }
+            }
+        }
+    }
     pub(crate) fn visualizer_levels(&self, on: bool) -> [f32; 3] {
         self.shared.visualize.store(on, Ordering::Relaxed);
         let v = self.shared.mix_bands.load(Ordering::Relaxed);
@@ -518,11 +557,34 @@ impl AudioOutput {
                 mixer.install_source_swaps(&mut waiting, timeline_sample as usize, continuous);
                 previous = Some((epoch, timeline_sample + len as u64));
                 // The mixer keeps limiter state between consecutive chunks and resets it on seeks.
-                mixer.render(
-                    timeline_sample as usize,
-                    &mut left[..len],
-                    &mut right[..len],
-                );
+                if self.shared.strings.load(Ordering::Relaxed) {
+                    let mut events = Vec::new();
+                    mixer.render_with_region_peaks(
+                        timeline_sample as usize,
+                        &mut left[..len],
+                        &mut right[..len],
+                        |id, a, b, p| {
+                            let base = timeline_sample as usize;
+                            events.push((
+                                id.to_owned(),
+                                position as usize + (a - base),
+                                position as usize + (b - base),
+                                p,
+                            ))
+                        },
+                    );
+                    let mut history = self.shared.peaks.lock().unwrap();
+                    if history.len() == 64 {
+                        history.pop_front();
+                    }
+                    history.push_back((epoch, events));
+                } else {
+                    mixer.render(
+                        timeline_sample as usize,
+                        &mut left[..len],
+                        &mut right[..len],
+                    );
+                }
 
                 let mut control = self.shared.lock();
                 // The wait above leaves at least a chunk of room in the ring.
@@ -577,6 +639,7 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                 let mut energy = [0.; 3];
                 let frames = data.len() / channels;
                 let mut unfilled = 0;
+                let mut consumed = u64::MAX;
                 for frame in data.chunks_mut(channels) {
                     // Samples mixed before the last seek are discarded, also while paused.
                     while consumer.peek().is_ok_and(|sample| {
@@ -587,9 +650,10 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                     }
                     let (left, right) =
                         if playing && consumer.peek().is_ok_and(|s| s.epoch <= epoch) {
-                            consumer
-                                .pop()
-                                .map_or((0.0, 0.0), |sample| (sample.left, sample.right))
+                            consumer.pop().map_or((0.0, 0.0), |sample| {
+                                consumed = sample.position;
+                                (sample.left, sample.right)
+                            })
                         } else {
                             unfilled += u64::from(playing);
                             (0.0, 0.0)
@@ -620,6 +684,7 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                     }
                 }
 
+                shared.consumed_position.store(consumed, Ordering::Relaxed);
                 if analyze {
                     shared
                         .mix_bands
