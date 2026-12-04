@@ -479,7 +479,7 @@ fn draw_track_strings(
     }
     if let Some(i) = selected.and_then(|i| hits.lines.get(i)) {
         ink.set_style(Style::Fill);
-        ink.set_color(Color::from_rgb(97, 234, 162));
+        ink.set_color(Color::from_rgb(248, 244, 225));
         canvas.draw_circle(
             (i[0], hits.dot_y),
             (pitch * 0.32).clamp(1.5 * pixel_scale, 3.3 * pixel_scale),
@@ -562,7 +562,7 @@ mod string_selection_tests {
                     assert_eq!(hits.nearest(x, marker_y), Some(i));
                 }
                 assert_eq!(
-                    pixels.get_color((x as i32, y as i32)).g() > 220,
+                    pixels.get_color((x as i32, y as i32)) == Color::from_rgb(248, 244, 225),
                     i == selected
                 );
                 assert_eq!(
