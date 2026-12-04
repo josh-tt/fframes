@@ -121,3 +121,55 @@ test("stored plan, activity and undo retain their native actions", async ({
     { command: "undo_agent_turn", id: "turn" },
   ]);
 });
+
+test("narrow sidebar keeps short bubbles on one line and renders fenced code", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 361, height: 620 });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.addInitScript(() => {
+    window.ipc = {
+      postMessage: () =>
+        window.agentState({
+          history: {
+            turns: [
+              {
+                id: "t",
+                status: "complete",
+                text: "try again",
+                answer:
+                  "The **first four bars** are 241–244.\n\n```text\nstart 241\nend 245\n```",
+                activity: [],
+                affected: [],
+                refs: { selected: [], tracks: {} },
+              },
+            ],
+          },
+          tracks: ["A1 Kick"],
+        }),
+    };
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  const block = page.locator('[data-slot="code-block"]');
+  await expect(block.locator('[data-slot="code-block-line"]')).toHaveCount(2);
+  await block.getByRole("button", { name: "Copy" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "start 241\nend 245"
+  );
+  expect(
+    await page.getByText("try again", { exact: true }).evaluate(el => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getClientRects().length;
+    })
+  ).toBe(1);
+  const plus = page.getByRole("button", { name: "Insert reference" });
+  await expect(plus.locator("svg")).toBeVisible();
+  await plus.click();
+  await page.getByRole("menuitem", { name: "@cycle" }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message", exact: true })
+  ).toHaveValue("@cycle ");
+  await page.screenshot({ path: test.info().outputPath("sidebar.png") });
+});

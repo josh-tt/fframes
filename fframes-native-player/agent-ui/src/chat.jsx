@@ -1,8 +1,15 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-const markdownPlugins = [remarkGfm];
+import { Streamdown } from "streamdown";
+import { Plus, Lightbulb, ChevronDown, ArrowUp, Square } from "lucide-react";
+import {
+  CodeBlock,
+  CodeBlockHeader,
+  CodeBlockTitle,
+  CodeBlockActions,
+  CodeBlockCopyButton,
+  CodeBlockContent,
+} from "./ui/code-block";
 import { Message, MessageContent } from "./ui/message";
 import { Bubble, BubbleContent } from "./ui/bubble";
 import {
@@ -45,39 +52,69 @@ function TraceSection({ title, children, defaultOpen }) {
     </Trace>
   );
 }
-function Reply({ text }) {
+const replyElements = [
+  "p",
+  "em",
+  "strong",
+  "del",
+  "code",
+  "pre",
+  "ul",
+  "ol",
+  "li",
+  "blockquote",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "br",
+  "hr",
+  "table",
+  "thead",
+  "tr",
+  "th",
+  "td",
+  "tbody",
+];
+const replyComponents = {
+  pre({ node }) {
+    const code = node.children.find(child => child.tagName === "code");
+    const value = (code?.children || [])
+      .map(child => child.value || "")
+      .join("")
+      .replace(/\n$/, "");
+    const language = code?.properties?.className
+      ?.find(name => name.startsWith("language-"))
+      ?.slice(9);
+    return (
+      <CodeBlock size="sm">
+        <CodeBlockHeader>
+          <CodeBlockTitle>{language || "Code"}</CodeBlockTitle>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={value} />
+          </CodeBlockActions>
+        </CodeBlockHeader>
+        <CodeBlockContent lineNumbers>{value}</CodeBlockContent>
+      </CodeBlock>
+    );
+  },
+};
+function Reply({ text, running }) {
   return (
     <Message>
       <MessageContent>
-        {" "}
-        <Markdown
-          remarkPlugins={markdownPlugins}
-          allowedElements={[
-            "p",
-            "em",
-            "strong",
-            "code",
-            "pre",
-            "ul",
-            "ol",
-            "li",
-            "blockquote",
-            "h1",
-            "h2",
-            "h3",
-            "br",
-            "hr",
-            "table",
-            "thead",
-            "tr",
-            "th",
-            "td",
-            "tbody",
-          ]}
+        <Streamdown
+          mode={running ? "streaming" : "static"}
+          components={replyComponents}
+          controls={false}
+          allowedElements={replyElements}
           unwrapDisallowed
+          skipHtml
         >
           {text}
-        </Markdown>
+        </Streamdown>
       </MessageContent>
     </Message>
   );
@@ -226,10 +263,10 @@ function App() {
               {t.answer &&
                 (t.plan ? (
                   <TraceSection title="Plan" defaultOpen>
-                    <Reply text={t.answer} />
+                    <Reply running={t.status === "running"} text={t.answer} />
                   </TraceSection>
                 ) : (
-                  <Reply text={t.answer} />
+                  <Reply running={t.status === "running"} text={t.answer} />
                 ))}
 
               {t.affected.length > 0 && (
@@ -365,8 +402,17 @@ function App() {
         <InputGroupAddon align="block-end" className="composer-footer">
           <div className="tools">
             <DropdownMenu>
-              <DropdownMenuTrigger aria-label="Insert reference">
-                +
+              <DropdownMenuTrigger
+                aria-label="Insert reference"
+                title="Insert reference"
+                render={
+                  <InputGroupButton
+                    className="reference-button"
+                    size="icon-sm"
+                  />
+                }
+              >
+                <Plus />
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="popup">
                 {entries.map(v => (
@@ -376,7 +422,7 @@ function App() {
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button
+            <InputGroupButton
               aria-pressed={plan}
               onClick={() => {
                 setPlan(!plan);
@@ -387,13 +433,19 @@ function App() {
                 });
               }}
             >
-              Plan
-            </Button>
+              <Lightbulb /> Plan
+            </InputGroupButton>
           </div>
           <div className="tools">
             <Popover>
-              <PopoverTrigger aria-label="Provider and model">
-                {model || (provider === "codex" ? "Codex" : "Claude")}
+              <PopoverTrigger
+                aria-label="Provider and model"
+                render={<InputGroupButton />}
+              >
+                <span className="model-name">
+                  {model || (provider === "codex" ? "Codex" : "Claude")}
+                </span>
+                <ChevronDown />
               </PopoverTrigger>
               <PopoverContent side="top" align="end" className="popup">
                 <label>
@@ -436,7 +488,7 @@ function App() {
             </Popover>
             {busy && (
               <Button aria-label="Stop" onClick={() => send("stop_agent_turn")}>
-                ■
+                <Square size={14} />
               </Button>
             )}
             <InputGroupButton
@@ -445,7 +497,7 @@ function App() {
               disabled={!text.trim()}
               onClick={submit}
             >
-              ↑
+              <ArrowUp />
             </InputGroupButton>
           </div>
         </InputGroupAddon>

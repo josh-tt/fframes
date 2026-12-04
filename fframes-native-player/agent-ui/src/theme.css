@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./ui";
+@source "../node_modules/streamdown/dist/*.js";
 @theme {
   --color-background: #181818;
   --color-foreground: #eaeaea;
