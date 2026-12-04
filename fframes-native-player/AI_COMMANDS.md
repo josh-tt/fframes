@@ -99,6 +99,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 
 | Invocation | Action |
 | --- | --- |
+| `select-track-regions TRACK` | Select a track and replace the region selection with all its regions that overlap the enabled Cycle, or all its regions when Cycle is off. |
 | `select-regions [IDS…]` | Replace the region selection. No IDs clears it. |
 | `move-regions ANCHOR SECONDS [--track-shift N] [--snap]` | Move the selected group relative to its selected anchor. Track shift is a signed row offset. Locked tracks are protected. |
 | `set-region-property INDEX LABEL [VALUE]` | Apply the matching actionable inspector row to the selection. Read the current index and label together. See the property inventory below. |

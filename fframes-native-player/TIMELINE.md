@@ -223,3 +223,5 @@ Open a library sample or a Project Media detail through **… → Open in Sample
 The Libraries pool ellipsis opens a native dropdown on macOS and Windows. Dismissing it preserves the folder, selection and scroll position. Roll source choices appear for a track target, with the current choice checked.
 
 In Regions and Tracks, the track-header ellipsis opens a native menu on macOS and Windows. It applies to that track and checks its current Roll source. The dice remains a separate one-click Roll action. Packed Lanes has no track menu.
+
+Click the track name in Regions or Tracks to select that track and replace the region selection. With Cycle off this selects every region on the track. With Cycle on this selects any region sharing time with the marked range, including a region spanning the entire range. Touching only an endpoint does not count. Packed lane headers retain lane selection. The live equivalent is `select-track-regions TRACK`.

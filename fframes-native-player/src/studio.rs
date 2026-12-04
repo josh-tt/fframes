@@ -882,6 +882,31 @@ impl Studio {
             .position(|lane| lane.track_id.as_ref() == Some(id))
     }
 
+    pub(crate) fn select_header_regions(&mut self, row: usize, cycle_enabled: bool) -> bool {
+        if self.view_mode() == crate::studio::TimelineViewMode::PackedLanes {
+            return false;
+        }
+        let Some(track) = self
+            .lanes()
+            .get(row)
+            .and_then(|lane| lane.track_id.as_ref())
+            .and_then(|id| self.arrangement.tracks.iter().find(|t| t.id == id.0))
+        else {
+            return false;
+        };
+        let cycle = self.cycle_range.as_ref().filter(|_| cycle_enabled);
+        let ids = track
+            .regions
+            .iter()
+            .filter(|r| {
+                cycle.is_none_or(|range| r.start < range.end && r.start + r.duration > range.start)
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        self.selected_section = None;
+        self.set_region_selection(ids);
+        true
+    }
     pub fn select_track(&mut self, row: usize) {
         if self.view().kind == TimelineViewMode::PackedLanes {
             if row < self.lanes().len() && self.state.selected_packed_lane != Some(row) {
@@ -4194,6 +4219,49 @@ mod tests {
         assert_eq!(model.packed_lane_tracks(), &[0, 2]);
     }
 
+    #[test]
+    fn track_header_selection_respects_exclusive_cycle_edges() {
+        let arrangement = fframes::SampleArrangement {
+            tracks: vec![fframes::SampleLane {
+                id: "a".into(),
+                name: "A".into(),
+                state: Default::default(),
+                regions: vec![],
+            }],
+            ..Default::default()
+        };
+        let mut m = studio().with_arrangement(Some(&arrangement)).unwrap();
+        m.arrangement.tracks[0].regions = [
+            ("touch-in", 0., 1.),
+            ("over-in", 0.5, 1.),
+            ("inside", 1., 1.),
+            ("span", 0., 3.),
+            ("over-out", 1.5, 1.),
+            ("touch-out", 2., 1.),
+        ]
+        .map(|(id, start, duration)| fframes::SampleRegion {
+            id: id.into(),
+            start,
+            duration,
+            sample: "sample".into(),
+            mix: Default::default(),
+        })
+        .to_vec();
+        m.cycle_range = Some(1.0..2.0);
+        m.selection.insert("other-track".into());
+        assert!(m.select_header_regions(0, true));
+        assert_eq!(
+            m.selection,
+            ["over-in", "inside", "span", "over-out"]
+                .map(String::from)
+                .into()
+        );
+        assert!(m.select_header_regions(0, false));
+        assert_eq!(m.selection.len(), 6);
+        m.cycle_range = Some(4.0..5.0);
+        assert!(m.select_header_regions(0, true));
+        assert!(m.selection.is_empty());
+    }
     #[test]
     fn active_track_is_independent_of_marquee_selection_and_lane_view() {
         let lane = |id: &str| fframes::SampleLane {

@@ -1125,6 +1125,15 @@ impl<'s, 'media> App<'s, 'media> {
         self.seek_to(frame, false);
     }
 
+    fn select_track_header(&mut self, row: usize) {
+        self.select_track(row);
+        let s = &mut self.config.studio;
+        if !s.select_header_regions(row, self.cycle_enabled) {
+            return;
+        }
+        (self.config.on_selection)(&s.arrangement, &s.selection);
+    }
+
     fn select_track(&mut self, row: usize) {
         self.config.studio.select_track(row);
         if let Some(layout) = self
@@ -1914,7 +1923,7 @@ impl<'s, 'media> App<'s, 'media> {
                 }
                 let _ = self.set_track_state(&id, patch);
             }
-            Some(Control::TrackHeader(row)) => self.select_track(row),
+            Some(Control::TrackHeader(row)) => self.select_track_header(row),
             Some(Control::FollowPlayhead) => {
                 self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
             }

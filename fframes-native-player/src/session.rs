@@ -553,6 +553,10 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         playing: bool,
     },
+    /// Select this track and its regions in Regions or Tracks, limited to overlaps when Cycle is enabled.
+    SelectTrackRegions {
+        track: String,
+    },
     /// Replace the selection with these region IDs; no IDs clears it.
     SelectRegions {
         ids: Vec<String>,
