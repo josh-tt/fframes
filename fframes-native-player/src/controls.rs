@@ -60,6 +60,7 @@ pub(crate) enum Control {
     MediaPlacement(usize, usize),
     RegionProperty(usize),
     TrackHeader(usize),
+    TrackString(usize),
     TrackName,
     SectionName,
     SectionStart,

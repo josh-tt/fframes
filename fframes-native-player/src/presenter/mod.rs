@@ -43,6 +43,7 @@ trait WindowTarget {
 // the context and the device.
 pub(crate) struct Presenter {
     pub studio_layout: Option<StudioLayout>,
+    string_hits: StringHits,
     mix_shader: Option<fframes_skia_renderer::skia_safe::RuntimeEffect>,
     render_cache: RenderCache,
     target: Box<dyn WindowTarget>,
@@ -76,6 +77,7 @@ impl Presenter {
         );
 
         let mut presenter = Self {
+            string_hits: Default::default(),
             mix_shader: None,
             render_cache: target.render_cache(),
             target,
@@ -161,6 +163,7 @@ impl Presenter {
         }
         let pixel_scale = self.window.scale_factor() as f32;
         let Self {
+            string_hits,
             mix_shader,
             render_cache,
             target,
@@ -172,6 +175,7 @@ impl Presenter {
         } = self;
 
         target.present(&mut |canvas| {
+            string_hits.lines.clear();
             let studio = controls.motion.studio;
             let view = studio_layout.as_ref();
             canvas.clear(mix(Color::BLACK, STUDIO_MATTE, studio));
@@ -190,6 +194,15 @@ impl Presenter {
                         canvas,
                         picture,
                         &model.state.string_levels,
+                        model.active_arrangement_track().and_then(|active| {
+                            model
+                                .arrangement
+                                .tracks
+                                .iter()
+                                .position(|t| t.id == active.id)
+                        }),
+                        string_hits,
+                        pixel_scale,
                         controls.frame as f32 / controls.fps.max(1) as f32,
                     );
                 } else if model.state.mix_visualizer
@@ -365,7 +378,15 @@ mod visualizer_tests {
 }
 
 /// One fixed-end string per arrangement track in header order, left to right.
-fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32) {
+fn draw_track_strings(
+    canvas: &Canvas,
+    area: Rect,
+    levels: &[f32],
+    selected: Option<usize>,
+    hits: &mut StringHits,
+    pixel_scale: f32,
+    seconds: f32,
+) {
     use fframes_skia_renderer::skia_safe::{Paint, PathBuilder, paint::Style};
     canvas.save();
     canvas.clip_rect(area, None, false);
@@ -376,6 +397,10 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
     let pitch = area.width() * 0.92 / n;
     let top = area.top + area.height() * 0.12;
     let length = area.height() * 0.73;
+    hits.top = top;
+    hits.length = length;
+    hits.dot_y = top + length + area.height() * 0.045;
+    hits.reach = (pitch * 0.5).min(pixel_scale * 10.).max(pixel_scale * 3.);
     ink.set_anti_alias(true);
     ink.set_style(Style::Stroke);
     for (i, &peak) in levels.iter().enumerate() {
@@ -392,6 +417,7 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
         ));
         let width = (area.height() * 0.003).clamp(1., 4.) * (1. + v * 0.8);
         ink.set_stroke_width(width);
+        hits.lines.push([x; 33]);
         if v < 0.005 {
             canvas.draw_line((x, top), (x, top + length), &ink);
             continue;
@@ -404,6 +430,7 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
             let u = j as f32 / 32.;
             let a = u * std::f32::consts::PI;
             let dx = amp * (a.sin() * phase.sin() + 0.38 * (2. * a).sin() * (phase * 1.53).sin());
+            hits.lines[i][j] = x + dx;
             path.line_to((x + dx, top + length * u));
         }
         let path = path.detach();
@@ -417,5 +444,87 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
         ink.set_stroke_width(width);
         canvas.draw_path(&path, &ink);
     }
+    if let Some(i) = selected.and_then(|i| hits.lines.get(i)) {
+        ink.set_style(Style::Fill);
+        ink.set_color(Color::from_rgb(248, 244, 225));
+        canvas.draw_circle(
+            (i[0], hits.dot_y),
+            (pitch * 0.32).clamp(1.5 * pixel_scale, 3.3 * pixel_scale),
+            &ink,
+        );
+    }
     canvas.restore();
+}
+
+/// Geometry of the presented frame in device pixels, including vibrating strings.
+#[derive(Default)]
+struct StringHits {
+    lines: Vec<[f32; 33]>,
+    top: f32,
+    length: f32,
+    dot_y: f32,
+    reach: f32,
+}
+impl StringHits {
+    fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+        if self.length <= 0. || y < self.top - self.reach || y > self.dot_y + self.reach {
+            return None;
+        }
+        let u = ((y - self.top) / self.length).clamp(0., 1.) * 32.;
+        let j = (u as usize).min(31);
+        self.lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let center = line[j] + (line[j + 1] - line[j]) * (u - j as f32);
+                (i, (x - center).abs())
+            })
+            .filter(|(_, d)| *d <= self.reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+}
+impl Presenter {
+    pub(crate) fn string_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.string_hits.nearest(x, y)
+    }
+}
+
+#[cfg(test)]
+mod string_selection_tests {
+    use super::*;
+    use fframes_skia_renderer::skia_safe::surfaces;
+    #[test]
+    fn dot_and_hit_targets_follow_the_rendered_picture() {
+        let mut surface = surfaces::raster_n32_premul((640, 320)).unwrap();
+        let area = Rect::from_xywh(80., 16., 480., 280.);
+        let mut hits = StringHits::default();
+        for selected in [1, 0] {
+            hits.lines.clear();
+            draw_track_strings(
+                surface.canvas(),
+                area,
+                &[0., 0.9, 0.],
+                Some(selected),
+                &mut hits,
+                1.,
+                0.8,
+            );
+            let pixels = surface.peek_pixels().unwrap();
+            for (i, line) in hits.lines.iter().enumerate() {
+                let x = line[0];
+                let y = hits.dot_y;
+                assert_eq!(hits.nearest(x, y), Some(i));
+                assert_eq!(
+                    pixels.get_color((x as i32, y as i32)).r() > 220,
+                    i == selected
+                );
+                assert_eq!(
+                    hits.nearest(line[16], hits.top + hits.length * 0.5),
+                    Some(i)
+                );
+            }
+            assert_eq!(hits.nearest(area.left, 0.), None);
+        }
+    }
 }

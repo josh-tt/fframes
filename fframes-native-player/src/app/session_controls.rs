@@ -658,11 +658,7 @@ impl App<'_, '_> {
                 self.seek_seconds(seconds, self.clock.is_playing());
             }
             SelectTrackRegions { track } => {
-                if studio.view_mode() == crate::studio::TimelineViewMode::PackedLanes {
-                    return Err("Select a track in Regions or Tracks view".into());
-                }
-                let row = studio.row_for_track(&track).ok_or("Unknown track")?;
-                self.select_track_header(row);
+                self.select_track_by_id_with_regions(&track)?;
             }
             SelectRegions { ids } => {
                 let ids: std::collections::BTreeSet<_> = ids.into_iter().collect();

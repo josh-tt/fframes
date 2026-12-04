@@ -1156,6 +1156,23 @@ impl<'s, 'media> App<'s, 'media> {
         self.seek_to(frame, false);
     }
 
+    fn select_track_by_id_with_regions(&mut self, id: &str) -> Result<(), String> {
+        let s = &mut self.config.studio;
+        if !s.arrangement.tracks.iter().any(|t| t.id == id) {
+            return Err("Unknown track".into());
+        }
+        if s.row_for_track(id).is_none() {
+            s.select_lane_view(crate::studio::TimelineViewMode::Regions);
+            self.refresh_lane_view();
+        }
+        let row = self
+            .config
+            .studio
+            .row_for_track(id)
+            .ok_or("No arrangement row for track")?;
+        self.select_track_header(row);
+        Ok(())
+    }
     fn select_track_header(&mut self, row: usize) {
         self.select_track(row);
         let s = &mut self.config.studio;
@@ -1401,7 +1418,9 @@ impl<'s, 'media> App<'s, 'media> {
         if self.studio_open
             && let Some(layout) = self.studio_layout()
         {
-            return layout.hit(point, &self.config.studio);
+            return layout
+                .hit(point, &self.config.studio)
+                .or_else(|| self.string_under_cursor());
         }
         if self.controls_visible
             && let Some(control) = self
@@ -1413,9 +1432,21 @@ impl<'s, 'media> App<'s, 'media> {
             return Some(control);
         }
         let layout = self.studio_layout()?;
-        (self.controls_visible && layout.focus_hit(point)).then_some(Control::Focus)
+        (self.controls_visible && layout.focus_hit(point))
+            .then_some(Control::Focus)
+            .or_else(|| self.string_under_cursor())
     }
 
+    fn string_under_cursor(&self) -> Option<Control> {
+        let s = &self.config.studio;
+        if !s.state.mix_visualizer || !s.state.string_style || s.file_menu {
+            return None;
+        }
+        self.presenter
+            .as_ref()?
+            .string_at(self.cursor.x as f32, self.cursor.y as f32)
+            .map(Control::TrackString)
+    }
     fn seek_to_cursor(&mut self) {
         let Some(presenter) = &self.presenter else {
             return;
@@ -1642,7 +1673,12 @@ impl<'s, 'media> App<'s, 'media> {
         self.config.studio.metadata_input = None;
         if matches!(
             control,
-            Some(Control::TrackHeader(_) | Control::Region(..) | Control::RegionMarquee)
+            Some(
+                Control::TrackString(_)
+                    | Control::TrackHeader(_)
+                    | Control::Region(..)
+                    | Control::RegionMarquee
+            )
         ) {
             self.config.studio.selected_section = None;
         }
@@ -1664,7 +1700,11 @@ impl<'s, 'media> App<'s, 'media> {
         );
         self.track_list_focused = matches!(
             control,
-            Some(Control::TrackHeader(_) | Control::ToggleSelectedTrackHeight)
+            Some(
+                Control::TrackString(_)
+                    | Control::TrackHeader(_)
+                    | Control::ToggleSelectedTrackHeight
+            )
         );
         self.pressed = control.filter(|control| {
             matches!(
@@ -1959,6 +1999,18 @@ impl<'s, 'media> App<'s, 'media> {
                     Lock => patch.locked = Some(!track.state.locked),
                 }
                 let _ = self.set_track_state(&id, patch);
+            }
+            Some(Control::TrackString(i)) => {
+                if let Some(id) = self
+                    .config
+                    .studio
+                    .arrangement
+                    .tracks
+                    .get(i)
+                    .map(|t| t.id.clone())
+                {
+                    let _ = self.select_track_by_id_with_regions(&id);
+                }
             }
             Some(Control::TrackHeader(row)) => self.select_track_header(row),
             Some(Control::FollowPlayhead) => {
