@@ -58,7 +58,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | --- | --- |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
 | `get-agent-chat` | Read the current project's transcript, pending messages, captured references, and undoable agent turn ID. |
-| `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan exposes only read tools. |
+| `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan can call only read tools. Its turn context includes the live Edit tool schemas so it can flag unsupported steps before Implement. |
 | `edit-queued-agent-message ID TEXT` | Update a pending message and resolve newly added references. |
 | `remove-queued-agent-message ID` | Remove a pending message. |
 | `stop-agent-turn` | Discard the active draft and pause the queue. |

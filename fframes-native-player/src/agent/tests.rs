@@ -80,3 +80,29 @@ fn interrupted_project_never_resumes_queued_edits_automatically() {
     assert_eq!(h.turns[0].status, "interrupted");
     assert_eq!(h.turns[1].status, "queued");
 }
+
+#[test]
+fn plans_see_the_actual_edit_schemas_without_exposing_write_tools() {
+    let song = song();
+    let edit = Draft::new(song.clone(), 5., false);
+    let mut plan = Draft::new(song.clone(), 5., true);
+    let schemas = Draft::edit_catalog();
+    assert_eq!(schemas, edit.catalog());
+    let readable = plan.catalog();
+    for schema in schemas.iter().filter(|schema| !readable.contains(schema)) {
+        let name = schema["name"].as_str().unwrap();
+        assert_eq!(
+            plan.call(
+                name,
+                &json!({"regions":["s"],"db":-3,"property":"pan","value":0.5})
+            )
+            .unwrap_err(),
+            "Plan is read-only"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(&song).unwrap(),
+        serde_json::to_value(&plan.song).unwrap()
+    );
+    assert!(plan.changes(&song).unwrap().is_empty());
+}

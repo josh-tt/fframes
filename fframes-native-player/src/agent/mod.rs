@@ -232,7 +232,13 @@ impl Chat {
             return Err("The song changed since this plan. Ask for an updated plan.".into());
         }
         let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"user":t.text,"assistant":t.answer,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
-        let input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
+        let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
+        if t.plan {
+            input["edit_mode_tools"] = json!(Draft::edit_catalog());
+            input["planning"] = json!(
+                "These are all tools available to Implement. Check each requested outcome against them. State unsupported steps explicitly before proposing executable steps. Plan itself is read-only."
+            );
+        }
         let draft = Arc::new(Mutex::new(Draft::new(song.clone(), duration, t.plan)));
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, events) = mpsc::channel();

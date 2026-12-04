@@ -23,6 +23,13 @@ impl Draft {
         }
     }
     pub fn catalog(&self) -> Vec<Value> {
+        Self::catalog_for_mode(self.plan)
+    }
+    /// The same schemas advertised by the Edit MCP endpoint, for Plan feasibility checks.
+    pub(super) fn edit_catalog() -> Vec<Value> {
+        Self::catalog_for_mode(false)
+    }
+    fn catalog_for_mode(read_only: bool) -> Vec<Value> {
         let string = json!({"type":"string"});
         let ids = json!({"type":"array","items":string,"minItems":1});
         let tool = |name: &str, description: &str, properties: Value, required: Value| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}});
@@ -40,14 +47,14 @@ impl Draft {
                 json!([]),
             ),
         ];
-        if !self.plan {
+        if !read_only {
             v.push(tool(
                 "adjust_region_gain",
                 "Change each region's existing gain by a relative dB amount",
                 json!({"regions":ids,"db":{"type":"number"}}),
                 json!(["regions", "db"]),
             ));
-            v.push(tool("set_region_property","Set an absolute region property on every target",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","start","duration","offset","fade_in","fade_out","muted","reverse"]},"value":{"type":["number","boolean"]}}),json!(["regions","property","value"])));
+            v.push(tool("set_region_property","Set an absolute property on existing regions by ID; preserves region count",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","start","duration","offset","fade_in","fade_out","muted","reverse"]},"value":{"type":["number","boolean"]}}),json!(["regions","property","value"])));
         }
         v
     }
