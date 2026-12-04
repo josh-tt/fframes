@@ -10,6 +10,7 @@ pub struct Draft {
     pub plan: bool,
     pub duration: f64,
     pub failed: bool,
+    pub copied_regions: bool,
 }
 impl Draft {
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
@@ -20,6 +21,7 @@ impl Draft {
             duration,
             plan,
             failed: false,
+            copied_regions: false,
         }
     }
     pub fn catalog(&self) -> Vec<Value> {
@@ -48,6 +50,8 @@ impl Draft {
             ),
         ];
         if !read_only {
+            let bar = json!({"type":"integer","minimum":1});
+            v.push(tool("copy_bars_as_regions", "Copy a range of complete bars across all tracks to a one-based destination bar. Places independent editable region copies on their original tracks, clips boundary overlaps, leaves existing material in place, and extends song duration to include the full range. One undo step for the turn. No bounce or new assets.", json!({"first_bar":bar,"last_bar_inclusive":bar,"destination_bar":bar}),json!(["first_bar","last_bar_inclusive","destination_bar"])));
             v.push(tool(
                 "adjust_region_gain",
                 "Change each region's existing gain by a relative dB amount",
@@ -94,6 +98,9 @@ impl Draft {
         result
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
+        if name == "copy_bars_as_regions" {
+            return self.copy_bars(a);
+        }
         if ids.is_empty()
             || self.song.selection_locked(ids, 0)
             || self
@@ -162,6 +169,64 @@ impl Draft {
         self.song = next;
         self.affected.extend(ids.iter().cloned());
         Ok(json!({"region_ids":ids}))
+    }
+    fn copy_bars(&mut self, args: &Value) -> Result<Value, String> {
+        let grid = self.song.music.ok_or("The project needs tempo and meter")?;
+        grid.validate()?;
+        let bar = |key: &str| {
+            args[key]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .ok_or("Expected a positive bar number")
+        };
+        let first = bar("first_bar")?;
+        let last = bar("last_bar_inclusive")?;
+        let dest = bar("destination_bar")?;
+        let start = f64::from(first - 1) * grid.bar();
+        let end = f64::from(last) * grid.bar();
+        let at = f64::from(dest - 1) * grid.bar();
+        if last < first || end > self.duration + 1e-8 {
+            return Err("Source bars must lie within the song".into());
+        }
+        let mut next = self.song.clone();
+        let mut ids = Vec::new();
+        for track in &mut next.tracks {
+            let mut copies = Vec::new();
+            for r in &track.regions {
+                let left = start.max(r.start);
+                let right = end.min(r.start + r.duration);
+                if right - left <= 1e-8 {
+                    continue;
+                }
+                if track.state.locked {
+                    return Err(format!("Track {} is locked", track.name));
+                }
+                let mut copy = r.clone();
+                copy.id = crate::projects::document::id();
+                copy.start = at + (left - start);
+                copy.duration = right - left;
+                let skipped = if r.mix.reverse {
+                    r.start + r.duration - right
+                } else {
+                    left - r.start
+                };
+                copy.mix.offset += skipped as f32 * r.mix.rate;
+                ids.push(copy.id.clone());
+                copies.push(copy);
+            }
+            track.regions.extend(copies);
+        }
+        if ids.is_empty() {
+            return Err("No regions overlap the source bars".into());
+        }
+        self.song = next;
+        self.duration = self.duration.max(at + (end - start));
+        self.affected.extend(ids.iter().cloned());
+        self.copied_regions = true;
+        Ok(
+            json!({"copied_regions":ids.len(),"destination_seconds":at,"duration_seconds":self.duration}),
+        )
     }
     pub fn changes(&self, live: &SampleArrangement) -> Result<Vec<RegionPosition>, String> {
         if self.failed {

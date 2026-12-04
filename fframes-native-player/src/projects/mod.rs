@@ -267,6 +267,19 @@ impl Workspace {
         r.arrangement = self.song()?.doc.translate(arr, true)?;
         self.edit(r)
     }
+    pub(crate) fn save_agent_copy(
+        &mut self,
+        arrangement: &SampleArrangement,
+        duration: f64,
+    ) -> Result<()> {
+        let mut revision = self.revision()?;
+        revision.arrangement = self.song()?.doc.translate(arrangement, true)?;
+        revision.duration = duration;
+        self.edit(revision)?;
+        // A structural edit changes the playback schedule and possibly the transport end.
+        self.reload = true;
+        Ok(())
+    }
     pub(crate) fn agent_undo(&self) -> Option<&str> {
         self.undo.last()?.agent_turn.as_deref()
     }

@@ -252,6 +252,8 @@ Strings shows the selected track number and name on the left and its sample at t
 
 ## Agent sidebar
 
+In Agent chat, ask to copy the first four bars of a section and place them after a particular bar. Plan can describe the edit without changing the song. Implement uses `copy_bars_as_regions` to copy placements across their original tracks. One Undo restores the prior placements and project end.
+
 Open **Agent** beside Media in the native landscape workspace. The local Codex or Claude CLI uses its existing login. Choose the provider in the composer, type a message and press Enter. Shift+Enter inserts a line break. Messages sent while busy are queued. Stop discards the current draft and pauses subsequent work. Plan is read-only until Implement starts a new turn.
 
 Use `@selected`, a track such as `@A1`, and `@cycle` to capture the current region IDs, track ID, and marked seconds when sending. A reference survives later selection changes. Changed or removed targets can cause the edit to be refused. Each completed edit is one project undo step. The transcript and queue are saved in AgentChat.json beside Project.json. Opening a project never automatically resumes its pending messages.

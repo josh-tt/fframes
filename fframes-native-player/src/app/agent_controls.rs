@@ -216,7 +216,16 @@ impl App<'_, '_> {
                     let draft = run.draft.lock().unwrap();
                     let changes = draft.changes(&self.config.studio.arrangement)?;
                     if !changes.is_empty() {
-                        if !self.commit_arrangement(draft.song.clone(), changes) {
+                        if draft.copied_regions {
+                            self.config
+                                .studio
+                                .workspace
+                                .as_ref()
+                                .unwrap()
+                                .lock()
+                                .unwrap()
+                                .save_agent_copy(&draft.song, draft.duration)?;
+                        } else if !self.commit_arrangement(draft.song.clone(), changes) {
                             return Err(self
                                 .region_save_error
                                 .clone()
@@ -249,10 +258,24 @@ impl App<'_, '_> {
                 }
             }
         }
-        if let Err(e) = chat.start(
-            &self.config.studio.arrangement,
-            self.config.studio.duration_seconds(),
-        ) {
+        let ready_duration = if chat.run.is_none()
+            && !chat.history.paused
+            && chat.history.turns.iter().any(|t| t.status == "queued")
+        {
+            self.config.studio.workspace.as_ref().and_then(|w| {
+                let w = w.lock().unwrap();
+                if w.reload {
+                    None
+                } else {
+                    w.song().ok().map(|song| song.doc.duration_seconds)
+                }
+            })
+        } else {
+            None
+        };
+        if let Some(duration) = ready_duration
+            && let Err(e) = chat.start(&self.config.studio.arrangement, duration)
+        {
             if let Some(t) = chat.history.turns.iter_mut().find(|t| t.status == "queued") {
                 t.status = "failed".into();
                 t.activity.push(e);

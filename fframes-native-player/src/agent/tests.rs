@@ -106,3 +106,40 @@ fn plans_see_the_actual_edit_schemas_without_exposing_write_tools() {
     );
     assert!(plan.changes(&song).unwrap().is_empty());
 }
+
+#[test]
+fn copied_bars_clip_source_offsets_and_preserve_originals() {
+    let mut s = song();
+    s.music = Some(Default::default());
+    // Bar 2 is [2, 4). Clip one second from the front and two from the back.
+    for (i, t) in s.tracks.iter_mut().enumerate() {
+        let r = &mut t.regions[0];
+        r.start = 1.;
+        r.duration = 5.;
+        r.mix.offset = 0.5;
+        r.mix.rate = 2.;
+        r.mix.reverse = i == 1;
+    }
+    let args = json!({"first_bar":2,"last_bar_inclusive":2,"destination_bar":4});
+    let mut d = Draft::new(s.clone(), 6., false);
+    d.call("copy_bars_as_regions", &args).unwrap();
+    assert_eq!(d.duration, 8.);
+    assert_eq!(d.changes(&s).unwrap().len(), 2);
+    for (i, t) in d.song.tracks.iter().enumerate() {
+        assert_eq!(
+            serde_json::to_value(&t.regions[0]).unwrap(),
+            serde_json::to_value(&s.tracks[i].regions[0]).unwrap()
+        );
+        let copy = &t.regions[1];
+        assert_ne!(copy.id, t.regions[0].id);
+        assert_eq!((copy.start, copy.duration), (6., 2.));
+        assert_eq!(copy.mix.offset, if i == 0 { 2.5 } else { 4.5 });
+    }
+    s.tracks[1].state.locked = true;
+    let mut d = Draft::new(s.clone(), 6., false);
+    assert!(d.call("copy_bars_as_regions", &args).is_err());
+    assert_eq!(
+        serde_json::to_value(d.song).unwrap(),
+        serde_json::to_value(s).unwrap()
+    );
+}

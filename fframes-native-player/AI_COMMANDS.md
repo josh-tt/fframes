@@ -52,6 +52,8 @@ The [host](../examples/signal-lab/examples/metro_contact_regions.rs) registers t
 
 The table below lists the live commands exposed by Metro Contact. Each row is a command following `session`. Uppercase words are arguments. Boolean setters take `true` or `false`. Use stable IDs from readback for edits. Row numbers depend on the current view.
 
+The Agent tool `copy_bars_as_regions(first_bar, last_bar_inclusive, destination_bar)` copies whole bars as independently editable placements across the original tracks. Bars are one-based. Existing destination material plays alongside the copies. The tool clips regions at the source boundaries, preserves their mix settings, and extends the project through the entire copied range, including trailing silence. A participating locked track rejects the whole turn. Undo and redo include the project duration. Plan can inspect this schema. Implement can execute it.
+
 ### Read the session
 
 | Invocation | Result |
