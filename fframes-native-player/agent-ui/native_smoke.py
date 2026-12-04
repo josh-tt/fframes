@@ -45,5 +45,20 @@ with tempfile.TemporaryDirectory() as temp:
         session("--session-id", token, "set-agent-pane", "false")
         assert not session("get-session-state")["agent_pane_open"]
     finally:
-        player.terminate()
+        if os.name == "nt" and player.poll() is None:
+            # Shut down this disposable player's WebView2 children before removing its profile.
+            subprocess.run(["taskkill", "/PID", str(player.pid), "/T", "/F"], check=True)
+        else:
+            player.terminate()
         player.wait(timeout=10)
+        if os.name == "nt":
+            import shutil
+            profile = root / "Prefs" / "AgentWebView"
+            until_cleanup = time.monotonic() + 20
+            while profile.exists():
+                try:
+                    shutil.rmtree(profile)
+                except PermissionError:
+                    if time.monotonic() >= until_cleanup:
+                        raise
+                    time.sleep(.25)
