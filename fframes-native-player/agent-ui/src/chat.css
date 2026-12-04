@@ -35,25 +35,9 @@ aside {
   max-height: 7rem;
   overflow: auto;
 }
-.popup,
-.suggest {
+.popup {
   max-height: min(18rem, 60vh);
   overflow: auto;
-}
-.suggest {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  z-index: 1;
-  display: grid;
-  padding: 0.25rem;
-  border-radius: var(--radius);
-  background: var(--popover);
-  border: 1px solid var(--border);
-}
-.suggest .chosen {
-  background: var(--accent);
-  color: var(--accent-foreground);
 }
 .popup label {
   display: grid;

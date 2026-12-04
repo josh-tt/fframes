@@ -21,7 +21,11 @@ import {
   CodeBlockCopyButton,
   CodeBlockContent,
 } from "@/components/ui/code-block";
-import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
+import {
+  Message,
+  MessageContent,
+  MessageFooter,
+} from "@/components/ui/message";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import {
   InputGroup,
@@ -30,7 +34,11 @@ import {
   InputGroupTextarea,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -47,6 +55,7 @@ import {
   TraceCollapsibleContent,
 } from "@/components/ui/trace";
 import { Marker, MarkerContent } from "@/components/ui/marker";
+import { Item } from "@/components/ui/item";
 import { Button } from "@/components/ui/button";
 const send = (command, args = {}) =>
   window.ipc.postMessage(JSON.stringify({ command, ...args }));
@@ -213,6 +222,12 @@ function App() {
           .filter(v => v.toLowerCase().startsWith(word.toLowerCase()))
           .slice(0, 8)
       : [];
+  useLayoutEffect(() => {
+    if (matches.length)
+      document
+        .getElementById(`mention-option-${choice % matches.length}`)
+        ?.scrollIntoView({ block: "nearest" });
+  }, [choice, matches.length]);
   function insert(v) {
     let end = ta.current?.selectionStart ?? text.length;
     let from = word ? end - word.length : end;
@@ -417,16 +432,30 @@ function App() {
               </Button>
             </small>
           )}
-          {hint && word && (
-            <div className="suggest">
+          {matches.length > 0 && (
+            <div
+              id="mention-options"
+              role="listbox"
+              aria-label="References"
+              className="absolute bottom-full left-0 z-10 mb-1 grid max-h-[min(18rem,45vh)] w-56 max-w-full overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10"
+            >
               {matches.map((v, i) => (
-                <Button
-                  className={i === choice ? "chosen" : ""}
+                <Item
                   key={v}
+                  size="xs"
+                  role="option"
+                  id={`mention-option-${i}`}
+                  aria-selected={i === choice % matches.length}
+                  className="cursor-pointer flex-nowrap gap-2 rounded-lg px-2 py-1 text-left aria-selected:bg-accent aria-selected:text-accent-foreground"
+                  onPointerMove={() => choose(i)}
+                  onMouseDown={e => e.preventDefault()}
                   onClick={() => insert(v)}
                 >
-                  {v}
-                </Button>
+                  <span>{v.split(" ")[0]}</span>
+                  <span className="truncate text-muted-foreground">
+                    {v.split(" ").slice(1).join(" ")}
+                  </span>
+                </Item>
               ))}
             </div>
           )}
@@ -434,6 +463,14 @@ function App() {
             className="min-h-14 max-h-32 p-3 text-sm"
             ref={ta}
             aria-label="Message"
+            aria-autocomplete="list"
+            aria-controls={matches.length ? "mention-options" : undefined}
+            aria-activedescendant={
+              matches.length
+                ? `mention-option-${choice % matches.length}`
+                : undefined
+            }
+            onBlur={() => setHint(false)}
             placeholder={busy ? "Queue a message…" : "Ask about your song…"}
             value={text}
             onChange={e => {
@@ -454,7 +491,7 @@ function App() {
                   );
                   return;
                 }
-                if (e.key === "Tab") {
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
                   e.preventDefault();
                   insert(matches[choice % matches.length]);
                   return;
@@ -528,7 +565,11 @@ function App() {
                   </span>
                   <ChevronDown />
                 </PopoverTrigger>
-                <PopoverContent side="top" align="end" className="popup max-w-[calc(100vw-1rem)]">
+                <PopoverContent
+                  side="top"
+                  align="end"
+                  className="popup max-w-[calc(100vw-1rem)]"
+                >
                   <label>
                     Provider
                     <select

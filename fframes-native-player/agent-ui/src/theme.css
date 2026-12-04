@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "../../../ui-lab/src/preset.css";
-@source "../../../ui-lab/src/components/ui/{message,bubble,input-group,input,textarea,button,dropdown-menu,popover,trace,marker,collapsible,code-block}.tsx";
+@source "../../../ui-lab/src/components/ui/{message,bubble,item,separator,input-group,input,textarea,button,dropdown-menu,popover,trace,marker,collapsible,code-block}.tsx";
 @source "./chat.jsx";
 @source "../node_modules/streamdown/dist/*.js";

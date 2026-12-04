@@ -42,6 +42,23 @@ for (const width of [260, 420])
         exact: true,
       });
       await page.getByRole("button", { name: "Plan", exact: true }).click();
+      await message.fill("@");
+      const options = page.getByRole("listbox", { name: "References" });
+      await message.press("ArrowDown");
+      await expect(options.getByRole("option", { selected: true })).toHaveText(
+        "@cycle"
+      );
+      await message.press("Enter");
+      await expect(message).toHaveValue("@cycle ");
+      await expect(options).toHaveCount(0);
+      await message.fill("@A");
+      await options.getByRole("option", { name: /A2.*Snare/ }).click();
+      await expect(message).toHaveValue("@A2 ");
+      await message.fill("@");
+      await message.press("Escape");
+      await expect(options).toHaveCount(0);
+      await message.fill("@unknown");
+      await expect(options).toHaveCount(0);
       await message.fill("inspect @A");
       await message.press("Tab");
       await expect(message).toHaveValue("inspect @A1 ");
