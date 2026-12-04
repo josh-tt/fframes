@@ -4,6 +4,7 @@ on:
     paths:
       - 'fframes-native-player/**'
       - 'examples/signal-lab/src/projects_main.rs'
+      - 'examples/signal-lab/build.rs'
       - '.github/workflows/portable-projects.yml'
   workflow_dispatch:
     inputs:
