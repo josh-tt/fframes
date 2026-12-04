@@ -141,6 +141,9 @@ impl FileCache {
         });
         let conn = Connection::open(&path).map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
+        if analysis {
+            super::matching::index::init(&conn).map_err(|e| e.to_string())?;
+        }
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, updates) = mpsc::channel();
         let running = Arc::new(std::sync::Mutex::new(None));
@@ -350,17 +353,24 @@ fn process(
         let sig = serde_json::to_string(&stamp).unwrap();
         let saved: Option<(i32, String)> = conn
             .query_row(
-                "SELECT version,data FROM records WHERE library=? AND path=? AND stamp=?",
+                if analysis { "SELECT r.version,CASE WHEN m.path IS NULL THEN r.data ELSE '{}' END FROM records r LEFT JOIN match_files m USING(library,path,stamp,version) WHERE r.library=? AND r.path=? AND r.stamp=?" } else { "SELECT version,data FROM records WHERE library=? AND path=? AND stamp=?" },
                 params![key, p, sig],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(err)?;
+        if analysis && let Some((v, raw)) = &saved {
+            conn.prepare_cached(
+                "INSERT OR IGNORE INTO match_status VALUES(?,?,?,?,json_extract(?, '$.error'))",
+            )
+            .map_err(err)?
+            .execute(params![key, p, sig, v, raw])
+            .map_err(err)?;
+        }
         let cached = saved
             .and_then(|(v, s)| {
                 serde_json::from_str::<Record>(&s).ok().map(|mut r| {
                     r.stale_version = (v != version).then_some(v);
-                    r.analysis = None;
                     r
                 })
             })
@@ -424,7 +434,9 @@ fn process(
             r
         };
         // Keep progress in memory. Slice vectors stay in SQLite until explicitly requested.
-        record.analysis = None;
+        if analysis && let Some(data) = record.analysis.take() {
+            super::matching::index::store(conn, key, p, &sig, version, &data).map_err(err)?;
+        }
         rows.push((p.clone(), stamp, record));
         if rows.len() >= 64 || last.elapsed() > Duration::from_millis(150) {
             tx.send(Update::Rows(key.into(), std::mem::take(&mut rows)))

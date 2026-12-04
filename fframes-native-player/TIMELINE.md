@@ -201,3 +201,7 @@ Dragging region edges to trim is a potential future feature.
 ## Unresolved issues
 
 - [ ] Identify the source of an intermittent sharp click heard during playback and while idle. The user also heard it while watching Netflix and suspects Chrome. The cause remains unconfirmed. Metro Contact was paused during a subsequent check and sends silence while paused. If the issue recurs, check whether it persists with the preview closed. For clicks reproducible in Metro Contact, compare the passage with an offline render and record underruns with their timeline positions.
+
+## Library matching
+
+See [Find matching library files and hits](LIBRARY_MATCHES.md) for region source matching, interval audition and direct session commands.

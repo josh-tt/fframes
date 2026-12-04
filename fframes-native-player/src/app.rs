@@ -611,6 +611,7 @@ impl<'s, 'media> App<'s, 'media> {
             if w.auditioning.is_some() && !self.audition_output.is_some_and(|a| a.audition_active())
             {
                 w.auditioning = None;
+                w.match_audition = serde_json::Value::Null;
                 self.needs_redraw = true;
             }
         }
@@ -2062,6 +2063,93 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if kind == "match" {
+            let mut q = {
+                let w = self
+                    .config
+                    .studio
+                    .workspace
+                    .as_ref()
+                    .ok_or("No workspace")?
+                    .lock()
+                    .unwrap();
+                let s = &w
+                    .browser
+                    .as_ref()
+                    .ok_or("Open Libraries first")?
+                    .match_search;
+                let mut q = s["query"].clone();
+                q["criteria"] = s["criteria"].clone();
+                q
+            };
+            let v = value.trim();
+            match id {
+                "slice" | "radius" | "k" => {
+                    q[id] = if v.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        serde_json::from_str(v).map_err(|_| "Enter a number")?
+                    };
+                    if id == "slice" && !q["region"].is_null() {
+                        return Err("Region hits use the region source offset".into());
+                    }
+                }
+                "name" | "tag" => {
+                    q[id] = if v.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        serde_json::json!(v)
+                    }
+                }
+                "scope" => {
+                    q["song_pool"] = serde_json::json!(v == "song");
+                    q["track"] = serde_json::Value::Null;
+                    q["scope"] = serde_json::Value::Null;
+                    if let Some(track) = v.strip_prefix("track ") {
+                        q["track"] = serde_json::json!(track)
+                    } else if !v.is_empty() && v != "song" {
+                        q["scope"] = serde_json::json!(v)
+                    }
+                }
+                _ => {
+                    let ix = id
+                        .strip_prefix("rule-")
+                        .and_then(|i| i.parse::<usize>().ok());
+                    let a = q["criteria"].as_array_mut().ok_or("No criteria")?;
+                    if v == "remove" {
+                        a.remove(ix.ok_or("Select a rule first")?);
+                    } else {
+                        let parts = v.split_whitespace().collect::<Vec<_>>();
+                        if parts.len() < 2 {
+                            return Err("Enter: field direction [weight] [required] [threshold or min max], or remove".into());
+                        }
+                        let num = |s: &&str| s.parse::<f64>().map_err(|_| "Expected a number");
+                        let mut r = serde_json::json!({"field":parts[0],"direction":parts[1],"weight":parts.get(2).map(num).transpose()?.unwrap_or(1.),"required":parts.contains(&"required")});
+                        let nums = parts
+                            .iter()
+                            .skip(3)
+                            .filter(|s| **s != "required")
+                            .map(num)
+                            .collect::<Result<Vec<_>, _>>()?;
+                        if parts[1] == "range" {
+                            r["min"] = serde_json::json!(nums.first());
+                            r["max"] = serde_json::json!(nums.get(1))
+                        } else {
+                            r["threshold"] = serde_json::json!(nums.first())
+                        }
+                        if let Some(i) = ix {
+                            a[i] = r
+                        } else {
+                            a.push(r)
+                        }
+                    }
+                }
+            }
+            self.project_command(crate::session::SessionCommand::SetLibraryMatchSearch {
+                query: Some(q.to_string()),
+            })?;
+            return Ok(());
+        }
         let studio = &self.config.studio;
         if !studio.editable_arrangement {
             return Err("No editable arrangement".into());

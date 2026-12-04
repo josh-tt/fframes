@@ -4,6 +4,7 @@ mod file_analysis;
 mod file_metadata;
 mod flucoma_clients;
 pub mod library;
+pub mod matching;
 mod roll;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
@@ -37,6 +38,8 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub match_audition: Value,
+    pub matches: matching::Jobs,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
     pub pending: library::Pending,
@@ -91,6 +94,8 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            match_audition: Value::Null,
+            matches: Default::default(),
             analysis: if index_libraries {
                 file_metadata::FileCache::new(&prefs, true)?
             } else {
@@ -138,7 +143,14 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        !self.pending.is_empty() || self.metadata.jobs_pending > 0 || self.analysis.jobs_pending > 0
+        self.browser.as_ref().is_some_and(|b| {
+            matches!(
+                b.match_search["status"].as_str(),
+                Some("queued" | "running")
+            )
+        }) || !self.pending.is_empty()
+            || self.metadata.jobs_pending > 0
+            || self.analysis.jobs_pending > 0
     }
     fn recent_list(&mut self, list: Vec<Recent>) -> Result<()> {
         document::atomic(
@@ -161,6 +173,8 @@ impl Workspace {
         );
         list.truncate(10);
         self.recent_list(list)?;
+        self.match_audition = Value::Null;
+        self.matches = Default::default();
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;
@@ -351,6 +365,17 @@ pub(crate) enum MenuAction {
     ReplaceSongPool,
     ReplaceTrackPool,
     LibraryListen(usize),
+    MatchFile(usize),
+    MatchRegion(bool),
+    MatchBack,
+    MatchPreset(usize),
+    MatchToggle(&'static str),
+    MatchText(&'static str),
+    MatchCriteria(usize, &'static str),
+    MatchAdd,
+    MatchResult(usize),
+    MatchPlay(&'static str),
+    MatchLabel,
     StopListen,
     InheritSongPool,
     ClearLibraryPool,

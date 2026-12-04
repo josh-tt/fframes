@@ -35,7 +35,11 @@ impl StudioLayout {
     }
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
-        let height = if b.pool_menu {
+        let height = if !b.match_search.is_null() {
+            (12 + b.match_search["criteria"].as_array().map_or(0, Vec::len) * 2
+                + b.match_search["results"].as_array().map_or(0, Vec::len)) as f32
+                * 27.
+        } else if b.pool_menu {
             (1 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
                 * 27.
         } else {
@@ -61,6 +65,208 @@ impl StudioLayout {
                 out.push((a, t, r))
             }
         };
+        if !b.match_search.is_null() {
+            let state = &b.match_search;
+            let q = &state["query"];
+            let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+            let edit = |key: &str, label: String| {
+                m.metadata_input
+                    .as_ref()
+                    .filter(|(k, id, _)| k == "match" && id == key)
+                    .map_or(label, |(_, _, s)| format!("{s}│"))
+            };
+            add(MatchBack, "‹ Back".into(), 8., top + 36., 49., 22.);
+            add(
+                MatchLabel,
+                format!(
+                    "{} {}",
+                    state["reference"]["source"]["path"]
+                        .as_str()
+                        .or(q["source"].as_str())
+                        .unwrap_or("Region source")
+                        .split('/')
+                        .next_back()
+                        .unwrap_or(""),
+                    state["reference"]["slice"]
+                        .as_u64()
+                        .map_or(String::new(), |i| format!("hit {}", i + 1))
+                ),
+                60.,
+                top + 36.,
+                w - 68.,
+                22.,
+            );
+            for (i, s) in ["Similar", "Contrast", "Layer"].iter().enumerate() {
+                add(
+                    MatchPreset(i),
+                    format!(
+                        "{}{}",
+                        if text(&q["preset"]) == s.to_lowercase() {
+                            "✓ "
+                        } else {
+                            ""
+                        },
+                        s
+                    ),
+                    8. + i as f32 * (w - 16.) / 3.,
+                    top + 62.,
+                    (w - 16.) / 3. - 2.,
+                    22.,
+                )
+            }
+            for (i, s) in ["reference", "candidate", "together", "stop"]
+                .iter()
+                .enumerate()
+            {
+                add(
+                    MatchPlay(s),
+                    s.to_string(),
+                    8. + i as f32 * (w - 16.) / 4.,
+                    top + 88.,
+                    (w - 16.) / 4. - 1.,
+                    22.,
+                )
+            }
+            let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
+            let mut line = |a, t: String| {
+                if y + 25. > Self::LIBRARY_ROWS_TOP {
+                    add(a, t, 8., y, w - 16., 24.)
+                }
+                y += 27.;
+            };
+            line(
+                MatchLabel,
+                format!(
+                    "{} · {} matches",
+                    state["error"]
+                        .as_str()
+                        .unwrap_or(state["status"].as_str().unwrap_or("")),
+                    state["coverage"]["matched"].as_u64().unwrap_or(0)
+                ),
+            );
+            if let Some(results) = state["results"].as_array() {
+                for (i, r) in results.iter().enumerate() {
+                    let score = r["score"].as_f64().unwrap_or(0.);
+                    let it = &r["interval"];
+                    line(
+                        MatchResult(i),
+                        format!(
+                            "{}{}{} · {:.0}%{}",
+                            if b.match_selected == Some(i) {
+                                "✓ "
+                            } else {
+                                ""
+                            },
+                            it["source"]["path"]
+                                .as_str()
+                                .unwrap_or("")
+                                .split('/')
+                                .next_back()
+                                .unwrap_or(""),
+                            it["slice"]
+                                .as_u64()
+                                .map_or(String::new(), |i| format!(" #{}", i + 1)),
+                            score * 100.,
+                            if r["audition_available"] == false {
+                                " · offline"
+                            } else {
+                                ""
+                            }
+                        ),
+                    );
+                    if b.match_selected == Some(i) {
+                        let why = r["contributions"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|c| {
+                                format!(
+                                    "{} {:.2}",
+                                    text(&c["field"]),
+                                    c["preference_score"].as_f64().unwrap_or(0.)
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        line(MatchLabel, why);
+                    }
+                }
+            }
+            line(
+                MatchToggle("hits"),
+                format!(
+                    "Candidates · {}",
+                    if q["hits"]
+                        .as_bool()
+                        .unwrap_or(!q["slice"].is_null() || q["source_hit"] == true)
+                    {
+                        "Hits"
+                    } else {
+                        "Files"
+                    }
+                ),
+            );
+            for (k, label) in [
+                ("slice", "Source hit index (0-based)"),
+                ("scope", "Scope (folder, track ID, or song)"),
+                ("k", "Result count"),
+                ("radius", "Distance limit"),
+                ("tag", "Embedded tag contains"),
+                ("name", "Path contains"),
+            ] {
+                line(
+                    MatchText(k),
+                    edit(
+                        k,
+                        format!(
+                            "{label} · {}",
+                            if q[k].is_null() {
+                                "—".into()
+                            } else {
+                                q[k].as_str()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| q[k].to_string())
+                            }
+                        ),
+                    ),
+                )
+            }
+            for (k, label) in [
+                ("use_analysis", "Use audio analysis"),
+                ("use_metadata", "Use embedded metadata"),
+                ("use_names", "Use path hints"),
+            ] {
+                line(
+                    MatchToggle(k),
+                    format!("{label} · {}", if q[k] == true { "On" } else { "Off" }),
+                )
+            }
+            if let Some(rs) = state["criteria"].as_array() {
+                for (i, r) in rs.iter().enumerate() {
+                    line(
+                        MatchCriteria(i, "direction"),
+                        format!("{} · {}", text(&r["field"]), text(&r["direction"])),
+                    );
+                    line(
+                        MatchCriteria(i, "edit"),
+                        edit(
+                            &format!("rule-{i}"),
+                            format!(
+                                "Edit rule · {} · weight {}",
+                                if r["required"] == true {
+                                    "required"
+                                } else {
+                                    "preferred"
+                                },
+                                r["weight"]
+                            ),
+                        ),
+                    );
+                }
+            }
+            line(MatchAdd, edit("add", "Add criterion…".into()));
+            return out;
+        }
         let speaker = Self::media_speaker_rect(p, false);
         let register_x = (speaker.left - 28.).min(80.);
         add(
@@ -204,6 +410,22 @@ impl StudioLayout {
                     );
                 } else {
                     add(
+                        MatchFile(i),
+                        "Match…".into(),
+                        x + col - 50.,
+                        y + if b.layout == crate::projects::library::LibraryLayout::Grid {
+                            29.
+                        } else {
+                            23.
+                        },
+                        43.,
+                        if b.layout == crate::projects::library::LibraryLayout::Grid {
+                            21.
+                        } else {
+                            16.
+                        },
+                    );
+                    add(
                         LibraryImport(i),
                         "Import".into(),
                         x + col - 50.,
@@ -229,7 +451,11 @@ impl StudioLayout {
         ui.fill(p, SURFACE);
         Self::draw_media_title(
             ui,
-            "Libraries",
+            if b.match_search.is_null() {
+                "Libraries"
+            } else {
+                "Library matches"
+            },
             top,
             (Self::media_speaker_rect(p, false).left - 28.).min(80.),
         );
@@ -237,7 +463,11 @@ impl StudioLayout {
         for (a, label, r) in self.library_widgets(m, b) {
             let header = matches!(
                 a,
-                LibraryRegister
+                MatchBack
+                    | MatchLabel
+                    | MatchPreset(_)
+                    | MatchPlay(_)
+                    | LibraryRegister
                     | LibraryLayout(_)
                     | LibrarySearch
                     | StopListen
@@ -353,7 +583,7 @@ impl StudioLayout {
             }
             ui.canvas.restore();
         }
-        if !b.pool_menu && b.entries.is_empty() {
+        if b.match_search.is_null() && !b.pool_menu && b.entries.is_empty() {
             ui.text(
                 if !b.query.is_empty() {
                     "No matches"

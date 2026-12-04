@@ -177,6 +177,12 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Effective pool with its origin, subfolders, local approval and availability. |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
+| `find-library-matches QUERY_JSON` | Queue an independent cached search and return its request ID. |
+| `get-library-matches ID` | Read progress, effective criteria, coverage, results, and explanations. |
+| `cancel-library-matches ID` | Cancel this request. |
+| `set-library-match-search [QUERY_JSON]` | Start or replace the Libraries panel search. Omit the query to go back. |
+| `select-library-match-result` | Select a zero-based result from the visible search by request ID and index. Leaves audition unchanged. |
+| `audition-library-match ID MODE [--result INDEX]` | Play reference, candidate, together, or stop. Result indices start at zero. |
 | `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible indexed paths and embedded tag values. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
 | `set-media-tab TAB` | Open libraries or project, preserving browser context. |

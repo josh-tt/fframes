@@ -69,6 +69,8 @@ impl App<'_, '_> {
             GetProject
             | GetLibrarySampleMetadata { .. }
             | GetLibraryAnalysisCapabilities
+            | FindLibraryMatches { .. }
+            | GetLibraryMatches { .. }
             | GetLibrarySampleAnalysis { .. }
             | ListLibraries
             | GetLibraryBrowser
@@ -91,12 +93,18 @@ impl App<'_, '_> {
             GetProject
             | GetLibrarySampleMetadata { .. }
             | GetLibraryAnalysisCapabilities
+            | FindLibraryMatches { .. }
+            | GetLibraryMatches { .. }
             | GetLibrarySampleAnalysis { .. }
             | ListLibraries
             | GetLibraryBrowser
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
+            | SelectLibraryMatchResult { .. }
+            | CancelLibraryMatches { .. }
+            | SetLibraryMatchSearch { .. }
+            | AuditionLibraryMatch { .. }
             | SetMediaTab { .. }
             | SetLibraryViewport { .. }
             | NavigateLibraryFolder { .. }

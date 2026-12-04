@@ -311,7 +311,7 @@ impl Workspace {
         if updated {
             let _ = self.refresh_browser();
         }
-        updated
+        self.refresh_match() || updated
     }
     pub fn tree(&self) -> Vec<Source> {
         let mut tree = vec![];
@@ -719,6 +719,10 @@ pub enum LibraryLayout {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    pub match_search: Value,
+    pub match_selected: Option<usize>,
+    #[serde(skip)]
+    pub match_saved_scroll: f32,
     pub track: Option<String>,
     pub query: String,
     pub location: Option<Source>,

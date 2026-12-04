@@ -1,5 +1,8 @@
 # Portable song projects
 
+See [Find matching library files and hits](LIBRARY_MATCHES.md) for the Libraries browser and live search commands.
+
+
 Build the native player with `cargo build --release -p signal-lab --bin fframes-projects`. Launch `fframes-projects` to see New Project, Open Project and the ten most recently opened songs. Pass a project folder or its Project.json to open it directly. On macOS and Windows, **File → Project Chooser…** returns to the list. **File → Open Recent** opens a song directly. Opening another song reuses the project window and starts the new song paused.
 
 ## First song

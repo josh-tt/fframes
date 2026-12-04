@@ -1,6 +1,6 @@
 # Plan for FluCoMa access and library search
 
-**Proposed, 2026-12-04.** No commands in this plan have shipped unless explicitly identified as existing. This continues the [completed library analysis plan](LIBRARY_ANALYSIS_PLAN.md). The [measurement inventory](FLUCOMA.md) describes the current analyzer and lists the public FluCoMa objects by family.
+**Phase 2 implementation, 2026-12-04.** See [Library matches](LIBRARY_MATCHES.md) for available operations, verification and remaining scale checks. No commands in this plan have shipped unless explicitly identified as existing. This continues the [completed library analysis plan](LIBRARY_ANALYSIS_PLAN.md). The [measurement inventory](FLUCOMA.md) describes the current analyzer and lists the public FluCoMa objects by family.
 
 ## What users and AI should be able to do
 

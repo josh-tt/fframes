@@ -149,7 +149,7 @@ impl StudioLayout {
                     out.push((HeaderRollMenu(i), "…".into(), menu));
                     out.push((HeaderDice(i), String::new(), dice));
                     if m.roll_menu == Some(i) {
-                        let y = (menu.bottom + 1.).min(self.timeline.bottom - 131.).max(0.);
+                        let y = (menu.bottom + 1.).min(self.timeline.bottom - 183.).max(0.);
                         let source = host
                             .lock()
                             .unwrap()
@@ -167,6 +167,8 @@ impl StudioLayout {
                             (RollSelected(i), "Roll Selected Regions"),
                             (RollAll(i), "Roll Entire Track"),
                             (HeaderLibraries(i), "Sample Libraries…"),
+                            (MatchRegion(false), "Match region’s source file…"),
+                            (MatchRegion(true), "Match source hit at region start…"),
                             (
                                 TrackRollSource(i, Source::AssignedPool),
                                 &choice(Source::AssignedPool),
@@ -264,7 +266,11 @@ impl StudioLayout {
                         p.y >= Self::LIBRARY_ROWS_TOP
                             || matches!(
                                 a,
-                                MenuAction::LibraryRegister
+                                MenuAction::MatchBack
+                                    | MenuAction::MatchPreset(_)
+                                    | MenuAction::MatchLabel
+                                    | MenuAction::MatchPlay(_)
+                                    | MenuAction::LibraryRegister
                                     | MenuAction::LibraryLayout(_)
                                     | MenuAction::LibrarySearch
                                     | MenuAction::StopListen

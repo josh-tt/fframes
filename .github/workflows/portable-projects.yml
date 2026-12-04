@@ -6,6 +6,11 @@ on:
       - 'examples/signal-lab/src/projects_main.rs'
       - '.github/workflows/portable-projects.yml'
   workflow_dispatch:
+    inputs:
+      match_scale:
+        description: Run the million-file and ten-million-hit benchmark
+        type: boolean
+        default: false
 jobs:
   windows:
     runs-on: windows-latest
@@ -37,6 +42,11 @@ jobs:
           install_lavapipe: true
 
       - uses: actions-rust-lang/setup-rust-toolchain@v1
-      - run: cargo test -p fframes_native_player --lib projects::file_analysis::tests
+      - run: cargo test -p fframes_native_player --lib projects::
       - run: cargo test -p fframes_native_player --test portable_projects --test command_reference
       - run: cargo build -p signal-lab --bin fframes-projects
+      - name: Benchmark million-file search
+        if: github.event_name == 'workflow_dispatch' && inputs.match_scale
+        env:
+          FFRAMES_BENCH_FILES: 1000000
+        run: cargo test --release -p fframes_native_player --lib projects::matching::tests::scale -- --ignored --nocapture

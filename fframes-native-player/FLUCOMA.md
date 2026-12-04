@@ -1,5 +1,8 @@
 # What library analysis measures
 
+See [Find matching library files and hits](LIBRARY_MATCHES.md) for the Libraries browser and live search commands.
+
+
 Each registered sample has two independent records. The metadata command reads publisher tags. `get-library-sample-analysis LIBRARY_ID PATH` reads signal measurements. A ready result can have null fields. A corrupt file has a failed result and an error message. `list-libraries` shows progress for each pass. Refresh retries failures. All projects on the machine share the results.
 
 ## Which implementation produces each result?

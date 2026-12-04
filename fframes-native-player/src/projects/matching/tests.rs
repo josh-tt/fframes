@@ -1,0 +1,165 @@
+use super::super::library::Catalog;
+use super::*;
+use rusqlite::{Connection, params};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize},
+    },
+    time::Instant,
+};
+fn request() -> Query {
+    serde_json::from_value(json!({"source":"root/a","scope":"root","criteria":[{"field":"duration_seconds","direction":"match"}]})).unwrap()
+}
+fn database(dir: &Path) -> Connection {
+    let db = Connection::open(dir.join("audio-file-analysis.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE records(library TEXT,path TEXT,stamp TEXT,version INTEGER,data TEXT,PRIMARY KEY(library,path));").unwrap();
+    index::init(&db).unwrap();
+    db
+}
+fn catalog(dir: &Path, paths: &[String]) -> Arc<Catalog> {
+    let stamp = json!({"bytes":1,"modified_ns":1});
+    let m: serde_json::Map<_, _> = paths.iter().map(|p| (p.clone(), stamp.clone())).collect();
+    Arc::new(serde_json::from_value(json!({"libraries":[{"id":"root","root":dir,"name":"test","files":paths,"file_stamps":m}],"grants":{}})).unwrap())
+}
+fn input(dir: &Path, q: Query, cat: Arc<Catalog>) -> search::Input {
+    search::Input {
+        source: Source::parse(q.source.as_ref().unwrap()).unwrap(),
+        q,
+        inc: vec![Source::parse("root").unwrap()],
+        exc: vec![],
+        offset: None,
+        catalog: cat,
+        prefs: dir.into(),
+    }
+}
+fn search(input: search::Input, c: &mut search::Cache) -> Value {
+    search::run(input, c, &AtomicBool::new(false), &AtomicUsize::new(0)).unwrap()
+}
+#[test]
+fn ranks_filters_cache_offline_hits_and_radius() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = database(dir);
+    let stamp = r#"{"bytes":1,"modified_ns":1}"#;
+    for (p, d) in [("a", 1.), ("b", 1.1), ("c", 1.1), ("d", 4.)] {
+        let f = json!({"timing":{"duration_seconds":d},"timbre":{"mean_mfcc":[]}});
+        let a = json!({"families":f,"slices":[{"start_seconds":0.1,"end_seconds":0.2,"families":f},{"start_seconds":0.2,"end_seconds":0.3,"families":f}]});
+        db.execute(
+            "INSERT INTO records VALUES('root',?, ?,4,'{}')",
+            params![p, stamp],
+        )
+        .unwrap();
+        index::store(&db, "root", p, stamp, 4, &a).unwrap();
+    }
+    let cat = catalog(dir, &["a", "b", "c", "d"].map(str::to_owned));
+    let mut cache = search::Cache::default();
+    let run = |q, c: &mut search::Cache| search(input(dir, q, cat.clone()), c);
+    let mut q = request();
+    let v = run(q.clone(), &mut cache);
+    assert_eq!(v["results"][0]["interval"]["source"]["path"], "b");
+    assert_eq!(v["results"][0]["audition_available"], false);
+    assert_eq!(v["coverage"]["matched"], 3);
+    q.radius = Some(0.);
+    assert_eq!(run(q.clone(), &mut cache)["coverage"]["matched"], 0);
+    q.radius = None;
+    q.criteria.as_mut().unwrap()[0].direction = Direction::Contrast;
+    let v = run(q.clone(), &mut cache);
+    assert_eq!(v["results"][0]["interval"]["source"]["path"], "d");
+    assert_eq!(v["reused_scaling"], true);
+    q.criteria.as_mut().unwrap().push(serde_json::from_value(json!({"field":"duration_seconds","direction":"range","required":true,"min":1.,"max":2.})).unwrap());
+    assert_eq!(run(q.clone(), &mut cache)["coverage"]["matched"], 2);
+    q.criteria = request().criteria;
+    q.slice = Some(0);
+    let v = run(q.clone(), &mut cache);
+    assert_eq!(v["results"][0]["interval"]["start"], 0.2);
+    assert_eq!(v["coverage"]["ready_rows"], 8);
+    let mut i = input(dir, q, cat);
+    i.offset = Some(0.);
+    assert!(search::run(i, &mut cache, &false.into(), &0.into()).is_err());
+}
+#[test]
+fn rejects_disabled_evidence_and_invalid_rules() {
+    for (analysis, metadata) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut q = request();
+        q.use_analysis = analysis;
+        q.use_metadata = metadata;
+        q.tag = Some("warm".into());
+        assert_eq!(q.validate().is_ok(), analysis && metadata);
+    }
+    let mut q = request();
+    q.radius = Some(-1.);
+    assert!(q.validate().is_err());
+    q.radius = None;
+    q.criteria.as_mut().unwrap()[0].field = "title".into();
+    assert!(q.validate().is_err());
+}
+/// Builds a real disposable SQLite index, with ten hits per file. Set FFRAMES_BENCH_FILES to 1000000 for the stress run.
+#[test]
+#[ignore = "explicit disk and timing benchmark"]
+fn scale() {
+    let n = std::env::var("FFRAMES_BENCH_FILES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(100_000usize);
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut db = database(dir);
+    db.execute_batch("PRAGMA journal_mode=OFF;PRAGMA synchronous=OFF")
+        .unwrap();
+    let paths = (0..n).map(|i| format!("{i:07}")).collect::<Vec<_>>();
+    let cat = catalog(dir, &paths);
+    let t = Instant::now();
+    let stamp = r#"{"bytes":1,"modified_ns":1}"#;
+    {
+        let tx = db.transaction().unwrap();
+        {
+            let mut file = tx
+                .prepare("INSERT INTO match_files VALUES('root',?,?,4)")
+                .unwrap();
+            let mut row = tx
+                .prepare("INSERT INTO match_rows VALUES('root',?,?,?,?,?)")
+                .unwrap();
+            let mut status = tx
+                .prepare("INSERT INTO match_status VALUES('root',?,?,4,NULL)")
+                .unwrap();
+            for (i, p) in paths.iter().enumerate() {
+                file.execute(params![p, stamp]).unwrap();
+                status.execute(params![p, stamp]).unwrap();
+                for ix in -1i32..10 {
+                    let mut bytes = [0u8; index::DIM * 4];
+                    for (k, b) in bytes.chunks_exact_mut(4).enumerate() {
+                        b.copy_from_slice(
+                            &(((i % 1021 + k) as f32 + ix as f32) / 1024.).to_le_bytes(),
+                        )
+                    }
+                    row.execute(params![p, ix, 0., 1., &bytes[..]]).unwrap();
+                }
+            }
+        }
+        tx.commit().unwrap();
+    }
+    println!(
+        "{n} files index_ms={} disk_bytes={}",
+        t.elapsed().as_millis(),
+        std::fs::metadata(dir.join("audio-file-analysis.sqlite"))
+            .unwrap()
+            .len()
+    );
+    let mut cache = search::Cache::default();
+    for hits in [false, false, true, true] {
+        let mut q = request();
+        q.source = Some("root/0000000".into());
+        q.hits = Some(hits);
+        let t = Instant::now();
+        let v = search(input(dir, q, cat.clone()), &mut cache);
+        assert_eq!(v["results"].as_array().unwrap().len(), 8);
+        println!(
+            "hits={hits} warm={} rows={} elapsed_ms={}",
+            v["reused_scaling"],
+            v["coverage"]["ready_rows"],
+            t.elapsed().as_millis()
+        )
+    }
+}

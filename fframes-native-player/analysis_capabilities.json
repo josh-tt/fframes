@@ -94,10 +94,8 @@
       ]
     },
     "corpus": {
-      "supported": [],
+      "supported": ["descriptor_filtering", "similarity_ranking"],
       "not_implemented": [
-        "descriptor_filtering",
-        "similarity_ranking",
         "clusters",
         "embeddings"
       ]

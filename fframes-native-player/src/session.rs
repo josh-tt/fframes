@@ -88,6 +88,35 @@ pub enum SessionCommand {
     },
     /// List supported measurement families, scopes, algorithms and reserved capabilities.
     GetLibraryAnalysisCapabilities,
+    /// Start a read-only ranked search. Supply a JSON query, then poll by request ID.
+    FindLibraryMatches {
+        query: String,
+    },
+    /// Read progress or results of a library search.
+    GetLibraryMatches {
+        id: String,
+    },
+    /// Cancel a library search by request ID.
+    CancelLibraryMatches {
+        id: String,
+    },
+    /// Run a JSON search in Libraries, or return to the previous folder with no argument.
+    SetLibraryMatchSearch {
+        query: Option<String>,
+    },
+    /// Select a zero-based result in the visible search without starting audition.
+    SelectLibraryMatchResult {
+        id: String,
+        index: usize,
+    },
+    /// Audition exact source intervals from a completed search.
+    AuditionLibraryMatch {
+        id: String,
+        #[arg(value_parser=["reference","candidate","together","stop"])]
+        mode: String,
+        #[arg(long)]
+        result: Option<usize>,
+    },
     /// Read measured signal descriptors and onset times for one indexed file.
     GetLibrarySampleAnalysis {
         library: String,
