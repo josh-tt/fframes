@@ -45,3 +45,10 @@ Roll chooses one alternative per distinct source from the effective track pool b
 Roll prepares the new sample off the window thread. Roll, undo, and redo publish source changes to the open preview without restarting playback or resetting Cycle. A hit already playing finishes with its original sound. Subsequent hits and the next Cycle traversal use the replacement. Concurrent changes to the project during preparation cancel the pending edit.
 
 **Media** shows or hides the upper-left pane. **Libraries** browses registered folders and **Project** shows song-owned samples with the existing + import button. The track inspector and track menu open Libraries in that same pane. Click Search to type a filter, and scroll within the pane to reach assignment actions. The arrangement remains available on either tab.
+
+## Feature TODOs
+
+- [ ] **Expose master limiter bypass for playback and export.** The Rust mixer already supports bypass via `AudioMixOptions::limiter = None`. The project already stores `master_gain_db`. Both preview and CLI export use that gain and enable the limiter by default. No new limiter DSP is needed.
+  - When adding master controls, expose gain and limiter enabled state in the UI and live session. Let the AI read both and set either directly. Use the same undoable project edits for both interfaces and preserve the current sound when opening older songs.
+  - Have export follow the project setting by default. Allow a per-export limiter bypass in the CLI and eventual export UI so stems can be rendered before limiting without changing playback or the saved mix.
+  - Verify with a signal above the limiter ceiling that live bypass and export bypass take effect, and that an export override leaves the project setting untouched.
