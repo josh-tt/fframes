@@ -49,7 +49,7 @@ jobs:
       - if: ${{ !inputs.match_scale }}
         run: cargo build -p signal-lab --bin fframes-projects
       - if: ${{ !inputs.match_scale }}
-        run: cargo test -p fframes_native_player --lib agent::
+        run: 'cargo test -p fframes_native_player --lib agent::'
       - name: Open the Agent webview on a disposable project
         if: ${{ !inputs.match_scale }}
         run: python fframes-native-player/agent-ui/native_smoke.py target/debug/fframes-projects.exe
