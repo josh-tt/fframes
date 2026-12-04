@@ -5,6 +5,38 @@ use crate::projects::{
 };
 
 impl Studio {
+    pub(crate) fn library_pool_actions(&self, b: &Browser) -> Vec<(MenuAction, String)> {
+        use MenuAction::*;
+        let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
+        if b.location.is_some() {
+            actions.push((LibraryRefresh, "Refresh library".into()));
+            actions.push((ReplaceSongPool, "Replace song pool".into()));
+            if b.track.is_some() || self.active_arrangement_track().is_some() {
+                actions.push((ReplaceTrackPool, "Replace track pool".into()));
+            }
+        }
+        actions.push((ClearLibraryPool, "Clear pool".into()));
+        if let Some(id) = &b.track
+            && let Some(i) = self.arrangement.tracks.iter().position(|t| &t.id == id)
+        {
+            actions.push((InheritSongPool, "Inherit song pool".into()));
+            for source in RollSource::CHOICES {
+                actions.push((
+                    TrackRollSource(i, source),
+                    format!(
+                        "{}Roll source · {}",
+                        if Some(source) == b.track_roll_source {
+                            "✓ "
+                        } else {
+                            ""
+                        },
+                        source.label()
+                    ),
+                ));
+            }
+        }
+        actions
+    }
     pub(crate) fn library_track_target_label(&self, b: &Browser) -> String {
         let target = b
             .track
@@ -17,6 +49,9 @@ impl Studio {
     }
 }
 impl StudioLayout {
+    pub(crate) fn library_pool_button(panel: Rect, tab_height: f32) -> Rect {
+        Rect::from_xywh(panel.right - 34., tab_height + 62., 26., 23.)
+    }
     // Fixed header shared by both layouts. Only the entries / pool menu scroll.
     pub(super) const LIBRARY_ROWS_TOP: f32 = 150.;
     fn library_geometry(&self, b: &Browser) -> (usize, f32, f32) {
@@ -55,7 +90,7 @@ impl StudioLayout {
                 * 27.
         } else if !b.inspection.is_null() {
             (10 + self.inspection_rows(&b.inspection).len()) as f32 * 27.
-        } else if b.pool_menu {
+        } else if b.inline_pool_menu() {
             (3 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
                 * 27.
         } else {
@@ -841,7 +876,15 @@ impl StudioLayout {
             w - 114.,
             23.,
         );
-        add(LibraryPoolMenu, "…".into(), w - 34., top + 62., 26., 23.);
+        let r = Self::library_pool_button(p, top);
+        add(
+            LibraryPoolMenu,
+            "…".into(),
+            r.left,
+            r.top,
+            r.width(),
+            r.height(),
+        );
         if b.location.is_some() {
             add(LibraryBack, "‹".into(), 8., top + 88., 22., 23.);
         }
@@ -855,35 +898,8 @@ impl StudioLayout {
         }
         let scroll = b.scroll.min(self.library_scroll_limit(b));
         let mut y = Self::LIBRARY_ROWS_TOP - scroll;
-        if b.pool_menu {
-            let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
-            if b.location.is_some() {
-                actions.push((LibraryRefresh, "Refresh library".into()));
-                actions.push((ReplaceSongPool, "Replace song pool".into()));
-                if track.is_some() || m.active_arrangement_track().is_some() {
-                    actions.push((ReplaceTrackPool, "Replace track pool".into()));
-                }
-            }
-            actions.push((ClearLibraryPool, "Clear pool".into()));
-            if let Some(id) = &b.track
-                && let Some(i) = m.arrangement.tracks.iter().position(|t| &t.id == id)
-            {
-                actions.push((InheritSongPool, "Inherit song pool".into()));
-                for source in RollSource::CHOICES {
-                    actions.push((
-                        TrackRollSource(i, source),
-                        format!(
-                            "{}Roll source · {}",
-                            if Some(source) == b.track_roll_source {
-                                "✓ "
-                            } else {
-                                ""
-                            },
-                            source.label()
-                        ),
-                    ));
-                }
-            }
+        if b.inline_pool_menu() {
+            let actions = m.library_pool_actions(b);
             for (a, t) in actions {
                 if y + 25. > Self::LIBRARY_ROWS_TOP {
                     add(a, t, 8., y, w - 16., 25.);
@@ -1226,7 +1242,7 @@ impl StudioLayout {
             && !b.corpus_open
             && b.match_search.is_null()
             && b.inspection.is_null()
-            && !b.pool_menu
+            && !b.inline_pool_menu()
             && b.entries.is_empty()
         {
             ui.text(

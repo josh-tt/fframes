@@ -3843,6 +3843,30 @@ mod tests {
     }
 
     #[test]
+    fn pool_actions_follow_target_and_keep_native_browser_scroll() {
+        use crate::projects::{MenuAction, library::Browser};
+        let m = studio();
+        let mut b = Browser::default();
+        b.scroll = 37.;
+        let actions = m.library_pool_actions(&b);
+        assert!(
+            actions
+                .iter()
+                .any(|(a, _)| *a == MenuAction::ClearLibraryPool)
+        );
+        assert!(!actions.iter().any(|(a, _)| matches!(
+            a,
+            MenuAction::TrackRollSource(..) | MenuAction::InheritSongPool
+        )));
+        b.show_pool_menu(true);
+        if cfg!(any(target_os = "macos", windows)) {
+            assert!(!b.inline_pool_menu());
+            assert_eq!(b.scroll, 37.);
+        }
+        b.show_pool_menu(false);
+        assert_eq!(b.scroll, 37.);
+    }
+    #[test]
     fn library_tab_leaves_transport_live_and_keeps_project_import_separate() {
         use crate::projects::{MenuAction, Workspace};
         let dir = tempfile::tempdir().unwrap();

@@ -228,7 +228,7 @@ impl StudioLayout {
         (!self.portrait && self.stage.left > 0.)
             .then(|| Rect::from_ltrb(0., 0., self.stage.left, self.stage.bottom))
     }
-    pub(super) fn media_tab_height(model: &Studio) -> f32 {
+    pub(crate) fn media_tab_height(model: &Studio) -> f32 {
         if model.workspace.is_some() { 32. } else { 0. }
     }
     fn project_body(&self, model: &Studio) -> Option<Rect> {

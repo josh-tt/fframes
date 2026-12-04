@@ -813,13 +813,18 @@ pub struct Browser {
     #[serde(skip)]
     saved_positions: BTreeMap<String, (f32, Option<Source>, String)>,
     #[serde(skip)]
+    #[cfg(not(any(target_os = "macos", windows)))]
     listing_scroll: f32,
     pub pool: Value,
     pub track_roll_source: Option<TrackRollSource>,
 }
 impl Browser {
+    pub(crate) fn inline_pool_menu(&self) -> bool {
+        cfg!(not(any(target_os = "macos", windows))) && self.pool_menu
+    }
     pub(crate) fn show_pool_menu(&mut self, open: bool) {
         if open != self.pool_menu {
+            #[cfg(not(any(target_os = "macos", windows)))]
             if open {
                 self.listing_scroll = self.scroll;
                 self.scroll = 0.;

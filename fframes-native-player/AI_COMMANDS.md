@@ -166,7 +166,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder memberships, target pool, its numbered `track_target_label`, and the pool menu. Null when closed. |
 | `navigate-library-folder [FOLDER]` | Open a registered folder by library ID and relative path. Omit the folder to return to the roots. |
 | `set-library-layout LAYOUT` | Choose list or grid. |
-| `set-library-pool-menu BOOL` | Show or hide secondary pool actions. |
+| `set-library-pool-menu BOOL` | Request the pool actions menu. On macOS and Windows it is a native popup. Use the direct assignment, Roll source, and corpus commands for unattended changes. |
 | `set-pool-folder-included FOLDER BOOL [--track ID]` | Include or exclude the whole subtree in one undo step. Repeating the effective value is a no-op. An inherited track starts from its song rules. |
 | `audition-library-sample [LIBRARY/PATH] [--slice INDEX] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
 | `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |

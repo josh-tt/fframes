@@ -675,7 +675,19 @@ impl App<'_, '_> {
             }
             SetLibraryPoolMenu { open } => {
                 let b = w.browser.as_mut().ok_or("Open Libraries first")?;
+                if b.editor
+                    || b.corpus_open
+                    || !b.match_search.is_null()
+                    || !b.inspection.is_null()
+                    || !self.config.studio.state.media_open
+                {
+                    return Err("Open the Libraries list first".into());
+                }
                 b.show_pool_menu(open);
+                #[cfg(any(target_os = "macos", windows))]
+                {
+                    self.pool_popup_pending = open;
+                }
             }
             SetPoolFolderIncluded {
                 track,
@@ -965,6 +977,31 @@ impl App<'_, '_> {
             value["track_target_label"] = json!(self.config.studio.library_track_target_label(b));
         }
         value
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) fn show_pool_popup(&mut self) {
+        let Some(host) = self.config.studio.workspace.clone() else {
+            return;
+        };
+        let items = {
+            let mut w = host.lock().unwrap();
+            let Some(b) = w.browser.as_mut().filter(|b| b.pool_menu) else {
+                return;
+            };
+            b.show_pool_menu(false);
+            self.config.studio.library_pool_actions(b)
+        };
+        let rect = self.studio_layout().and_then(|l| l.media_panel()).map(|p| {
+            let r = StudioLayout::library_pool_button(
+                p,
+                StudioLayout::media_tab_height(&self.config.studio),
+            );
+            (r.left, r.bottom)
+        });
+        if let (Some(win), Some(menu), Some((x, y))) = (&self.window, &mut self.native_menu, rect) {
+            menu.pool(win, items, x, y);
+        }
+        self.needs_redraw = true;
     }
     pub(super) fn project_menu_action(&mut self, a: MenuAction) {
         use MenuAction::*;

@@ -126,6 +126,8 @@ pub(crate) struct App<'s, 'media> {
     pub(crate) generation: u64,
     #[cfg(any(target_os = "macos", windows))]
     native_menu: Option<native_menu::NativeMenu>,
+    #[cfg(any(target_os = "macos", windows))]
+    pool_popup_pending: bool,
     config: AppConfig<'s, 'media>,
     scheduler: &'s Scheduler,
     #[cfg(feature = "audio")]
@@ -200,6 +202,8 @@ impl<'s, 'media> App<'s, 'media> {
             generation: 0,
             #[cfg(any(target_os = "macos", windows))]
             native_menu: None,
+            #[cfg(any(target_os = "macos", windows))]
+            pool_popup_pending: false,
             cycle_enabled: config.cycle_enabled,
             cycle_wrap_active: false,
             scheduler,
@@ -2758,6 +2762,10 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(any(target_os = "macos", windows))]
+        if std::mem::take(&mut self.pool_popup_pending) {
+            self.show_pool_popup();
+        }
         self.tick();
 
         let now = Instant::now();

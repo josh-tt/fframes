@@ -10,6 +10,7 @@ pub(crate) struct NativeMenu {
     recent: Submenu,
     actions: HashMap<muda::MenuId, MenuAction>,
     recent_ids: Vec<muda::MenuId>,
+    pool_actions: HashMap<muda::MenuId, MenuAction>,
     #[cfg(windows)]
     hwnd: isize,
 }
@@ -85,6 +86,7 @@ impl NativeMenu {
             recent,
             actions,
             recent_ids: Vec::new(),
+            pool_actions: HashMap::new(),
             #[cfg(windows)]
             hwnd,
         };
@@ -111,21 +113,25 @@ impl NativeMenu {
         }
     }
     pub(super) fn action(&self, id: &muda::MenuId) -> Option<MenuAction> {
-        self.actions.get(id).copied().or(match id.0.as_str() {
-            "sample-editor" => Some(MenuAction::ProjectEditor),
-            "sample-place" => Some(MenuAction::Place),
-            "sample-relink" => Some(MenuAction::Relink),
-            id => id.split_once(':').and_then(|(action, index)| {
-                let i = index.parse().ok()?;
-                Some(match action {
-                    "library-editor" => MenuAction::LibraryEditor(i),
-                    "library-inspect" => MenuAction::InspectFile(i),
-                    "library-matches" => MenuAction::MatchFile(i),
-                    "library-import" => MenuAction::LibraryImport(i),
-                    _ => return None,
-                })
-            }),
-        })
+        self.actions
+            .get(id)
+            .or_else(|| self.pool_actions.get(id))
+            .copied()
+            .or(match id.0.as_str() {
+                "sample-editor" => Some(MenuAction::ProjectEditor),
+                "sample-place" => Some(MenuAction::Place),
+                "sample-relink" => Some(MenuAction::Relink),
+                id => id.split_once(':').and_then(|(action, index)| {
+                    let i = index.parse().ok()?;
+                    Some(match action {
+                        "library-editor" => MenuAction::LibraryEditor(i),
+                        "library-inspect" => MenuAction::InspectFile(i),
+                        "library-matches" => MenuAction::MatchFile(i),
+                        "library-import" => MenuAction::LibraryImport(i),
+                        _ => return None,
+                    })
+                }),
+            })
     }
     pub(super) fn library_sample(window: &Window, i: usize) {
         let menu = Menu::new();
@@ -139,6 +145,35 @@ impl NativeMenu {
                 .unwrap();
         }
         Self::popup(window, &menu);
+    }
+    pub(super) fn pool(
+        &mut self,
+        window: &Window,
+        items: Vec<(MenuAction, String)>,
+        x: f32,
+        y: f32,
+    ) {
+        let menu = Menu::new();
+        self.pool_actions.clear();
+        for (action, label) in items {
+            let id = if matches!(action, MenuAction::TrackRollSource(..)) {
+                let checked = label.starts_with("✓ ");
+                let item =
+                    muda::CheckMenuItem::new(label.trim_start_matches("✓ "), true, checked, None);
+                menu.append(&item).unwrap();
+                item.id().clone()
+            } else {
+                let item = MenuItem::new(label, true, None);
+                menu.append(&item).unwrap();
+                item.id().clone()
+            };
+            self.pool_actions.insert(id, action);
+        }
+        Self::popup_at(
+            window,
+            &menu,
+            Some(muda::dpi::LogicalPosition::new(x, y).into()),
+        );
     }
     pub(super) fn sample(window: &Window, available: bool, place: bool) {
         let menu = Menu::new();
@@ -154,17 +189,20 @@ impl NativeMenu {
         Self::popup(window, &menu);
     }
     fn popup(window: &Window, menu: &Menu) {
+        Self::popup_at(window, menu, None);
+    }
+    fn popup_at(window: &Window, menu: &Menu, position: Option<muda::dpi::Position>) {
         let Ok(h) = window.window_handle() else {
             return;
         };
         match h.as_raw() {
             #[cfg(target_os = "macos")]
             RawWindowHandle::AppKit(h) => unsafe {
-                menu.show_context_menu_for_nsview(h.ns_view.as_ptr(), None);
+                menu.show_context_menu_for_nsview(h.ns_view.as_ptr(), position);
             },
             #[cfg(windows)]
             RawWindowHandle::Win32(h) => unsafe {
-                menu.show_context_menu_for_hwnd(h.hwnd.get(), None);
+                menu.show_context_menu_for_hwnd(h.hwnd.get(), position);
             },
             _ => {}
         }
