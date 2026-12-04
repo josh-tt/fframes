@@ -370,7 +370,7 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
     canvas.save();
     canvas.clip_rect(area, None, false);
     let mut ink = Paint::default();
-    ink.set_color(Color::from_rgb(13, 21, 25));
+    ink.set_color(Color::from_rgb(5, 9, 12));
     canvas.draw_rect(area, &ink);
     let n = levels.len().max(1) as f32;
     let pitch = area.width() * 0.92 / n;
@@ -381,13 +381,17 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
     for (i, &peak) in levels.iter().enumerate() {
         let v = peak.clamp(0., 1.).sqrt();
         let x = area.left + area.width() * 0.04 + (i as f32 + 0.5) * pitch;
-        let warm = i % 12 == 0;
-        ink.set_color(Color::from_rgb(
-            (if warm { 120. } else { 65. } + v * 125.) as u8,
-            (105. + v * 140.) as u8,
-            (108. + v * 100.) as u8,
+        let t = i as f32 / (n - 1.).max(1.);
+        // Use the same teal and amber endpoints as the Rings shader.
+        let rgb = [(23., 252.), (191., 107.), (179., 48.)].map(|(a, b)| (a + (b - a) * t) as u8);
+        ink.set_color(Color::from_argb(
+            (85. + 170. * v) as u8,
+            rgb[0],
+            rgb[1],
+            rgb[2],
         ));
-        ink.set_stroke_width((area.height() * 0.003).clamp(1., 4.) * (1. + v * 0.8));
+        let width = (area.height() * 0.003).clamp(1., 4.) * (1. + v * 0.8);
+        ink.set_stroke_width(width);
         if v < 0.005 {
             canvas.draw_line((x, top), (x, top + length), &ink);
             continue;
@@ -402,7 +406,16 @@ fn draw_track_strings(canvas: &Canvas, area: Rect, levels: &[f32], seconds: f32)
             let dx = amp * (a.sin() * phase.sin() + 0.38 * (2. * a).sin() * (phase * 1.53).sin());
             path.line_to((x + dx, top + length * u));
         }
-        canvas.draw_path(&path.detach(), &ink);
+        let path = path.detach();
+        let core = ink.color();
+        for (scale, alpha) in [(8., 12.), (5., 21.), (2.5, 43.)] {
+            ink.set_color(Color::from_argb((alpha * v) as u8, rgb[0], rgb[1], rgb[2]));
+            ink.set_stroke_width(width * scale);
+            canvas.draw_path(&path, &ink);
+        }
+        ink.set_color(core);
+        ink.set_stroke_width(width);
+        canvas.draw_path(&path, &ink);
     }
     canvas.restore();
 }
