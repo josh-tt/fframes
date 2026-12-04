@@ -52,3 +52,7 @@ Roll prepares the new sample off the window thread. Roll, undo, and redo publish
   - When adding master controls, expose gain and limiter enabled state in the UI and live session. Let the AI read both and set either directly. Use the same undoable project edits for both interfaces and preserve the current sound when opening older songs.
   - Have export follow the project setting by default. Allow a per-export limiter bypass in the CLI and eventual export UI so stems can be rendered before limiting without changing playback or the saved mix.
   - Verify with a signal above the limiter ceiling that live bypass and export bypass take effect, and that an export override leaves the project setting untouched.
+
+## Exploratory ideas
+
+See [Audio ideas to revisit](AUDIO_IDEAS.md) for candidate libraries (Signalsmith Stretch, Signalsmith Plot and FluCoMa), sample analysis, similarity-aware Roll, mix comparisons, MIDI export and sampler possibilities.
