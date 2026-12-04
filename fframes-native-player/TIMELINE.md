@@ -229,3 +229,9 @@ Click the track name in Regions or Tracks to select that track and replace the r
 **Reverse** beside **Rate ×** plays the placed source interval backwards before the ordered effects. Start, duration, offset and rate stay fixed. Fades remain at their timeline edges. A region extending past the source plays its padded silence first when reversed. Track Mute and Solo apply normally. Use `set-region-reverse true|false` on one or more selected regions. Undo and Redo use arrangement history.
 
 **Mute** in the region inspector affects only the selected regions. A mixed selection shows **Mixed**. Clicking it mutes all selected regions together. Track mute and solo remain independent, so unmuting a track leaves individually muted regions silent. Muted voice regions do not trigger ducking. Use `set-region-mute true|false` for the same undoable edit from a live session.
+
+### Live mix visualizer
+
+Click **Mix Visualizer** at the lower right of the picture, then play. **Show Overview** restores the project picture. Bass expands the rings, mids bend them, and highs add ripples. Two first-order filters at 180 Hz and 2.5 kHz split the stereo output into three approximate bands. The player measures their RMS level per device buffer, with a 120 ms release. It taps the playing song after master processing and before separate sample auditions. The drawing uses a cached Skia shader on the active presenter, including its CPU fallback. This session-only view leaves the project and video export unchanged.
+
+Use `set-mix-visualizer true|false` on a live session and read `get-session-state.mix_visualizer` for the mode, current low/mid/high levels, and whether the presenter is GPU-backed.

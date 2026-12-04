@@ -43,6 +43,7 @@ trait WindowTarget {
 // the context and the device.
 pub(crate) struct Presenter {
     pub studio_layout: Option<StudioLayout>,
+    mix_shader: Option<fframes_skia_renderer::skia_safe::RuntimeEffect>,
     render_cache: RenderCache,
     target: Box<dyn WindowTarget>,
     window: Rc<Window>,
@@ -75,6 +76,7 @@ impl Presenter {
         );
 
         let mut presenter = Self {
+            mix_shader: None,
             render_cache: target.render_cache(),
             target,
             window,
@@ -150,8 +152,16 @@ impl Presenter {
         model: &Studio,
         scroll: &StudioScroll,
     ) -> PlayerResult<()> {
+        use fframes_skia_renderer::skia_safe::{Data, Paint, RuntimeEffect};
+        if model.state.mix_visualizer && self.mix_shader.is_none() {
+            self.mix_shader = Some(
+                RuntimeEffect::make_for_shader(include_str!("mix_visualizer.sksl"), None)
+                    .map_err(crate::PlayerError::Window)?,
+            );
+        }
         let pixel_scale = self.window.scale_factor() as f32;
         let Self {
+            mix_shader,
             render_cache,
             target,
             background,
@@ -175,7 +185,35 @@ impl Presenter {
                 pixel_scale,
             );
             if let (Some(tree), Some(picture)) = (frame, picture) {
-                draw_video(canvas, tree, picture, *background, render_cache);
+                if model.state.mix_visualizer
+                    && let Some(effect) = mix_shader.as_ref()
+                {
+                    let [a, b, c] = model.state.mix_levels;
+                    let values = [
+                        a,
+                        b,
+                        c,
+                        0.,
+                        controls.frame as f32 / controls.fps.max(1) as f32,
+                    ];
+                    let mut uniforms = [0; 20];
+                    for (bytes, value) in uniforms.chunks_exact_mut(4).zip(values) {
+                        bytes.copy_from_slice(&value.to_ne_bytes());
+                    }
+                    if let Some(shader) = effect.make_shader(Data::new_copy(&uniforms), &[], None) {
+                        canvas.save();
+                        canvas.clip_rect(picture, None, false);
+                        canvas.translate((picture.center_x(), picture.center_y()));
+                        let scale = picture.height().min(picture.width()) * 0.5;
+                        canvas.scale((scale, scale));
+                        let mut paint = Paint::default();
+                        paint.set_shader(shader);
+                        canvas.draw_paint(&paint);
+                        canvas.restore();
+                    }
+                } else {
+                    draw_video(canvas, tree, picture, *background, render_cache);
+                }
             }
             if let Some((progress, playing)) = controls.motion.flash {
                 let center = picture.unwrap_or(window).center();
@@ -301,5 +339,20 @@ fn create_target(
         #[cfg(feature = "vulkan")]
         PlayerBackend::Vulkan => Ok(Box::new(vulkan::VulkanTarget::new(window.clone(), vsync)?)),
         PlayerBackend::Cpu => Ok(Box::new(cpu::CpuTarget::new(window.clone())?)),
+    }
+}
+
+#[cfg(test)]
+mod visualizer_tests {
+    use fframes_skia_renderer::skia_safe::{Data, RuntimeEffect};
+    #[test]
+    fn shader_accepts_the_playback_uniforms() {
+        let shader =
+            RuntimeEffect::make_for_shader(include_str!("mix_visualizer.sksl"), None).unwrap();
+        assert!(
+            shader
+                .make_shader(Data::new_copy(&[0u8; 20]), &[], None)
+                .is_some()
+        );
     }
 }

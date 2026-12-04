@@ -1056,6 +1056,9 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            MixVisualizer => Some(C::SetMixVisualizer {
+                enabled: !self.config.studio.state.mix_visualizer,
+            }),
             ProcessView("analyze" | "matches" | "listen") => {
                 let w = host.lock().unwrap();
                 let b = w.browser.as_ref().unwrap();
@@ -1818,7 +1821,10 @@ impl App<'_, '_> {
             }
         };
         if let Some(cmd) = cmd {
-            let result = if matches!(cmd, C::AuditionProjectMedia { .. }) {
+            let result = if matches!(
+                cmd,
+                C::AuditionProjectMedia { .. } | C::SetMixVisualizer { .. }
+            ) {
                 self.session_command(cmd)
             } else {
                 self.project_command(cmd)

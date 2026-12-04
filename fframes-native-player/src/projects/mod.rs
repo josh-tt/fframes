@@ -419,6 +419,7 @@ pub(crate) enum MenuAction {
     StopListen,
     InheritSongPool,
     ClearLibraryPool,
+    MixVisualizer,
     EditorTab,
     ProjectEditor,
     LibraryEditor(usize),

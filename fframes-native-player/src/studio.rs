@@ -114,6 +114,8 @@ pub(crate) struct PendingSectionLaunch {
 pub(crate) struct TimelineViewState {
     selected_packed_lane: Option<usize>,
     selected_track_id: Option<fframes::PreviewTrackId>,
+    pub mix_visualizer: bool,
+    pub mix_levels: [f32; 3],
     pub follow_playhead: bool,
     /// Track view setting: scale each drawn waveform to its own peak.
     pub track_waveform_display_normalized: bool,
@@ -136,6 +138,8 @@ impl Default for TimelineViewState {
             media_open: false,
             inspector_open: false,
             inspector_width: 232.,
+            mix_visualizer: false,
+            mix_levels: [0.; 3],
             follow_playhead: false,
             track_waveform_display_normalized: false,
             selected_track_height_expanded: false,

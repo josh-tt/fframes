@@ -457,7 +457,7 @@ impl App<'_, '_> {
                 let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
-                    json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"active_track_id":active,"selected_region_ids":studio.selection,
+                    json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_region_ids":studio.selection,
                     "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"keyboard_focus":if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
@@ -838,6 +838,18 @@ impl App<'_, '_> {
                 let row = studio.selected_row().ok_or("Select a row first")?;
                 self.config.studio.state.selected_track_height_expanded = enabled;
                 self.select_track(row);
+            }
+            SetMixVisualizer { enabled } => {
+                #[cfg(feature = "audio")]
+                let available = self.audio.is_some();
+                #[cfg(not(feature = "audio"))]
+                let available = false;
+                if enabled && !available {
+                    return Err("Song audio output is unavailable".into());
+                }
+                self.config.studio.state.mix_visualizer = enabled;
+                self.config.studio.state.mix_levels = [0.; 3];
+                self.needs_redraw = true;
             }
             SetNormalizeDisplay { enabled } => {
                 self.config.studio.state.track_waveform_display_normalized = enabled

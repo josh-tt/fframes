@@ -51,7 +51,41 @@ impl Audition {
         Some((left, self.right.as_deref().map_or(left, read)))
     }
 }
+// Published once per device callback. No allocation or locking for the analyzer.
+#[derive(Default)]
+struct MixBands {
+    low: [f32; 2],
+    body: [f32; 2],
+    envelope: [f32; 3],
+}
+impl MixBands {
+    fn sample(&mut self, l: f32, r: f32, coeff: [f32; 2], energy: &mut [f32; 3]) {
+        for (i, v) in [l, r].into_iter().enumerate() {
+            self.low[i] += coeff[0] * (v - self.low[i]);
+            self.body[i] += coeff[1] * (v - self.body[i]);
+            for (sum, band) in
+                energy
+                    .iter_mut()
+                    .zip([self.low[i], self.body[i] - self.low[i], v - self.body[i]])
+            {
+                *sum += band * band;
+            }
+        }
+    }
+    fn finish(&mut self, energy: [f32; 3], frames: usize, hz: f32) -> u64 {
+        let decay = (-(frames as f32) / (0.12 * hz)).exp();
+        let mut bits = 0;
+        for (i, e) in energy.into_iter().enumerate() {
+            let rms = (e / (2 * frames.max(1)) as f32).sqrt().min(1.);
+            self.envelope[i] = rms.max(self.envelope[i] * decay);
+            bits |= ((self.envelope[i] * 65535.).round() as u64) << (16 * i);
+        }
+        bits
+    }
+}
 struct Shared {
+    visualize: AtomicBool,
+    mix_bands: AtomicU64,
     audition: Mutex<Option<Audition>>,
     audition_active: AtomicBool,
     unfilled_frames: AtomicU64,
@@ -143,6 +177,8 @@ impl AudioOutput {
         let target_len = sample_rate / 10;
 
         let shared = Arc::new(Shared {
+            visualize: AtomicBool::new(false),
+            mix_bands: AtomicU64::new(0),
             audition: Mutex::new(None),
             audition_active: AtomicBool::new(false),
             unfilled_frames: AtomicU64::new(0),
@@ -197,6 +233,11 @@ impl AudioOutput {
         })
     }
 
+    pub(crate) fn visualizer_levels(&self, on: bool) -> [f32; 3] {
+        self.shared.visualize.store(on, Ordering::Relaxed);
+        let v = self.shared.mix_bands.load(Ordering::Relaxed);
+        std::array::from_fn(|i| ((v >> (16 * i)) & 65535) as f32 / 65535.)
+    }
     /// Restarts the audio at `position` (in frames of the player position space).
     pub(crate) fn reset(
         &self,
@@ -515,6 +556,9 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
 ) -> Result<cpal::Stream, String> {
     let shared = Arc::clone(shared);
 
+    let hz = config.sample_rate as f32;
+    let coeff = [180., 2500.].map(|f| 1. - (-std::f32::consts::TAU * f / hz).exp());
+    let mut bands = MixBands::default();
     device
         .build_output_stream(
             config,
@@ -529,6 +573,9 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                     .load(Ordering::Acquire)
                     .then(|| shared.audition.try_lock().ok())
                     .flatten();
+                let analyze = playing && shared.visualize.load(Ordering::Relaxed);
+                let mut energy = [0.; 3];
+                let frames = data.len() / channels;
                 let mut unfilled = 0;
                 for frame in data.chunks_mut(channels) {
                     // Samples mixed before the last seek are discarded, also while paused.
@@ -547,6 +594,9 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                             unfilled += u64::from(playing);
                             (0.0, 0.0)
                         };
+                    if analyze {
+                        bands.sample(left, right, coeff, &mut energy);
+                    }
                     let (left, right) =
                         if let Some(a) = audition.as_deref_mut().and_then(Option::as_mut) {
                             if let Some((l, r)) = a.next() {
@@ -570,6 +620,14 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
                     }
                 }
 
+                if analyze {
+                    shared
+                        .mix_bands
+                        .store(bands.finish(energy, frames, hz), Ordering::Relaxed);
+                } else {
+                    bands = Default::default();
+                    shared.mix_bands.store(0, Ordering::Relaxed);
+                }
                 if unfilled > 0 {
                     shared
                         .unfilled_frames
@@ -638,6 +696,37 @@ mod cycle_tests {
                 wraps += 1;
             }
             pos += (end - sample).min(CHUNK as u64);
+        }
+    }
+}
+
+#[cfg(test)]
+mod visualizer_tests {
+    use super::MixBands;
+
+    #[test]
+    fn measures_bands_including_opposite_polarities_and_silence() {
+        let hz = 48000.;
+        let coeff = [180., 2500.].map(|f| 1. - (-std::f32::consts::TAU * f / hz).exp());
+        for (band, frequency) in [65., 750., 6500.].into_iter().enumerate() {
+            let mut bands = MixBands::default();
+            let mut energy = [0.; 3];
+            for i in 0..4800 {
+                let x = (std::f32::consts::TAU * frequency * i as f32 / hz).sin();
+                bands.sample(x, -x, coeff, &mut energy);
+            }
+            assert_eq!(
+                energy
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.total_cmp(b.1))
+                    .unwrap()
+                    .0,
+                band
+            );
+            let loud = bands.finish(energy, 4800, hz);
+            assert!(loud > 0);
+            assert_eq!(bands.finish([0.; 3], 96000, hz), 0);
         }
     }
 }

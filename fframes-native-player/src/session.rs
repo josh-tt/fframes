@@ -618,6 +618,10 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
+    SetMixVisualizer {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
     SetNormalizeDisplay {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,

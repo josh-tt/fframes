@@ -135,6 +135,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-scroll [--first-row N] [--inspector PX]` | Position the arrange list or scroll the open inspector independently. |
 | `set-follow BOOL` | Follow the playhead. |
 | `set-expand BOOL` | Expand the selected row’s display height. |
+| `set-mix-visualizer BOOL` | Switch the top picture between the overview and the live song mix. Read `get-session-state.mix_visualizer` for enabled, low/mid/high levels (0–1), and GPU status. |
 | `set-normalize-display BOOL` | Normalize waveform drawing across views. Audio gain is unchanged. |
 | `set-inspector BOOL` | Show or hide the inspector. |
 | `set-layout [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. |

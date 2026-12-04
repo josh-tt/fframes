@@ -109,6 +109,18 @@ impl StudioLayout {
         let mut out = Vec::new();
         let library = host.lock().unwrap().browser.is_some();
         if !m.file_menu {
+            if cfg!(feature = "audio") && self.stage.width() > 145. {
+                out.push((
+                    MixVisualizer,
+                    if m.state.mix_visualizer {
+                        "Show Overview"
+                    } else {
+                        "Mix Visualizer"
+                    }
+                    .into(),
+                    Rect::from_xywh(self.stage.right - 110., self.stage.bottom - 34., 104., 26.),
+                ));
+            }
             #[cfg(not(any(target_os = "macos", windows)))]
             out.push((
                 Menu,

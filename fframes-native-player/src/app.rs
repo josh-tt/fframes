@@ -605,6 +605,15 @@ impl<'s, 'media> App<'s, 'media> {
 
     /// Advances the clock and picks up the frame that should be on screen now.
     fn tick(&mut self) {
+        #[cfg(feature = "audio")]
+        if let Some(audio) = self.audio {
+            let state = &mut self.config.studio.state;
+            let levels = audio.visualizer_levels(state.mix_visualizer);
+            if state.mix_visualizer && state.mix_levels != levels {
+                state.mix_levels = levels;
+                self.needs_redraw = true;
+            }
+        }
         self.finish_ready_roll();
         if let Some(host) = &self.config.studio.workspace {
             let mut w = host.lock().unwrap();
