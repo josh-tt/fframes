@@ -512,7 +512,7 @@ fn draw_string_labels(
     let left = area.left + pad;
     let right = area.right - pad;
     let name = format!("A{}  {}", info.track_number, info.track_name);
-    let region = info.sample_name.unwrap_or("");
+    let region = info.display_sample_name.unwrap_or("");
     let region = if info.region_count > 1 {
         format!("{region}  +{}", info.region_count - 1)
     } else {

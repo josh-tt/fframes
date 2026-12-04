@@ -221,17 +221,29 @@ pub(crate) struct StringInfo<'a> {
     pub region_id: Option<&'a str>,
     pub sample_name: Option<&'a str>,
     pub region_count: usize,
+    pub display_sample_name: Option<&'a str>,
 }
 impl Studio {
     pub(crate) fn string_info(&self, i: usize, seconds: f64) -> Option<StringInfo<'_>> {
         let t = self.arrangement.tracks.get(i)?;
         let mut region_count = 0;
-        let region = t
-            .regions
-            .iter()
-            .filter(|r| r.start <= seconds && seconds < r.start + r.duration)
-            .inspect(|_| region_count += 1)
-            .max_by(|a, b| a.start.total_cmp(&b.start).then_with(|| a.id.cmp(&b.id)));
+        let mut active: Option<&fframes::SampleRegion> = None;
+        let mut previous: Option<&fframes::SampleRegion> = None;
+        for r in t.regions.iter().filter(|r| r.start <= seconds) {
+            let end = r.start + r.duration;
+            let newer = |p: &fframes::SampleRegion| (r.start, &r.id) > (p.start, &p.id);
+            if seconds < end {
+                region_count += 1;
+                if active.is_none_or(newer) {
+                    active = Some(r);
+                }
+            } else if previous.is_none_or(|p| {
+                end > p.start + p.duration || (end == p.start + p.duration && newer(p))
+            }) {
+                previous = Some(r);
+            }
+        }
+        let region = active;
         Some(StringInfo {
             track_id: &t.id,
             track_number: i + 1,
@@ -239,6 +251,7 @@ impl Studio {
             region_id: region.map(|r| r.id.as_str()),
             sample_name: region.map(|r| r.sample.as_str()),
             region_count,
+            display_sample_name: active.or(previous).map(|r| r.sample.as_str()),
         })
     }
     pub fn new<'m>(
@@ -4320,7 +4333,13 @@ mod tests {
             (1, "Kick", Some("accent.wav"), 2)
         );
         assert_eq!(model.string_info(0, 2.).unwrap().region_count, 1);
-        assert!(model.string_info(0, 3.).unwrap().region_id.is_none());
+        let gap = model.string_info(0, 3.).unwrap();
+        assert!(gap.region_id.is_none() && gap.sample_name.is_none());
+        assert_eq!(gap.display_sample_name, Some("accent.wav"));
+        assert_eq!(
+            model.string_info(0, -0.1).unwrap().display_sample_name,
+            None
+        );
     }
 
     #[test]
