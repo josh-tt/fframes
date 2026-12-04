@@ -202,6 +202,15 @@ impl NativeMenu {
         match h.as_raw() {
             #[cfg(target_os = "macos")]
             RawWindowHandle::AppKit(h) => unsafe {
+                // winit's NSView has a top-left origin (isFlipped = true).
+                // muda 0.20 subtracts an explicit Y from the view height as if
+                // the view were unflipped. Compensate in logical points.
+                let position = position.map(|p| {
+                    let scale = window.scale_factor();
+                    let point = p.to_logical::<f64>(scale);
+                    let height = window.inner_size().to_logical::<f64>(scale).height;
+                    muda::dpi::LogicalPosition::new(point.x, height - point.y).into()
+                });
                 menu.show_context_menu_for_nsview(h.ns_view.as_ptr(), position);
             },
             #[cfg(windows)]
