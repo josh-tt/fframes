@@ -213,7 +213,34 @@ struct Clip {
     waveform: Option<Waveform>,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct StringInfo<'a> {
+    pub track_id: &'a str,
+    pub track_number: usize,
+    pub track_name: &'a str,
+    pub region_id: Option<&'a str>,
+    pub sample_name: Option<&'a str>,
+    pub region_count: usize,
+}
 impl Studio {
+    pub(crate) fn string_info(&self, i: usize, seconds: f64) -> Option<StringInfo<'_>> {
+        let t = self.arrangement.tracks.get(i)?;
+        let mut region_count = 0;
+        let region = t
+            .regions
+            .iter()
+            .filter(|r| r.start <= seconds && seconds < r.start + r.duration)
+            .inspect(|_| region_count += 1)
+            .max_by(|a, b| a.start.total_cmp(&b.start).then_with(|| a.id.cmp(&b.id)));
+        Some(StringInfo {
+            track_id: &t.id,
+            track_number: i + 1,
+            track_name: &t.name,
+            region_id: region.map(|r| r.id.as_str()),
+            sample_name: region.map(|r| r.sample.as_str()),
+            region_count,
+        })
+    }
     pub fn new<'m>(
         time: TimeBase,
         timeline: &ResolvedRenderingTimeline<'_, AudioTimelineSamples>,
@@ -4263,6 +4290,37 @@ mod tests {
         arrangement.tracks[2].regions.push(moved);
         model.install_edit(arrangement, None);
         assert_eq!(model.packed_lane_tracks(), &[0, 2]);
+    }
+
+    #[test]
+    fn hovered_string_uses_latest_start_and_excludes_ended_regions() {
+        let mut model = studio();
+        model.arrangement.tracks = vec![fframes::SampleLane {
+            id: "t".into(),
+            name: "Kick".into(),
+            state: Default::default(),
+            regions: [(1., "accent"), (0., "body")]
+                .map(|(start, id)| fframes::SampleRegion {
+                    id: id.into(),
+                    start,
+                    duration: 2.,
+                    sample: format!("{id}.wav"),
+                    mix: Default::default(),
+                })
+                .to_vec(),
+        }];
+        let info = model.string_info(0, 1.).unwrap();
+        assert_eq!(
+            (
+                info.track_number,
+                info.track_name,
+                info.sample_name,
+                info.region_count
+            ),
+            (1, "Kick", Some("accent.wav"), 2)
+        );
+        assert_eq!(model.string_info(0, 2.).unwrap().region_count, 1);
+        assert!(model.string_info(0, 3.).unwrap().region_id.is_none());
     }
 
     #[test]

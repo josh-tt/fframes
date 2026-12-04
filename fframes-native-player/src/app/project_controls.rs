@@ -225,6 +225,7 @@ impl App<'_, '_> {
                     | GetLibraryPool { .. }
                     | GetTrackRollSource { .. }
                     | SearchLibrary { .. }
+                    | GetTrackStringInfo { .. }
                     | GetSessionState
                     | GetVisibleArrangement
                     | GetInteraction

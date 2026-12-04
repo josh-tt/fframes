@@ -246,4 +246,6 @@ In **Strings**, click a string or its base to select its track with the same Cyc
 
 In Strings, **⌘-click** toggles track solo and **Option-click** toggles track mute on macOS. On Windows and Linux use **Ctrl-click** and **Alt-click**. These use the track header controls, keep the active track and region selection, and support undo. Live clients can use `set-track-state --track-id ID --solo BOOL` or `--muted BOOL`.
 
-String markers use color, shape and position: an off-white dot below marks the selected track, a red square above marks track mute, and a yellow triangle above marks solo. Mute and solo occupy separate rows and can both be visible while playing or paused. The flags and active track come directly from `get-session-state`.
+String markers use color, shape and position: an off-white dot below marks the selected track, a red square below the dot marks track mute, and a yellow triangle below the square marks solo. Mute and solo occupy separate rows and can both be visible while playing or paused. The flags and active track come directly from `get-session-state`.
+
+Hover a string to see its track number and name on the left and the source sample of the region at the playhead on the right. Gaps leave the right side blank. For overlaps the newest start is shown, followed by +N for the other regions. Hovering leaves selection and playback unchanged. Inspect the same information with `get-track-string-info TRACK`.

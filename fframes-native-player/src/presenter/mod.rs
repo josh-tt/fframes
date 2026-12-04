@@ -151,6 +151,7 @@ impl Presenter {
         &mut self,
         frame: Option<&usvgr::Tree>,
         controls: &ControlsState,
+        hover: Option<&crate::studio::StringInfo>,
         model: &Studio,
         scroll: &StudioScroll,
     ) -> PlayerResult<()> {
@@ -210,6 +211,9 @@ impl Presenter {
                         pixel_scale,
                         controls.frame as f32 / controls.fps.max(1) as f32,
                     );
+                    if let Some(info) = hover {
+                        draw_string_labels(canvas, picture, bar, info, pixel_scale);
+                    }
                 } else if model.state.mix_visualizer
                     && let Some(effect) = mix_shader.as_ref()
                 {
@@ -402,7 +406,7 @@ fn draw_track_strings(
     let n = levels.len().max(1) as f32;
     let pitch = area.width() * 0.92 / n;
     let top = area.top + area.height() * 0.12;
-    let length = area.height() * 0.73;
+    let length = area.height() * 0.67;
     hits.top = top;
     hits.length = length;
     hits.dot_y = top + length + area.height() * 0.045;
@@ -455,9 +459,9 @@ fn draw_track_strings(
     let radius = (pitch * 0.39)
         .min(3.6 * pixel_scale)
         .min(area.height() * 0.018);
-    let mute_y = area.top + area.height() * 0.035;
-    let solo_y = area.top + area.height() * 0.085;
-    hits.marker_top = mute_y - radius;
+    let mute_y = area.top + area.height() * 0.89;
+    let solo_y = area.top + area.height() * 0.95;
+    hits.marker_bottom = solo_y + radius;
     for (line, (muted, solo)) in hits.lines.iter().zip(flags) {
         let x = line[0];
         if muted {
@@ -489,6 +493,62 @@ fn draw_track_strings(
     canvas.restore();
 }
 
+fn draw_string_labels(
+    canvas: &Canvas,
+    area: Rect,
+    controls: &Controls,
+    info: &crate::studio::StringInfo,
+    scale: f32,
+) {
+    use fframes_skia_renderer::skia_safe::Paint;
+    let pad = area.width() * 0.04;
+    let size = (12. * scale).min(area.height() * 0.08);
+    let mut font = controls.font(false, scale);
+    font.set_size(size);
+    let mut ink = Paint::default();
+    ink.set_anti_alias(true);
+    ink.set_color(Color::from_rgb(231, 230, 224));
+    let y = area.top + (area.height() * 0.12 + size * 0.65) * 0.5;
+    let left = area.left + pad;
+    let right = area.right - pad;
+    let name = format!("A{}  {}", info.track_number, info.track_name);
+    let region = info.sample_name.unwrap_or("");
+    let region = if info.region_count > 1 {
+        format!("{region}  +{}", info.region_count - 1)
+    } else {
+        region.to_owned()
+    };
+    let rw = font.measure_str(&region, None).0;
+    let split = if region.is_empty() {
+        right
+    } else {
+        (right - rw - size).clamp(left + (right - left) * 0.35, right)
+    };
+    canvas.save();
+    canvas.clip_rect(
+        Rect::from_ltrb(left, area.top, split, area.top + area.height() * 0.12),
+        None,
+        false,
+    );
+    canvas.draw_str(name, (left, y), &font, &ink);
+    canvas.restore();
+    if !region.is_empty() {
+        canvas.save();
+        canvas.clip_rect(
+            Rect::from_ltrb(
+                split + size * 0.5,
+                area.top,
+                right,
+                area.top + area.height() * 0.12,
+            ),
+            None,
+            false,
+        );
+        canvas.draw_str(region, (right - rw, y), &font, &ink);
+        canvas.restore();
+    }
+}
+
 /// Geometry of the presented frame in device pixels, including vibrating strings.
 #[derive(Default)]
 struct StringHits {
@@ -496,12 +556,12 @@ struct StringHits {
     top: f32,
     length: f32,
     dot_y: f32,
-    marker_top: f32,
+    marker_bottom: f32,
     reach: f32,
 }
 impl StringHits {
     fn nearest(&self, x: f32, y: f32) -> Option<usize> {
-        if self.length <= 0. || y < self.marker_top - self.reach || y > self.dot_y + self.reach {
+        if self.length <= 0. || y < self.top - self.reach || y > self.marker_bottom + self.reach {
             return None;
         }
         let u = ((y - self.top) / self.length).clamp(0., 1.) * 32.;
@@ -551,8 +611,8 @@ mod string_selection_tests {
                 let y = hits.dot_y;
                 assert_eq!(hits.nearest(x, y), Some(i));
                 for (fraction, expected, color) in [
-                    (0.035, i != 2, Color::from_rgb(248, 91, 94)),
-                    (0.085, i != 1, Color::from_rgb(255, 207, 76)),
+                    (0.89, i != 2, Color::from_rgb(248, 91, 94)),
+                    (0.95, i != 1, Color::from_rgb(255, 207, 76)),
                 ] {
                     let marker_y = area.top + area.height() * fraction;
                     assert_eq!(

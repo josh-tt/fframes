@@ -326,6 +326,10 @@ pub enum SessionCommand {
     },
     /// Read transport, selection, track flags, grid, and sections.
     GetSessionState,
+    /// Inspect the string label and overlapping regions at the playhead.
+    GetTrackStringInfo {
+        track: String,
+    },
     /// List loaded project samples and missing references with per-track usage.
     ListProjectMedia,
     /// Set the native project media browser view.

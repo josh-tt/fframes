@@ -1437,6 +1437,18 @@ impl<'s, 'media> App<'s, 'media> {
             .or_else(|| self.string_under_cursor())
     }
 
+    fn hovered_string_index(&self) -> Option<usize> {
+        if self.cursor_inside
+            && self.config.studio.state.mix_visualizer
+            && self.config.studio.state.string_style
+            && !self.config.studio.file_menu
+            && let Some(Control::TrackString(i)) = self.hovered
+        {
+            Some(i)
+        } else {
+            None
+        }
+    }
     fn string_under_cursor(&self) -> Option<Control> {
         let s = &self.config.studio;
         if !s.state.mix_visualizer || !s.state.string_style || s.file_menu {
@@ -2578,10 +2590,15 @@ impl<'s, 'media> App<'s, 'media> {
         {
             self.refresh_lane_view();
         }
+        let seconds = self.transport_seconds();
+        let hover = self
+            .hovered_string_index()
+            .and_then(|i| self.config.studio.string_info(i, seconds));
         if let Some(presenter) = self.presenter.as_mut() {
             presenter.present(
                 self.current.as_ref().map(|(_, tree)| tree),
                 &controls,
+                hover.as_ref(),
                 &self.config.studio,
                 &self.config.studio.state.scroll,
             )?;
