@@ -1013,7 +1013,27 @@ impl<'s, 'media> App<'s, 'media> {
                     && matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)))
             {
                 if let Some(layout) = self.studio_layout() {
-                    let items = layout.toolbar_focus_order(&self.config.studio);
+                    let mut items = layout.toolbar_focus_order(&self.config.studio);
+                    if matches!(key, Key::Named(NamedKey::Tab)) {
+                        let tab_stop = match self.toolbar_focus {
+                            Some(Control::LaneView(mode)) => mode,
+                            _ => self.config.studio.view_mode(),
+                        };
+                        items
+                            .retain(|c| !matches!(c, Control::LaneView(mode) if *mode != tab_stop));
+                    } else if matches!(self.toolbar_focus, Some(Control::LaneView(_))) {
+                        items.retain(|c| matches!(c, Control::LaneView(_)));
+                        if let Some(i) = items.iter().position(|c| Some(*c) == self.toolbar_focus) {
+                            let step = if matches!(key, Key::Named(NamedKey::ArrowLeft)) {
+                                items.len() - 1
+                            } else {
+                                1
+                            };
+                            self.toolbar_focus = Some(items[(i + step) % items.len()]);
+                            self.needs_redraw = true;
+                            return;
+                        }
+                    }
                     let back = matches!(key, Key::Named(NamedKey::ArrowLeft))
                         || (matches!(key, Key::Named(NamedKey::Tab)) && self.modifiers.shift_key());
                     self.toolbar_focus = match self

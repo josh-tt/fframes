@@ -29,13 +29,19 @@ pub(super) fn icon(
     };
     let hover = state.motion.hover(c);
     let bg = if on {
-        Color::from_rgb(65, 65, 65)
+        Color::from_rgb(41, 41, 41)
     } else {
         crate::controls::mix(SURFACE, LINE, hover)
     };
     ui.canvas.save();
     crate::controls::press_into(ui.canvas, r, state.motion.press(c));
-    ui.round(r, bg, 14.);
+    ui.round(r, bg, 8.);
+    let mut border = Ink::paint(Color::from_argb(38, 255, 255, 255));
+    border.set_style(PaintStyle::Stroke).set_stroke_width(1.);
+    ui.canvas.draw_rrect(
+        RRect::new_rect_xy(r.with_inset((0.5, 0.5)), 7.5, 7.5),
+        &border,
+    );
     let mut p = Ink::paint(if disabled {
         QUIET.with_a(120)
     } else if on {
@@ -47,8 +53,8 @@ pub(super) fn icon(
         .set_stroke_width(2.)
         .set_stroke_cap(PaintCap::Round)
         .set_stroke_join(PaintJoin::Round);
-    ui.canvas.translate((r.center_x() - 8., r.center_y() - 8.));
-    ui.canvas.scale((16. / 24., 16. / 24.));
+    ui.canvas.translate((r.center_x() - 7., r.center_y() - 7.));
+    ui.canvas.scale((14. / 24., 14. / 24.));
     ICONS.with(|icons| ui.canvas.draw_path(&icons[index], &p));
     ui.canvas.restore();
 }
@@ -68,9 +74,9 @@ pub(crate) fn label(c: Control) -> Option<&'static str> {
     })
 }
 
-// Rhea small outline button: 0.8rem text, 10px inline padding, 1px border.
+// Default horizontal Tabs trigger: text-sm, px-1.5 and a transparent border.
 // Measure each static label once so rendering and hit testing use identical bounds.
-pub(super) const VIEW_LABEL_SIZE: f32 = 12.8;
+pub(super) const VIEW_LABEL_SIZE: f32 = 14.;
 const VIEW_MODES: [TimelineViewMode; 4] = [
     TimelineViewMode::Regions,
     TimelineViewMode::Tracks,
@@ -81,7 +87,7 @@ pub(super) fn view_width(mode: TimelineViewMode) -> f32 {
     thread_local! {
         static WIDTHS: [f32;4] = {
             let font = Controls::new().font(true, 1.).with_size(VIEW_LABEL_SIZE).unwrap();
-            VIEW_MODES.map(|m| font.measure_str(label(Control::LaneView(m)).unwrap(), None).0.ceil() + 22.)
+            VIEW_MODES.map(|m| font.measure_str(label(Control::LaneView(m)).unwrap(), None).0.ceil() + 14.)
         };
     }
     WIDTHS.with(|w| w[VIEW_MODES.iter().position(|v| *v == mode).unwrap()])

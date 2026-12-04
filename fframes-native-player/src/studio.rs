@@ -2373,7 +2373,7 @@ impl StudioLayout {
         .into_iter()
         .enumerate()
         .filter(|_| !self.portrait)
-        .map(move |(i, (c, l))| (c, l, Rect::from_xywh(left + 32. * i as f32, y, 28., 28.)))
+        .map(move |(i, (c, l))| (c, l, Rect::from_xywh(left + 36. * i as f32, y, 28., 28.)))
     }
     pub(crate) fn toolbar_focus_order(&self, m: &Studio) -> Vec<Control> {
         self.panel_buttons(m)
@@ -2384,14 +2384,19 @@ impl StudioLayout {
             .collect()
     }
     fn view_button_geometry(&self, model: &Studio) -> (f32, f32) {
-        let panels = if self.portrait { 0. } else { 100. };
+        let panels = if self.portrait { 0. } else { 108. };
         let width = panels
             + model
                 .views
                 .iter()
                 .filter(|_| model.has_custom_lanes())
                 .map(|v| transport_buttons::view_width(v.kind))
-                .sum::<f32>();
+                .sum::<f32>()
+            + if model.has_custom_lanes() {
+                6. // TabsList has 3pt padding on both sides
+            } else {
+                0.
+            };
         let narrow = self.transport.width() < 1100.;
         let right = if narrow {
             self.transport.right - 6.
@@ -2412,14 +2417,14 @@ impl StudioLayout {
         model: &'a Studio,
     ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
         let (left, y) = self.view_button_geometry(model);
-        let mut left = left + if self.portrait { 0. } else { 100. };
+        let mut left = left + 3. + if self.portrait { 0. } else { 108. };
         model
             .views
             .iter()
             .filter(|_| model.has_custom_lanes())
             .map(move |view| {
                 let width = transport_buttons::view_width(view.kind);
-                let rect = Rect::from_xywh(left, y, width, 28.);
+                let rect = Rect::from_xywh(left, y + 1.5, width, 25.);
                 left += width;
                 (
                     view.kind,
@@ -3214,13 +3219,20 @@ impl StudioLayout {
         }
 
         let font = ui.medium.with_size(12.).unwrap();
+        if let Some(list) = self
+            .lane_buttons(model)
+            .map(|(_, _, rect)| rect)
+            .reduce(|a, b| Rect::from_ltrb(a.left, a.top, b.right, b.bottom))
+        {
+            ui.round(
+                list.with_outset((3., 3.5)),
+                Color::from_rgb(41, 41, 41),
+                10.,
+            );
+        }
         let views = self
             .lane_buttons(model)
             .map(|(mode, label, rect)| (Control::LaneView(mode), label, rect));
-        let group = self
-            .lane_buttons(model)
-            .map(|(_, _, r)| r)
-            .reduce(|a, b| Rect::from_ltrb(a.left, a.top, b.right, b.bottom));
         let mut tip = None;
         let mut focus_tip = None;
         let gain_buttons = self
@@ -3257,22 +3269,17 @@ impl StudioLayout {
                     tip = Some((rect, label));
                 }
                 if matches!(control, Control::LaneView(_)) {
-                    canvas.save();
-                    canvas.clip_rrect(RRect::new_rect_xy(group.unwrap(), 10., 10.), None, true);
                     let active = button == TextButtonState::Active;
-                    ui.fill(
-                        rect,
-                        if active {
-                            Color::from_rgb(68, 68, 68)
-                        } else {
-                            crate::controls::mix(Color::from_rgb(35, 35, 35), LINE, hover)
-                        },
-                    );
-                    if rect.left > group.unwrap().left {
-                        ui.fill(
-                            Rect::from_xywh(rect.left, rect.top, 1., rect.height()),
-                            LINE,
-                        );
+                    let radius = 8.;
+                    let shape =
+                        RRect::new_rect_xy(rect.with_inset((0.5, 0.5)), radius - 0.5, radius - 0.5);
+                    if active {
+                        canvas.draw_rrect(shape, &Ink::paint(Color::from_rgb(51, 51, 51)));
+                        let mut border = Ink::paint(Color::from_argb(38, 255, 255, 255));
+                        border
+                            .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                            .set_stroke_width(1.);
+                        canvas.draw_rrect(shape, &border);
                     }
                     let f = ui
                         .medium
@@ -3288,10 +3295,9 @@ impl StudioLayout {
                         &Ink::paint(if active {
                             TEXT
                         } else {
-                            Color::from_rgb(200, 200, 200)
+                            crate::controls::mix(Color::from_rgb(163, 163, 163), TEXT, hover)
                         }),
                     );
-                    canvas.restore();
                 } else {
                     transport_buttons::icon(
                         ui,
@@ -3342,16 +3348,6 @@ impl StudioLayout {
             canvas.restore();
         }
 
-        if let Some(r) = group {
-            let mut border = Ink::paint(LINE);
-            border
-                .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
-                .set_stroke_width(1.);
-            canvas.draw_rrect(
-                RRect::new_rect_xy(r.with_inset((0.5, 0.5)), 9.5, 9.5),
-                &border,
-            );
-        }
         if let Some((kind, _, count)) = &model.metadata_input
             && kind == "audio_track_count"
         {
@@ -3396,7 +3392,7 @@ impl StudioLayout {
             let mut p = Ink::paint(TEXT);
             p.set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
                 .set_stroke_width(2.);
-            canvas.draw_rrect(RRect::new_rect_xy(r.with_inset((1., 1.)), 13., 13.), &p);
+            canvas.draw_rrect(RRect::new_rect_xy(r.with_inset((1., 1.)), 7., 7.), &p);
         }
         if let Some((r, label)) = focus_tip.or(tip) {
             let w = font.measure_str(label, None).0 + 16.;
@@ -5035,7 +5031,10 @@ mod tests {
                 .with_size(transport_buttons::VIEW_LABEL_SIZE)
                 .unwrap();
             for (_, label, rect) in &buttons {
-                assert!(rect.width() >= font.measure_str(*label, None).0 + 20.);
+                assert!(rect.width() >= font.measure_str(*label, None).0 + 12.);
+            }
+            for pair in buttons.windows(2) {
+                assert_eq!(pair[1].2.left - pair[0].2.right, 0.);
             }
             let panels = layout.panel_buttons(&model).collect::<Vec<_>>();
             let [media, inspector, agent] = panels.as_slice() else {
@@ -5049,7 +5048,7 @@ mod tests {
                     (Control::ToggleInspector, Control::ProjectMedia)
                 );
                 assert!(media.2.right <= inspector.2.left && media.2.right <= buttons[0].2.left);
-                assert_eq!(inspector.2.top, buttons[0].2.top);
+                assert_eq!(inspector.2.center_y(), buttons[0].2.center_y());
                 for (c, _, r) in [inspector, media, agent] {
                     assert_eq!(
                         layout.hit(r.center(), &model),
@@ -5221,7 +5220,15 @@ mod tests {
                 layout.hit(Point::new(194., layout.tracks().center_y()), &radio_model),
                 Some(Control::TrackHeaderDivider)
             );
-            for (_, _, rect) in layout.lane_buttons(&radio_model) {
+            for (kind, _, rect) in layout.lane_buttons(&radio_model) {
+                let sample = |x: f32, y: f32| pixels[(y as usize * 800 + x as usize) * 4];
+                let fill = sample(rect.center_x(), rect.top + 4.);
+
+                if kind == radio_model.view().kind {
+                    assert_eq!(fill, 51, "selected tab is highlighted");
+                } else {
+                    assert_eq!(fill, 41, "idle tab shows the shared strip");
+                }
                 let mut ink_pixels = 0;
                 for y in rect.top.ceil() as usize..rect.bottom as usize {
                     for x in rect.left.ceil() as usize..rect.right as usize {
