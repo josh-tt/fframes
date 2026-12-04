@@ -310,6 +310,42 @@ impl Workspace {
         let updated = self.metadata.poll(&self.catalog) || updated;
         if updated {
             let _ = self.refresh_browser();
+            if let Some(b) = &self.browser
+                && let Some(source) = b.inspection["source"]
+                    .as_str()
+                    .and_then(|s| Source::parse(s).ok())
+            {
+                let revision = self
+                    .catalog
+                    .get(&source.library)
+                    .ok()
+                    .and_then(|l| l.file_stamps.as_ref()?.get(&source.path))
+                    .copied();
+                let previous = b.inspection["status"].as_str();
+                let now = self
+                    .catalog
+                    .get(&source.library)
+                    .ok()
+                    .map(|l| self.analysis.status(l, &source.path));
+                if b.inspection["source_stamp"] != json!(revision)
+                    || previous != Some("ready") && now == Some("ready")
+                {
+                    let scroll = b.scroll;
+                    if let Err(e) =
+                        self.inspect_source(Some(source.spec()), None, None, Default::default())
+                    {
+                        self.detail.stop();
+                        if let Some(b) = &mut self.browser {
+                            b.inspection["status"] = json!("stale");
+                            b.inspection["online"] = json!(false);
+                            b.inspection["error"] = json!(e);
+                        }
+                    }
+                    if let Some(b) = &mut self.browser {
+                        b.scroll = scroll
+                    }
+                }
+            }
         }
         let detail = self.poll_inspection();
         self.refresh_match() || updated || detail
@@ -762,6 +798,12 @@ impl Workspace {
             self.browser = Some(self.last_library_view.take().unwrap_or_default());
             self.refresh_browser()?;
         } else if !libraries && self.browser.is_some() {
+            self.detail.stop();
+            if let Some(b) = &mut self.browser
+                && b.inspection["detail"]["status"] == "running"
+            {
+                b.inspection["detail"] = json!({"status":"cancelled"});
+            }
             self.last_library_view = self.browser.take();
         }
         Ok(())
@@ -791,6 +833,11 @@ impl Workspace {
             return Err("Unknown library folder".into());
         }
         let b = self.browser.as_mut().ok_or("Open Libraries first")?;
+        if !b.inspection.is_null() {
+            self.detail.stop();
+            b.inspection = Value::Null;
+            b.scroll = b.inspection_scroll;
+        }
         let key = |s: &Option<Source>| s.as_ref().map(Source::spec).unwrap_or_default();
         if let Some(child) = &folder
             && b.entries

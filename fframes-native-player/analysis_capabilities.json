@@ -162,14 +162,14 @@
       "SineFeature",
       "TransientSlice",
       "AmpGateClient",
-      "Stats"
+      "Stats",
+      "AmpFeature"
     ],
     "implemented_in_fframes": [
       "PCM level and envelope timings",
       "file and onset-range selection, summary statistics and pitch confidence criteria"
     ],
     "available_in_binding_unused": [
-      "AmpFeature",
       "HPSS",
       "ISTFT",
       "NMF",
@@ -258,7 +258,8 @@
       "novelty",
       "sines",
       "hps",
-      "cepstrum"
+      "cepstrum",
+      "amplitude_change"
     ],
     "curve_page_frames": 256,
     "custom_range": "source seconds, exclusive end",

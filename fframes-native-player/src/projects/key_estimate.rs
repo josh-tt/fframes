@@ -162,3 +162,52 @@ pub fn read(db: &Connection, lib: &str, path: &str, stamp: &str) -> rusqlite::Re
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimates_are_independent_of_metadata_and_invalidated_by_revision() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE records(library TEXT,path TEXT,stamp TEXT,version INTEGER,data TEXT)",
+        )
+        .unwrap();
+        init(&db).unwrap();
+        let f = json!({"timing":{"duration_seconds":3.},"pitch":{"chroma":MAJOR,"voiced_frame_fraction":1.}});
+        let data = json!({"analysis":{"families":f},"metadata":{"key":"D minor"}}).to_string();
+        let version = super::super::file_analysis::VERSION;
+        db.execute(
+            "INSERT INTO records VALUES('lib','file','revision',?,?)",
+            params![version, data],
+        )
+        .unwrap();
+        ensure(
+            &db,
+            "lib",
+            "file",
+            "revision",
+            std::path::Path::new("missing"),
+        )
+        .unwrap();
+        assert_eq!(
+            read(&db, "lib", "file", "revision").unwrap()["likely_musical_key"],
+            "A major"
+        );
+        assert!(read(&db, "lib", "file", "changed").unwrap().is_null());
+        db.execute("UPDATE musical_estimates SET estimator_version=0", [])
+            .unwrap();
+        assert!(read(&db, "lib", "file", "revision").unwrap().is_null());
+        ensure(
+            &db,
+            "lib",
+            "file",
+            "revision",
+            std::path::Path::new("missing"),
+        )
+        .unwrap();
+        db.execute("DELETE FROM records", []).unwrap();
+        assert!(read(&db, "lib", "file", "revision").unwrap().is_null());
+    }
+}

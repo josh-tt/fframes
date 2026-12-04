@@ -189,7 +189,12 @@ fn run(t: &Task) -> Result<Value> {
     let db = Connection::open(t.prefs.join("library-detail-v2.sqlite")).map_err(err)?;
     db.execute_batch("PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS details(library TEXT,path TEXT,stamp TEXT,request TEXT,value TEXT,PRIMARY KEY(library,path,request))").map_err(err)?;
     let sig = serde_json::to_string(&t.stamp).map_err(err)?;
-    let key = serde_json::to_string(req).map_err(err)?;
+    // A component changes only the plotted column. Persist each complete page once.
+    let key = serde_json::to_string(&Request {
+        component: 0,
+        ..req.clone()
+    })
+    .map_err(err)?;
     let old: Option<String> = db
         .query_row(
             "SELECT value FROM details WHERE library=? AND path=? AND stamp=? AND request=?",
@@ -203,6 +208,10 @@ fn run(t: &Task) -> Result<Value> {
     }
     if let Some(x) = old {
         let mut v: Value = serde_json::from_str(&x).map_err(err)?;
+        if req.component >= v["components"].as_u64().unwrap_or(1) as usize {
+            return Err("Component outside channel".into());
+        }
+        v["request"] = json!(req);
         v["cached"] = json!(true);
         return Ok(v);
     }
@@ -385,6 +394,7 @@ pub const CHANNELS: &[&str] = &[
     "sines",
     "hps",
     "cepstrum",
+    "amplitude_change",
 ];
 const PAGE: usize = 256;
 fn curve(t: &Task, ch: &str, pcm: &[f32], start: usize) -> Result<Value> {
@@ -442,6 +452,7 @@ fn curve(t: &Task, ch: &str, pcm: &[f32], start: usize) -> Result<Value> {
         None
     };
     let mut fft = Stft::new(1024, 1024, 256, WindowType::Hann)?;
+    let mut amplitude = flucoma_rs::analyzation::AmpFeature::new(-70., 85. / SR)?;
     let mut loud = Loudness::new(1024, SR)?;
     let mut yin = YinFft::new(513)?;
     let mut mel = MelBands::new(40, 513, 20., SR / 2., SR, 1024)?;
@@ -451,7 +462,7 @@ fn curve(t: &Task, ch: &str, pcm: &[f32], start: usize) -> Result<Value> {
     let mut hps = Hps::new(513)?;
     let mut cep = CepstrumF0::new(513)?;
     let mut out = vec![];
-    let begin = if matches!(ch, "onset" | "novelty" | "loudness") {
+    let begin = if matches!(ch, "onset" | "novelty" | "loudness" | "amplitude_change") {
         0
     } else {
         lo
@@ -478,6 +489,17 @@ fn curve(t: &Task, ch: &str, pcm: &[f32], start: usize) -> Result<Value> {
             }
         } else {
             match ch {
+                "amplitude_change" => {
+                    let mut first = 0.;
+                    for (j, &x) in pcm[i..(i + 256).min(pcm.len())].iter().enumerate() {
+                        let v =
+                            amplitude.process_sample(x as f64, -70., 10, 1000, 10, 1000, 85. / SR);
+                        if j == 0 {
+                            first = v
+                        }
+                    }
+                    json!(first)
+                }
                 "envelope" => json!(f.iter().fold(0f64, |a, &v| a.max(v.abs()))),
                 "loudness" => json!(loud.process_frame(&f, true, false).loudness_db),
                 "onset" => json!(onset.process_frame(&f, OnsetFunction::PowerSpectrum, 5, 0)),
@@ -527,7 +549,7 @@ fn curve(t: &Task, ch: &str, pcm: &[f32], start: usize) -> Result<Value> {
     }
     let unit = match ch {
         "envelope" => "linear peak",
-        "loudness" | "flatness" | "crest" => "dB",
+        "loudness" | "flatness" | "crest" | "amplitude_change" => "dB",
         "pitch" | "centroid" | "spread" | "rolloff" | "hps" | "cepstrum" => "Hz",
         "mel" => "linear power",
         "sines" => "Hz and dB",

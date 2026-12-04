@@ -679,7 +679,11 @@ impl StudioLayout {
                 "Library matches"
             },
             top,
-            (Self::media_speaker_rect(p, false).left - 28.).min(80.),
+            if b.inspection.is_null() {
+                (Self::media_speaker_rect(p, false).left - 28.).min(80.)
+            } else {
+                p.right - 8.
+            },
         );
         let grid = b.layout == crate::projects::library::LibraryLayout::Grid;
         for (a, label, r) in self.library_widgets(m, b) {
@@ -748,6 +752,43 @@ impl StudioLayout {
                         if curve.is_none() {
                             let a = v["start"].as_f64().unwrap_or(0.);
                             let dur = v["end"].as_f64().unwrap_or(0.) - a;
+                            if v["slice_set"]["detector"] != "onset" {
+                                for onset in v["default_bounds"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|n| n.as_f64())
+                                {
+                                    let x = (onset - a) / dur;
+                                    if (0.0..1.0).contains(&x) {
+                                        ui.round(
+                                            Rect::from_xywh(
+                                                r.left + x as f32 * r.width(),
+                                                r.bottom - 5.,
+                                                1.,
+                                                5.,
+                                            ),
+                                            TEXT,
+                                            0.,
+                                        )
+                                    }
+                                }
+                            }
+                            if let Some(t) = v["source_offset"].as_f64() {
+                                let x = (t - a) / dur;
+                                if (0.0..1.0).contains(&x) {
+                                    ui.round(
+                                        Rect::from_xywh(
+                                            r.left + x as f32 * r.width(),
+                                            r.top,
+                                            2.,
+                                            r.height(),
+                                        ),
+                                        TEXT,
+                                        0.,
+                                    )
+                                }
+                            }
                             for bounds in v["bounds"].as_array().into_iter().flatten() {
                                 let x = (bounds[0].as_f64().unwrap_or(0.) - a) / dur;
                                 if (0.0..1.0).contains(&x) {

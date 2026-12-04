@@ -109,7 +109,7 @@ impl Workspace {
         b.scroll = 0.;
         b.match_search = Value::Null;
         self.detail.stop();
-        if raw["audio_file_analysis_status"] == "ready" && self.catalog.indexed_path(&s).is_ok() {
+        if raw["audio_file_analysis_status"] == "ready" {
             self.request_detail(detail::Request {
                 waveform_only: true,
                 start: start.as_f64(),
@@ -139,12 +139,19 @@ impl Workspace {
             .and_then(|m| m.get(&s.path))
             .copied()
             .ok_or("No catalog revision")?;
-        let path = if l.root.is_dir() {
+        if !self.catalog.owns(l, &s.path) || l.files.binary_search(&s.path).is_err() {
+            return Err("Sample no longer owned by this library".into());
+        }
+        let path = if l.root.join(&s.path).exists() {
             self.catalog.indexed_path(&s)?
         } else {
             l.root.join(&s.path)
         };
-        self.detail.submit(s, path, self.prefs.clone(), stamp, r)?;
+        if let Err(e) = self.detail.submit(s, path, self.prefs.clone(), stamp, r) {
+            self.browser.as_mut().unwrap().inspection["detail"] =
+                json!({"status":"failed","error":e});
+            return Err(e);
+        }
         self.browser.as_mut().unwrap().inspection["detail"] = self.detail.state.clone();
         Ok(())
     }
