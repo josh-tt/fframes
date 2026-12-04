@@ -10,6 +10,7 @@ pub mod library;
 mod library_filters;
 pub mod matching;
 pub(crate) mod note;
+pub(crate) mod processing;
 mod roll;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
@@ -43,6 +44,7 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub(crate) processing: processing::Jobs,
     pub(crate) corpus: corpus::Jobs,
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
@@ -106,6 +108,7 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            processing: Default::default(),
             corpus: Default::default(),
             detail: Default::default(),
             match_audition: Value::Null,
@@ -163,7 +166,8 @@ impl Workspace {
                 b.match_search["status"].as_str(),
                 Some("queued" | "running")
             )
-        }) || self.corpus.busy()
+        }) || self.processing.busy()
+            || self.corpus.busy()
             || self.detail.busy()
             || !self.pending.is_empty()
             || self.metadata.jobs_pending > 0
@@ -193,6 +197,7 @@ impl Workspace {
         self.match_audition = Value::Null;
         self.matches = Default::default();
         self.detail = Default::default();
+        self.processing = Default::default();
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;
@@ -392,6 +397,8 @@ pub(crate) enum MenuAction {
     InspectStep(bool),
     InspectDetail(&'static str),
     InspectGraph,
+    ProcessView(&'static str),
+    ProcessAction(&'static str, usize),
     CorpusOpen(bool),
     CorpusAction(&'static str),
     CorpusChoose(usize),

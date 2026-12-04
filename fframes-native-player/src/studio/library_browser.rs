@@ -35,7 +35,13 @@ impl StudioLayout {
     }
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
-        let height = if b.corpus_open {
+        let height = if b.processing_open {
+            (16 + b.processing_state["result"]["outputs"]
+                .as_array()
+                .map_or(0, Vec::len)
+                * 5) as f32
+                * 27.
+        } else if b.corpus_open {
             (24 + b.corpus_state["result"].as_object().map_or(0, |o| {
                 o.values()
                     .filter_map(|v| v.as_array())
@@ -48,9 +54,9 @@ impl StudioLayout {
                 + b.match_search["results"].as_array().map_or(0, Vec::len)) as f32
                 * 27.
         } else if !b.inspection.is_null() {
-            (9 + self.inspection_rows(&b.inspection).len()) as f32 * 27.
+            (10 + self.inspection_rows(&b.inspection).len()) as f32 * 27.
         } else if b.pool_menu {
-            (2 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
+            (3 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
                 * 27.
         } else {
             b.entries.len().div_ceil(cols) as f32 * h
@@ -212,6 +218,119 @@ impl StudioLayout {
                 out.push((a, t, r))
             }
         };
+        if b.processing_open {
+            add(
+                ProcessView("back"),
+                "‹ Back".into(),
+                8.,
+                top + 36.,
+                60.,
+                22.,
+            );
+            let source = |v: &serde_json::Value| {
+                ["library", "asset", "region"]
+                    .iter()
+                    .find_map(|k| v[*k].as_str())
+                    .unwrap_or("Choose a sound")
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            add(
+                MatchLabel,
+                source(&b.processing_input),
+                74.,
+                top + 36.,
+                w - 82.,
+                22.,
+            );
+            let state = &b.processing_state;
+            let editing = m
+                .metadata_input
+                .as_ref()
+                .filter(|(k, _, _)| k == "audio_job");
+            add(
+                MatchLabel,
+                editing.map(|(_, _, s)| format!("{s}│")).unwrap_or_else(|| {
+                    state["error"]
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            format!(
+                                "{}  {}",
+                                state["status"]
+                                    .as_str()
+                                    .unwrap_or("Preview before importing"),
+                                state["progress_percent"]
+                                    .as_u64()
+                                    .map_or(String::new(), |p| format!("{p}%"))
+                            )
+                        })
+                }),
+                8.,
+                top + 64.,
+                w - 16.,
+                22.,
+            );
+            let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
+            let mut row = |a, t: String| {
+                if y + 25. > Self::LIBRARY_ROWS_TOP {
+                    add(a, t, 8., y, w - 16., 25.)
+                }
+                y += 27.;
+            };
+            if state["status"] == "cancelling" {
+                return out;
+            }
+            if state["status"] == "running" {
+                row(ProcessAction("cancel", 0), "Cancel job".into());
+                return out;
+            }
+            row(ProcessView("input"), "Choose source…".into());
+            row(
+                ProcessView("other"),
+                format!("Second sound · {}", source(&b.processing_other)),
+            );
+            for (key, label) in [
+                ("hpss", "Separate harmonic / percussive"),
+                ("sines", "Separate sines / residual"),
+                ("transients", "Separate attack / body"),
+                ("nmf", "Find three recurring components"),
+                ("nmf_cross", "Rebuild rhythm with second sound"),
+                ("audio_transport", "Morph with second sound"),
+                ("nmf_filter", "Filter using second sound’s templates"),
+                ("nmf_morph", "Morph spectral templates"),
+                ("custom", "Custom processing request…"),
+            ] {
+                row(ProcessAction(key, 0), label.into());
+            }
+            if let Some(outputs) = state["result"]["outputs"].as_array() {
+                row(ProcessAction("stop", 0), "Stop audition".into());
+                for (i, name) in outputs.iter().enumerate() {
+                    let name = name.as_str().unwrap_or("");
+                    row(ProcessAction("play", i), format!("Listen · {name}"));
+                    row(ProcessAction("import", i), format!("Import · {name}"));
+                    row(
+                        ProcessAction("place", i),
+                        format!("Place at playhead · {name}"),
+                    );
+                    if m.selection.len() == 1 {
+                        row(
+                            ProcessAction("replace", i),
+                            format!("Replace selected region · {name}"),
+                        );
+                        if state["result"]["events"].get(i).is_some() {
+                            row(
+                                ProcessAction("groove", i),
+                                format!("Play groove with selected sample · {name}"),
+                            );
+                        }
+                    }
+                }
+            }
+            return out;
+        }
         if b.corpus_open {
             add(
                 CorpusOpen(false),
@@ -561,6 +680,7 @@ impl StudioLayout {
                 .map(|(_, _, v)| format!("{v}│"))
                 .unwrap_or_else(|| format!("Range (start end) · {}", v["custom_range"]));
             for (i, (key, label)) in [
+                ("process", "Process this sound…".to_string()),
                 (
                     "detector",
                     format!("Detector · {}", v["slice_set"]["detector"]),
@@ -593,11 +713,22 @@ impl StudioLayout {
             {
                 let y = Self::LIBRARY_ROWS_TOP + i as f32 * 27. - off;
                 if y >= Self::LIBRARY_ROWS_TOP - 1. {
-                    add(InspectDetail(key), label, 8., y, w - 16., 24.)
+                    add(
+                        if key == "process" {
+                            ProcessView("inspect")
+                        } else {
+                            InspectDetail(key)
+                        },
+                        label,
+                        8.,
+                        y,
+                        w - 16.,
+                        24.,
+                    )
                 }
             }
             for (i, t) in self.inspection_rows(&b.inspection).into_iter().enumerate() {
-                let y = Self::LIBRARY_ROWS_TOP + (8 + i) as f32 * 27. - b.scroll;
+                let y = Self::LIBRARY_ROWS_TOP + (9 + i) as f32 * 27. - b.scroll;
                 if y >= Self::LIBRARY_ROWS_TOP - 1. {
                     add(MatchLabel, t, 8., y, w - 16., 24.)
                 }
@@ -696,7 +827,10 @@ impl StudioLayout {
         let scroll = b.scroll.min(self.library_scroll_limit(b));
         let mut y = Self::LIBRARY_ROWS_TOP - scroll;
         if b.pool_menu {
-            let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
+            let mut actions = vec![
+                (ProcessView("browse"), "Audio processing…".into()),
+                (CorpusOpen(true), "Corpus tools…".into()),
+            ];
             if b.location.is_some() {
                 actions.push((LibraryRefresh, "Refresh library".into()));
                 actions.push((ReplaceSongPool, "Replace song pool".into()));
@@ -811,7 +945,9 @@ impl StudioLayout {
         ui.fill(p, SURFACE);
         Self::draw_media_title(
             ui,
-            if b.corpus_open {
+            if b.processing_open {
+                "Audio processing"
+            } else if b.corpus_open {
                 "Corpus tools"
             } else if b.match_search.is_null() && !b.inspection.is_null() {
                 "Sample inspection"
@@ -821,7 +957,7 @@ impl StudioLayout {
                 "Library matches"
             },
             top,
-            if b.inspection.is_null() && !b.corpus_open {
+            if b.inspection.is_null() && !b.corpus_open && !b.processing_open {
                 (Self::media_speaker_rect(p, false).left - 28.).min(80.)
             } else {
                 p.right - 8.
@@ -831,7 +967,8 @@ impl StudioLayout {
         for (a, label, r) in self.library_widgets(m, b) {
             let header = matches!(
                 a,
-                CorpusOpen(false)
+                ProcessView("back")
+                    | CorpusOpen(false)
                     | InspectGraph
                     | InspectBack
                     | InspectHit(_)
@@ -1047,7 +1184,8 @@ impl StudioLayout {
             }
             ui.canvas.restore();
         }
-        if !b.corpus_open
+        if !b.processing_open
+            && !b.corpus_open
             && b.match_search.is_null()
             && b.inspection.is_null()
             && !b.pool_menu

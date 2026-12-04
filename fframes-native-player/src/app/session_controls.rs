@@ -68,6 +68,7 @@ impl App<'_, '_> {
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
             | GetLibrarySampleMetadata { .. }
+            | GetAudioProcessing { .. }
             | GetCorpusJob { .. }
             | GetLibraryAnalysisCapabilities
             | FindLibraryMatches { .. }
@@ -93,6 +94,7 @@ impl App<'_, '_> {
             }
             GetProject
             | GetLibrarySampleMetadata { .. }
+            | GetAudioProcessing { .. }
             | GetCorpusJob { .. }
             | GetLibraryAnalysisCapabilities
             | FindLibraryMatches { .. }
@@ -103,6 +105,11 @@ impl App<'_, '_> {
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
+            | SetAudioProcessingBrowser { .. }
+            | RunAudioProcessing { .. }
+            | AuditionAudioProcessing { .. }
+            | ApplyAudioProcessing { .. }
+            | CancelAudioProcessing { .. }
             | RunCorpusOperation { .. }
             | CancelCorpusJob { .. }
             | SetCorpusBrowser { .. }

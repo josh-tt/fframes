@@ -348,6 +348,12 @@ impl Workspace {
             }
         }
         let detail = self.poll_inspection();
+        let processed = self.processing.poll();
+        if let Some(b) = self.browser.as_mut()
+            && (processed || self.processing.busy())
+        {
+            b.processing_state = self.processing.info();
+        }
         let corpus = self.corpus.poll();
         if corpus && let Some(b) = &mut self.browser {
             b.corpus_state = self.corpus.state.clone();
@@ -369,7 +375,7 @@ impl Workspace {
                 b.corpus_model = Some(h.to_owned());
             }
         }
-        self.refresh_match() || updated || detail || corpus
+        self.refresh_match() || updated || detail || corpus || processed
     }
     pub fn tree(&self) -> Vec<Source> {
         let mut tree = vec![];
@@ -777,6 +783,10 @@ pub enum LibraryLayout {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    pub processing_open: bool,
+    pub processing_input: Value,
+    pub processing_other: Value,
+    pub processing_state: Value,
     pub corpus_open: bool,
     pub corpus_dataset: Option<String>,
     pub corpus_model: Option<String>,

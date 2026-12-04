@@ -174,6 +174,12 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
+| `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Show or hide the processing view and set source references. Read the view through get-library-browser. |
+| `run-audio-processing JSON` | Start an offline [audio processing job](AUDIO_PROCESSING.md). Returns a job ID. |
+| `get-audio-processing [ID]` | Read progress, errors, channel handling, source bounds, output indices and NMF events. |
+| `cancel-audio-processing ID` | Cancel the pending job and discard its temporary outputs. |
+| `audition-audio-processing ID [OUTPUT]` | Audition one temporary output. Omit OUTPUT to stop. |
+| `apply-audio-processing ID JSON` | Explicitly import, place, replace or create groove regions. Arrangement writes check locks and create one undo step. |
 | `run-corpus-operation JSON` | Submit a typed dataset or model job. See [Corpus tools](CORPUS_TOOLS.md) for requests, units and outputs. |
 | `get-corpus-job [ID]` | Read the latest job, including results or errors. An explicitly different ID fails. |
 | `cancel-corpus-job ID` | Request cooperative cancellation of the current job. |

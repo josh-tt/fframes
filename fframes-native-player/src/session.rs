@@ -88,7 +88,35 @@ pub enum SessionCommand {
     },
     /// List supported measurement families, scopes, algorithms and reserved capabilities.
     GetLibraryAnalysisCapabilities,
-    /// Submit an explicit optional corpus operation. Ordinary library search stays exact.
+    /// Process a library file, hit or project source on a worker. No project edit.
+    RunAudioProcessing {
+        request: String,
+    },
+    GetAudioProcessing {
+        id: Option<String>,
+    },
+    CancelAudioProcessing {
+        id: String,
+    },
+    /// Listen to an output without moving the playhead. Omit the index to stop.
+    AuditionAudioProcessing {
+        id: String,
+        output: Option<usize>,
+    },
+    /// Import a result or perform one undoable arrangement edit.
+    ApplyAudioProcessing {
+        id: String,
+        request: String,
+    },
+    SetAudioProcessingBrowser {
+        #[arg(action=clap::ArgAction::Set)]
+        open: bool,
+        #[arg(long)]
+        input: Option<String>,
+        #[arg(long)]
+        other: Option<String>,
+    },
+    /// Submit an optional corpus operation. Ordinary library searches stay exact.
     RunCorpusOperation {
         request: String,
     },

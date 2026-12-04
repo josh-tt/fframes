@@ -124,21 +124,21 @@
       ]
     },
     "decomposition": {
-      "supported": [],
-      "not_implemented": [
+      "supported": [
         "harmonic_percussive",
         "sine_residual",
         "transient_residual",
         "nmf_components"
-      ]
+      ],
+      "not_implemented": []
     },
     "transformation": {
-      "supported": [],
-      "not_implemented": [
+      "supported": [
         "spectral_morph",
         "cross_synthesis",
         "nmf_resynthesis"
-      ]
+      ],
+      "not_implemented": []
     }
   },
   "scopes": {
@@ -176,21 +176,22 @@
       "TransientSlice",
       "AmpGateClient",
       "Stats",
-      "AmpFeature"
+      "AmpFeature",
+      "NRTHPSSClient",
+      "NRTSinesClient",
+      "NRTTransientsClient",
+      "NMFClient",
+      "NMFCrossClient",
+      "NRTAudioTransport",
+      "NMFFilterClient",
+      "NMFMorphClient"
     ],
     "implemented_in_fframes": [
       "PCM level and envelope timings",
       "file and onset-range selection, summary statistics and pitch confidence criteria"
     ],
     "available_in_binding_unused": [
-      "HPSS",
-      "ISTFT",
-      "NMF",
-      "NMFFilter",
-      "NMFMorph",
-      "SineExtraction",
-      "TransientExtraction",
-      "AudioTransport"
+      "ISTFT"
     ],
     "upstream_objects_without_direct_app_bindings": {
       "descriptors": [
@@ -198,9 +199,7 @@
         "BufNMFSeed"
       ],
       "slicing": [],
-      "transformation": [
-        "BufNMFCross"
-      ],
+      "transformation": [],
       "corpus_and_statistics": "Bound DataSet, DataSetQuery, Standardize, KDTree, Stats, KMeans, KNNClassifier, KNNRegressor, PCA. Other corpus clients remain unbound.",
       "utilities": "BufFlatten is available on descriptor buffers. Other buffer utilities remain unbound."
     }
@@ -333,5 +332,87 @@
     ],
     "default_library_matching": "unchanged exact scorer",
     "affects_background_analysis": false
+  },
+  "audio_processing": {
+    "command": "run-audio-processing",
+    "availability": "explicit_on_demand",
+    "methods": [
+      "hpss",
+      "sines",
+      "transients",
+      "nmf",
+      "nmf_cross",
+      "audio_transport",
+      "nmf_filter",
+      "nmf_morph"
+    ],
+    "sources": [
+      "registered_library_file",
+      "cached_onset_hit",
+      "project_asset",
+      "region_original_interval"
+    ],
+    "output_sample_rate_hz": 48000,
+    "input_max_seconds": 60,
+    "component_indices": "zero-based",
+    "documentation": "AUDIO_PROCESSING.md",
+    "app_operations": [
+      "component gain remix",
+      "attack replacement",
+      "activation peak detection",
+      "place groove as editable sample regions"
+    ],
+    "parameters": {
+      "components": {
+        "default": 3,
+        "range": [
+          2,
+          8
+        ]
+      },
+      "iterations": {
+        "default": 30,
+        "range": [
+          1,
+          100
+        ]
+      },
+      "seed": {
+        "default": 0,
+        "range": [
+          0,
+          65535
+        ]
+      },
+      "interpolation": {
+        "default": 0.5,
+        "range": [
+          0,
+          1
+        ]
+      },
+      "gains_db": {
+        "default": null,
+        "range": [
+          -120,
+          24
+        ],
+        "length": "one per component"
+      },
+      "event_threshold": {
+        "default": 0.12,
+        "range": [
+          0,
+          1
+        ]
+      },
+      "min_gap_seconds": {
+        "default": 0.035,
+        "range": [
+          0.005,
+          1
+        ]
+      }
+    }
   }
 }

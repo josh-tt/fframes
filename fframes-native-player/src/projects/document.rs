@@ -24,6 +24,8 @@ pub struct Asset {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<super::library::Source>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processing: Option<serde_json::Value>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
@@ -218,6 +220,7 @@ impl Document {
         Asset {
             id: aid.clone(),
             origin: None,
+            processing: None,
             name: label,
             path: format!("Samples/{aid}.{ext}"),
         }
@@ -294,6 +297,7 @@ impl Loaded {
             d.asset(name)
         };
         a.origin = origin;
+        a.processing = None;
         // Copy to a fresh filename first so a failed document write never replaces the old audio.
         if relink.is_some() {
             a.path = format!(
@@ -323,7 +327,7 @@ impl Loaded {
         Ok(a.id)
     }
 }
-fn copy_new(from: &Path, to: &Path) -> Result<()> {
+pub(super) fn copy_new(from: &Path, to: &Path) -> Result<()> {
     let mut input = File::open(from).map_err(err)?;
     let mut out = File::create_new(to).map_err(err)?;
     if let Err(e) = io::copy(&mut input, &mut out).and_then(|_| out.sync_all()) {

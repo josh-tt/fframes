@@ -68,6 +68,8 @@ Evaluate the estimator on labeled tonal loops, ambiguous material, single notes,
 
 ## 5. Expose decomposition and transformation as audio jobs
 
+Implemented as optional [audio processing jobs](AUDIO_PROCESSING.md), including explicit component import, audition and application to the arrangement.
+
 - Start with harmonic/percussive separation on a selected file, hit or region. Follow with sine/transient separation, NMF and upstream transformation clients. Use the existing bindings where available and extend the bridge for missing operations.
 - Run work off the playback thread. Expose parameters, progress, cancellation and errors. Record source, channel handling, settings, backend version and output identities. Audition temporary results. Import or apply only on explicit request. Preserve originals, enforce track locks and use one undo step for a successful arrangement change. Redo must reuse the same result.
 - Verify cancellation and failure leave the project untouched. Test mono/stereo, output duration and channels, offline input, undo/redo and save/reopen. Ship UI and live equivalents for submitting a job, inspecting it, auditioning results and applying them.

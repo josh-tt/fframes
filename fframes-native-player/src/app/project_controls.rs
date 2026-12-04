@@ -216,6 +216,7 @@ impl App<'_, '_> {
                     | GetLibrarySampleMetadata { .. }
                     | FindLibraryMatches { .. }
                     | GetLibraryMatches { .. }
+                    | GetAudioProcessing { .. }
                     | GetCorpusJob { .. }
                     | GetLibraryAnalysisCapabilities
                     | GetLibrarySampleAnalysis { .. }
@@ -480,6 +481,82 @@ impl App<'_, '_> {
                     self.needs_redraw = true;
                     return Ok(json!({"audition":w.match_audition}));
                 }
+            }
+            SetAudioProcessingBrowser { open, input, other } => {
+                let parse = |s: &str| {
+                    serde_json::from_str::<crate::projects::processing::Input>(s)
+                        .map_err(|e| e.to_string())
+                };
+                let a = input.as_deref().map(parse).transpose()?;
+                let second = other.as_deref().map(parse).transpose()?;
+                w.select_media_tab(true)?;
+                let state = w.processing.info();
+                let b = w.browser.as_mut().unwrap();
+                b.processing_open = open;
+                b.processing_state = state;
+                if let Some(i) = a {
+                    b.processing_input = json!(i);
+                    b.processing_other = json!(second)
+                } else if let Some(i) = second {
+                    b.processing_other = json!(i)
+                }
+                b.scroll = 0.;
+                self.config.studio.state.media_open = true;
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
+            }
+            RunAudioProcessing { request } => {
+                let q = serde_json::from_str(&request)
+                    .map_err(|e| format!("Invalid audio request: {e}"))?;
+                let s = w.start_processing(q)?;
+                if let Some(b) = &mut w.browser {
+                    b.processing_state = s.clone()
+                }
+                self.needs_redraw = true;
+                return Ok(s);
+            }
+            GetAudioProcessing { id } => {
+                if let Some(i) = id {
+                    w.processing.verify(&i)?
+                }
+                return Ok(w.processing.info());
+            }
+            CancelAudioProcessing { id } => {
+                w.processing.cancel(&id)?;
+                return Ok(w.processing.info());
+            }
+            AuditionAudioProcessing { id, output } => {
+                w.processing.verify(&id)?;
+                #[cfg(not(feature = "audio"))]
+                return Err("Audio unavailable".into());
+                #[cfg(feature = "audio")]
+                {
+                    let player = self.audition_output.ok_or("Audio unavailable")?;
+                    if let Some(i) = output {
+                        let path = w
+                            .processing
+                            .product
+                            .as_ref()
+                            .ok_or("Job has no ready output")?
+                            .path(i)?;
+                        let pcm =
+                            fframes::media::PreloadedAudioData::decode_raw_file_stereo(None, &path)
+                                .map_err(|e| format!("{e:?}"))?;
+                        player.audition(Some(&pcm));
+                    } else {
+                        player.audition(None)
+                    }
+                    w.processing.state["last_audition_output"] = json!(output);
+                    self.needs_redraw = true;
+                    return Ok(w.processing.info());
+                }
+            }
+            ApplyAudioProcessing { id, request } => {
+                let action = serde_json::from_str(&request)
+                    .map_err(|e| format!("Invalid apply action: {e}"))?;
+                let v = w.apply_audio(&id, action)?;
+                self.needs_redraw = true;
+                return Ok(v);
             }
             RunCorpusOperation { request } => {
                 let op = serde_json::from_str(&request)
@@ -896,6 +973,137 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            ProcessView(how) => {
+                let picked = if matches!(how, "input" | "other") {
+                    let Some(p) = source() else { return };
+                    Some(p)
+                } else {
+                    None
+                };
+                let w = host.lock().unwrap();
+                let b = w.browser.as_ref();
+                let q = if let Some(p) = picked {
+                    let song = w.song().ok();
+                    let a = song.and_then(|s| {
+                        s.doc
+                            .assets
+                            .iter()
+                            .find(|a| s.path.parent().unwrap().join(&a.path) == p)
+                    });
+                    if let Some(a) = a {
+                        Some(json!({"asset":a.id}))
+                    } else if let Ok(s) = w.folder_scope(&p) {
+                        Some(json!({"library":s.spec()}))
+                    } else {
+                        self.region_save_error =
+                            Some("Choose registered library or project media".into());
+                        return;
+                    }
+                } else if how == "region" {
+                    if self.config.studio.selection.len() != 1 {
+                        self.region_save_error = Some("Select one region".into());
+                        return;
+                    }
+                    Some(json!({"region":self.config.studio.selection.iter().next()}))
+                } else if how == "inspect" {
+                    b.map(|b|json!({"library":b.inspection["source"],"start":b.inspection["start"],"end":b.inspection["end"]}))
+                } else if how == "browse" {
+                    b.and_then(|b| b.selected.as_ref())
+                        .map(|s| json!({"library":s.spec()}))
+                } else {
+                    None
+                };
+                Some(C::SetAudioProcessingBrowser {
+                    open: how != "back",
+                    input: if how != "other" {
+                        q.as_ref().map(ToString::to_string)
+                    } else {
+                        None
+                    },
+                    other: if how == "other" {
+                        q.map(|v| v.to_string())
+                    } else {
+                        None
+                    },
+                })
+            }
+            ProcessAction(act, i) => {
+                let w = host.lock().unwrap();
+                let Some(b) = &w.browser else { return };
+                let id = w.processing.state["id"].as_str().unwrap_or("").to_string();
+                match act {
+                    "play" | "stop" => Some(C::AuditionAudioProcessing {
+                        id,
+                        output: (act == "play").then_some(i),
+                    }),
+                    "cancel" => Some(C::CancelAudioProcessing { id }),
+                    "replace" | "place" | "import" | "groove" => {
+                        let mut q = json!({"action":act,"output":i});
+                        let track = self
+                            .config
+                            .studio
+                            .active_arrangement_track()
+                            .map(|t| t.id.clone());
+                        if act == "place" || act == "groove" {
+                            let Some(t) = track else {
+                                self.region_save_error = Some("Select a destination track".into());
+                                return;
+                            };
+                            q["track"] = json!(t);
+                            q["start"] = json!(self.transport_seconds())
+                        }
+                        if act == "replace" || act == "groove" {
+                            let Some(r) = self
+                                .config
+                                .studio
+                                .selection
+                                .iter()
+                                .next()
+                                .filter(|_| self.config.studio.selection.len() == 1)
+                            else {
+                                return;
+                            };
+                            if act == "replace" {
+                                q["region"] = json!(r)
+                            } else {
+                                let Some(r) = w.song().ok().and_then(|s| {
+                                    s.doc
+                                        .arrangement
+                                        .tracks
+                                        .iter()
+                                        .flat_map(|t| &t.regions)
+                                        .find(|v| &v.id == r)
+                                }) else {
+                                    return;
+                                };
+                                q.as_object_mut().unwrap().remove("output");
+                                q["component"] = json!(i);
+                                q["asset"] = json!(r.sample)
+                            }
+                        }
+                        Some(C::ApplyAudioProcessing {
+                            id,
+                            request: q.to_string(),
+                        })
+                    }
+                    _ => {
+                        let mut q = json!({"method":if act=="custom"{"nmf"}else{act},"input":b.processing_input});
+                        if !b.processing_other.is_null() && !matches!(act, "sines" | "hpss") {
+                            q["other"] = b.processing_other.clone()
+                        }
+                        if act == "custom" {
+                            self.config.studio.metadata_input =
+                                Some(("audio_job".into(), String::new(), q.to_string()));
+                            self.needs_redraw = true;
+                            None
+                        } else {
+                            Some(C::RunAudioProcessing {
+                                request: q.to_string(),
+                            })
+                        }
+                    }
+                }
+            }
             CorpusOpen(open) => Some(C::SetCorpusBrowser { open }),
             CorpusChoose(i) => {
                 let w = host.lock().unwrap();

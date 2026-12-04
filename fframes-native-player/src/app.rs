@@ -2064,6 +2064,12 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if kind == "audio_job" {
+            self.project_command(crate::session::SessionCommand::RunAudioProcessing {
+                request: value.into(),
+            })?;
+            return Ok(());
+        }
         if kind == "corpus" {
             self.project_command(crate::session::SessionCommand::RunCorpusOperation {
                 request: crate::projects::corpus::entered(id, value)?,

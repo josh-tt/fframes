@@ -88,6 +88,7 @@ fn validate_before_switching_and_preserve_external_changes() {
     let mut d = a.doc.clone();
     d.assets.push(document::Asset {
         origin: None,
+        processing: None,
         id: "a".into(),
         name: "x.wav".into(),
         path: "Samples/../x.wav".into(),

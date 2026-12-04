@@ -211,3 +211,7 @@ See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range ins
 ## Optional library corpus operations
 
 The Libraries menu opens [Corpus tools](CORPUS_TOOLS.md). Its dataset and model operations are also available through the live session.
+
+## Offline audio processing
+
+[Audio processing jobs](AUDIO_PROCESSING.md) can audition a selected source interval and explicitly import or apply the resulting audio. Groove application creates editable regions in a single undo step.
