@@ -214,7 +214,7 @@ impl App<'_, '_> {
                 cmd,
                 GetProject
                     | ListLibraries
-                    | ListLibraryTree
+                    | GetLibraryBrowser
                     | GetLibraryPool { .. }
                     | GetTrackRollSource { .. }
                     | SearchLibrary { .. }
@@ -259,30 +259,29 @@ impl App<'_, '_> {
                 created = Some(w.start_scan(&path)?);
                 w.refresh_browser()?;
             }
-            ListLibraryTree => {
-                return Ok(
-                    json!({"folders":w.tree(),"expanded":w.expanded,"offset":w.tree_offset}),
-                );
+            GetLibraryBrowser => return Ok(json!(w.browser)),
+            NavigateLibraryFolder { folder } => {
+                w.navigate_folder(folder.as_deref().map(Source::parse).transpose()?)?;
+                self.config.studio.library_search_focused = false;
             }
-            SetLibraryTree {
+            SetLibraryLayout { layout } => {
+                let b = w.browser.as_mut().ok_or("Open Libraries first")?;
+                b.layout = layout;
+            }
+            SetLibraryPoolMenu { open } => {
+                let b = w.browser.as_mut().ok_or("Open Libraries first")?;
+                b.show_pool_menu(open);
+            }
+            SetPoolFolderIncluded {
+                track,
                 folder,
-                expanded,
-                offset,
+                included,
             } => {
-                if let Some(key) = folder {
-                    if !w.tree().iter().any(|s| s.spec() == key) {
-                        return Err("Unknown library folder".into());
-                    }
-                    if expanded.ok_or("Specify expanded")? {
-                        w.expanded.insert(key);
-                    } else {
-                        w.expanded.remove(&key);
-                    }
-                }
-                if let Some(n) = offset {
-                    w.tree_offset = n;
-                }
+                w.set_folder_included(track.as_deref(), Source::parse(&folder)?, included)?;
                 w.refresh_browser()?;
+                self.config.studio.timeline_revision += 1;
+                self.needs_redraw = true;
+                return w.pool_info(track.as_deref(), None);
             }
             AuditionLibrarySample {
                 sample,
@@ -306,6 +305,11 @@ impl App<'_, '_> {
                             fframes::media::PreloadedAudioData::decode_raw_file_stereo(None, &path)
                                 .map_err(|e| format!("{e:?}"))?;
                         audio.audition(Some(&sample));
+                        if let Some(b) = w.browser.as_mut()
+                            && b.entries.iter().any(|e| e.source == source)
+                        {
+                            b.selected = Some(source.clone());
+                        }
                         w.auditioning = Some(source);
                     } else {
                         audio.audition(None);
@@ -322,7 +326,7 @@ impl App<'_, '_> {
                 if let Some(b) = &mut w.browser
                     && b.track.as_ref() == Some(&track)
                 {
-                    b.page["track_roll_source"] = json!(source);
+                    b.track_roll_source = Some(source);
                 }
                 self.needs_redraw = true;
                 self.config.studio.timeline_revision += 1;
@@ -357,12 +361,6 @@ impl App<'_, '_> {
                     track.as_deref(),
                     if inherit { None } else { Some(parse(&scope)?) },
                 )?;
-                if let Some(b) = w.browser.as_mut()
-                    && b.track == track
-                {
-                    b.scopes.clear();
-                    b.offset = 0;
-                }
                 w.refresh_browser()?;
                 self.config.studio.timeline_revision += 1;
                 self.needs_redraw = true;
@@ -404,26 +402,20 @@ impl App<'_, '_> {
                 }
                 let limit = self
                     .studio_layout()
-                    .map_or(0., |l| l.library_scroll_limit());
+                    .map_or(0., |l| l.library_scroll_limit(w.browser.as_ref().unwrap()));
                 if let Some(y) = scroll {
                     if !y.is_finite() || y < 0. {
                         return Err("Invalid library scroll".into());
                     }
-                    self.config.studio.library_scroll = y.min(limit);
+                    w.browser.as_mut().unwrap().scroll = y.min(limit);
                 }
                 if let Some(focus) = search_focus {
                     self.config.studio.library_search_focused = focus;
                     self.media_focused = focus;
                 }
             }
-            SetLibraryBrowser {
-                open,
-                track,
-                scope,
-                query,
-                offset,
-            } => {
-                w.library_browser(open, track, query, offset, scope)?;
+            SetLibraryBrowser { open, track, query } => {
+                w.library_browser(open, track, query)?;
                 if !self.config.studio.state.media_open {
                     self.config.studio.state.media_open = true;
                     self.refresh_lane_view();
@@ -501,7 +493,7 @@ impl App<'_, '_> {
         self.needs_redraw = true;
         let mut value = w.info();
         value["library_audition"] = json!(w.auditioning);
-        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":if w.browser.is_some(){"libraries"}else{"project"},"library_scroll":self.config.studio.library_scroll,"library_search_focused":self.config.studio.library_search_focused});
+        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":if w.browser.is_some(){"libraries"}else{"project"},"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
         value["library_browser"] = json!(w.browser);
         value["roll_menu_track"] = json!(
             self.config
@@ -543,311 +535,247 @@ impl App<'_, '_> {
                 )
                 .pick_file()
         };
-        let cmd = match a {
-            TrackRollSource(i, source) => {
-                self.config
-                    .studio
-                    .arrangement
-                    .tracks
-                    .get(i)
-                    .map(|t| C::SetTrackRollSource {
-                        track: t.id.clone(),
-                        source,
-                    })
-            }
-            HeaderDice(i) | RollAll(i) | RollSelected(i) | HeaderLibraries(i)
-            | HeaderRollMenu(i) => {
-                let s = &self.config.studio;
-                let Some(track) = s.arrangement.tracks.get(i) else {
-                    return;
-                };
-                let id = track.id.clone();
-                let selected: Vec<_> = track
-                    .regions
-                    .iter()
-                    .filter(|r| s.selection.contains(&r.id))
-                    .map(|r| r.id.clone())
-                    .collect();
-                match a {
-                    HeaderLibraries(_) => Some(C::SetLibraryBrowser {
-                        open: true,
-                        track: Some(id),
-                        query: String::new(),
-                        offset: 0,
-                        scope: vec![],
-                    }),
-                    HeaderRollMenu(_) => Some(C::SetRollMenu { track: Some(id) }),
-                    _ => {
-                        let entire = matches!(a, RollAll(_))
-                            || (matches!(a, HeaderDice(_)) && selected.is_empty());
-                        Some(C::RollRegions {
-                            track: id,
-                            entire_track: entire,
-                            region: if entire { vec![] } else { selected },
-                        })
-                    }
-                }
-            }
-            LibrarySearch => Some(C::SetLibraryViewport {
-                scroll: None,
-                search_focus: Some(true),
-            }),
-            ProjectTab | LibrariesTab => Some(C::SetMediaTab {
-                tab: if a == ProjectTab {
-                    "project"
-                } else {
-                    "libraries"
-                }
-                .into(),
-            }),
-            SongLibraries | TrackLibraries => {
-                let track = if a == TrackLibraries {
+        let cmd =
+            match a {
+                TrackRollSource(i, source) => {
                     self.config
                         .studio
-                        .active_arrangement_track()
-                        .map(|t| t.id.clone())
-                } else {
-                    None
-                };
-                Some(C::SetLibraryBrowser {
-                    open: true,
-                    track,
-                    scope: vec![],
-                    query: String::new(),
-                    offset: 0,
-                })
-            }
-            SpliceFolder => {
-                let home = std::env::var_os("HOME")
-                    .or_else(|| std::env::var_os("USERPROFILE"))
-                    .map(std::path::PathBuf::from);
-                let mut d = rfd::FileDialog::new().set_title("Link Splice Download Folder");
-                if let Some(h) = home {
-                    let p = h.join("Splice");
-                    d = d.set_directory(if p.is_dir() { p } else { h });
+                        .arrangement
+                        .tracks
+                        .get(i)
+                        .map(|t| C::SetTrackRollSource {
+                            track: t.id.clone(),
+                            source,
+                        })
                 }
-                d.pick_folder().map(|path| C::RegisterLibrary { path })
-            }
-            TreeSelect(_) | TreeExpand(_) | TreeBack | TreeMore | ReplaceSongPool
-            | ReplaceTrackPool | LibraryListen(_) | StopListen => {
-                let w = host.lock().unwrap();
-                let Some(b) = w.browser.as_ref() else { return };
-                match a {
-                    TreeSelect(i) => b.tree.get(i).map(|v| C::SetLibraryBrowser {
-                        open: true,
-                        track: b.track.clone(),
-                        scope: vec![v.0.clone()],
-                        query: String::new(),
-                        offset: 0,
-                    }),
-                    TreeExpand(i) => b.tree.get(i).map(|v| C::SetLibraryTree {
-                        folder: Some(v.0.clone()),
-                        expanded: Some(!v.2),
-                        offset: None,
-                    }),
-                    TreeBack | TreeMore => Some(C::SetLibraryTree {
-                        folder: None,
-                        expanded: None,
-                        offset: Some(if a == TreeBack {
-                            b.tree_offset.saturating_sub(6)
-                        } else {
-                            b.tree_offset + 6
+                HeaderDice(i) | RollAll(i) | RollSelected(i) | HeaderLibraries(i)
+                | HeaderRollMenu(i) => {
+                    let s = &self.config.studio;
+                    let Some(track) = s.arrangement.tracks.get(i) else {
+                        return;
+                    };
+                    let id = track.id.clone();
+                    let selected: Vec<_> = track
+                        .regions
+                        .iter()
+                        .filter(|r| s.selection.contains(&r.id))
+                        .map(|r| r.id.clone())
+                        .collect();
+                    match a {
+                        HeaderLibraries(_) => Some(C::SetLibraryBrowser {
+                            open: true,
+                            track: Some(id),
+                            query: String::new(),
                         }),
-                    }),
-                    ReplaceSongPool | ReplaceTrackPool => {
-                        let t = if a == ReplaceTrackPool {
-                            let target = b.track.clone().or_else(|| {
-                                self.config
-                                    .studio
-                                    .active_arrangement_track()
-                                    .map(|t| t.id.clone())
-                            });
-                            if target.is_none() {
-                                return;
-                            }
-                            target
-                        } else {
-                            None
-                        };
-                        if b.scopes.len() != 1 {
-                            return;
+                        HeaderRollMenu(_) => Some(C::SetRollMenu { track: Some(id) }),
+                        _ => {
+                            let entire = matches!(a, RollAll(_))
+                                || (matches!(a, HeaderDice(_)) && selected.is_empty());
+                            Some(C::RollRegions {
+                                track: id,
+                                entire_track: entire,
+                                region: if entire { vec![] } else { selected },
+                            })
                         }
-                        Some(C::SetLibraryPool {
-                            track: t,
-                            scope: b.scopes.clone(),
-                            inherit: false,
-                        })
                     }
-                    LibraryListen(i) => {
-                        b.page["results"].get(i).map(|v| C::AuditionLibrarySample {
-                            sample: Some(format!(
-                                "{}/{}",
-                                v["library"].as_str().unwrap(),
-                                v["path"].as_str().unwrap()
-                            )),
-                            track: b.track.clone(),
-                            scope: b.scopes.clone(),
-                        })
-                    }
-                    _ => Some(C::AuditionLibrarySample {
-                        sample: None,
-                        track: None,
-                        scope: vec![],
-                    }),
                 }
-            }
-            LibraryRegister => rfd::FileDialog::new()
-                .set_title("Register or rescan an audio library")
-                .pick_folder()
-                .map(|path| C::RegisterLibrary { path }),
-            LibraryAddFolder | LibraryBrowseFolder | InheritSongPool | ClearLibraryPool
-            | LibraryPrev | LibraryNext | LibraryImport(_) => {
-                let Some(b) = host.lock().unwrap().browser.clone() else {
-                    return;
-                };
-                let scope = b.scopes.clone();
-                let mut offset = b.offset;
-                match a {
-                    LibraryImport(i) => b.page["results"].get(i).and_then(|v| {
-                        Some(C::ImportLibrarySample {
-                            track: b.track,
-                            scope,
-                            library: v["library"].as_str()?.into(),
-                            path: v["path"].as_str()?.into(),
-                        })
-                    }),
-                    LibraryAddFolder | LibraryBrowseFolder => {
-                        let Some(path) = rfd::FileDialog::new()
-                            .set_title("Choose a registered library or subfolder")
-                            .pick_folder()
-                        else {
-                            return;
-                        };
-                        let w = host.lock().unwrap();
-                        match w.folder_scope(&path) {
-                            Ok(s) => {
-                                if a == LibraryBrowseFolder {
-                                    Some(C::SetLibraryBrowser {
-                                        open: true,
-                                        track: b.track,
-                                        scope: vec![s.spec()],
-                                        query: b.query,
-                                        offset: 0,
-                                    })
-                                } else {
-                                    let pools = &w.song().unwrap().doc.pools;
-                                    let assignment = match &b.track {
-                                        None => Some(&pools.song),
-                                        Some(t) => pools.tracks.get(t),
-                                    };
-                                    let mut entries: Vec<_> = assignment
-                                        .into_iter()
-                                        .flat_map(|a| a.scopes.iter().map(|v| v.spec()))
-                                        .collect();
-                                    entries.push(s.spec());
-                                    Some(C::SetLibraryPool {
-                                        track: b.track,
-                                        scope: entries,
-                                        inherit: false,
-                                    })
+                LibrarySearch => Some(C::SetLibraryViewport {
+                    scroll: None,
+                    search_focus: Some(true),
+                }),
+                ProjectTab | LibrariesTab => Some(C::SetMediaTab {
+                    tab: if a == ProjectTab {
+                        "project"
+                    } else {
+                        "libraries"
+                    }
+                    .into(),
+                }),
+                SongLibraries | TrackLibraries => {
+                    let track = if a == TrackLibraries {
+                        self.config
+                            .studio
+                            .active_arrangement_track()
+                            .map(|t| t.id.clone())
+                    } else {
+                        None
+                    };
+                    Some(C::SetLibraryBrowser {
+                        open: true,
+                        track,
+                        query: host
+                            .lock()
+                            .unwrap()
+                            .browser
+                            .as_ref()
+                            .map_or_else(String::new, |b| b.query.clone()),
+                    })
+                }
+                SpliceFolder => {
+                    let home = std::env::var_os("HOME")
+                        .or_else(|| std::env::var_os("USERPROFILE"))
+                        .map(std::path::PathBuf::from);
+                    let mut d = rfd::FileDialog::new().set_title("Link Splice Download Folder");
+                    if let Some(h) = home {
+                        let p = h.join("Splice");
+                        d = d.set_directory(if p.is_dir() { p } else { h });
+                    }
+                    d.pick_folder().map(|path| C::RegisterLibrary { path })
+                }
+                OpenLibraryFolder(_) | LibraryBreadcrumb(_) | LibraryBack
+                | SetFolderIncluded(_) | LibraryPoolMenu | LibraryLayout(_) | ReplaceSongPool
+                | ReplaceTrackPool | LibraryListen(_) | LibraryImport(_) | StopListen
+                | InheritSongPool | ClearLibraryPool => {
+                    use crate::projects::library::LibraryLayout as Layout;
+                    let mut w = host.lock().unwrap();
+                    let Some(b) = w.browser.as_mut() else { return };
+                    match a {
+                        OpenLibraryFolder(i) => b.entries.get(i).map(|v| {
+                            b.selected = Some(v.source.clone());
+                            C::NavigateLibraryFolder {
+                                folder: Some(v.source.spec()),
+                            }
+                        }),
+                        LibraryBreadcrumb(i) => {
+                            b.breadcrumbs.get(i).map(|(s, _)| C::NavigateLibraryFolder {
+                                folder: s.as_ref().map(|s| s.spec()),
+                            })
+                        }
+                        LibraryBack => b.breadcrumbs.iter().rev().nth(1).map(|(s, _)| {
+                            C::NavigateLibraryFolder {
+                                folder: s.as_ref().map(|s| s.spec()),
+                            }
+                        }),
+                        SetFolderIncluded(i) => {
+                            b.entries.get(i).map(|v| C::SetPoolFolderIncluded {
+                                folder: v.source.spec(),
+                                track: b.track.clone(),
+                                included: v.membership != Some("full"),
+                            })
+                        }
+                        LibraryPoolMenu => Some(C::SetLibraryPoolMenu { open: !b.pool_menu }),
+                        LibraryLayout(grid) => Some(C::SetLibraryLayout {
+                            layout: if grid { Layout::Grid } else { Layout::List },
+                        }),
+                        StopListen => Some(C::AuditionLibrarySample {
+                            sample: None,
+                            track: None,
+                            scope: vec![],
+                        }),
+                        LibraryListen(i) | LibraryImport(i) => b.entries.get(i).map(|v| {
+                            let s = &v.source;
+                            b.selected = Some(s.clone());
+                            let scope = vec![s.library.clone()];
+                            if matches!(a, LibraryListen(_)) {
+                                C::AuditionLibrarySample {
+                                    sample: Some(s.spec()),
+                                    scope,
+                                    track: b.track.clone(),
+                                }
+                            } else {
+                                C::ImportLibrarySample {
+                                    library: s.library.clone(),
+                                    path: s.path.clone(),
+                                    scope,
+                                    track: b.track.clone(),
                                 }
                             }
-                            Err(e) => {
-                                drop(w);
-                                rfd::MessageDialog::new()
-                                    .set_title("Sample Libraries")
-                                    .set_description(e)
-                                    .show();
+                        }),
+                        ReplaceTrackPool | ReplaceSongPool => {
+                            let track = if a == ReplaceTrackPool {
+                                let Some(t) = b.track.clone().or_else(|| {
+                                    self.config
+                                        .studio
+                                        .active_arrangement_track()
+                                        .map(|t| t.id.clone())
+                                }) else {
+                                    return;
+                                };
+                                Some(t)
+                            } else {
                                 None
-                            }
+                            };
+                            b.location.as_ref().map(|s| C::SetLibraryPool {
+                                track,
+                                scope: vec![s.spec()],
+                                inherit: false,
+                            })
                         }
-                    }
-                    InheritSongPool | ClearLibraryPool => Some(C::SetLibraryPool {
-                        inherit: a == InheritSongPool && b.track.is_some(),
-                        track: b.track,
-                        scope: vec![],
-                    }),
-                    _ => {
-                        if a == LibraryPrev {
-                            offset = offset.saturating_sub(6)
-                        }
-                        if a == LibraryNext {
-                            offset += 6
-                        }
-                        Some(C::SetLibraryBrowser {
-                            open: true,
-                            track: b.track,
-                            scope,
-                            query: b.query,
-                            offset,
-                        })
+                        ClearLibraryPool | InheritSongPool => Some(C::SetLibraryPool {
+                            track: b.track.clone(),
+                            scope: vec![],
+                            inherit: a == InheritSongPool,
+                        }),
+                        _ => unreachable!(),
                     }
                 }
-            }
-
-            Menu | Dismiss => Some(C::SetFileMenu { open: a == Menu }),
-            New => dest().map(|folder| C::NewProject { folder }),
-            Open => chooser().pick_file().map(|path| C::OpenProject { path }),
-            SaveAs => dest().map(|folder| C::SaveProjectAs { folder }),
-            AddTrack => Some(C::AddAudioTrack { name: None }),
-            Import => source().map(|path| C::ImportAudio { path }),
-            Recent(i) | Forget(i) => {
-                let recent = host.lock().unwrap().recents.get(i).cloned();
-                recent.and_then(|r| {
-                    if matches!(a, Forget(_)) {
-                        Some(C::RemoveRecentProject { id: r.id })
-                    } else if r.path.is_file() {
-                        Some(C::OpenProject { path: r.path })
-                    } else {
-                        chooser()
-                            .set_title("Locate this recent project")
-                            .pick_file()
-                            .map(|path| C::LocateRecentProject { id: r.id, path })
-                    }
-                })
-            }
-            #[cfg(any(target_os = "macos", windows))]
-            SampleActions => {
-                let s = &self.config.studio;
-                let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
-                let available = s
-                    .project_media
-                    .entries(&s.arrangement)
-                    .iter()
-                    .any(|e| Some(&e.key) == key && !e.missing);
-                if let Some(win) = &self.window {
-                    super::native_menu::NativeMenu::sample(
-                        win,
-                        available
-                            && s.active_arrangement_track()
-                                .is_some_and(|t| !t.state.locked),
-                    );
+                LibraryRegister => rfd::FileDialog::new()
+                    .set_title("Register or rescan an audio library")
+                    .pick_folder()
+                    .map(|path| C::RegisterLibrary { path }),
+                Menu | Dismiss => Some(C::SetFileMenu { open: a == Menu }),
+                New => dest().map(|folder| C::NewProject { folder }),
+                Open => chooser().pick_file().map(|path| C::OpenProject { path }),
+                SaveAs => dest().map(|folder| C::SaveProjectAs { folder }),
+                AddTrack => Some(C::AddAudioTrack { name: None }),
+                Import => source().map(|path| C::ImportAudio { path }),
+                Recent(i) | Forget(i) => {
+                    let recent = host.lock().unwrap().recents.get(i).cloned();
+                    recent.and_then(|r| {
+                        if matches!(a, Forget(_)) {
+                            Some(C::RemoveRecentProject { id: r.id })
+                        } else if r.path.is_file() {
+                            Some(C::OpenProject { path: r.path })
+                        } else {
+                            chooser()
+                                .set_title("Locate this recent project")
+                                .pick_file()
+                                .map(|path| C::LocateRecentProject { id: r.id, path })
+                        }
+                    })
                 }
-                None
-            }
-            Place | Relink => {
-                let s = &self.config.studio;
-                let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
-                let w = host.lock().unwrap();
-                let id = w
-                    .current
-                    .as_ref()
-                    .and_then(|song| song.doc.assets.iter().find(|a| Some(&a.name) == key))
-                    .map(|a| a.id.clone());
-                drop(w);
-                id.and_then(|asset_id| {
-                    if a == Relink {
-                        source().map(|path| C::RelinkAsset { asset_id, path })
-                    } else {
-                        s.active_arrangement_track().map(|t| C::PlaceRegion {
-                            asset_id,
-                            track_id: t.id.clone(),
-                            seconds: self.transport_seconds(),
-                        })
+                #[cfg(any(target_os = "macos", windows))]
+                SampleActions => {
+                    let s = &self.config.studio;
+                    let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
+                    let available = s
+                        .project_media
+                        .entries(&s.arrangement)
+                        .iter()
+                        .any(|e| Some(&e.key) == key && !e.missing);
+                    if let Some(win) = &self.window {
+                        super::native_menu::NativeMenu::sample(
+                            win,
+                            available
+                                && s.active_arrangement_track()
+                                    .is_some_and(|t| !t.state.locked),
+                        );
                     }
-                })
-            }
-        };
+                    None
+                }
+                Place | Relink => {
+                    let s = &self.config.studio;
+                    let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
+                    let w = host.lock().unwrap();
+                    let id = w
+                        .current
+                        .as_ref()
+                        .and_then(|song| song.doc.assets.iter().find(|a| Some(&a.name) == key))
+                        .map(|a| a.id.clone());
+                    drop(w);
+                    id.and_then(|asset_id| {
+                        if a == Relink {
+                            source().map(|path| C::RelinkAsset { asset_id, path })
+                        } else {
+                            s.active_arrangement_track().map(|t| C::PlaceRegion {
+                                asset_id,
+                                track_id: t.id.clone(),
+                                seconds: self.transport_seconds(),
+                            })
+                        }
+                    })
+                }
+            };
         if let Some(cmd) = cmd {
             if let Err(e) = self.project_command(cmd) {
                 self.region_save_error = Some(e.clone());

@@ -81,7 +81,8 @@ pub enum SessionCommand {
         track: Option<String>,
     },
     ListLibraries,
-    ListLibraryTree,
+    /// Read the current folder, contents, target and effective folder memberships.
+    GetLibraryBrowser,
     /// Show the Project or Libraries tab in the media pane.
     SetMediaTab {
         #[arg(value_parser=["libraries","project"])]
@@ -94,13 +95,24 @@ pub enum SessionCommand {
         #[arg(long)]
         search_focus: Option<bool>,
     },
-    SetLibraryTree {
-        #[arg(long)]
+    /// Open a registered LIBRARY_ID/subfolder, or return to all libraries.
+    NavigateLibraryFolder {
         folder: Option<String>,
+    },
+    SetLibraryLayout {
+        layout: crate::projects::library::LibraryLayout,
+    },
+    SetLibraryPoolMenu {
+        #[arg(action=clap::ArgAction::Set)]
+        open: bool,
+    },
+    /// Include or exclude the entire subtree in the song or specified track pool.
+    SetPoolFolderIncluded {
+        folder: String,
+        #[arg(action=clap::ArgAction::Set)]
+        included: bool,
         #[arg(long)]
-        expanded: Option<bool>,
-        #[arg(long)]
-        offset: Option<usize>,
+        track: Option<String>,
     },
     AuditionLibrarySample {
         sample: Option<String>,
@@ -155,12 +167,8 @@ pub enum SessionCommand {
         open: bool,
         #[arg(long)]
         track: Option<String>,
-        #[arg(long)]
-        scope: Vec<String>,
         #[arg(long, default_value = "")]
         query: String,
-        #[arg(long, default_value_t = 0)]
-        offset: usize,
     },
     NewProject {
         folder: std::path::PathBuf,

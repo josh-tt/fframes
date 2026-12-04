@@ -241,7 +241,39 @@ impl StudioLayout {
             )
         })
     }
-    fn media_layout_buttons(panel: Rect) -> [(bool, Rect); 2] {
+    pub(super) fn draw_media_layout_button(ui: &Ink, r: Rect, grid: bool, active: bool) {
+        ui.round(r, if grid == active { LINE } else { CANVAS }, 6.);
+        for y in 0..2 {
+            for x in 0..if grid { 2 } else { 1 } {
+                ui.fill(
+                    Rect::from_xywh(
+                        r.left + 7. + x as f32 * 7.,
+                        r.top + 7. + y as f32 * 6.,
+                        if grid { 5. } else { 12. },
+                        if grid { 4. } else { 2. },
+                    ),
+                    QUIET,
+                );
+            }
+        }
+    }
+    pub(super) fn draw_audio_glyph(ui: &Ink, icon: Rect, grid: bool) {
+        // Draw the audio waveform as geometry so it also works without symbol fonts.
+        let scale = if grid { 1.25 } else { 1. };
+        for (i, height) in [6., 14., 22., 11., 5.].into_iter().enumerate() {
+            ui.round(
+                Rect::from_xywh(
+                    icon.center_x() + ((i as f32 - 2.) * 4.5 - 1.25) * scale,
+                    icon.center_y() - height * scale / 2.,
+                    2.5 * scale,
+                    height * scale,
+                ),
+                TEXT,
+                1.25 * scale,
+            );
+        }
+    }
+    pub(super) fn media_layout_buttons(panel: Rect) -> [(bool, Rect); 2] {
         [false, true].map(|grid| {
             (
                 grid,
@@ -670,28 +702,7 @@ impl StudioLayout {
             },
         );
         for (grid, r) in Self::media_layout_buttons(panel) {
-            ui.round(
-                r,
-                if grid == model.media_grid {
-                    LINE
-                } else {
-                    CANVAS
-                },
-                6.,
-            );
-            for y in 0..2 {
-                for x in 0..if grid { 2 } else { 1 } {
-                    ui.fill(
-                        Rect::from_xywh(
-                            r.left + 7. + x as f32 * 7.,
-                            r.top + 7. + y as f32 * 6.,
-                            if grid { 5. } else { 12. },
-                            if grid { 4. } else { 2. },
-                        ),
-                        QUIET,
-                    );
-                }
-            }
+            Self::draw_media_layout_button(ui, r, grid, model.media_grid);
         }
         ui.canvas.clip_rect(
             Rect::from_ltrb(0., 42., panel.right, panel.bottom.max(42.)),
@@ -712,20 +723,7 @@ impl StudioLayout {
             if active {
                 Self::play_icon(ui, icon.center(), true, false);
             } else {
-                // Draw the audio waveform as geometry so it also works without symbol fonts.
-                let scale = if grid { 1.25 } else { 1. };
-                for (i, height) in [6., 14., 22., 11., 5.].into_iter().enumerate() {
-                    ui.round(
-                        Rect::from_xywh(
-                            icon.center_x() + ((i as f32 - 2.) * 4.5 - 1.25) * scale,
-                            icon.center_y() - height * scale / 2.,
-                            2.5 * scale,
-                            height * scale,
-                        ),
-                        TEXT,
-                        1.25 * scale,
-                    );
-                }
+                Self::draw_audio_glyph(ui, icon, grid);
             }
             let x = if grid { r.left + 3. } else { icon.right + 9. };
             let bounds = Rect::from_ltrb(x, r.top, r.right, r.bottom);

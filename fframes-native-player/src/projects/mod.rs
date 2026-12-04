@@ -19,10 +19,15 @@ pub struct Recent {
     pub title: String,
     pub id: String,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RevisionKind {
+    Arrangement,
+    Sources,
+    LibrarySettings,
+}
 #[derive(Debug, Clone)]
 struct Revision {
-    // Roll history updates sources without rebuilding the window or transport.
-    source_swap: bool,
+    kind: RevisionKind,
     pools: library::Pools,
     arrangement: SampleArrangement,
     duration: f64,
@@ -31,8 +36,6 @@ struct Revision {
 pub struct Workspace {
     pub pending: library::Pending,
     pub scan_status: std::collections::BTreeMap<String, Value>,
-    pub expanded: std::collections::BTreeSet<String>,
-    pub tree_offset: usize,
     pub auditioning: Option<library::Source>,
     pub catalog: Arc<library::Catalog>,
     pub browser: Option<library::Browser>,
@@ -80,8 +83,6 @@ impl Workspace {
             last_library_view: None,
             pending: Default::default(),
             scan_status: Default::default(),
-            expanded: Default::default(),
-            tree_offset: 0,
             auditioning: None,
             catalog: Arc::new(library::Catalog::load(&prefs)?),
             prefs,
@@ -153,7 +154,7 @@ impl Workspace {
     fn revision(&self) -> Result<Revision> {
         let d = &self.song()?.doc;
         Ok(Revision {
-            source_swap: false,
+            kind: RevisionKind::Arrangement,
             pools: d.pools.clone(),
             arrangement: d.arrangement.clone(),
             duration: d.duration_seconds,
@@ -168,7 +169,8 @@ impl Workspace {
         current.save(d)
     }
     fn edit(&mut self, next: Revision) -> Result<()> {
-        let before = self.revision()?;
+        let mut before = self.revision()?;
+        before.kind = next.kind;
         self.write(next)?;
         self.undo.push(before);
         self.redo.clear();
@@ -182,14 +184,14 @@ impl Workspace {
     pub fn history(&self) -> (bool, bool) {
         (!self.undo.is_empty(), !self.redo.is_empty())
     }
-    pub fn replay(&mut self, redo: bool) -> Result<()> {
+    pub fn replay(&mut self, redo: bool) -> Result<bool> {
         let mut before = self.revision()?;
         let next = (if redo { &self.redo } else { &self.undo })
             .last()
             .ok_or("No history entry")?
             .clone();
-        let live = next.source_swap;
-        before.source_swap = live;
+        let kind = next.kind;
+        before.kind = kind;
         self.write(next)?;
         if redo {
             self.redo.pop();
@@ -198,12 +200,15 @@ impl Workspace {
             self.undo.pop();
             self.redo.push(before)
         }
-        if !live {
+        if kind == RevisionKind::LibrarySettings {
+            self.refresh_browser()?;
+        }
+        if kind == RevisionKind::Arrangement {
             self.selection = None;
             self.browser = None;
             self.reload = true;
         }
-        Ok(())
+        Ok(kind == RevisionKind::Sources)
     }
     pub fn add_track(&mut self, name: Option<String>) -> Result<String> {
         let mut next = self.revision()?;
@@ -291,23 +296,21 @@ pub(crate) enum MenuAction {
     HeaderLibraries(usize),
     LibraryRegister,
     SpliceFolder,
-    TreeSelect(usize),
-    TreeExpand(usize),
-    TreeBack,
-    TreeMore,
+    OpenLibraryFolder(usize),
+    SetFolderIncluded(usize),
+    LibraryBreadcrumb(usize),
+    LibraryBack,
+    LibraryLayout(bool),
+    LibraryPoolMenu,
     ReplaceSongPool,
     ReplaceTrackPool,
     LibraryListen(usize),
     StopListen,
-    LibraryBrowseFolder,
-    LibraryAddFolder,
     InheritSongPool,
     ClearLibraryPool,
     LibrariesTab,
     ProjectTab,
     LibrarySearch,
-    LibraryPrev,
-    LibraryNext,
     LibraryImport(usize),
     Menu,
     New,

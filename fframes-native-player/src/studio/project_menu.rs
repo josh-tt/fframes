@@ -259,6 +259,22 @@ impl StudioLayout {
             return Some(
                 self.library_widgets(m, browser)
                     .into_iter()
+                    .rev()
+                    .filter(|(a, _, _)| {
+                        p.y >= Self::LIBRARY_ROWS_TOP
+                            || matches!(
+                                a,
+                                MenuAction::LibraryRegister
+                                    | MenuAction::LibraryLayout(_)
+                                    | MenuAction::LibrarySearch
+                                    | MenuAction::StopListen
+                                    | MenuAction::SongLibraries
+                                    | MenuAction::TrackLibraries
+                                    | MenuAction::LibraryPoolMenu
+                                    | MenuAction::LibraryBack
+                                    | MenuAction::LibraryBreadcrumb(_)
+                            )
+                    })
                     .find(|(_, _, r)| r.contains(p))
                     .map_or(Control::Bar, |(a, _, _)| Control::ProjectAction(a)),
             );

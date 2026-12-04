@@ -68,7 +68,7 @@ impl App<'_, '_> {
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
             | ListLibraries
-            | ListLibraryTree
+            | GetLibraryBrowser
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
@@ -87,13 +87,16 @@ impl App<'_, '_> {
             }
             GetProject
             | ListLibraries
-            | ListLibraryTree
+            | GetLibraryBrowser
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
             | SetMediaTab { .. }
             | SetLibraryViewport { .. }
-            | SetLibraryTree { .. }
+            | NavigateLibraryFolder { .. }
+            | SetLibraryLayout { .. }
+            | SetPoolFolderIncluded { .. }
+            | SetLibraryPoolMenu { .. }
             | AuditionLibrarySample { .. }
             | SetRollMenu { .. }
             | RollRegions { .. }

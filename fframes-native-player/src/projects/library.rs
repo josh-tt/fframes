@@ -19,7 +19,38 @@ pub struct Source {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Assignment {
     pub scopes: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusions: Vec<Source>,
     pub grant: String,
+}
+fn contains(dir: &Source, lib: &str, path: &str) -> bool {
+    dir.library == lib && (dir.path == path || under(path, &dir.path))
+}
+pub(super) fn included(scopes: &[Source], exclusions: &[Source], lib: &str, path: &str) -> bool {
+    let longest = |rules: &[Source]| {
+        rules
+            .iter()
+            .filter(|d| contains(d, lib, path))
+            .map(|d| d.path.len())
+            .max()
+    };
+    longest(scopes) > longest(exclusions)
+}
+impl Assignment {
+    fn folder_state(&self, s: &Source) -> &'static str {
+        let on = included(&self.scopes, &self.exclusions, &s.library, &s.path);
+        let opposite = if on { &self.exclusions } else { &self.scopes };
+        if opposite
+            .iter()
+            .any(|v| v != s && contains(s, &v.library, &v.path))
+        {
+            "partial"
+        } else if on {
+            "full"
+        } else {
+            "none"
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -88,6 +119,8 @@ pub struct Library {
 pub struct Catalog {
     pub libraries: Vec<Library>,
     grants: BTreeMap<String, Vec<Source>>,
+    #[serde(default)]
+    excluded_grants: BTreeMap<String, Vec<Source>>,
 }
 pub(super) fn safe(path: &str) -> bool {
     path.is_empty()
@@ -330,6 +363,7 @@ impl Workspace {
             return Ok(());
         }
         let mut next = self.revision()?;
+        next.kind = super::RevisionKind::LibrarySettings;
         if source == TrackRollSource::AssignedPool {
             next.pools.track_roll_sources.remove(track);
         } else {
@@ -338,6 +372,47 @@ impl Workspace {
         self.edit(next)
     }
     pub fn set_pool(&mut self, track: Option<&str>, scopes: Option<Vec<Source>>) -> Result<()> {
+        self.write_pool(track, scopes, vec![])
+    }
+    fn effective_assignment(&self, track: Option<&str>) -> Result<&Assignment> {
+        self.track_exists(track)?;
+        let p = &self.song()?.doc.pools;
+        Ok(track.and_then(|t| p.tracks.get(t)).unwrap_or(&p.song))
+    }
+    pub fn set_folder_included(
+        &mut self,
+        track: Option<&str>,
+        folder: Source,
+        on: bool,
+    ) -> Result<()> {
+        if !self.tree().contains(&folder) {
+            return Err("Unknown registered folder".into());
+        }
+        let a = self.effective_assignment(track)?;
+        if !self.resolved(track, None)?.2 {
+            return Err("Approve the pool on this machine before editing its folders".into());
+        }
+        if a.folder_state(&folder) == if on { "full" } else { "none" } {
+            return Ok(());
+        }
+        let (mut inc, mut exc) = (a.scopes.clone(), a.exclusions.clone());
+        inc.retain(|v| !contains(&folder, &v.library, &v.path));
+        exc.retain(|v| !contains(&folder, &v.library, &v.path));
+        if included(&inc, &exc, &folder.library, &folder.path) != on {
+            if on {
+                inc.push(folder)
+            } else {
+                exc.push(folder)
+            }
+        }
+        self.write_pool(track, Some(inc), exc)
+    }
+    fn write_pool(
+        &mut self,
+        track: Option<&str>,
+        scopes: Option<Vec<Source>>,
+        mut exclusions: Vec<Source>,
+    ) -> Result<()> {
         self.track_exists(track)?;
         if track.is_some_and(|id| {
             self.current
@@ -352,6 +427,7 @@ impl Workspace {
             return Err("Track is locked".into());
         }
         let mut next = self.revision()?;
+        next.kind = super::RevisionKind::LibrarySettings;
         let mut cat = (*self.catalog).clone();
         let assignment = if let Some(mut scopes) = scopes {
             for s in &scopes {
@@ -370,6 +446,8 @@ impl Workspace {
             }
             scopes.sort();
             scopes.dedup();
+            exclusions.sort();
+            exclusions.dedup();
             let old = if let Some(t) = track {
                 next.pools.tracks.get(t)
             } else {
@@ -377,13 +455,28 @@ impl Workspace {
             };
             if old.is_some_and(|a| {
                 a.scopes == scopes
+                    && a.exclusions == exclusions
+                    && cat
+                        .excluded_grants
+                        .get(&a.grant)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                        == exclusions
                     && (scopes.is_empty() || cat.grants.get(&a.grant) == Some(&scopes))
             }) {
                 return Ok(());
             }
             let grant = id();
             cat.grants.insert(grant.clone(), scopes.clone());
-            Some(Assignment { grant, scopes })
+            if !exclusions.is_empty() {
+                cat.excluded_grants
+                    .insert(grant.clone(), exclusions.clone());
+            }
+            Some(Assignment {
+                grant,
+                scopes,
+                exclusions,
+            })
         } else {
             None
         };
@@ -422,13 +515,21 @@ impl Workspace {
         Ok((
             mode,
             &a.scopes,
-            a.scopes.is_empty() || self.catalog.grants.get(&a.grant) == Some(&a.scopes),
+            a.scopes.is_empty()
+                || (self.catalog.grants.get(&a.grant) == Some(&a.scopes)
+                    && self
+                        .catalog
+                        .excluded_grants
+                        .get(&a.grant)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                        == a.exclusions),
         ))
     }
     pub fn pool_info(&self, track: Option<&str>, overrides: Option<&[Source]>) -> Result<Value> {
         let (mode, scopes, approved) = self.resolved(track, overrides)?;
         Ok(
-            json!({"mode":mode,"approved":approved,"track_id":track,"scopes":scopes.iter().map(|s|{let l=self.catalog.get(&s.library).ok();json!({"library":s.library,"path":s.path,"name":l.map(|l|&l.name),"online":l.is_some_and(|l|safe(&s.path)&&l.root.join(&s.path).is_dir())})}).collect::<Vec<_>>()}),
+            json!({"mode":mode,"approved":approved,"track_id":track,"exclusions":if overrides.is_some(){&[][..]}else{self.effective_assignment(track)?.exclusions.as_slice()},"scopes":scopes.iter().map(|s|{let l=self.catalog.get(&s.library).ok();json!({"library":s.library,"path":s.path,"name":l.map(|l|&l.name),"online":l.is_some_and(|l|safe(&s.path)&&l.root.join(&s.path).is_dir())})}).collect::<Vec<_>>()}),
         )
     }
     pub fn search_pool(
@@ -440,6 +541,7 @@ impl Workspace {
         limit: usize,
     ) -> Result<Value> {
         let (_, scopes, approved) = self.resolved(track, overrides)?;
+        let exclusions = self.exclusions(track, overrides.is_some())?;
         let mut results = vec![];
         let mut total = 0;
         let q = query.to_lowercase();
@@ -455,6 +557,7 @@ impl Workspace {
                 for f in &l.files {
                     if self.catalog.owns(l, f)
                         && dirs.iter().any(|s| under(f, &s.path))
+                        && included(scopes, exclusions, &l.id, f)
                         && (q.is_empty() || f.to_lowercase().contains(&q))
                     {
                         if total >= offset && results.len() < limit.min(200) {
@@ -472,6 +575,13 @@ impl Workspace {
             json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset}),
         )
     }
+    pub(super) fn exclusions(&self, track: Option<&str>, explicit: bool) -> Result<&[Source]> {
+        Ok(if explicit {
+            &[]
+        } else {
+            &self.effective_assignment(track)?.exclusions
+        })
+    }
     pub fn candidate_path(
         &self,
         track: Option<&str>,
@@ -481,9 +591,12 @@ impl Workspace {
         let (_, scopes, approved) = self.resolved(track, overrides)?;
         if !approved
             || !safe(&s.path)
-            || !scopes
-                .iter()
-                .any(|d| d.library == s.library && under(&s.path, &d.path))
+            || !included(
+                scopes,
+                self.exclusions(track, overrides.is_some())?,
+                &s.library,
+                &s.path,
+            )
         {
             return Err("Sample outside the effective pool".into());
         }
@@ -529,23 +642,57 @@ impl Source {
         }
     }
 }
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowserEntry {
+    pub source: Source,
+    pub name: String,
+    pub membership: Option<&'static str>,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryLayout {
+    #[default]
+    List,
+    Grid,
+}
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
     pub track: Option<String>,
     pub query: String,
-    pub offset: usize,
-    pub scopes: Vec<String>,
-    pub page: Value,
-    pub tree: Vec<(String, String, bool)>,
-    pub tree_offset: usize,
+    pub location: Option<Source>,
+    pub breadcrumbs: Vec<(Option<Source>, String)>,
+    pub entries: Vec<BrowserEntry>,
+    pub layout: LibraryLayout,
+    pub scroll: f32,
+    pub selected: Option<Source>,
+    pub pool_menu: bool,
+    #[serde(skip)]
+    saved_positions: BTreeMap<String, (f32, Option<Source>, String)>,
+    #[serde(skip)]
+    listing_scroll: f32,
+    pub pool: Value,
+    pub track_roll_source: Option<TrackRollSource>,
+}
+impl Browser {
+    pub(crate) fn show_pool_menu(&mut self, open: bool) {
+        if open != self.pool_menu {
+            if open {
+                self.listing_scroll = self.scroll;
+                self.scroll = 0.;
+            } else {
+                self.scroll = self.listing_scroll;
+            }
+            self.pool_menu = open;
+        }
+    }
 }
 impl Workspace {
     pub fn select_media_tab(&mut self, libraries: bool) -> Result<()> {
         if libraries && self.browser.is_none() {
-            let b = self.last_library_view.clone().unwrap_or_default();
-            self.library_browser(true, b.track, b.query, b.offset, b.scopes)?;
-        } else if !libraries && let Some(b) = self.browser.take() {
-            self.last_library_view = Some(b);
+            self.browser = Some(self.last_library_view.take().unwrap_or_default());
+            self.refresh_browser()?;
+        } else if !libraries && self.browser.is_some() {
+            self.last_library_view = self.browser.take();
         }
         Ok(())
     }
@@ -554,77 +701,145 @@ impl Workspace {
         open: bool,
         track: Option<String>,
         query: String,
-        offset: usize,
-        scopes: Vec<String>,
     ) -> Result<()> {
         if !open {
             return self.select_media_tab(false);
         }
-        let scope = parse(&scopes)?;
-        let mut page = self.search_pool(
-            track.as_deref(),
-            (!scope.is_empty()).then_some(scope.as_slice()),
-            &query,
-            offset,
-            6,
-        )?;
-        page["track_roll_source"] = json!(
-            track
-                .as_deref()
-                .map(|t| self.track_roll_source(t))
-                .transpose()?
+        self.track_exists(track.as_deref())?;
+        self.select_media_tab(true)?;
+        let b = self.browser.as_mut().unwrap();
+        if b.query != query {
+            b.scroll = 0.;
+            b.selected = None;
+        }
+        b.track = track;
+        b.query = query;
+        self.refresh_browser()
+    }
+    pub fn navigate_folder(&mut self, folder: Option<Source>) -> Result<()> {
+        if folder.as_ref().is_some_and(|s| !self.tree().contains(s)) {
+            return Err("Unknown library folder".into());
+        }
+        let b = self.browser.as_mut().ok_or("Open Libraries first")?;
+        let key = |s: &Option<Source>| s.as_ref().map(Source::spec).unwrap_or_default();
+        if let Some(child) = &folder
+            && b.entries
+                .iter()
+                .any(|e| e.membership.is_some() && &e.source == child)
+        {
+            b.selected = Some(child.clone());
+        }
+        b.show_pool_menu(false);
+        b.saved_positions.insert(
+            key(&b.location),
+            (b.scroll, b.selected.clone(), b.query.clone()),
         );
-        page["scans"] = json!(self.scan_status);
-        let tree = self
-            .tree()
-            .into_iter()
-            .filter(|s| {
-                let mut p = s.path.as_str();
-                while !p.is_empty() {
-                    p = p.rsplit_once('/').map_or("", |v| v.0);
-                    if !self.expanded.contains(
-                        &Source {
-                            library: s.library.clone(),
-                            path: p.into(),
-                        }
-                        .spec(),
-                    ) {
-                        return false;
-                    }
-                }
-                true
-            })
-            .map(|s| {
-                let spec = s.spec();
-                let label = if s.path.is_empty() {
-                    self.catalog.get(&s.library).unwrap().name.clone()
-                } else {
-                    format!(
-                        "{}{}",
-                        "  ".repeat(s.path.split('/').count()),
-                        s.path.rsplit('/').next().unwrap()
-                    )
-                };
-                let expanded = self.expanded.contains(&spec);
-                (spec, label, expanded)
-            })
-            .collect::<Vec<_>>();
-        let tree_offset = self.tree_offset.min(tree.len().saturating_sub(1) / 6 * 6);
-        self.browser = Some(Browser {
-            tree,
-            tree_offset,
-            track,
-            query,
-            offset,
-            scopes,
-            page,
-        });
-        Ok(())
+        (b.scroll, b.selected, b.query) = b
+            .saved_positions
+            .get(&key(&folder))
+            .cloned()
+            .unwrap_or_default();
+        b.location = folder;
+
+        self.refresh_browser()
     }
     pub fn refresh_browser(&mut self) -> Result<()> {
-        if let Some(b) = self.browser.take() {
-            self.library_browser(true, b.track, b.query, b.offset, b.scopes)?
+        let Some(b) = &self.browser else {
+            return Ok(());
+        };
+        let folder = b.location.as_ref();
+        let a = self.effective_assignment(b.track.as_deref())?;
+        let pool = self.pool_info(b.track.as_deref(), None)?;
+        let roll = b
+            .track
+            .as_deref()
+            .map(|t| self.track_roll_source(t))
+            .transpose()?;
+        let mut crumbs = vec![(None, "Libraries".into())];
+        if let Some(s) = folder {
+            let l = self.catalog.get(&s.library)?;
+            let mut dir = Source {
+                library: l.id.clone(),
+                path: String::new(),
+            };
+            crumbs.push((Some(dir.clone()), l.name.clone()));
+            for part in s.path.split('/').filter(|s| !s.is_empty()) {
+                if !dir.path.is_empty() {
+                    dir.path.push('/');
+                }
+                dir.path.push_str(part);
+                crumbs.push((Some(dir.clone()), part.into()));
+            }
         }
+        let query = b.query.to_lowercase();
+        let mut entries = vec![];
+        let mut add = |s: Source, is_dir: bool, root_name: &str| {
+            let relative = match folder {
+                Some(f) if f != &s && contains(f, &s.library, &s.path) => {
+                    if f.path.is_empty() {
+                        s.path.as_str()
+                    } else {
+                        &s.path[f.path.len() + 1..]
+                    }
+                }
+                None => s.path.as_str(),
+                _ => return,
+            };
+            if query.is_empty() {
+                if folder.is_none() && !s.path.is_empty() || relative.contains('/') {
+                    return;
+                }
+            }
+            let name = if s.path.is_empty() {
+                root_name.to_string()
+            } else if folder.is_none() {
+                format!("{root_name}/{relative}")
+            } else {
+                relative.into()
+            };
+            if !query.is_empty() && !name.to_lowercase().contains(&query) {
+                return;
+            }
+            let membership = is_dir.then(|| a.folder_state(&s));
+            entries.push(BrowserEntry {
+                source: s,
+                name,
+                membership,
+            });
+        };
+        for s in self.tree() {
+            let l = self.catalog.get(&s.library)?;
+            add(s, true, &l.name);
+        }
+        for l in &self.catalog.libraries {
+            if folder.is_none() && query.is_empty() || folder.is_some_and(|s| s.library != l.id) {
+                continue;
+            }
+            for f in &l.files {
+                if self.catalog.owns(l, f) {
+                    add(
+                        Source {
+                            library: l.id.clone(),
+                            path: f.clone(),
+                        },
+                        false,
+                        &l.name,
+                    );
+                }
+            }
+        }
+        entries.sort_by_cached_key(|v| {
+            (
+                v.membership.is_none(),
+                v.name.to_lowercase(),
+                v.source.clone(),
+            )
+        });
+        let b = self.browser.as_mut().unwrap();
+        b.entries = entries;
+        b.breadcrumbs = crumbs;
+        b.pool = pool;
+        b.track_roll_source = roll;
         Ok(())
     }
     pub fn pool_label(&self, t: Option<&str>) -> String {

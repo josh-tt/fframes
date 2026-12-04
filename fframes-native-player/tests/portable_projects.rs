@@ -378,3 +378,134 @@ fn original_library_folder_roll_uses_direct_siblings_per_asset_without_a_pool() 
     fs::rename(&pack, root.join("offline")).unwrap();
     assert!(w.roll(&t, true, &[]).unwrap_err().contains("offline"));
 }
+
+#[test]
+fn drill_down_rules_inherit_exclude_and_follow_new_files() {
+    use fframes_native_player::projects::library::{LibraryLayout, Source};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pack = root.join("Pack");
+    for (dir, level) in [("Drums/Kicks", 20), ("Drums/Snares", 30)] {
+        let p = pack.join(dir);
+        fs::create_dir_all(&p).unwrap();
+        wave(&p.join("hit.wav"), level);
+    }
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    let song = root.join("Song");
+    w.open(document::new_project(&song).unwrap()).unwrap();
+    let id = w.register_library(&pack).unwrap();
+    let t = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    let loc = |path: &str| Source {
+        library: id.clone(),
+        path: path.into(),
+    };
+    w.set_folder_included(None, loc("Drums"), true).unwrap();
+    w.set_folder_included(Some(&t), loc("Drums/Kicks"), true)
+        .unwrap();
+    assert_eq!(w.pool_info(Some(&t), None).unwrap()["mode"], "song");
+    w.set_folder_included(Some(&t), loc("Drums/Snares"), false)
+        .unwrap();
+    w.set_folder_included(Some(&t), loc("Drums/Snares"), false)
+        .unwrap();
+    assert_eq!(w.search_pool(None, None, "", 0, 20).unwrap()["total"], 2);
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        1
+    );
+    let snare = loc("Drums/Snares/hit.wav");
+    assert!(w.candidate_path(Some(&t), None, &snare).is_err());
+    assert!(w.candidate_path(Some(&t), Some(&[loc("")]), &snare).is_ok());
+    fs::create_dir(pack.join("Drums/Toms")).unwrap();
+    wave(&pack.join("Drums/Toms/hit.wav"), 40);
+    w.register_library(&pack).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        2
+    );
+    w.library_browser(true, Some(t.clone()), "".into()).unwrap();
+    let entries = |w: &Workspace| {
+        w.browser
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| (e.name.clone(), e.membership))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(entries(&w), vec![("Pack".into(), Some("partial"))]);
+    w.navigate_folder(Some(loc(""))).unwrap();
+    assert_eq!(entries(&w), vec![("Drums".into(), Some("partial"))]);
+    w.browser.as_mut().unwrap().scroll = 12.;
+    w.browser.as_mut().unwrap().layout = LibraryLayout::Grid;
+    w.navigate_folder(Some(loc("Drums"))).unwrap();
+    assert_eq!(
+        entries(&w),
+        vec![
+            ("Kicks".into(), Some("full")),
+            ("Snares".into(), Some("none")),
+            ("Toms".into(), Some("full"))
+        ]
+    );
+    w.navigate_folder(Some(loc(""))).unwrap();
+    let b = w.browser.as_ref().unwrap();
+    assert_eq!(b.scroll, 12.);
+    assert_eq!(b.selected, Some(loc("Drums")));
+    assert_eq!(b.layout, LibraryLayout::Grid);
+    w.replay(false).unwrap();
+    assert_eq!(w.pool_info(Some(&t), None).unwrap()["mode"], "song");
+    w.replay(true).unwrap();
+    assert_eq!(entries(&w), vec![("Drums".into(), Some("partial"))]);
+    w.library_browser(true, Some(t.clone()), "hit".into())
+        .unwrap();
+    assert_eq!(entries(&w).len(), 3);
+    w.open(Loaded::open(&song).unwrap()).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        2
+    );
+    w.set_folder_included(Some(&t), loc("Drums"), true).unwrap();
+    assert_eq!(
+        w.search_pool(Some(&t), None, "", 0, 20).unwrap()["total"],
+        3
+    );
+}
+
+#[test]
+fn excluded_sample_cannot_be_rolled_or_reapproved_by_editing_the_document() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let pack = dir.join("Drums");
+    fs::create_dir_all(pack.join("Snares")).unwrap();
+    wave(&pack.join("a.wav"), 10);
+    wave(&pack.join("Snares/b.wav"), 20);
+    let song = dir.join("Song");
+    let mut w = Workspace::new(dir.join("prefs")).unwrap();
+    w.open(document::new_project(&song).unwrap()).unwrap();
+    let id = w.register_library(&pack).unwrap();
+    let track = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    let a = w.import(&pack.join("a.wav"), None).unwrap();
+    w.place(&a, &track, 0.).unwrap();
+    let folder = |path: &str| Source {
+        library: id.clone(),
+        path: path.into(),
+    };
+    w.set_folder_included(None, folder(""), true).unwrap();
+    w.set_folder_included(None, folder("Snares"), false)
+        .unwrap();
+    assert!(
+        w.roll(&track, true, &[])
+            .unwrap_err()
+            .contains("No alternative")
+    );
+    let path = song.join("Project.json");
+    let mut edited: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    edited["pools"]["song"]
+        .as_object_mut()
+        .unwrap()
+        .remove("exclusions");
+    fs::write(&path, serde_json::to_vec(&edited).unwrap()).unwrap();
+    w.open(Loaded::open(&song).unwrap()).unwrap();
+    assert_eq!(w.pool_info(None, None).unwrap()["approved"], false);
+    assert!(w.roll(&track, true, &[]).is_err());
+}

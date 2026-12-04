@@ -765,9 +765,9 @@ impl<'s, 'media> App<'s, 'media> {
                     .unwrap()
                     .browser
                     .as_ref()
-                    .map(|b| (b.query.clone(), b.track.clone(), b.scopes.clone()))
+                    .map(|b| (b.query.clone(), b.track.clone()))
             });
-        if let Some((mut q, track, scope)) = search {
+        if let Some((mut q, track)) = search {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Escape | NamedKey::Enter) => {
                     self.config.studio.library_search_focused = false;
@@ -785,8 +785,6 @@ impl<'s, 'media> App<'s, 'media> {
                 open: true,
                 track,
                 query: q,
-                offset: 0,
-                scope,
             });
             return;
         }
@@ -2041,9 +2039,11 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(w) = self.config.studio.workspace.clone() {
             let result = (|| {
                 let mut ws = w.lock().unwrap();
-                ws.replay(matches!(direction, Direction::Redo))?;
-                if !ws.needs_reload() {
+                if ws.replay(matches!(direction, Direction::Redo))? {
                     self.install_source_swap(&ws)?;
+                } else {
+                    self.needs_redraw = true;
+                    self.config.studio.timeline_revision += 1;
                 }
                 Ok::<(), String>(())
             })();
@@ -2525,20 +2525,11 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                                 (d.y / self.window.as_ref().map_or(1., |w| w.scale_factor())) as f32
                             }
                         };
-                        if self
-                            .config
-                            .studio
-                            .workspace
-                            .as_ref()
-                            .is_some_and(|w| w.lock().unwrap().browser.is_some())
+                        if let Some(host) = &self.config.studio.workspace
+                            && let Some(b) = host.lock().unwrap().browser.as_mut()
                         {
-                            self.config.studio.library_scroll = (self
-                                .config
-                                .studio
-                                .library_scroll
-                                .min(ui.library_scroll_limit())
-                                - delta)
-                                .clamp(0., ui.library_scroll_limit());
+                            let limit = ui.library_scroll_limit(b);
+                            b.scroll = (b.scroll.min(limit) - delta).clamp(0., limit);
                             self.needs_redraw = true;
                             return;
                         }

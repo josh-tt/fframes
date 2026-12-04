@@ -20,6 +20,7 @@ pub(crate) struct RollInput {
     selected: Vec<(String, String)>,
     catalog: Arc<Catalog>,
     pool_origin: Option<&'static str>,
+    exclusions: Vec<Source>,
     scopes: Vec<Source>,
     roll_source: TrackRollSource,
     media: Arc<fframes::ProjectAudioBank>,
@@ -96,6 +97,9 @@ impl Workspace {
             selected,
             catalog: self.catalog.clone(),
             pool_origin,
+            exclusions: self
+                .exclusions(Some(track), roll_source != TrackRollSource::AssignedPool)?
+                .to_vec(),
             scopes: scopes.to_vec(),
             roll_source,
             media: song.media.clone(),
@@ -123,6 +127,7 @@ impl RollInput {
             catalog,
             pool_origin,
             media,
+            exclusions,
             scopes,
             roll_source,
         } = self;
@@ -139,11 +144,7 @@ impl RollInput {
             .filter(|_| roll_source == TrackRollSource::AssignedPool)
         {
             for f in &l.files {
-                if scopes
-                    .iter()
-                    .any(|s| s.library == l.id && super::library::under(f, &s.path))
-                    && catalog.owns(l, f)
-                {
+                if super::library::included(&scopes, &exclusions, &l.id, f) && catalog.owns(l, f) {
                     candidates.push(Source {
                         library: l.id.clone(),
                         path: f.clone(),
@@ -310,7 +311,7 @@ impl Workspace {
             self.catalog.indexed_path(source)?;
         }
         let mut before = self.revision()?;
-        before.source_swap = true;
+        before.kind = super::RevisionKind::Sources;
         let song = self.current.as_mut().unwrap();
         let mut published: Vec<PathBuf> = vec![];
         let mut audio = vec![];

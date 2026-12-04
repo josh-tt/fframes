@@ -163,8 +163,11 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Open the header menu on a track or dismiss. get-project reports roll_menu_track. |
-| `list-library-tree` | Read owned folders, expansion and paging. |
-| `set-library-tree [--folder SPEC] [--expanded BOOL] [--offset N]` | Expand or collapse a tree node and page the folder list. Select it with set-library-browser --scope. |
+| `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder memberships, target pool and menu. Null when closed. |
+| `navigate-library-folder [FOLDER]` | Open a registered folder by library ID and relative path. Omit the folder to return to the roots. |
+| `set-library-layout LAYOUT` | Choose list or grid. |
+| `set-library-pool-menu BOOL` | Show or hide secondary pool actions. |
+| `set-pool-folder-included FOLDER BOOL [--track ID]` | Include or exclude the whole subtree in one undo step. Repeating the effective value is a no-op. An inherited track starts from its song rules. |
 | `audition-library-sample [LIBRARY/PATH] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
 | `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |
 | `list-libraries` | Registered roots, library IDs, availability, and indexed file counts. |
@@ -174,7 +177,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
 | `set-media-tab TAB` | Open libraries or project, preserving browser context. |
 | `set-library-viewport [--scroll PX] [--search-focus BOOL]` | Scroll the Libraries tab or focus its search field. Read back through get-project.media_pane. |
-| `set-library-browser BOOL [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N]` | Show, search, page or close the browser. Read its displayed results using get-project. |
+| `set-library-browser BOOL [--track ID] [--query TEXT]` | Open or close Libraries, choose a pool target, and search beneath the current location. Browsing and search are independent of pool assignments. |
 
 ## Capabilities behind the inspector
 
