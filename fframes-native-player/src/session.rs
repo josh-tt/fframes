@@ -187,6 +187,9 @@ pub enum SessionCommand {
     },
     AuditionLibrarySample {
         sample: Option<String>,
+        /// Zero-based hit in the default onset set. Omit to play the whole file.
+        #[arg(long, requires = "sample")]
+        slice: Option<usize>,
         #[arg(long)]
         track: Option<String>,
         #[arg(long)]
@@ -213,7 +216,7 @@ pub enum SessionCommand {
         #[arg(long)]
         inherit: bool,
     },
-    /// Search file paths and tags. A4 also matches whole-file pitch. Use note:A4 for measured pitch only.
+    /// Search paths, tags and cached measurements. Combine text with note:, hit-note:, duration:, attack:, tail:, bpm:, key:, estimated-key: and density:. See get-library-analysis-capabilities.library_search.
     SearchLibrary {
         #[arg(long)]
         track: Option<String>,

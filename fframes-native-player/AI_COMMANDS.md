@@ -168,7 +168,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-library-layout LAYOUT` | Choose list or grid. |
 | `set-library-pool-menu BOOL` | Show or hide secondary pool actions. |
 | `set-pool-folder-included FOLDER BOOL [--track ID]` | Include or exclude the whole subtree in one undo step. Repeating the effective value is a no-op. An inherited track starts from its song rules. |
-| `audition-library-sample [LIBRARY/PATH] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
+| `audition-library-sample [LIBRARY/PATH] [--slice INDEX] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
 | `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |
 | `list-libraries` | Registered roots, discovery status, availability and counts of ready, pending and failed metadata reads. |
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
@@ -186,7 +186,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `set-library-match-search [QUERY_JSON]` | Start or replace the Libraries panel search. Omit the query to go back. |
 | `select-library-match-result` | Select a zero-based result from the visible search by request ID and index. Leaves audition unchanged. |
 | `audition-library-match ID MODE [--result INDEX]` | Play reference, candidate, together, or stop. Result indices start at zero. |
-| `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible indexed paths and embedded tag values. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |
+| `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible files by text and combined measurement or tag filters. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
 | `set-media-tab TAB` | Open libraries or project, preserving browser context. |
 | `set-library-viewport [--scroll PX] [--search-focus BOOL]` | Scroll the Libraries tab or focus its search field. Read back through get-project.media_pane. |
@@ -227,4 +227,14 @@ In a portable song, `set-library-browser true` opens Libraries in the upper-left
 
 See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.
 
-The pitch family returned by `get-library-sample-analysis` and `get-library-browser` includes `nearest_note`, `nearest_midi_note` and `nearest_note_cents_offset`. Each describes the median voiced pitch of the inspected file, hit or range. A4 is 440 Hz, MIDI 60 is C4, and positive cents are sharp. Labels use sharps. Unknown pitch returns three nulls. These are computed on read, including for existing caches. For ranked searches use the existing numeric criterion `median_voiced_pitch_hz`. For example, to find A4 hits within 10 cents use a required range from 437.466 to 442.549 Hz with hit candidates. In Libraries and `search-library --query`, a whole query such as `A4` matches text or measured nearest note. Use `note:A4` for measured whole-file pitch only. Case, sharps and flats are supported. A missing or unreliable pitch cannot match the measured filter. Hit-level searches use the ranked search described above. Existing cached measurements become searchable on startup without rescanning audio.
+The pitch family returned by `get-library-sample-analysis` and `get-library-browser` includes `nearest_note`, `nearest_midi_note` and `nearest_note_cents_offset`. Each describes the median voiced pitch of the inspected file, hit or range. A4 is 440 Hz, MIDI 60 is C4, and positive cents are sharp. Labels use sharps. Unknown pitch returns three nulls. These are computed on read, including for existing caches. For ranked searches use the existing numeric criterion `median_voiced_pitch_hz`. For example, to find A4 hits within 10 cents use a required range from 437.466 to 442.549 Hz with hit candidates. In Libraries and `search-library --query`, a whole query such as `A4` matches text or measured nearest note. Use `note:A4` for measured whole-file pitch only. Case, sharps and flats are supported. A missing or unreliable pitch cannot match the measured filter. For note searches within the default hits use `hit-note:`. Existing cached measurements become searchable on startup without rescanning audio.
+
+### Search library files and their hits
+
+The Libraries search box, `set-library-browser true --query TEXT` and `search-library --query TEXT` share one grammar. Combine filters and a text phrase. For example, `snare duration:..350ms attack:..12ms tail:20ms..200ms` filters short, fast-attack samples whose paths or tags match “snare”. Time defaults to seconds. Each bound can specify s or ms. All numeric bounds are inclusive.
+
+- `note:F#2` searches measured whole-file pitch. `note:Gb` accepts any octave. Bare `A4` still finds both text and measured pitch.
+- `hit-note:F# density:3.. bpm:170..174` finds files with a measured F-sharp hit, at least three detected onsets per second and a matching publisher BPM tag. Results contain `first_matching_slice_index` for the first matching default hit in each file. Click its row to audition that hit, or click Inspect. The AI can use `audition-library-sample SOURCE --scope LIBRARY_ID --slice INDEX` or `set-library-inspection SOURCE --slice INDEX`. All other filters still describe the whole file.
+- `key:F minor` uses the publisher key. `estimated-key:Fmin` uses the experimental tonal estimate. Unknown evidence never satisfies that filter. Attack means time to peak, and tail means peak to the last −20 dB crossing. Density counts detected onsets per second. These measurements can describe loops as well as one-shots.
+
+Use `get-library-analysis-capabilities` and read `library_search` for the supported fields, sources and units. Browser typing errors appear in `get-library-browser.search_error`. Scope, ownership and project import behavior are unchanged.

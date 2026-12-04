@@ -639,3 +639,89 @@ fn embedded_metadata_is_shared_searchable_and_independent_of_analysis() {
     assert!(w.library_sample_metadata(&source("broken.wav")).is_err());
     assert_eq!(w.song().unwrap().doc.assets.len(), 0);
 }
+
+#[test]
+fn filtered_pool_and_browser_agree_after_cache_reopen() {
+    use fframes_native_player::projects::library::Source;
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pack = root.join("pack");
+    fs::create_dir(&pack).unwrap();
+    let path = pack.join("tone.wav");
+    wave(&path, 0);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.truncate(44);
+    let n = 44100u32;
+    bytes[4..8].copy_from_slice(&(36 + n * 2).to_le_bytes());
+    bytes[24..28].copy_from_slice(&n.to_le_bytes());
+    bytes[28..32].copy_from_slice(&(n * 2).to_le_bytes());
+    bytes[40..44].copy_from_slice(&(n * 2).to_le_bytes());
+    for i in 0..n {
+        let amplitude = if i % 22050 < 4000 { 0. } else { 14000. };
+        bytes.extend(
+            ((amplitude * (std::f64::consts::TAU * 440. * i as f64 / n as f64).sin()) as i16)
+                .to_le_bytes(),
+        );
+    }
+    fs::write(&path, bytes).unwrap();
+    wave(&pack.join("unpitched.wav"), 0);
+    let prefs = root.join("prefs");
+    let mut w = Workspace::new(prefs.clone()).unwrap();
+    let song = root.join("song");
+    w.open(document::new_project(&song).unwrap()).unwrap();
+    let id = w.register_library(&pack).unwrap();
+    let scope = Source {
+        library: id,
+        path: String::new(),
+    };
+    let q = "hit-note:A duration:900ms..1s density:1.. attack:..1s";
+    let check = |w: &mut Workspace| {
+        let start = Instant::now();
+        loop {
+            w.finish_scans();
+            let p = &w.list_libraries()["libraries"][0]["audio_file_analysis_progress"];
+            if p["ready"] == 2 {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{p}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let result = w
+            .search_pool(None, Some(std::slice::from_ref(&scope)), q, 0, 10)
+            .unwrap();
+        assert_eq!(result["total"], 1, "{result}");
+        let hit = result["results"][0]["first_matching_slice_index"]
+            .as_u64()
+            .unwrap() as usize;
+        let s = Source {
+            library: scope.library.clone(),
+            path: "tone.wav".into(),
+        };
+        assert!(w.library_sample_analysis(&s).unwrap()["audio_file_analysis"]["slices"][hit]["families"]["pitch"]["median_voiced_pitch_hz"].as_f64().is_some_and(|hz|(hz-440.).abs()<12.));
+        w.library_browser(true, None, q.into()).unwrap();
+        let b = w.browser.as_ref().unwrap();
+        assert_eq!(b.entries.len(), 1);
+        assert_eq!(b.entries[0].first_matching_slice_index, Some(hit));
+        assert!(
+            w.search_pool(
+                None,
+                Some(std::slice::from_ref(&scope)),
+                "duration:bad",
+                0,
+                10
+            )
+            .is_err()
+        );
+        assert_eq!(
+            w.search_pool(None, Some(std::slice::from_ref(&scope)), "bpm:172", 0, 10)
+                .unwrap()["total"],
+            0
+        );
+    };
+    check(&mut w);
+    drop(w);
+    let mut w = Workspace::new(prefs).unwrap();
+    w.open(Loaded::open(&song).unwrap()).unwrap();
+    check(&mut w);
+}

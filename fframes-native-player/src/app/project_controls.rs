@@ -332,9 +332,15 @@ impl App<'_, '_> {
                             s.clone(),
                         )])?;
                         audio.audition(Some(&buf));
+                        w.auditioning_default_slice = if v["slice_set"]["detector"] == "onset" {
+                            v["slice"].as_u64().map(|i| i as usize)
+                        } else {
+                            None
+                        };
                         w.auditioning = Some(s);
                     } else {
                         audio.audition(None);
+                        w.auditioning_default_slice = None;
                         w.auditioning = None
                     }
                     w.match_audition = serde_json::Value::Null;
@@ -391,6 +397,7 @@ impl App<'_, '_> {
                     let audio = self.audition_output.ok_or("Audio unavailable")?;
                     if mode == "stop" {
                         audio.audition(None);
+                        w.auditioning_default_slice = None;
                         w.auditioning = None;
                         w.match_audition = serde_json::Value::Null;
                     } else {
@@ -459,6 +466,7 @@ impl App<'_, '_> {
                         }
                         let buffer = crate::projects::matching::preview(&ranges)?;
                         audio.audition(Some(&buffer));
+                        w.auditioning_default_slice = None;
                         w.auditioning = Some(ranges[0].3.clone());
                         w.match_audition = json!({"id":id,"mode":mode,"result":ix});
                         if let Some(b) = &mut w.browser
@@ -555,6 +563,7 @@ impl App<'_, '_> {
             }
             AuditionLibrarySample {
                 sample,
+                slice,
                 track,
                 scope,
             } => {
@@ -562,6 +571,9 @@ impl App<'_, '_> {
                 return Err("Audio unavailable".into());
                 #[cfg(feature = "audio")]
                 {
+                    if sample.is_none() && slice.is_some() {
+                        return Err("Choose a sample for interval audition".into());
+                    }
                     w.match_audition = serde_json::Value::Null;
                     let audio = self.audition_output.ok_or("Audio unavailable")?;
                     if let Some(key) = sample {
@@ -572,18 +584,51 @@ impl App<'_, '_> {
                             (!scopes.is_empty()).then_some(scopes.as_slice()),
                             &source,
                         )?;
-                        let sample =
-                            fframes::media::PreloadedAudioData::decode_raw_file_stereo(None, &path)
+                        if let Some(i) = slice {
+                            let registered = w
+                                .catalog
+                                .get(&source.library)?
+                                .file_stamps
+                                .as_ref()
+                                .and_then(|m| m.get(&source.path))
+                                .copied();
+                            if registered.is_none()
+                                || registered != crate::projects::inspection_stamp(&path)
+                            {
+                                return Err("Refresh the changed library source".into());
+                            }
+                            let data = w.library_sample_analysis(&source)?;
+                            if data["audio_file_analysis_status"] != "ready" {
+                                return Err("Current hit analysis required".into());
+                            }
+                            let hit = data["audio_file_analysis"]["slices"]
+                                .get(i)
+                                .ok_or("Hit index unavailable")?;
+                            let buf = crate::projects::matching::preview(&[(
+                                path,
+                                hit["start_seconds"].as_f64().ok_or("Missing start")?,
+                                hit["end_seconds"].as_f64().ok_or("Missing end")?,
+                                source.clone(),
+                            )])?;
+                            audio.audition(Some(&buf));
+                        } else {
+                            let sample =
+                                fframes::media::PreloadedAudioData::decode_raw_file_stereo(
+                                    None, &path,
+                                )
                                 .map_err(|e| format!("{e:?}"))?;
-                        audio.audition(Some(&sample));
+                            audio.audition(Some(&sample));
+                        }
                         if let Some(b) = w.browser.as_mut()
                             && b.entries.iter().any(|e| e.source == source)
                         {
                             b.selected = Some(source.clone());
                         }
+                        w.auditioning_default_slice = slice;
                         w.auditioning = Some(source);
                     } else {
                         audio.audition(None);
+                        w.auditioning_default_slice = None;
                         w.auditioning = None;
                     }
                 }
@@ -763,6 +808,7 @@ impl App<'_, '_> {
         }
         self.needs_redraw = true;
         let mut value = w.info();
+        value["library_audition_default_slice_index"] = json!(w.auditioning_default_slice);
         value["library_audition"] = json!(w.auditioning);
         value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":if w.browser.is_some(){"libraries"}else{"project"},"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
         value["library_browser"] = self.library_browser_info(&w);
@@ -866,7 +912,7 @@ impl App<'_, '_> {
                     .map(|e| C::SetLibraryInspection {
                         source: Some(e.source.spec()),
                         region: None,
-                        slice: None,
+                        slice: e.first_matching_slice_index,
                         slice_set: None,
                     })
             }
@@ -1185,6 +1231,7 @@ impl App<'_, '_> {
                     }),
                     StopListen => Some(C::AuditionLibrarySample {
                         sample: None,
+                        slice: None,
                         track: None,
                         scope: vec![],
                     }),
@@ -1195,6 +1242,7 @@ impl App<'_, '_> {
                         if matches!(a, LibraryListen(_)) {
                             C::AuditionLibrarySample {
                                 sample: Some(s.spec()),
+                                slice: v.first_matching_slice_index,
                                 scope,
                                 track: b.track.clone(),
                             }

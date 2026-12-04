@@ -535,7 +535,7 @@ impl StudioLayout {
             format!(
                 "Search   {}{}",
                 if b.query.is_empty() && !m.library_search_focused {
-                    "Name, tag, A4 or note:A4"
+                    "Name, note:A4, bpm:170..174…"
                 } else {
                     &b.query
                 },
@@ -546,6 +546,17 @@ impl StudioLayout {
             w - 16.,
             22.,
         );
+        if let Some(e) = &b.search_error {
+            add(
+                MatchLabel,
+                e.clone(),
+                8.,
+                Self::LIBRARY_ROWS_TOP,
+                w - 16.,
+                24.,
+            );
+            return out;
+        }
         let track = b
             .track
             .as_ref()

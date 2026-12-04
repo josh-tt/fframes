@@ -5,9 +5,10 @@ mod file_metadata;
 mod flucoma_clients;
 pub(crate) mod inspection;
 mod key_estimate;
-pub(crate) mod note;
 pub mod library;
+mod library_filters;
 pub mod matching;
+pub(crate) mod note;
 mod roll;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
@@ -49,6 +50,7 @@ pub struct Workspace {
     pub pending: library::Pending,
     pub scan_status: std::collections::BTreeMap<String, Value>,
     pub auditioning: Option<library::Source>,
+    pub auditioning_default_slice: Option<usize>,
     pub catalog: Arc<library::Catalog>,
     pub browser: Option<library::Browser>,
     last_library_view: Option<library::Browser>,
@@ -120,6 +122,7 @@ impl Workspace {
             pending: Default::default(),
             scan_status: Default::default(),
             auditioning: None,
+            auditioning_default_slice: None,
             catalog: Arc::new(library::Catalog::load(&prefs)?),
             prefs,
             recents,

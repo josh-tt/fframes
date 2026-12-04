@@ -50,6 +50,8 @@ pub struct Record {
     pub stale_version: Option<i32>,
     #[serde(skip)]
     pub nearest_midi_note: Option<i32>,
+    #[serde(skip)]
+    pub filter_facts: super::library_filters::Facts,
     pub audio_file_properties: Option<AudioFileProperties>,
     pub audio_file_metadata: Option<AudioFileMetadata>,
     pub error: Option<String>,
@@ -61,6 +63,7 @@ impl Record {
                 analysis: None,
                 stale_version: None,
                 nearest_midi_note: None,
+                filter_facts: Default::default(),
                 audio_file_properties: Some(p),
                 audio_file_metadata: Some(m),
                 error: None,
@@ -69,6 +72,7 @@ impl Record {
                 analysis: None,
                 stale_version: None,
                 nearest_midi_note: None,
+                filter_facts: Default::default(),
                 audio_file_properties: None,
                 audio_file_metadata: None,
                 error: Some(e),
@@ -147,6 +151,7 @@ impl FileCache {
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         if analysis {
             conn.execute_batch("CREATE TABLE IF NOT EXISTS file_note_lookup(library TEXT,path TEXT,stamp TEXT,version INTEGER,midi INTEGER,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS replace_file_note BEFORE INSERT ON records BEGIN DELETE FROM file_note_lookup WHERE library=NEW.library AND path=NEW.path; END; CREATE TRIGGER IF NOT EXISTS retire_file_note AFTER DELETE ON records BEGIN DELETE FROM file_note_lookup WHERE library=OLD.library AND path=OLD.path; END;").map_err(|e|e.to_string())?;
+            super::library_filters::init(&conn).map_err(|e| e.to_string())?;
             super::key_estimate::init(&conn).map_err(|e| e.to_string())?;
             super::matching::index::init(&conn).map_err(|e| e.to_string())?;
         }
@@ -410,6 +415,7 @@ fn process(
                         analysis: Some(data),
                         stale_version: None,
                         nearest_midi_note: None,
+                        filter_facts: Default::default(),
                         audio_file_metadata: None,
                         audio_file_properties: None,
                         error: None,
@@ -460,6 +466,8 @@ fn process(
                 m
             };
             super::key_estimate::ensure(conn, key, p, &sig, &l.root.join(p)).map_err(err)?;
+            record.filter_facts =
+                super::library_filters::load(conn, key, p, &sig, version).map_err(err)?;
         }
         rows.push((p.clone(), stamp, record));
         if rows.len() >= 64 || last.elapsed() > Duration::from_millis(150) {

@@ -617,7 +617,7 @@ impl Workspace {
         let (mut measured, mut analysis_failed) = (0, 0);
         let mut total = 0;
         let (mut eligible, mut ready, mut failed) = (0, 0, 0);
-        let q = super::note::LibraryQuery::new(query);
+        let q = super::library_filters::Query::parse(query)?;
         if approved {
             for l in &self.catalog.libraries {
                 let dirs = scopes
@@ -652,21 +652,15 @@ impl Workspace {
                                 ready += 1
                             }
                         }
-                        if !q.matches(
-                            f,
-                            r,
-                            self.analysis
-                                .get(l, f)
-                                .filter(|r| r.stale_version.is_none())
-                                .and_then(|r| r.nearest_midi_note),
-                        ) {
+                        let Some(hit) = q.evaluate(f, r, self.analysis.get(l, f)) else {
                             continue;
-                        }
+                        };
                         if total >= offset && results.len() < limit.min(200) {
-                            results.push(Source {
-                                library: l.id.clone(),
-                                path: f.clone(),
-                            })
+                            let mut row = json!({"library":l.id,"path":f});
+                            if let Some(i) = hit {
+                                row["first_matching_slice_index"] = json!(i);
+                            }
+                            results.push(row);
                         }
                         total += 1;
                     }
@@ -749,6 +743,8 @@ pub struct BrowserEntry {
     pub source: Source,
     pub name: String,
     pub metadata_summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_matching_slice_index: Option<usize>,
     pub membership: Option<&'static str>,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -769,6 +765,7 @@ pub struct Browser {
     pub match_saved_scroll: f32,
     pub track: Option<String>,
     pub query: String,
+    pub search_error: Option<String>,
     pub location: Option<Source>,
     pub breadcrumbs: Vec<(Option<Source>, String)>,
     pub entries: Vec<BrowserEntry>,
@@ -892,7 +889,15 @@ impl Workspace {
                 crumbs.push((Some(dir.clone()), part.into()));
             }
         }
-        let query = super::note::LibraryQuery::new(&b.query);
+        let query = match super::library_filters::Query::parse(&b.query) {
+            Ok(q) => q,
+            Err(e) => {
+                let b = self.browser.as_mut().unwrap();
+                b.search_error = Some(e);
+                b.entries.clear();
+                return Ok(());
+            }
+        };
         let mut entries = vec![];
         let mut add = |s: Source, is_dir: bool, root_name: &str| {
             let relative = match folder {
@@ -928,14 +933,23 @@ impl Workspace {
                     .filter(|r| r.stale_version.is_none())
                     .and_then(|r| r.nearest_midi_note)
             };
-            if !query.matches(&name, record, measured) {
+            let Some(hit) = query.evaluate(
+                &name,
+                record,
+                if is_dir {
+                    None
+                } else {
+                    self.analysis.get(l, &s.path)
+                },
+            ) else {
                 return;
-            }
+            };
             let membership = is_dir.then(|| a.folder_state(&s));
             entries.push(BrowserEntry {
                 source: s.clone(),
                 name,
                 membership,
+                first_matching_slice_index: hit,
                 metadata_summary: if is_dir && relative.is_empty() {
                     let p = self.metadata.progress(&self.catalog, l);
                     format!(
@@ -951,7 +965,9 @@ impl Workspace {
                 } else {
                     format!(
                         "{}{} · Analysis {}",
-                        if query.matched_pitch(measured) {
+                        if hit.is_some() {
+                            "Matching hit · "
+                        } else if query.matched_pitch(measured) {
                             "Measured note · "
                         } else {
                             ""
@@ -991,6 +1007,7 @@ impl Workspace {
             )
         });
         let b = self.browser.as_mut().unwrap();
+        b.search_error = None;
         b.entries = entries;
         b.breadcrumbs = crumbs;
         b.pool = pool;

@@ -278,5 +278,24 @@
     "sensitivity": "integer -2 through 2, onset fixed at 0",
     "page_statistics": "Upstream Stats for each numeric component with valid observations. Sinusoidal peak lists have no fixed component statistics.",
     "musical_estimate": "Separate experimental whole-file estimate with abstention, evidence and estimator version. Never used implicitly for matching."
+  },
+  "library_search": {
+    "command": "search-library --query TEXT",
+    "browser_command": "set-library-browser true --query TEXT",
+    "combination": "All named filters must match. Remaining text matches the path or embedded tags. Bare A4 also matches measured pitch.",
+    "numeric_ranges": "Inclusive low..high, ..high, low.., or an exact number. Time defaults to seconds and supports s or ms on each bound.",
+    "filters": {
+      "note": "Measured whole-file nearest note. A4 means this octave, A means any octave.",
+      "hit-note": "Measured nearest note in a default onset slice. Results identify the first matching zero-based slice index per file.",
+      "duration": "File duration in seconds or ms.",
+      "attack": "Measured whole-file time to peak.",
+      "tail": "Measured time from peak to last -20 dB crossing.",
+      "bpm": "Numeric publisher BPM tag.",
+      "key": "Publisher musical key, e.g. F minor or Fmin.",
+      "estimated-key": "Experimental whole-file tonal estimate, e.g. Fmin.",
+      "density": "Detected default onsets per second over the whole file."
+    },
+    "missing_evidence": "A filter with no supporting value does not match.",
+    "audition": "audition-library-sample SOURCE --slice INDEX"
   }
 }

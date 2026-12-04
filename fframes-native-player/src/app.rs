@@ -610,6 +610,7 @@ impl<'s, 'media> App<'s, 'media> {
             #[cfg(feature = "audio")]
             if w.auditioning.is_some() && !self.audition_output.is_some_and(|a| a.audition_active())
             {
+                w.auditioning_default_slice = None;
                 w.auditioning = None;
                 w.match_audition = serde_json::Value::Null;
                 self.needs_redraw = true;

@@ -78,7 +78,7 @@ impl LibraryQuery {
         self.note.is_some() && self.note == measured
     }
 }
-fn parse_note(s: &str) -> Option<i32> {
+pub(super) fn parse_note(s: &str) -> Option<i32> {
     let mut chars = s.chars();
     let pitch = match chars.next()? {
         'c' => 0,
