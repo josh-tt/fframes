@@ -807,8 +807,10 @@ impl<'s, 'media> App<'s, 'media> {
         window.set_title(&title);
     }
 
-    fn handle_key(&mut self, event_loop: &ActiveEventLoop, event: KeyEvent) {
-        if event.state != ElementState::Pressed {
+    fn handle_key(&mut self, event: KeyEvent) {
+        if event.state != ElementState::Pressed
+            || (event.repeat && event.logical_key == Key::Named(NamedKey::Escape))
+        {
             return;
         }
 
@@ -1069,6 +1071,10 @@ impl<'s, 'media> App<'s, 'media> {
         if matches!(self.drag, Some(Control::Region(..))) {
             self.config.studio.preview_move(0.);
             self.set_drag(None);
+            if event.logical_key == Key::Named(NamedKey::Escape) {
+                self.needs_redraw = true;
+                return;
+            }
         }
         let command = if cfg!(target_os = "macos") {
             self.modifiers.super_key()
@@ -1167,7 +1173,8 @@ impl<'s, 'media> App<'s, 'media> {
             Key::Named(NamedKey::Escape) if self.config.studio.pending_launch.is_some() => {
                 self.cancel_section_launch()
             }
-            Key::Named(NamedKey::Escape) => event_loop.exit(),
+            Key::Named(NamedKey::Escape) if self.is_fullscreen() => self.toggle_fullscreen(),
+            Key::Named(NamedKey::Escape) if !self.studio_open => self.toggle_studio(),
             Key::Named(NamedKey::ArrowLeft) | Key::Character("h") => {
                 let _ = self.navigate("back_second");
             }
@@ -2990,7 +2997,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     self.fail(event_loop, err);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => self.handle_key(event_loop, event),
+            WindowEvent::KeyboardInput { event, .. } => self.handle_key(event),
             WindowEvent::CursorMoved { position, .. } => self.on_pointer_moved(position),
             WindowEvent::MouseWheel { delta, .. }
                 if self.studio_open
