@@ -23,6 +23,7 @@ Buffer buffer(int n, double sr, const float *data = nullptr) {
     std::copy_n(data, n, b->samps(0).begin());
   return b;
 }
+template <class C> using Params = ParameterSet<typename C::ParamDescType>;
 template <class Client, class F> void run(F setup) {
   FluidContext c;
   ParameterSet<typename Client::ParamDescType> p{
@@ -68,30 +69,34 @@ void stream(F setup, const float *x, int n, int sr, int outputs, float *dst) {
   }
 }
 } // namespace
-extern "C" bool ff_audio_job(int op, const float *x, int n, const float *y,
-                             int ny, int sr, int rank, int iterations, int seed,
-                             double mix, float *out, float *acts, int acap,
-                             float *bases, int basisMode,
-                             char *error) noexcept {
+static bool process_audio(int op, const float *x, int n, const float *y, int ny,
+                          int sr, int rank, int iterations, int seed,
+                          double mix, float *out, float *acts, int acap,
+                          float *bases, int basisMode, char *error) noexcept {
   try {
     auto a = buffer(n, sr, x), b = buffer(1, sr), u = buffer(1, sr),
          v = buffer(1, sr), w = buffer(1, sr);
     if (y)
       b = buffer(ny, sr, y);
-    auto pair = [&](auto &p) {
-      p.template get<0>() = a;
-      p.template get<5>() = u;
-      p.template get<6>() = v;
-    };
     if (op == 0)
-      run<NRTHPSSClient>([&](auto &p) {
-        pair(p);
-        p.template get<7>() = w;
+      run<NRTHPSSClient>([&](Params<NRTHPSSClient> &p) {
+        p.get<0>() = a;
+        p.get<5>() = u;
+        p.get<6>() = v;
+        p.get<7>() = w;
       });
     if (op == 1)
-      run<NRTSinesClient>(pair);
+      run<NRTSinesClient>([&](Params<NRTSinesClient> &p) {
+        p.get<0>() = a;
+        p.get<5>() = u;
+        p.get<6>() = v;
+      });
     if (op == 2)
-      run<NRTTransientsClient>(pair);
+      run<NRTTransientsClient>([&](Params<NRTTransientsClient> &p) {
+        p.get<0>() = a;
+        p.get<5>() = u;
+        p.get<6>() = v;
+      });
     if (op == 3) {
       using namespace bufnmf;
       auto filters = std::make_shared<MemoryBufferAdaptor>(rank, 513, sr);
@@ -101,34 +106,34 @@ extern "C" bool ff_audio_job(int op, const float *x, int n, const float *y,
       }
       if (y && basisMode != 2) {
         auto guide = buffer(1, sr);
-        run<NMFClient>([&](auto &p) {
-          p.template get<kSource>() = b;
-          p.template get<kFilters>() = guide;
-          p.template get<kRank>() = 1;
-          p.template get<kIterations>() = iterations;
-          p.template get<kRandomSeed>() = seed;
+        run<NMFClient>([&](Params<NMFClient> &p) {
+          p.get<kSource>() = b;
+          p.get<kFilters>() = guide;
+          p.get<kRank>() = 1;
+          p.get<kIterations>() = iterations;
+          p.get<kRandomSeed>() = seed;
         });
-        run<NMFClient>([&](auto &p) {
-          p.template get<kSource>() = a;
-          p.template get<kFilters>() = filters;
-          p.template get<kRank>() = rank;
-          p.template get<kIterations>() = iterations;
-          p.template get<kRandomSeed>() = seed;
+        run<NMFClient>([&](Params<NMFClient> &p) {
+          p.get<kSource>() = a;
+          p.get<kFilters>() = filters;
+          p.get<kRank>() = rank;
+          p.get<kIterations>() = iterations;
+          p.get<kRandomSeed>() = seed;
         });
         std::copy_n(guide->samps(0).begin(), 513, filters->samps(0).begin());
         basisMode = 1;
       }
-      run<NMFClient>([&](auto &p) {
-        p.template get<kFilters>() = filters;
-        p.template get<kFiltersUpdate>() = basisMode;
-        p.template get<kFFT>().setHop(256);
-        p.template get<kSource>() = a;
-        p.template get<kResynth>() = u;
-        p.template get<kResynthMode>() = 1;
-        p.template get<kEnvelopes>() = v;
-        p.template get<kRank>() = rank;
-        p.template get<kIterations>() = iterations;
-        p.template get<kRandomSeed>() = seed;
+      run<NMFClient>([&](Params<NMFClient> &p) {
+        p.get<kFilters>() = filters;
+        p.get<kFiltersUpdate>() = basisMode;
+        p.get<kFFT>().setHop(256);
+        p.get<kSource>() = a;
+        p.get<kResynth>() = u;
+        p.get<kResynthMode>() = 1;
+        p.get<kEnvelopes>() = v;
+        p.get<kRank>() = rank;
+        p.get<kIterations>() = iterations;
+        p.get<kRandomSeed>() = seed;
       });
       if (u->numFrames() != n || u->numChans() != rank ||
           v->numFrames() != acap || v->numChans() != rank)
@@ -145,38 +150,38 @@ extern "C" bool ff_audio_job(int op, const float *x, int n, const float *y,
            envelopes = buffer(1, sr);
       auto learn = [&](Buffer audio, Buffer spectra, Buffer acts) {
         using namespace bufnmf;
-        run<NMFClient>([&](auto &p) {
-          p.template get<kSource>() = audio;
-          p.template get<kFilters>() = spectra;
-          p.template get<kEnvelopes>() = acts;
-          p.template get<kRank>() = rank;
-          p.template get<kRandomSeed>() = seed;
-          p.template get<kIterations>() = iterations;
-          p.template get<kFFT>().setHop(256);
+        run<NMFClient>([&](Params<NMFClient> &p) {
+          p.get<kSource>() = audio;
+          p.get<kFilters>() = spectra;
+          p.get<kEnvelopes>() = acts;
+          p.get<kRank>() = rank;
+          p.get<kRandomSeed>() = seed;
+          p.get<kIterations>() = iterations;
+          p.get<kFFT>().setHop(256);
         });
       };
       learn(b, filters, buffer(1, sr));
       if (op == 6) {
         using namespace nmffilter;
         stream<NMFFilterClient>(
-            [&](auto &p) {
-              p.template get<kFilterbuf>() = filters;
-              p.template get<kIterations>() = iterations;
-              p.template get<kRandomSeed>() = seed;
-              p.template get<kFFT>().setHop(256);
+            [&](Params<NMFFilterClient> &p) {
+              p.get<kFilterbuf>() = filters;
+              p.get<kIterations>() = iterations;
+              p.get<kRandomSeed>() = seed;
+              p.get<kFFT>().setHop(256);
             },
             x, n, sr, rank, out);
       } else {
         learn(a, srcFilters, envelopes);
         using namespace nmfmorph;
         stream<NMFMorphClient>(
-            [&](auto &p) {
-              p.template get<kSourceBuf>() = srcFilters;
-              p.template get<kTargetBuf>() = filters;
-              p.template get<kActBuf>() = envelopes;
-              p.template get<kInterpolation>() = mix;
-              p.template get<kRandomSeed>() = seed;
-              p.template get<kFFT>().setHop(256);
+            [&](Params<NMFMorphClient> &p) {
+              p.get<kSourceBuf>() = srcFilters;
+              p.get<kTargetBuf>() = filters;
+              p.get<kActBuf>() = envelopes;
+              p.get<kInterpolation>() = mix;
+              p.get<kRandomSeed>() = seed;
+              p.get<kFFT>().setHop(256);
             },
             x, n, sr, 1, out);
       }
@@ -184,20 +189,20 @@ extern "C" bool ff_audio_job(int op, const float *x, int n, const float *y,
     }
     if (op == 4) {
       using namespace nmfcross;
-      run<NMFCrossClient>([&](auto &p) {
-        p.template get<kSource>() = b;
-        p.template get<kTarget>() = a;
-        p.template get<kOutput>() = u;
-        p.template get<kIterations>() = iterations;
-        p.template get<kRandomSeed>() = seed;
+      run<NMFCrossClient>([&](Params<NMFCrossClient> &p) {
+        p.get<kSource>() = b;
+        p.get<kTarget>() = a;
+        p.get<kOutput>() = u;
+        p.get<kIterations>() = iterations;
+        p.get<kRandomSeed>() = seed;
       });
     }
     if (op == 5)
-      run<NRTAudioTransport>([&](auto &p) {
-        p.template get<0>() = a;
-        p.template get<5>() = b;
-        p.template get<10>() = u;
-        p.template get<11>() = mix;
+      run<NRTAudioTransport>([&](Params<NRTAudioTransport> &p) {
+        p.get<0>() = a;
+        p.get<5>() = b;
+        p.get<10>() = u;
+        p.get<11>() = mix;
       });
     if (u->numFrames() != n || (op < 3 && v->numFrames() != n))
       throw std::runtime_error("Unexpected output duration");
@@ -211,4 +216,13 @@ extern "C" bool ff_audio_job(int op, const float *x, int n, const float *y,
     std::snprintf(error, 256, "FluCoMa client failed");
   }
   return false;
+}
+
+extern "C" bool ff_audio_job(int op, const float *x, int n, const float *y,
+                             int ny, int sr, int rank, int iterations, int seed,
+                             double mix, float *out, float *acts, int acap,
+                             float *bases, int basisMode,
+                             char *error) noexcept {
+  return process_audio(op, x, n, y, ny, sr, rank, iterations, seed, mix, out,
+                       acts, acap, bases, basisMode, error);
 }
