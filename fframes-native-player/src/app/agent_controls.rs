@@ -289,10 +289,42 @@ impl App<'_, '_> {
                     let (tx, rx) = mpsc::channel();
                     self.agent.inbox = Some(rx);
                     let wake = self.agent.wake.clone();
-                    let web = wry::WebViewBuilder::new()
-                        .with_bounds(bounds)
+                    #[cfg(target_os = "macos")]
+                    let builder = wry::WebViewBuilder::new()
                         .with_html(include_str!("../../agent-ui/bundle.html"))
-                        .with_navigation_handler(|url| url == "about:blank")
+                        .with_navigation_handler(|url| url == "about:blank");
+                    #[cfg(windows)]
+                    let mut context = wry::WebContext::new(
+                        crate::projects::preferences()
+                            .ok()
+                            .map(|p| p.join("AgentWebView")),
+                    );
+                    #[cfg(windows)]
+                    let builder = wry::WebViewBuilder::new_with_web_context(&mut context)
+                        .with_custom_protocol("ffagent".into(), |_, request| {
+                            let (status, body): (u16, &'static [u8]) =
+                                if request.uri().path() == "/index.html" {
+                                    (200, include_bytes!("../../agent-ui/bundle.html"))
+                                } else {
+                                    (404, b"")
+                                };
+                            wry::http::Response::builder()
+                                .status(status)
+                                .header("Content-Type", "text/html; charset=utf-8")
+                                .body(std::borrow::Cow::Borrowed(body))
+                                .expect("static HTML response")
+                        })
+                        .with_url("ffagent://localhost/index.html")
+                        .with_navigation_handler(|url| {
+                            matches!(
+                                url.as_str(),
+                                "http://ffagent.localhost/index.html"
+                                    | "ffagent://localhost/index.html"
+                            )
+                        });
+                    let web = builder
+                        .with_bounds(bounds)
+                        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                         .with_ipc_handler(move |r| {
                             let _ = tx.send(r.body().clone());
                             if let Some(w) = &wake {
@@ -303,7 +335,12 @@ impl App<'_, '_> {
                     match web {
                         Ok(web) => self.agent.web = Some(web),
                         Err(e) => {
-                            self.region_save_error = Some(format!("Agent webview: {e}"));
+                            let message = format!(
+                                "Could not open Agent webview: {e}. On Windows, check the Microsoft Edge WebView2 Runtime."
+                            );
+                            eprintln!("{message}");
+                            self.agent.error = Some(message.clone());
+                            self.region_save_error = Some(message);
                         }
                     }
                 }

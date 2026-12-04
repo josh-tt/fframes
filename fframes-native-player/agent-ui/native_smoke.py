@@ -35,7 +35,12 @@ with tempfile.TemporaryDirectory() as temp:
             raise RuntimeError(f"Native sidebar did not become ready (process status {player.poll()})")
         token = until(lambda: session("get-project")["session_id"])
         session("--session-id", token, "set-agent-pane", "true")
-        until(lambda: session("get-agent-chat")["webview_ready"])
+        def webview_ready():
+            state = session("get-agent-chat")
+            if state["error"]:
+                raise RuntimeError(state["error"])
+            return state["webview_ready"]
+        until(webview_ready)
         assert session("get-agent-chat")["history"]["turns"] == []
         session("--session-id", token, "set-agent-pane", "false")
         assert not session("get-session-state")["agent_pane_open"]

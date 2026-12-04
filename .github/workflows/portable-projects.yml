@@ -51,6 +51,19 @@ jobs:
         run: cargo build -p signal-lab --bin fframes-projects
       - if: ${{ !inputs.match_scale }}
         run: 'cargo test -p fframes_native_player --lib agent::'
+      - name: Ensure the Edge WebView2 Runtime is installed
+        if: ${{ !inputs.match_scale }}
+        shell: pwsh
+        run: |
+          $locations = @("${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application", "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application")
+          if (-not ($locations | Where-Object { Test-Path "$_\*\msedgewebview2.exe" })) {
+            $installer = "$env:RUNNER_TEMP\WebView2Setup.exe"
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid WebView2 installer signature' }
+            $proc = Start-Process $installer -ArgumentList '/silent','/install' -PassThru -Wait
+            if ($proc.ExitCode -ne 0) { throw "WebView2 install returned $($proc.ExitCode)" }
+          }
       - name: Open the Agent webview on a disposable project
         if: ${{ !inputs.match_scale }}
         run: python fframes-native-player/agent-ui/native_smoke.py target/debug/fframes-projects.exe
