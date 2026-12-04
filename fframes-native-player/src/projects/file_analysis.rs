@@ -6,7 +6,7 @@ use flucoma_rs::{
 };
 use serde_json::{Value, json};
 use std::path::Path;
-pub(super) const VERSION: i32 = 3;
+pub(super) const VERSION: i32 = 4;
 pub(super) fn measure(path: &Path) -> Result<Value, String> {
     // Fixed rate makes the analysis window and pitch range comparable across files.
     let a =
@@ -32,14 +32,14 @@ pub(super) fn measure(path: &Path) -> Result<Value, String> {
         }
     }
     let mut dsp = Descriptors::new(sr)?;
-    let mut families = dsp.summarize(&samples);
+    let mut families = dsp.summarize(&samples)?;
     families["timing"]["onset_count"] = json!(starts.len());
     families["timing"]["onset_seconds"] =
         json!(starts.iter().map(|i| *i as f64 / sr).collect::<Vec<_>>());
     let mut slices = Vec::with_capacity(starts.len());
     for (index, &start) in starts.iter().enumerate() {
         let end = starts.get(index + 1).copied().unwrap_or(samples.len());
-        slices.push(json!({"index":index,"start_seconds":start as f64/sr,"end_seconds":end as f64/sr,"families":dsp.summarize(&samples[start..end])}));
+        slices.push(json!({"index":index,"start_seconds":start as f64/sr,"end_seconds":end as f64/sr,"families":dsp.summarize(&samples[start..end])?}));
     }
     Ok(
         json!({"analysis_sample_rate_hz":sr,"window_samples":N,"hop_samples":H,"channels":"mono downmix","families":families,"slices":slices}),
@@ -48,7 +48,7 @@ pub(super) fn measure(path: &Path) -> Result<Value, String> {
 const N: usize = 1024;
 const H: usize = 256;
 const B: usize = 40;
-const C: usize = 13;
+
 fn fill(frame: &mut [f64; N], samples: &[f32]) {
     frame.fill(0.);
     for (a, b) in frame.iter_mut().zip(samples) {
@@ -61,7 +61,7 @@ struct Descriptors {
     pitch: YinFft,
     loud: Loudness,
     mel: MelBands,
-    dct: [[f64; B]; C],
+    clients: super::flucoma_clients::Clients,
 }
 impl Descriptors {
     fn new(sr: f64) -> Result<Self, String> {
@@ -71,28 +71,15 @@ impl Descriptors {
             pitch: YinFft::new(N / 2 + 1)?,
             loud: Loudness::new(N, sr)?,
             mel: MelBands::new(B, N / 2 + 1, 20., sr / 2., sr, N)?,
-            dct: std::array::from_fn(|k| {
-                std::array::from_fn(|b| {
-                    (if k == 0 { 1. / B as f64 } else { 2. / B as f64 }).sqrt()
-                        * (std::f64::consts::PI * k as f64 * (b as f64 + 0.5) / B as f64).cos()
-                })
-            }),
+            clients: super::flucoma_clients::Clients::new(sr)?,
         })
     }
-    fn summarize(&mut self, samples: &[f32]) -> Value {
+    fn summarize(&mut self, samples: &[f32]) -> Result<Value, String> {
         let sr = self.sr;
         self.loud.reset();
         let mut mel_sum = [0.; B];
-        let mut cepstrum = [0.; C];
-        let mut chroma = [0.; 12];
+        let raw = self.clients.means(samples)?;
         let mut loud_max = f64::NEG_INFINITY;
-        let mut cents = 0.;
-        let mut rolloff = 0.;
-        let mut flat = 0.;
-        let mut spread = 0.;
-        let mut skew = 0.;
-        let mut kurt = 0.;
-        let mut crest = 0.;
         let mut active = 0;
         let mut pitches = vec![];
 
@@ -108,54 +95,9 @@ impl Descriptors {
                 continue;
             }
             active += 1;
-            let hz = sr / N as f64;
-            let center = mag
-                .iter()
-                .enumerate()
-                .map(|(i, m)| i as f64 * hz * m)
-                .sum::<f64>()
-                / sum;
-            cents += center;
-            let mut moments = [0.; 3];
-            let mut cumulative = 0.;
-            let mut boundary = None;
-            for (i, &m) in mag.iter().enumerate() {
-                let d = i as f64 * hz - center;
-                for (j, v) in moments.iter_mut().enumerate() {
-                    *v += m * d.powi(j as i32 + 2) / sum
-                }
-                cumulative += m;
-                if boundary.is_none() && cumulative >= sum * 0.95 {
-                    boundary = Some(i)
-                }
-            }
-            let sigma = moments[0].sqrt();
-            spread += sigma;
-            if sigma > 1e-9 {
-                skew += moments[1] / sigma.powi(3);
-                kurt += moments[2] / sigma.powi(4)
-            }
-            rolloff += boundary.unwrap_or(mag.len() - 1) as f64 * hz;
-            let mean = sum / mag.len() as f64;
-            flat += (mag.iter().map(|m| m.max(1e-20).ln()).sum::<f64>() / mag.len() as f64).exp()
-                / mean;
-            crest += mag.iter().copied().fold(0., f64::max) / mean;
             let p = self.pitch.process_frame(&mag, 50., 2000., sr);
             if p.confidence >= 0.85 && (50.0..=2000.).contains(&p.pitch_hz) {
                 pitches.push(p.pitch_hz)
-            }
-            // Pitch classes from interpolated local spectral peaks. Accumulate linear power.
-            for i in 1..mag.len() - 1 {
-                if mag[i] <= mag[i - 1] || mag[i] < mag[i + 1] {
-                    continue;
-                }
-                let [l, m, r] = [mag[i - 1], mag[i], mag[i + 1]].map(|v| v.max(1e-20).ln());
-                let delta = (0.5 * (l - r) / (l - 2. * m + r)).clamp(-0.5, 0.5);
-                let f = (i as f64 + delta) * hz;
-                if (55.0..=5000.).contains(&f) {
-                    let note = (69. + 12. * (f / 440.).log2()).round() as i32;
-                    chroma[note.rem_euclid(12) as usize] += mag[i] * mag[i];
-                }
             }
             // The native power option squares the input tensor in place. Square in Rust
             // so the read-only slice passed through the binding stays read-only.
@@ -163,16 +105,8 @@ impl Descriptors {
                 *bin *= *bin;
             }
             let bands = self.mel.process_frame(&mag, false, false, false);
-            let log_bands: [f64; B] = std::array::from_fn(|i| bands[i].max(1e-12).ln());
             for (sum, v) in mel_sum.iter_mut().zip(bands) {
                 *sum += v
-            }
-            for (v, w) in cepstrum.iter_mut().zip(&self.dct) {
-                *v += w
-                    .iter()
-                    .zip(log_bands.iter())
-                    .map(|(x, y)| x * y)
-                    .sum::<f64>();
             }
         }
         pitches.sort_by(f64::total_cmp);
@@ -184,13 +118,13 @@ impl Descriptors {
             .iter()
             .rposition(|v| v.abs() >= peak * 0.1)
             .unwrap_or(peak_i);
-        let energy: f64 = chroma.iter().sum();
-        json!({
+        let valid = active > 0;
+        Ok(json!({
             "timing":{"duration_seconds":samples.len() as f64/sr},
             "level":{"sample_peak_dbfs":20.*(peak as f64).log10(),"maximum_frame_loudness_db":(peak>0.).then_some(loud_max),"time_to_peak_seconds":(peak>0.).then_some(peak_i as f64/sr),"peak_to_last_minus20db_seconds":(peak>0.).then_some(tail.saturating_sub(peak_i) as f64/sr)},
-            "timbre":{"mean_centroid_hz":cents/n,"mean_spread_hz":spread/n,"mean_skewness":skew/n,"mean_kurtosis":kurt/n,"mean_rolloff95_hz":rolloff/n,"mean_flatness_ratio":flat/n,"mean_crest_ratio":crest/n,"mean_mel_power":(active>0).then(||mel_sum.map(|x|x/n).to_vec()),"mean_mfcc":(active>0).then(||cepstrum.map(|x|x/n))},
-            "pitch":{"median_voiced_pitch_hz":reliable.then(||pitches[pitches.len()/2]),"voiced_frame_fraction":pitches.len() as f64/n,"chroma":(energy>0.).then(||chroma.map(|x|x/energy))}
-        })
+            "timbre":{"mean_centroid_hz":valid.then_some(raw[25]),"mean_spread_hz":valid.then_some(raw[26]),"mean_skewness":valid.then_some(raw[27]),"mean_kurtosis":valid.then_some(raw[28]),"mean_rolloff95_hz":valid.then_some(raw[29]),"mean_flatness_db":valid.then_some(raw[30]),"mean_crest_db":valid.then_some(raw[31]),"mean_mel_power":(active>0).then(||mel_sum.map(|x|x/n).to_vec()),"mean_mfcc":valid.then_some(&raw[..13])},
+            "pitch":{"median_voiced_pitch_hz":reliable.then(||pitches[pitches.len()/2]),"voiced_frame_fraction":pitches.len() as f64/n,"chroma":valid.then_some(&raw[13..25])}
+        }))
     }
 }
 #[cfg(test)]
@@ -232,8 +166,21 @@ mod tests {
                 .max_by(|(_, a), (_, b)| a.as_f64().unwrap().total_cmp(&b.as_f64().unwrap()))
                 .unwrap()
                 .0,
-            9
+            0
         );
+        // Independent CLI 1.0.10 measurements on the same generated 1-second PCM16 tone.
+        // Check all three clients, including chroma order and SpectralShape dB units.
+        for (actual, expected) in [
+            (&s["timbre"]["mean_mfcc"][0], -228.86857351),
+            (&c[0], 0.31358490),
+            (&s["timbre"]["mean_flatness_db"], -66.73116833),
+            (&s["timbre"]["mean_crest_db"], 47.41576895),
+        ] {
+            assert!(
+                (actual.as_f64().unwrap() - expected).abs() < 0.002,
+                "{actual} vs {expected}"
+            );
+        }
         assert_eq!(s["timbre"]["mean_mel_power"].as_array().unwrap().len(), 40);
         assert_eq!(s["timbre"]["mean_mfcc"].as_array().unwrap().len(), 13);
         assert!(

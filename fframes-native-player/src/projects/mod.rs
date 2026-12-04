@@ -2,6 +2,7 @@
 pub mod document;
 mod file_analysis;
 mod file_metadata;
+mod flucoma_clients;
 pub mod library;
 mod roll;
 use document::{Loaded, Result, id};

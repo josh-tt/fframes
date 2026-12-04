@@ -37,5 +37,6 @@ jobs:
           install_lavapipe: true
 
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: cargo test -p fframes_native_player --lib projects::file_analysis::tests
       - run: cargo test -p fframes_native_player --test portable_projects --test command_reference
       - run: cargo build -p signal-lab --bin fframes-projects

@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "scope": "library sample analysis",
   "record_status": [
     "pending",
@@ -43,8 +43,8 @@
         "mean_skewness",
         "mean_kurtosis",
         "mean_rolloff95_hz",
-        "mean_flatness_ratio",
-        "mean_crest_ratio",
+        "mean_flatness_db",
+        "mean_crest_db",
         "mean_mel_power",
         "mean_mfcc"
       ],
@@ -128,11 +128,12 @@
     "source": "44.1 kHz mono, 1024-sample Hann STFT, 256-sample hop. Authored tags never enter analysis.",
     "onset_slices": "FluCoMa OnsetSlice power spectrum, threshold 0.15",
     "mean_mel_power": "FluCoMa MelBands, 40 triangular bands from 20 to 22050 Hz, linear unnormalized power, mean over active frames.",
-    "mean_mfcc": "fframes orthonormal DCT-II of natural log mel powers (floor 1e-12). 13 coefficients starting at C0, averaged over active frames.",
-    "chroma": "fframes interpolated spectral peak power from 55 to 5000 Hz, A4=440 Hz, L1-normalized; 12 bins C through B. No key inference.",
+    "mean_mfcc": "FluCoMa MFCCClient, 40 bands from 20 Hz to 20 kHz, coefficients C0\u2013C12.",
+    "chroma": "FluCoMa ChromaClient, 12 bins starting at A, A4=440 Hz, full spectrum, per-frame sum normalization.",
     "pitch": "FluCoMa YINFFT; only 50\u20132000 Hz with confidence >= 0.85. Median requires 3 frames and at least 50% coverage.",
     "level": "FluCoMa K-weighted frame loudness; sample peak and envelope timings calculated from mono PCM.",
-    "spectral_shape": "fframes spectral moments on FluCoMa STFT magnitudes; no SpectralShape binding."
+    "spectral_shape": "FluCoMa SpectralShapeClient, magnitude, Hz, 95% rolloff, flatness and crest in dB.",
+    "client_summary": "Mean of upstream client frames, 1024 window, 256 hop, CLI default half-window padding, with latency discarded. Same policy independently for each slice. No active signal yields null."
   },
   "bindings": {
     "used_directly": [
@@ -140,12 +141,14 @@
       "STFT",
       "Loudness",
       "YINFFT",
-      "MelBands"
+      "MelBands",
+      "MFCCClient",
+      "ChromaClient",
+      "SpectralShapeClient"
     ],
     "implemented_in_fframes": [
-      "spectral shape summaries from STFT",
-      "MFCC from MelBands and orthonormal DCT-II",
-      "chroma from spectral peak power"
+      "PCM level and envelope timings",
+      "file and onset-range selection, summary statistics and pitch confidence criteria"
     ],
     "available_in_binding_unused": [
       "AmpFeature",
@@ -168,10 +171,6 @@
     ],
     "upstream_objects_without_direct_app_bindings": {
       "descriptors": [
-        "ChromaFilterBank",
-        "DCT",
-        "SpectralShape",
-        "MFCC client",
         "NMFMatch",
         "BufNMFSeed"
       ],

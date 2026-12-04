@@ -1408,6 +1408,7 @@ name = "fframes_native_player"
 version = "1.4.1"
 dependencies = [
  "clap",
+ "cmake",
  "core-graphics-types 0.2.0",
  "cpal",
  "fframes",
