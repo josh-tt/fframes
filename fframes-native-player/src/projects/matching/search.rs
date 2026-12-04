@@ -5,7 +5,7 @@ use super::{
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -265,14 +265,47 @@ pub(super) fn run(
     let mut inv = [0.; DIM];
     let name = q.name.as_ref().map(|s| s.to_lowercase());
     let tag = q.tag.as_ref().map(|s| s.to_lowercase());
+    // Paths in the catalog and the SQLite primary keys use the same byte order.
+    // Merge overlapping includes so that a nested assignment cannot duplicate results.
+    let mut windows = BTreeMap::new();
     for &id in &ids {
         let l = catalog.get(id)?;
-        for (j, p) in l.files.iter().enumerate() {
-            if j % 256 == 0 {
-                check()?
+        let mut spans = vec![];
+        for root in inc.iter().filter(|root| root.library == id) {
+            let (start, end) = if root.path.is_empty() {
+                (0, l.files.len())
+            } else {
+                let lo = format!("{}/", root.path);
+                let hi = format!("{}0", root.path);
+                (
+                    l.files.partition_point(|s| s < &lo),
+                    l.files.partition_point(|s| s < &hi),
+                )
+            };
+            if start < end {
+                spans.push((start, end))
             }
-            if included(&inc, &exc, id, p) && catalog.owns(l, p) {
-                files += 1
+        }
+        spans.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = vec![];
+        for (a, b) in spans {
+            if let Some(last) = merged.last_mut()
+                && a <= last.1
+            {
+                last.1 = last.1.max(b)
+            } else {
+                merged.push((a, b))
+            }
+        }
+        windows.insert(id, merged.clone());
+        for (a, b) in merged {
+            for (j, p) in l.files[a..b].iter().enumerate() {
+                if j % 256 == 0 {
+                    check()?
+                }
+                if included(&inc, &exc, id, p) && catalog.owns(l, p) {
+                    files += 1
+                }
             }
         }
     }
@@ -295,122 +328,126 @@ pub(super) fn run(
     for pass in 0..2 {
         for &id in &ids {
             let l = catalog.get(id)?;
-            let mut paths = db
-                .prepare_cached("SELECT s.path,s.stamp,s.version,s.error,m.path IS NOT NULL FROM match_status s LEFT JOIN match_files m USING(library,path,stamp,version) WHERE s.library=?")
+            for &(a, b) in &windows[id] {
+                let lo = &l.files[a];
+                let hi = &l.files[b - 1];
+                let mut paths = db
+                .prepare_cached("SELECT s.path,s.stamp,s.version,s.error,m.path IS NOT NULL FROM match_status s LEFT JOIN match_files m USING(library,path,stamp,version) WHERE s.library=? AND s.path BETWEEN ? AND ?")
                 .map_err(err)?;
-            if pass == 0 {
-                let mut rr = paths.query([id]).map_err(err)?;
+                if pass == 0 {
+                    let mut rr = paths.query(params![id, lo, hi]).map_err(err)?;
+                    while let Some(row) = rr.next().map_err(err)? {
+                        check()?;
+                        let p: String = row.get(0).map_err(err)?;
+                        if !included(&inc, &exc, id, &p)
+                            || l.files.binary_search(&p).is_err()
+                            || !catalog.owns(l, &p)
+                        {
+                            continue;
+                        }
+                        let st: String = row.get(1).map_err(err)?;
+                        if !valid(id, &p, &st) || row.get::<_, i32>(2).map_err(err)? != version {
+                            stale += 1
+                        } else if row.get::<_, Option<String>>(3).map_err(err)?.is_some() {
+                            failed += 1
+                        } else {
+                            indexed_files += usize::from(row.get::<_, bool>(4).map_err(err)?);
+                            ready_files += 1
+                        }
+                    }
+                }
+                if pass == 0 && reused {
+                    continue;
+                }
+                let mut stmt=db.prepare_cached(if hits{"SELECT r.path,r.slice,r.start,r.end,r.features,m.stamp FROM match_rows r JOIN match_files m USING(library,path) WHERE r.library=? AND r.slice>=0 AND m.version=? AND r.path BETWEEN ? AND ?"}else{"SELECT r.path,r.slice,r.start,r.end,r.features,m.stamp FROM match_files m JOIN match_rows r ON r.library=m.library AND r.path=m.path AND r.slice=-1 WHERE m.library=? AND m.version=? AND m.path BETWEEN ? AND ?"}).map_err(err)?;
+                let mut rr = stmt.query(params![id, version, lo, hi]).map_err(err)?;
+                let mut last = String::new();
+                let mut owned = false;
+                let mut filter = true;
                 while let Some(row) = rr.next().map_err(err)? {
-                    check()?;
-                    let p: String = row.get(0).map_err(err)?;
-                    if !included(&inc, &exc, id, &p)
-                        || l.files.binary_search(&p).is_err()
-                        || !catalog.owns(l, &p)
-                    {
-                        continue;
+                    let n = progress.fetch_add(1, Ordering::Relaxed);
+                    if n % 128 == 0 {
+                        check()?
                     }
-                    let st: String = row.get(1).map_err(err)?;
-                    if !valid(id, &p, &st) || row.get::<_, i32>(2).map_err(err)? != version {
-                        stale += 1
-                    } else if row.get::<_, Option<String>>(3).map_err(err)?.is_some() {
-                        failed += 1
-                    } else {
-                        indexed_files += usize::from(row.get::<_, bool>(4).map_err(err)?);
-                        ready_files += 1
-                    }
-                }
-            }
-            if pass == 0 && reused {
-                continue;
-            }
-            let mut stmt=db.prepare_cached(if hits{"SELECT r.path,r.slice,r.start,r.end,r.features,m.stamp FROM match_rows r JOIN match_files m USING(library,path) WHERE r.library=? AND r.slice>=0 AND m.version=?"}else{"SELECT r.path,r.slice,r.start,r.end,r.features,m.stamp FROM match_files m JOIN match_rows r ON r.library=m.library AND r.path=m.path AND r.slice=-1 WHERE m.library=? AND m.version=?"}).map_err(err)?;
-            let mut rr = stmt.query(params![id, version]).map_err(err)?;
-            let mut last = String::new();
-            let mut owned = false;
-            let mut filter = true;
-            while let Some(row) = rr.next().map_err(err)? {
-                let n = progress.fetch_add(1, Ordering::Relaxed);
-                if n % 128 == 0 {
-                    check()?
-                }
-                let p = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
-                if p != last {
-                    last.clear();
-                    last.push_str(p);
-                    let st = row.get_ref(5).map_err(err)?.as_str().map_err(err)?;
-                    owned = included(&inc, &exc, id, p) && valid(id, p, st);
-                    filter = name.as_ref().is_none_or(|q| p.to_lowercase().contains(q));
-                    if owned
-                        && pass == 1
-                        && filter
-                        && let (Some(s), Some(q)) = (&mut tag_stmt, &tag)
-                    {
-                        let tags: Option<String> = s
-                            .query_row(params![id, p, st], |r| r.get(0))
-                            .optional()
-                            .map_err(err)?
-                            .flatten();
-                        filter = tags
-                            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                            .and_then(|v| {
-                                v.as_object().map(|m| {
-                                    m.values().any(|v| {
-                                        v.as_str().is_some_and(|t| t.to_lowercase().contains(q))
+                    let p = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
+                    if p != last {
+                        last.clear();
+                        last.push_str(p);
+                        let st = row.get_ref(5).map_err(err)?.as_str().map_err(err)?;
+                        owned = included(&inc, &exc, id, p) && valid(id, p, st);
+                        filter = name.as_ref().is_none_or(|q| p.to_lowercase().contains(q));
+                        if owned
+                            && pass == 1
+                            && filter
+                            && let (Some(s), Some(q)) = (&mut tag_stmt, &tag)
+                        {
+                            let tags: Option<String> = s
+                                .query_row(params![id, p, st], |r| r.get(0))
+                                .optional()
+                                .map_err(err)?
+                                .flatten();
+                            filter = tags
+                                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                                .and_then(|v| {
+                                    v.as_object().map(|m| {
+                                        m.values().any(|v| {
+                                            v.as_str().is_some_and(|t| t.to_lowercase().contains(q))
+                                        })
                                     })
                                 })
-                            })
-                            .unwrap_or(false)
+                                .unwrap_or(false)
+                        }
                     }
-                }
-                if !owned {
-                    continue;
-                }
-                let f = unpack(row.get_ref(4).map_err(err)?.as_blob().map_err(err)?)?;
-                if pass == 0 {
-                    stats.add(&f);
-                    ready_rows += 1;
-                    continue;
-                }
+                    if !owned {
+                        continue;
+                    }
+                    let f = unpack(row.get_ref(4).map_err(err)?.as_blob().map_err(err)?)?;
+                    if pass == 0 {
+                        stats.add(&f);
+                        ready_rows += 1;
+                        continue;
+                    }
 
-                let ix: i64 = row.get(1).map_err(err)?;
-                if id == source.library && p == source.path && ix == slice {
-                    continue;
-                }
-                if !filter {
-                    text_filtered += 1;
-                    continue;
-                }
-                if let Some((score, distance, _)) = evaluate(&rules, &rv, &f, &inv, false) {
-                    usable += 1;
-                    if q.radius.zip(distance).is_some_and(|(limit, d)| d > limit) {
+                    let ix: i64 = row.get(1).map_err(err)?;
+                    if id == source.library && p == source.path && ix == slice {
                         continue;
                     }
-                    matched += 1;
-                    let pos = best.partition_point(|(s, l, p2, i, _)| {
-                        *s > score || *s == score && (l.as_str(), p2.as_str(), *i) < (id, p, ix)
-                    });
-                    if pos >= q.k {
+                    if !filter {
+                        text_filtered += 1;
                         continue;
                     }
-                    let interval = Interval {
-                        source: Source {
-                            library: id.into(),
-                            path: p.into(),
-                        },
-                        slice: (ix >= 0).then_some(ix as usize),
-                        start: row.get(2).map_err(err)?,
-                        end: row.get(3).map_err(err)?,
-                    };
-                    best.insert(pos,(score,id.into(),p.into(),ix,json!({"interval":interval,"source_stamp":row.get::<_,String>(5).map_err(err)?,"score":score,"distance":distance,"contributions":evaluate(&rules,&rv,&f,&inv,true).unwrap().2})));
-                    best.truncate(q.k);
-                } else if rules.iter().any(|rule| {
-                    f[field(&rule.field).unwrap()]
-                        .iter()
-                        .any(|v| !v.is_finite())
-                }) {
-                    missing += 1;
-                } else {
-                    required_filtered += 1;
+                    if let Some((score, distance, _)) = evaluate(&rules, &rv, &f, &inv, false) {
+                        usable += 1;
+                        if q.radius.zip(distance).is_some_and(|(limit, d)| d > limit) {
+                            continue;
+                        }
+                        matched += 1;
+                        let pos = best.partition_point(|(s, l, p2, i, _)| {
+                            *s > score || *s == score && (l.as_str(), p2.as_str(), *i) < (id, p, ix)
+                        });
+                        if pos >= q.k {
+                            continue;
+                        }
+                        let interval = Interval {
+                            source: Source {
+                                library: id.into(),
+                                path: p.into(),
+                            },
+                            slice: (ix >= 0).then_some(ix as usize),
+                            start: row.get(2).map_err(err)?,
+                            end: row.get(3).map_err(err)?,
+                        };
+                        best.insert(pos,(score,id.into(),p.into(),ix,json!({"interval":interval,"source_stamp":row.get::<_,String>(5).map_err(err)?,"score":score,"distance":distance,"contributions":evaluate(&rules,&rv,&f,&inv,true).unwrap().2})));
+                        best.truncate(q.k);
+                    } else if rules.iter().any(|rule| {
+                        f[field(&rule.field).unwrap()]
+                            .iter()
+                            .any(|v| !v.is_finite())
+                    }) {
+                        missing += 1;
+                    } else {
+                        required_filtered += 1;
+                    }
                 }
             }
         }

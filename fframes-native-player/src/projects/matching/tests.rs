@@ -198,3 +198,62 @@ fn auditions_align_nonzero_source_offsets_and_keep_the_longer_tail() {
         }
     }
 }
+
+#[test]
+fn nested_and_disjoint_folder_ranges_preserve_ownership_and_evidence_filters() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = database(dir);
+    let paths = [
+        "A/kick",
+        "A/sub/kick",
+        "A/sub/snare",
+        "A0/lookalike",
+        "B/hat",
+        "C/hat",
+    ]
+    .map(str::to_owned);
+    let cat = catalog(dir, &paths);
+    let stamp = r#"{"bytes":1,"modified_ns":1}"#;
+    let tags = Connection::open(dir.join("audio-file-metadata.sqlite")).unwrap();
+    tags.execute_batch("CREATE TABLE records(library TEXT,path TEXT,stamp TEXT,data TEXT)")
+        .unwrap();
+    for path in &paths {
+        db.execute(
+            "INSERT INTO records VALUES('root',?,?,4,'{}')",
+            params![path, stamp],
+        )
+        .unwrap();
+        index::store(
+            &db,
+            "root",
+            path,
+            stamp,
+            4,
+            &json!({"families":{"timing":{"duration_seconds":1.}}}),
+        )
+        .unwrap();
+        let data = json!({"audio_file_metadata":{"tags":{"genre":if path=="A/sub/snare"{"bright"}else{"warm"}}}});
+        tags.execute(
+            "INSERT INTO records VALUES('root',?,?,?)",
+            params![path, stamp, data.to_string()],
+        )
+        .unwrap();
+    }
+    let mut q = request();
+    q.source = Some("root/A/kick".into());
+    q.tag = Some("warm".into());
+    q.use_analysis = false;
+    q.criteria = Some(vec![]);
+    let mut i = input(dir, q, cat);
+    i.inc = ["root/A", "root/A/sub", "root/C"]
+        .map(|s| Source::parse(s).unwrap())
+        .to_vec();
+    let v = search(i, &mut search::Cache::default());
+    assert_eq!(v["coverage"]["eligible_files"], 4);
+    assert_eq!(v["coverage"]["text_filter_rejections"], 1);
+    assert_eq!(v["coverage"]["matched"], 2);
+    assert_eq!(v["evidence_used"]["measurements"], false);
+    assert_eq!(v["results"][0]["interval"]["source"]["path"], "A/sub/kick");
+    assert_eq!(v["results"][1]["interval"]["source"]["path"], "C/hat");
+}
