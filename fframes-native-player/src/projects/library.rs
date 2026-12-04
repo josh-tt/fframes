@@ -249,6 +249,8 @@ impl Workspace {
         }
         c.persist(&self.prefs)?;
         self.catalog = c.into();
+        self.analysis
+            .schedule(self.catalog.clone(), key.clone(), true);
         self.metadata.schedule(self.catalog.clone(), key, true);
         self.refresh_browser()
     }
@@ -271,6 +273,14 @@ impl Workspace {
         Ok(key)
     }
     pub fn library_sample_metadata(&self, s: &Source) -> Result<Value> {
+        let l = self.indexed_sample(s)?;
+        Ok(self.metadata.detail(l, &s.path))
+    }
+    pub fn library_sample_analysis(&self, s: &Source) -> Result<Value> {
+        let l = self.indexed_sample(s)?;
+        Ok(self.analysis.analysis_detail(l, &s.path))
+    }
+    fn indexed_sample(&self, s: &Source) -> Result<&Library> {
         let l = self.catalog.get(&s.library)?;
         if !safe(&s.path)
             || !self.catalog.owns(l, &s.path)
@@ -278,7 +288,7 @@ impl Workspace {
         {
             return Err("Unknown indexed library sample".into());
         }
-        Ok(self.metadata.detail(l, &s.path))
+        Ok(l)
     }
     pub fn finish_scans(&mut self) -> bool {
         let done = self
@@ -296,6 +306,7 @@ impl Workspace {
                 .and_then(|data| self.publish_library(root.clone(), key.clone(), data));
             self.scan_status.insert(key,json!({"state":if result.is_ok(){"ready"}else{"failed"},"error":result.err(),"root":root}));
         }
+        let updated = self.analysis.poll(&self.catalog) || updated;
         let updated = self.metadata.poll(&self.catalog) || updated;
         if updated {
             let _ = self.refresh_browser();
@@ -350,7 +361,7 @@ impl Workspace {
         })
     }
     pub fn list_libraries(&self) -> Value {
-        json!({"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len(),"audio_file_metadata_progress":self.metadata.progress(&self.catalog,l),"audio_file_analysis_status":"not_implemented"})).collect::<Vec<_>>()})
+        json!({"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len(),"audio_file_metadata_progress":self.metadata.progress(&self.catalog,l),"audio_file_analysis_progress":self.analysis.progress(&self.catalog,l)})).collect::<Vec<_>>()})
     }
     fn track_exists(&self, track: Option<&str>) -> Result<()> {
         let d = &self.song()?.doc;
@@ -566,6 +577,7 @@ impl Workspace {
         let (_, scopes, approved) = self.resolved(track, overrides)?;
         let exclusions = self.exclusions(track, overrides.is_some())?;
         let mut results = vec![];
+        let (mut measured, mut analysis_failed) = (0, 0);
         let mut total = 0;
         let (mut eligible, mut ready, mut failed) = (0, 0, 0);
         let q = query.to_lowercase();
@@ -584,6 +596,17 @@ impl Workspace {
                         && included(scopes, exclusions, &l.id, f)
                     {
                         eligible += 1;
+                        if let Some(r) = self
+                            .analysis
+                            .get(l, f)
+                            .filter(|r| r.stale_version.is_none())
+                        {
+                            if r.error.is_none() {
+                                measured += 1
+                            } else {
+                                analysis_failed += 1
+                            }
+                        }
                         let r = self.metadata.get(l, f);
                         if let Some(v) = r {
                             if v.error.is_some() {
@@ -610,7 +633,7 @@ impl Workspace {
             }
         }
         Ok(
-            json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset,"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),
+            json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset,"audio_file_analysis_progress":{"total":eligible,"ready":measured,"failed":analysis_failed,"pending":eligible-measured-analysis_failed},"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),
         )
     }
     pub(super) fn exclusions(&self, track: Option<&str>, explicit: bool) -> Result<&[Source]> {
@@ -852,13 +875,21 @@ impl Workspace {
                 metadata_summary: if is_dir && relative.is_empty() {
                     let p = self.metadata.progress(&self.catalog, l);
                     format!(
-                        "Metadata {}/{} · {} failed",
-                        p["ready"], p["total"], p["failed"]
+                        "Analysis {}/{} · Metadata {}/{} · {} failed",
+                        self.analysis.progress(&self.catalog, l)["ready"],
+                        p["total"],
+                        p["ready"],
+                        p["total"],
+                        p["failed"]
                     )
                 } else if is_dir {
                     String::new()
                 } else {
-                    record.map_or_else(|| "Metadata pending".into(), |r| r.summary())
+                    format!(
+                        "{} · Analysis {}",
+                        record.map_or_else(|| "Metadata pending".into(), |r| r.summary()),
+                        self.analysis.status(l, &s.path)
+                    )
                 },
             });
         };

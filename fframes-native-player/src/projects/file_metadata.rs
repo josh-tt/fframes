@@ -44,6 +44,10 @@ impl FileStamp {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<Value>,
+    #[serde(skip)]
+    pub stale_version: Option<i32>,
     pub audio_file_properties: Option<AudioFileProperties>,
     pub audio_file_metadata: Option<AudioFileMetadata>,
     pub error: Option<String>,
@@ -52,11 +56,15 @@ impl Record {
     fn from_result(v: Result<(AudioFileProperties, AudioFileMetadata)>) -> Self {
         match v {
             Ok((p, m)) => Self {
+                analysis: None,
+                stale_version: None,
                 audio_file_properties: Some(p),
                 audio_file_metadata: Some(m),
                 error: None,
             },
             Err(e) => Self {
+                analysis: None,
+                stale_version: None,
                 audio_file_properties: None,
                 audio_file_metadata: None,
                 error: Some(e),
@@ -104,38 +112,54 @@ enum Update {
     Done(String),
 }
 #[derive(Debug)]
-pub(super) struct MetadataCache {
+pub(super) struct FileCache {
     pub(super) jobs_pending: usize,
+    running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     jobs: mpsc::Sender<Job>,
     updates: mpsc::Receiver<Update>,
     rows: BTreeMap<String, BTreeMap<String, (Option<FileStamp>, Record)>>,
     errors: BTreeMap<String, String>,
 }
-impl MetadataCache {
+impl FileCache {
     pub fn idle() -> Self {
         Self {
             jobs_pending: 0,
+            running: Default::default(),
             jobs: mpsc::channel().0,
             updates: mpsc::channel().1,
             rows: Default::default(),
             errors: Default::default(),
         }
     }
-    pub fn new(prefs: &Path) -> Result<Self> {
-        let path = prefs.join("audio-file-metadata.sqlite");
+    pub fn new(prefs: &Path, analysis: bool) -> Result<Self> {
+        let path = prefs.join(if analysis {
+            "audio-file-analysis.sqlite"
+        } else {
+            "audio-file-metadata.sqlite"
+        });
         let conn = Connection::open(&path).map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, updates) = mpsc::channel();
+        let running = Arc::new(std::sync::Mutex::new(None));
+        let current = running.clone();
         std::thread::Builder::new()
-            .name("library-file-metadata".into())
+            .name(
+                if analysis {
+                    "library-signal-analysis"
+                } else {
+                    "library-file-metadata"
+                }
+                .into(),
+            )
             .spawn(move || {
                 for (catalog, key, retry) in rx {
-                    if let Err(e) = process(&conn, &catalog, &key, retry, &tx)
+                    if let Err(e) = process(&conn, &catalog, &key, retry, &tx, analysis, &current)
                         && tx.send(Update::Failure(key.clone(), e)).is_err()
                     {
                         break;
                     }
+                    *current.lock().unwrap() = None;
                     if tx.send(Update::Done(key)).is_err() {
                         break;
                     }
@@ -144,6 +168,7 @@ impl MetadataCache {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             jobs_pending: 0,
+            running,
             jobs,
             updates,
             rows: Default::default(),
@@ -155,8 +180,7 @@ impl MetadataCache {
         if self.jobs.send((c, key.clone(), retry)).is_ok() {
             self.jobs_pending += 1
         } else {
-            self.errors
-                .insert(key, "Metadata worker unavailable".into());
+            self.errors.insert(key, "Library worker unavailable".into());
         }
     }
     pub fn poll(&mut self, c: &Catalog) -> bool {
@@ -199,12 +223,14 @@ impl MetadataCache {
         (l.file_stamps.as_ref()?.get(p).copied() == *stamp).then_some(r)
     }
     pub fn progress(&self, c: &Catalog, l: &Library) -> Value {
-        let (mut total, mut ready, mut failed) = (0, 0, 0);
+        let (mut total, mut ready, mut failed, mut stale) = (0, 0, 0, 0);
         for p in &l.files {
             if c.owns(l, p) {
                 total += 1;
                 if let Some(r) = self.get(l, p) {
-                    if r.error.is_some() {
+                    if r.stale_version.is_some() {
+                        stale += 1
+                    } else if r.error.is_some() {
                         failed += 1
                     } else {
                         ready += 1
@@ -212,11 +238,36 @@ impl MetadataCache {
                 }
             }
         }
-        json!({"total":total,"ready":ready,"failed":failed,"pending":total-ready-failed,"worker_error":self.errors.get(&l.id)})
+        json!({"total":total,"ready":ready,"failed":failed,"pending":total-ready-failed,"stale":stale,"worker_error":self.errors.get(&l.id)})
+    }
+    pub fn status(&self, l: &Library, p: &str) -> &'static str {
+        if let Some(r) = self.get(l, p) {
+            if r.stale_version.is_some() {
+                "stale"
+            } else if r.error.is_some() {
+                "failed"
+            } else {
+                "ready"
+            }
+        } else if self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(k, f)| k == &l.id && f == p)
+        {
+            "running"
+        } else {
+            "pending"
+        }
+    }
+    pub fn analysis_detail(&self, l: &Library, p: &str) -> Value {
+        let r = self.get(l, p);
+        json!({"library":l.id,"path":p,"analysis_version":r.and_then(|r|r.stale_version).unwrap_or(super::file_analysis::VERSION),"current_analysis_version":super::file_analysis::VERSION,"audio_file_analysis_status":self.status(l,p),"audio_file_analysis":r.and_then(|r|r.analysis.as_ref()),"error":r.and_then(|r|r.error.as_ref())})
     }
     pub fn detail(&self, l: &Library, p: &str) -> Value {
         let r = self.get(l, p);
-        json!({"library":l.id,"path":p,"metadata_reader_version":READER_VERSION,"audio_file_metadata_status":match r{None=>"pending",Some(r) if r.error.is_some()=>"failed",_=>"ready"},"audio_file_metadata":r.and_then(|v|v.audio_file_metadata.as_ref()),"audio_file_properties":r.and_then(|v|v.audio_file_properties.as_ref()),"error":r.and_then(|v|v.error.as_ref()),"audio_file_analysis_status":"not_implemented","audio_file_analysis":null})
+        json!({"library":l.id,"path":p,"metadata_reader_version":READER_VERSION,"audio_file_metadata_status":match r{None=>"pending",Some(r) if r.error.is_some()=>"failed",_=>"ready"},"audio_file_metadata":r.and_then(|v|v.audio_file_metadata.as_ref()),"audio_file_properties":r.and_then(|v|v.audio_file_properties.as_ref()),"error":r.and_then(|v|v.error.as_ref())})
     }
 }
 fn process(
@@ -225,7 +276,14 @@ fn process(
     key: &str,
     retry: bool,
     tx: &mpsc::Sender<Update>,
+    analysis: bool,
+    running: &std::sync::Mutex<Option<(String, String)>>,
 ) -> Result<()> {
+    let version = if analysis {
+        super::file_analysis::VERSION
+    } else {
+        READER_VERSION
+    };
     let l = c.get(key)?;
     let Some(stamps) = &l.file_stamps else {
         return Ok(());
@@ -252,42 +310,74 @@ fn process(
     for p in l.files.iter().filter(|p| c.owns(l, p)) {
         let stamp = stamps.get(p).copied();
         let sig = serde_json::to_string(&stamp).unwrap();
-        let saved: Option<String> = conn
+        let saved: Option<(i32, String)> = conn
             .query_row(
-                "SELECT data FROM records WHERE library=? AND path=? AND stamp=? AND version=?",
-                params![key, p, sig, READER_VERSION],
-                |r| r.get(0),
+                "SELECT version,data FROM records WHERE library=? AND path=? AND stamp=?",
+                params![key, p, sig],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(err)?;
         let cached = saved
-            .and_then(|s| serde_json::from_str::<Record>(&s).ok())
+            .and_then(|(v, s)| {
+                serde_json::from_str::<Record>(&s).ok().map(|mut r| {
+                    r.stale_version = (v != version).then_some(v);
+                    r
+                })
+            })
             .filter(|r| !retry || r.error.is_none());
-        let record = if let Some(r) = cached {
+        if let Some(old) = cached.as_ref().filter(|r| r.stale_version.is_some()) {
+            tx.send(Update::Rows(
+                key.into(),
+                vec![(p.clone(), stamp, old.clone())],
+            ))
+            .map_err(|e| e.to_string())?;
+            if !l.root.is_dir() {
+                continue;
+            }
+        }
+        let record = if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
             r
         } else {
+            if !l.root.is_dir() {
+                continue;
+            }
             let path: PathBuf = l.root.join(p);
-            let result = if stamp.is_none()
+            *running.lock().unwrap() = Some((key.into(), p.clone()));
+            let record = if stamp.is_none()
                 || path.canonicalize().ok().as_ref() != Some(&path)
                 || FileStamp::read(&path) != stamp
             {
                 Err("File changed or is unavailable. Refresh the library.".into())
             } else {
-                let v = read_audio_file_metadata(&path);
+                let v = if analysis {
+                    super::file_analysis::measure(&path).map(|data| Record {
+                        analysis: Some(data),
+                        stale_version: None,
+                        audio_file_metadata: None,
+                        audio_file_properties: None,
+                        error: None,
+                    })
+                } else {
+                    Ok(Record::from_result(read_audio_file_metadata(&path)))
+                };
                 if FileStamp::read(&path) != stamp {
-                    Err("File changed during metadata read. Refresh the library.".into())
+                    Err("File changed during library read. Refresh the library.".into())
                 } else {
                     v
                 }
             };
-            let r = Record::from_result(result);
+            if !l.root.is_dir() {
+                continue;
+            }
+            let r = record.unwrap_or_else(|e| Record::from_result(Err(e)));
             conn.execute(
                 "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)",
                 params![
                     key,
                     p,
                     sig,
-                    READER_VERSION,
+                    version,
                     serde_json::to_string(&r).map_err(|e| e.to_string())?
                 ],
             )

@@ -86,6 +86,11 @@ pub enum SessionCommand {
         library: String,
         path: String,
     },
+    /// Read measured signal descriptors and onset times for one indexed file.
+    GetLibrarySampleAnalysis {
+        library: String,
+        path: String,
+    },
     /// Rescan a registered root and refresh changed file metadata.
     RefreshLibrary {
         library: String,

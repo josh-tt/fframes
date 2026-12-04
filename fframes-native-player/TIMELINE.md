@@ -147,7 +147,7 @@ The demo saves each completed edit to `Arrangement.json`. Reopening the preview 
 
 ## Library file metadata
 
-In Libraries, each sample row shows a short file summary. BPM and key here are embedded tags. Library rows report metadata progress. Open a library and choose **… → Refresh library** to update its index. The corresponding live actions are `refresh-library`, `list-libraries`, and `get-library-sample-metadata`. See [portable projects](PROJECTS.md#library-file-metadata) for field meanings.
+In Libraries, each sample row shows a short file summary. BPM and key here are embedded tags. Library rows report metadata progress. Open a library and choose **… → Refresh library** to update its index. The corresponding live actions are `refresh-library`, `list-libraries`, `get-library-sample-metadata`, and `get-library-sample-analysis`. Each automatically indexed file has independent metadata and waveform analysis status. See [portable projects](PROJECTS.md#library-file-metadata) for field meanings.
 
 ## Project Media
 

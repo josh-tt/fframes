@@ -214,6 +214,7 @@ impl App<'_, '_> {
                 cmd,
                 GetProject
                     | GetLibrarySampleMetadata { .. }
+                    | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
                     | GetLibraryBrowser
                     | GetLibraryPool { .. }
@@ -255,6 +256,9 @@ impl App<'_, '_> {
                 drop(w);
                 self.start_roll(track, entire_track, region, None)?;
                 return Ok(json!({"preparing":true}));
+            }
+            GetLibrarySampleAnalysis { library, path } => {
+                return w.library_sample_analysis(&Source { library, path });
             }
             GetLibrarySampleMetadata { library, path } => {
                 return w.library_sample_metadata(&Source { library, path });

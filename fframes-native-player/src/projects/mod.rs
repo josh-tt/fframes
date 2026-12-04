@@ -1,5 +1,6 @@
 //! The native song workspace and document lifecycle.
 pub mod document;
+mod file_analysis;
 mod file_metadata;
 pub mod library;
 mod roll;
@@ -35,7 +36,8 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
-    metadata: file_metadata::MetadataCache,
+    metadata: file_metadata::FileCache,
+    analysis: file_metadata::FileCache,
     pub pending: library::Pending,
     pub scan_status: std::collections::BTreeMap<String, Value>,
     pub auditioning: Option<library::Source>,
@@ -88,10 +90,15 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
-            metadata: if index_libraries {
-                file_metadata::MetadataCache::new(&prefs)?
+            analysis: if index_libraries {
+                file_metadata::FileCache::new(&prefs, true)?
             } else {
-                file_metadata::MetadataCache::idle()
+                file_metadata::FileCache::idle()
+            },
+            metadata: if index_libraries {
+                file_metadata::FileCache::new(&prefs, false)?
+            } else {
+                file_metadata::FileCache::idle()
             },
             browser: None,
             last_library_view: None,
@@ -120,6 +127,9 @@ impl Workspace {
                 }
             } else {
                 workspace
+                    .analysis
+                    .schedule(catalog.clone(), l.id.clone(), false);
+                workspace
                     .metadata
                     .schedule(catalog.clone(), l.id.clone(), false);
             }
@@ -127,7 +137,7 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        !self.pending.is_empty() || self.metadata.jobs_pending > 0
+        !self.pending.is_empty() || self.metadata.jobs_pending > 0 || self.analysis.jobs_pending > 0
     }
     fn recent_list(&mut self, list: Vec<Recent>) -> Result<()> {
         document::atomic(

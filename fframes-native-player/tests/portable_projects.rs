@@ -550,7 +550,11 @@ fn embedded_metadata_is_shared_searchable_and_independent_of_analysis() {
         loop {
             w.finish_scans();
             let p = &w.list_libraries()["libraries"][index]["audio_file_metadata_progress"];
-            if p["total"] == count && p["pending"] == 0 {
+            if p["total"] == count
+                && p["pending"] == 0
+                && w.list_libraries()["libraries"][index]["audio_file_analysis_progress"]["pending"]
+                    == 0
+            {
                 break;
             }
             assert!(now.elapsed() < Duration::from_secs(5), "{p}");
@@ -584,7 +588,19 @@ fn embedded_metadata_is_shared_searchable_and_independent_of_analysis() {
     assert_eq!(r["audio_file_properties"]["sample_rate_hz"], 8000);
     assert_eq!(r["audio_file_properties"]["channels"], 1);
     assert_eq!(r["audio_file_properties"]["duration_seconds"], 0.1);
-    assert_eq!(r["audio_file_analysis_status"], "not_implemented");
+    let measured = w.library_sample_analysis(&source("hit.wav")).unwrap();
+    assert_eq!(
+        measured["audio_file_analysis_status"], "ready",
+        "{measured}"
+    );
+    assert_eq!(
+        measured["audio_file_analysis"],
+        w.library_sample_analysis(&source("untagged.wav")).unwrap()["audio_file_analysis"]
+    );
+    assert_eq!(
+        w.library_sample_analysis(&source("broken.wav")).unwrap()["audio_file_analysis_status"],
+        "failed"
+    );
     assert!(r["audio_file_analysis"].is_null());
     assert_eq!(
         read(&w, "untagged.wav")["audio_file_metadata_status"],
@@ -607,6 +623,10 @@ fn embedded_metadata_is_shared_searchable_and_independent_of_analysis() {
         .unwrap();
     settle(&mut w, 0, 3);
     assert_eq!(read(&w, "hit.wav"), r);
+    assert_eq!(
+        w.library_sample_analysis(&source("hit.wav")).unwrap(),
+        measured
+    );
     fs::rename(root.join("detached"), &pack).unwrap();
     tagged(&file, "New title");
     fs::remove_file(pack.join("broken.wav")).unwrap();

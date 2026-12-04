@@ -172,7 +172,8 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |
 | `list-libraries` | Registered roots, discovery status, availability and counts of ready, pending and failed metadata reads. |
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
-| `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. `audio_file_analysis` is null and its status is `not_implemented`. |
+| `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
+| `get-library-sample-analysis LIBRARY_ID PATH` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Effective pool with its origin, subfolders, local approval and availability. |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
 | `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible indexed paths and embedded tag values. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |

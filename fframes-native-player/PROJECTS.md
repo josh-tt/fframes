@@ -63,6 +63,6 @@ Registration starts discovery, then one background worker reads every supported 
 
 - `audio_file_metadata` contains recognized authored tags, with Broadcast Wave fields grouped separately. ID3, M4A, RIFF INFO and other container tags depend on what is present and exposed by the reader. Missing fields are omitted. RIFF IKEY is treated as keywords. Dedicated Apple Loops and Maschine readers are outside this pass.
 - `audio_file_properties` contains container format, audio channel count, sample rate and duration when available.
-- `audio_file_analysis` is reserved for versioned estimates and signal measurements. Its status remains `not_implemented` for every file. No BPM, key or slice boundaries are inferred in this pass.
+- `audio_file_analysis` contains independently cached measurements of the decoded signal. Each owned file is automatically queued when a library is registered, refreshed or opened with an outdated cache. A dedicated worker analyzes one file at a time. See [every measured field and the FluCoMa toolkit inventory](FLUCOMA.md).
 
-The browser and live search match filenames and recognized tag values. Use [the command inventory](AI_COMMANDS.md) for per-file lookup and scoped search coverage. See the [library analysis plan](LIBRARY_ANALYSIS_PLAN.md) for the deferred measurement work.
+The browser and live search match filenames and recognized tag values. Use [the command inventory](AI_COMMANDS.md) for per-file lookup and scoped search coverage.

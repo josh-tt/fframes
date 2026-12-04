@@ -1,6 +1,6 @@
 # Plan for automatic sample library analysis
 
-**Status:** Discovery, metadata extraction, technical file properties, shared cache, Refresh and live queries are implemented. Automatic signal analysis remains deferred. An offline FluCoMa trial is recorded below. No signal analyzer has been integrated.
+**Status:** Metadata extraction and native background signal analysis are integrated. [Output inventory](FLUCOMA.md) describes the enabled measurements and their limits. Tempo detection and Signalsmith Stretch remain separate experiments.
 
 Adding a library should prepare every supported audio file for future browsing, Roll and AI queries, including kicks and other one-shots. Discovery makes the library usable. Analysis continues in the background without a user or AI request.
 
@@ -46,7 +46,7 @@ Keep existing scope and approval rules for AI searches and Roll. Verify UI actio
 
 ## FluCoMa trial on Night Carrier source material
 
-The [repeatable offline experiment](experiments/flucoma_samples.py) uses the [official FluCoMa CLI 1.0.10](https://github.com/flucoma/flucoma-cli/releases/tag/1.0.10) on eight Cooh drum loops and eight RDAM one-shots used in Night Carrier’s percussion edits. It writes a JSON report and two audition WAVs outside the project. The app has no new runtime dependency.
+The [repeatable offline experiment](experiments/flucoma_samples.py) uses the [official FluCoMa CLI 1.0.10](https://github.com/flucoma/flucoma-cli/releases/tag/1.0.10) on eight Cooh drum loops and eight RDAM one-shots used in Night Carrier’s percussion edits. It writes a JSON report and two audition WAVs outside the project. The trial ran independently of the app.
 
 | Check | Observed on macOS arm64 |
 | --- | --- |
@@ -57,7 +57,7 @@ The [repeatable offline experiment](experiments/flucoma_samples.py) uses the [of
 
 Integration findings: pass decoded PCM to the analyzer. In the tested CLI, direct FLAC input could exit successfully without writing output. Never accept a previous file as a fresh result. Do not discard the first and last indices by position: on the click control these were real hits. A sole negative index on silence means no detected hits.
 
-**Decision to revisit:** proceed with an in-process prototype for onsets and spectral features. Before enabling it for all libraries, verify cut quality by ear, test the Rust/C++ binding and both platforms, and measure background throughput during playback. The remaining app work is a separately versioned analysis pass with persistent results, progress, refresh/resume, and UI/AI readback. Derived BPM is a separate detector decision. Signalsmith Stretch is independent of this plan.
+**Decision at trial time:** proceed with an in-process prototype for onsets and spectral features. Before enabling it for all libraries, verify cut quality by ear, test the Rust/C++ binding and both platforms, and measure background throughput during playback. The remaining app work is a separately versioned analysis pass with persistent results, progress, refresh/resume, and UI/AI readback. Derived BPM is a separate detector decision. Signalsmith Stretch is independent of this plan.
 
 ## Separate experiments for later
 
