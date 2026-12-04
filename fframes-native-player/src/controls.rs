@@ -130,6 +130,7 @@ const BUTTON: f32 = 36.;
 const PRIMARY_BUTTON: f32 = 40.;
 const ICON: f32 = 20.;
 const GAP: f32 = 4.;
+const DOCK_TOGGLE_GAP: f32 = 8.;
 const LABEL_PADDING: f32 = 12.;
 const FONT_SIZE: f32 = 14.;
 const TRACK_HEIGHT: f32 = 4.;
@@ -216,7 +217,7 @@ impl ControlsLayout {
         let play = square(back.right + px(GAP), PRIMARY_BUTTON);
         let forward = square(play.right + px(GAP), BUTTON);
         let fullscreen = square(bar.right - px(BAR_PADDING) - px(BUTTON), BUTTON);
-        let cycle_button = square(fullscreen.left - px(BUTTON), BUTTON);
+        let cycle_button = square(fullscreen.left - px(BUTTON + DOCK_TOGGLE_GAP), BUTTON);
 
         let baseline = center_y + font.metrics().1.cap_height / 2.;
         let current_time = Point::new(forward.right + px(LABEL_PADDING), baseline);
@@ -842,6 +843,11 @@ mod tests {
     fn hit_tests_the_controls() {
         let controls = Controls::new();
         let layout = ControlsLayout::new(&controls, "00:30", 1280., 720., 2.);
+        // Cycle's active fill and Full screen's hover fill occupy their full hit targets.
+        assert_eq!(
+            layout.fullscreen.left - layout.cycle_button.right,
+            8. * layout.scale
+        );
         let center = |rect: Rect| (rect.center_x(), rect.center_y());
 
         for (rect, control) in [
