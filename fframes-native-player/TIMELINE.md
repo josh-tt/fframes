@@ -243,3 +243,5 @@ Use `set-mix-visualizer true --style strings` or `--style rings`. The session re
 **Agent** beside **Media** opens an empty sidebar to the right of the picture. The arrangement retains its full width. Agent is independent of Media and Inspector. It starts closed and does not change the project or undo history. Use `set-agent-pane true|false` and read `get-session-state.agent_pane_open`.
 
 In **Strings**, click a string or its base to select its track with the same Cycle rules as the track header. A dot below the active track follows arrangement selection, including while paused. Clicking a string in packed Lanes opens Regions to reveal the actual track. The existing `select-track-regions TRACK` command follows the same rule; `get-session-state.active_track_id` identifies the highlighted string.
+
+In Strings, **⌘-click** toggles track solo and **Option-click** toggles track mute on macOS. On Windows and Linux use **Ctrl-click** and **Alt-click**. These use the track header controls, keep the active track and region selection, and support undo. Live clients can use `set-track-state --track-id ID --solo BOOL` or `--muted BOOL`.

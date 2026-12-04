@@ -1660,7 +1660,9 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn on_pointer_pressed(&mut self) {
-        let control = self.control_under_cursor();
+        let control = self.control_under_cursor().map(|control| {
+            string_press_control(control, self.modifiers, cfg!(target_os = "macos"))
+        });
         if self.config.studio.roll_menu.take().is_some() {
             self.needs_redraw = true;
             if !matches!(control, Some(Control::ProjectAction(_))) {
@@ -2901,9 +2903,58 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
     }
 }
 
+/// Route string shortcuts through the header buttons without selecting the string.
+fn string_press_control(
+    control: Control,
+    modifiers: winit::keyboard::ModifiersState,
+    mac: bool,
+) -> Control {
+    use crate::controls::TrackButton;
+    use winit::keyboard::ModifiersState as M;
+    let Control::TrackString(i) = control else {
+        return control;
+    };
+    let primary = if mac { M::SUPER } else { M::CONTROL };
+    if modifiers == primary {
+        Control::TrackButton(i, TrackButton::Solo)
+    } else if modifiers == M::ALT {
+        Control::TrackButton(i, TrackButton::Mute)
+    } else if modifiers.intersects(primary | M::ALT) {
+        Control::Bar
+    } else {
+        control
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modified_string_click_uses_existing_track_button() {
+        use crate::controls::TrackButton;
+        use winit::keyboard::ModifiersState as M;
+        let string = Control::TrackString(13);
+        for (mac, primary) in [(true, M::SUPER), (false, M::CONTROL)] {
+            assert_eq!(string_press_control(string, M::empty(), mac), string);
+            assert_eq!(
+                string_press_control(string, primary, mac),
+                Control::TrackButton(13, TrackButton::Solo)
+            );
+            assert_eq!(
+                string_press_control(string, M::ALT, mac),
+                Control::TrackButton(13, TrackButton::Mute)
+            );
+            assert_eq!(
+                string_press_control(string, primary | M::ALT, mac),
+                Control::Bar
+            );
+            assert_eq!(
+                string_press_control(Control::TrackHeader(2), primary, mac),
+                Control::TrackHeader(2)
+            );
+        }
+    }
 
     #[test]
     fn scroll_zoom_direction_distinguishes_precise_input_from_wheel_notches() {
