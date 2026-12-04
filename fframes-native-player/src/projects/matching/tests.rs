@@ -257,3 +257,57 @@ fn nested_and_disjoint_folder_ranges_preserve_ownership_and_evidence_filters() {
     assert_eq!(v["results"][0]["interval"]["source"]["path"], "A/sub/kick");
     assert_eq!(v["results"][1]["interval"]["source"]["path"], "C/hat");
 }
+
+#[test]
+fn timbre_direction_changes_ranking_but_preserves_required_shorter_tail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = database(dir);
+    let stamp = r#"{"bytes":1,"modified_ns":1}"#;
+    let fixture = [
+        ("reference", Some(0.40), 0.00),
+        ("short-near", Some(0.20), 0.05),
+        ("short-far", Some(0.15), 1.00),
+        ("equal-near", Some(0.40), 0.00),
+        ("long-far", Some(0.50), 2.00),
+        ("unknown-tail", None, 0.50),
+    ];
+    for (path, tail, timbre) in fixture {
+        let families = json!({"timing":{"duration_seconds":1.0},"level":{"time_to_peak_seconds":0.01,"peak_to_last_minus20db_seconds":tail},"timbre":{"mean_mfcc":vec![timbre;13]}});
+        db.execute(
+            "INSERT INTO records VALUES('root',?,?,4,'{}')",
+            params![path, stamp],
+        )
+        .unwrap();
+        index::store(&db, "root", path, stamp, 4, &json!({"families":families})).unwrap();
+    }
+    let mut paths = fixture.map(|(path, _, _)| path.to_owned());
+    paths.sort();
+    let cat = catalog(dir, &paths);
+    let mut q: Query =
+        serde_json::from_value(json!({"source":"root/reference","scope":"root","criteria":[
+            {"field":"peak_to_last_minus20db_seconds","direction":"lower","required":true},
+            {"field":"time_to_peak_seconds","direction":"match","weight":0.2},
+            {"field":"mean_mfcc","direction":"match","weight":2.0}
+        ]}))
+        .unwrap();
+    let mut cache = search::Cache::default();
+    for (direction, expected) in [
+        (Direction::Match, ["short-near", "short-far"]),
+        (Direction::Contrast, ["short-far", "short-near"]),
+    ] {
+        q.criteria.as_mut().unwrap()[2].direction = direction;
+        q.validate().unwrap();
+        let result = search(input(dir, q.clone(), cat.clone()), &mut cache);
+        let rows = result["results"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r["interval"]["source"]["path"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(result["coverage"]["matched"], 2);
+        assert_eq!(result["coverage"]["required_filter_rejections"], 2);
+        assert_eq!(result["coverage"]["missing_measurement_rows"], 1);
+    }
+}
