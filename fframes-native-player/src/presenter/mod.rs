@@ -386,6 +386,8 @@ mod visualizer_tests {
     }
 }
 
+const STRING_MARGIN: f32 = 0.12;
+
 /// One fixed-end string per arrangement track in header order, left to right.
 fn draw_track_strings(
     canvas: &Canvas,
@@ -405,11 +407,14 @@ fn draw_track_strings(
     canvas.draw_rect(area, &ink);
     let n = levels.len().max(1) as f32;
     let pitch = area.width() * 0.92 / n;
-    let top = area.top + area.height() * 0.12;
-    let length = area.height() * 0.67;
+    let top = area.top + area.height() * STRING_MARGIN;
+    let margin = area.height() * STRING_MARGIN;
+    let length = area.height() - 2. * margin;
     hits.top = top;
     hits.length = length;
-    hits.dot_y = top + length + area.height() * 0.045;
+    let footer_center = area.bottom - margin * 0.5;
+    let marker_step = (9. * pixel_scale).min(margin * 0.32);
+    hits.dot_y = footer_center - marker_step;
     hits.reach = (pitch * 0.5).min(pixel_scale * 10.).max(pixel_scale * 3.);
     ink.set_anti_alias(true);
     ink.set_style(Style::Stroke);
@@ -459,8 +464,8 @@ fn draw_track_strings(
     let radius = (pitch * 0.39)
         .min(3.6 * pixel_scale)
         .min(area.height() * 0.018);
-    let mute_y = area.top + area.height() * 0.89;
-    let solo_y = area.top + area.height() * 0.95;
+    let mute_y = footer_center;
+    let solo_y = footer_center + marker_step;
     hits.marker_bottom = solo_y + radius;
     for (line, (muted, solo)) in hits.lines.iter().zip(flags) {
         let x = line[0];
@@ -486,7 +491,9 @@ fn draw_track_strings(
         ink.set_color(Color::from_rgb(248, 244, 225));
         canvas.draw_circle(
             (i[0], hits.dot_y),
-            (pitch * 0.32).clamp(1.5 * pixel_scale, 3.3 * pixel_scale),
+            (pitch * 0.32)
+                .clamp(1.5 * pixel_scale, 3.3 * pixel_scale)
+                .min(marker_step * 0.42),
             &ink,
         );
     }
@@ -508,7 +515,7 @@ fn draw_string_labels(
     let mut ink = Paint::default();
     ink.set_anti_alias(true);
     ink.set_color(Color::from_rgb(231, 230, 224));
-    let y = area.top + (area.height() * 0.12 + size * 0.65) * 0.5;
+    let y = area.top + (area.height() * STRING_MARGIN + size * 0.65) * 0.5;
     let left = area.left + pad;
     let right = area.right - pad;
     let name = format!("A{}  {}", info.track_number, info.track_name);
@@ -526,7 +533,12 @@ fn draw_string_labels(
     };
     canvas.save();
     canvas.clip_rect(
-        Rect::from_ltrb(left, area.top, split, area.top + area.height() * 0.12),
+        Rect::from_ltrb(
+            left,
+            area.top,
+            split,
+            area.top + area.height() * STRING_MARGIN,
+        ),
         None,
         false,
     );
@@ -539,7 +551,7 @@ fn draw_string_labels(
                 split + size * 0.5,
                 area.top,
                 right,
-                area.top + area.height() * 0.12,
+                area.top + area.height() * STRING_MARGIN,
             ),
             None,
             false,
@@ -610,11 +622,18 @@ mod string_selection_tests {
                 let x = line[0];
                 let y = hits.dot_y;
                 assert_eq!(hits.nearest(x, y), Some(i));
-                for (fraction, expected, color) in [
-                    (0.89, i != 2, Color::from_rgb(248, 91, 94)),
-                    (0.95, i != 1, Color::from_rgb(255, 207, 76)),
+                let footer_center = area.bottom - (hits.top - area.top) * 0.5;
+                assert!(
+                    ((hits.top - area.top) - (area.bottom - hits.top - hits.length)).abs() < 0.001
+                );
+                for (marker_y, expected, color) in [
+                    (footer_center, i != 2, Color::from_rgb(248, 91, 94)),
+                    (
+                        2. * footer_center - hits.dot_y,
+                        i != 1,
+                        Color::from_rgb(255, 207, 76),
+                    ),
                 ] {
-                    let marker_y = area.top + area.height() * fraction;
                     assert_eq!(
                         pixels.get_color((x as i32, marker_y as i32)) == color,
                         expected
