@@ -3,27 +3,83 @@ import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 const markdownPlugins = [remarkGfm];
-import { Popover } from "@base-ui/react/popover";
+import { Message, MessageContent } from "./ui/message";
+import { Bubble, BubbleContent } from "./ui/bubble";
 import {
-  Message,
-  MessageContent,
-  QueueItem,
-  PromptInputTools,
-} from "./elements";
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupTextarea,
+  InputGroupInput,
+} from "./ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "./ui/dropdown-menu";
+import {
+  Trace,
+  TraceLine,
+  TraceTitle,
+  TraceCollapsible,
+  TraceCollapsibleTrigger,
+  TraceCollapsibleContent,
+} from "./ui/trace";
+import { Marker, MarkerContent } from "./ui/marker";
+import { Button } from "./ui/button";
 const send = (command, args = {}) =>
   window.ipc.postMessage(JSON.stringify({ command, ...args }));
-function Popup({ label, title, children }) {
+function TraceSection({ title, children, defaultOpen }) {
   return (
-    <Popover.Root>
-      <Popover.Trigger title={title} aria-label={title}>
-        {label}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner side="top" align="start" sideOffset={6}>
-          <Popover.Popup className="popup">{children}</Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+    <Trace>
+      <TraceCollapsible defaultOpen={defaultOpen}>
+        <TraceCollapsibleTrigger>
+          <TraceLine>
+            <TraceTitle>{title}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>{children}</TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+function Reply({ text }) {
+  return (
+    <Message>
+      <MessageContent>
+        {" "}
+        <Markdown
+          remarkPlugins={markdownPlugins}
+          allowedElements={[
+            "p",
+            "em",
+            "strong",
+            "code",
+            "pre",
+            "ul",
+            "ol",
+            "li",
+            "blockquote",
+            "h1",
+            "h2",
+            "h3",
+            "br",
+            "hr",
+            "table",
+            "thead",
+            "tr",
+            "th",
+            "td",
+            "tbody",
+          ]}
+          unwrapDisallowed
+        >
+          {text}
+        </Markdown>
+      </MessageContent>
+    </Message>
   );
 }
 function App() {
@@ -130,11 +186,14 @@ function App() {
           .map(t => (
             <article key={t.id}>
               <Message align="end">
-                <MessageContent>{t.text}</MessageContent>
+                <MessageContent>
+                  <Bubble variant="muted" align="end">
+                    <BubbleContent>{t.text}</BubbleContent>
+                  </Bubble>
+                </MessageContent>
               </Message>
               {(t.text.includes("@") || t.affected.length > 0) && (
-                <details>
-                  <summary>Targets</summary>
+                <TraceSection title="Targets">
                   <div>{t.refs.selected.length} selected regions</div>
                   {Object.entries(t.refs.tracks).map(([k, v]) => (
                     <div key={k}>
@@ -147,139 +206,125 @@ function App() {
                       {t.refs.cycle.end_seconds} s
                     </div>
                   )}
-                </details>
+                </TraceSection>
               )}
               <small>
                 {t.provider === "codex" ? "Codex" : "Claude"}
                 {t.plan ? " · Plan" : ""} · {t.status}
               </small>
               {t.activity.length > 0 && (
-                <details open={t.status === "failed" || undefined}>
-                  <summary>Activity · {t.activity.length}</summary>
+                <TraceSection
+                  key={t.status === "failed" ? "error" : "activity"}
+                  defaultOpen={t.status === "failed"}
+                  title={`Activity · ${t.activity.length}`}
+                >
                   {t.activity.map((v, i) => (
                     <div key={i}>{v}</div>
                   ))}
-                </details>
+                </TraceSection>
               )}
-              {t.answer && (
-                <Message>
-                  <MessageContent>
-                    <Markdown
-                      remarkPlugins={markdownPlugins}
-                      allowedElements={[
-                        "p",
-                        "em",
-                        "strong",
-                        "code",
-                        "pre",
-                        "ul",
-                        "ol",
-                        "li",
-                        "blockquote",
-                        "h1",
-                        "h2",
-                        "h3",
-                        "br",
-                        "hr",
-                        "table",
-                        "thead",
-                        "tr",
-                        "th",
-                        "td",
-                        "tbody",
-                      ]}
-                      unwrapDisallowed
-                    >
-                      {t.answer}
-                    </Markdown>
-                  </MessageContent>
-                </Message>
-              )}
+              {t.answer &&
+                (t.plan ? (
+                  <TraceSection title="Plan" defaultOpen>
+                    <Reply text={t.answer} />
+                  </TraceSection>
+                ) : (
+                  <Reply text={t.answer} />
+                ))}
+
               {t.affected.length > 0 && (
                 <small>Changed {t.affected.length} regions</small>
               )}
               {t.plan && t.status === "complete" && (
-                <button
+                <Button
                   onClick={() => send("implement_agent_plan", { id: t.id })}
                 >
                   Implement
-                </button>
+                </Button>
               )}
               {s.undo === t.id && (
-                <button onClick={() => send("undo_agent_turn", { id: t.id })}>
-                  Undo
-                </button>
+                <Marker>
+                  <MarkerContent>
+                    <Button
+                      onClick={() => send("undo_agent_turn", { id: t.id })}
+                    >
+                      Undo
+                    </Button>
+                  </MarkerContent>
+                </Marker>
               )}
             </article>
           ))}
       </section>
       {s.error && <aside role="alert">{s.error}</aside>}
       {queue.length > 0 && (
-        <div className="queue">
+        <Trace className="queue">
           <small>
             {queue.length} queued{" "}
             {s.history.paused && (
-              <button onClick={() => send("resume_agent_queue")}>Resume</button>
+              <Button onClick={() => send("resume_agent_queue")}>Resume</Button>
             )}
           </small>
           <ul>
             {queue.map(t => (
-              <QueueItem key={t.id}>
-                <span>{t.text}</span>
-                <button
-                  onClick={() => {
-                    setEdit(t.id);
-                    write(t.text);
-                    ta.current.focus();
-                  }}
-                >
-                  Edit
-                </button>
-                <button
-                  aria-label="Remove queued message"
-                  title="Remove queued message"
-                  onClick={() =>
-                    send("remove_queued_agent_message", { id: t.id })
-                  }
-                >
-                  ×
-                </button>
-              </QueueItem>
+              <li key={t.id}>
+                <TraceLine className="queue-item">
+                  <TraceTitle>{t.text}</TraceTitle>
+                  <Button
+                    onClick={() => {
+                      setEdit(t.id);
+                      write(t.text);
+                      ta.current.focus();
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    aria-label="Remove queued message"
+                    title="Remove queued message"
+                    onClick={() =>
+                      send("remove_queued_agent_message", { id: t.id })
+                    }
+                  >
+                    ×
+                  </Button>
+                </TraceLine>
+              </li>
             ))}
           </ul>
-        </div>
+        </Trace>
       )}
       {s.history?.paused && !queue.length && (
-        <button onClick={() => send("resume_agent_queue")}>Resume queue</button>
+        <Button onClick={() => send("resume_agent_queue")}>Resume queue</Button>
       )}
-      <div className="composer">
+      <InputGroup className="composer">
         {edit && (
           <small>
             Editing queued message{" "}
-            <button
+            <Button
               onClick={() => {
                 setEdit(null);
                 write("");
               }}
             >
               Cancel
-            </button>
+            </Button>
           </small>
         )}
         {hint && word && (
           <div className="suggest">
             {matches.map((v, i) => (
-              <button
+              <Button
                 className={i === choice ? "chosen" : ""}
                 key={v}
                 onClick={() => insert(v)}
               >
                 {v}
-              </button>
+              </Button>
             ))}
           </div>
         )}
-        <textarea
+        <InputGroupTextarea
           ref={ta}
           aria-label="Message"
           placeholder={busy ? "Queue a message…" : "Ask about your song…"}
@@ -317,16 +362,21 @@ function App() {
             }
           }}
         />
-        <footer>
-          <PromptInputTools>
-            <Popup label="+" title="Insert reference">
-              {entries.map(v => (
-                <Popover.Close key={v} onClick={() => insert(v)}>
-                  {v}
-                </Popover.Close>
-              ))}
-            </Popup>
-            <button
+        <InputGroupAddon align="block-end" className="composer-footer">
+          <div className="tools">
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label="Insert reference">
+                +
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start" className="popup">
+                {entries.map(v => (
+                  <DropdownMenuItem key={v} onClick={() => insert(v)}>
+                    {v}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
               aria-pressed={plan}
               onClick={() => {
                 setPlan(!plan);
@@ -338,66 +388,68 @@ function App() {
               }}
             >
               Plan
-            </button>
-          </PromptInputTools>
-          <PromptInputTools>
-            <Popup
-              label={model || (provider === "codex" ? "Codex" : "Claude")}
-              title="Provider and model"
-            >
-              <label>
-                Provider
-                <select
-                  value={provider}
-                  onChange={e => {
-                    setProvider(e.target.value);
-                    setModel("");
-                    send("set_agent_composer", {
-                      provider: e.target.value,
-                      model: "",
-                      plan: null,
-                    });
-                  }}
-                >
-                  <option value="codex">Codex</option>
-                  <option value="claude">Claude</option>
-                </select>
-              </label>
-              <label>
-                Model
-                <input
-                  id="agent-model"
-                  onBlur={() =>
-                    send("set_agent_composer", {
-                      provider: null,
-                      model,
-                      plan: null,
-                    })
-                  }
-                  placeholder="Provider default"
-                  value={model}
-                  onChange={e => {
-                    setModel(e.target.value);
-                  }}
-                />
-              </label>
-            </Popup>
+            </Button>
+          </div>
+          <div className="tools">
+            <Popover>
+              <PopoverTrigger aria-label="Provider and model">
+                {model || (provider === "codex" ? "Codex" : "Claude")}
+              </PopoverTrigger>
+              <PopoverContent side="top" align="end" className="popup">
+                <label>
+                  Provider
+                  <select
+                    value={provider}
+                    onChange={e => {
+                      setProvider(e.target.value);
+                      setModel("");
+                      send("set_agent_composer", {
+                        provider: e.target.value,
+                        model: "",
+                        plan: null,
+                      });
+                    }}
+                  >
+                    <option value="codex">Codex</option>
+                    <option value="claude">Claude</option>
+                  </select>
+                </label>
+                <label>
+                  Model
+                  <InputGroupInput
+                    id="agent-model"
+                    onBlur={() =>
+                      send("set_agent_composer", {
+                        provider: null,
+                        model,
+                        plan: null,
+                      })
+                    }
+                    placeholder="Provider default"
+                    value={model}
+                    onChange={e => {
+                      setModel(e.target.value);
+                    }}
+                  />
+                </label>
+              </PopoverContent>
+            </Popover>
             {busy && (
-              <button aria-label="Stop" onClick={() => send("stop_agent_turn")}>
+              <Button aria-label="Stop" onClick={() => send("stop_agent_turn")}>
                 ■
-              </button>
+              </Button>
             )}
-            <button
+            <InputGroupButton
               className="send"
               aria-label={busy ? "Queue message" : "Send"}
               disabled={!text.trim()}
               onClick={submit}
             >
               ↑
-            </button>
-          </PromptInputTools>
-        </footer>
-      </div>
+            </InputGroupButton>
+          </div>
+        </InputGroupAddon>
+      </InputGroup>
     </main>
   );
 }

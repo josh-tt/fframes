@@ -56,7 +56,7 @@ small {
   font-size: 11px;
   margin: 6px 0;
 }
-article [data-align="end"] {
+article [data-slot="message"][data-align="end"] {
   background: #363636;
   border-radius: 14px;
   padding: 9px 12px;
@@ -215,4 +215,26 @@ td {
   padding: 3px 6px;
   border-bottom: 1px solid #393939;
   text-align: left;
+}
+.composer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  height: auto;
+}
+.composer-footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 0;
+}
+.queue-item {
+  width: 100%;
+}
+article [data-slot="message"][data-align="end"] {
+  padding: 0;
+  background: transparent;
+}
+.popup [role="menuitem"] {
+  cursor: pointer;
 }

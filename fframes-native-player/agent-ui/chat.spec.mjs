@@ -74,3 +74,50 @@ for (const width of [260, 420])
       ).toBe(true);
     }
   );
+
+test("stored plan, activity and undo retain their native actions", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.calls = [];
+    window.ipc = {
+      postMessage(raw) {
+        const cmd = JSON.parse(raw);
+        window.calls.push(cmd);
+        if (cmd.command === "get_agent_chat")
+          window.agentState({
+            history: {
+              turns: [
+                {
+                  id: "turn",
+                  text: "Inspect @cycle",
+                  provider: "claude",
+                  status: "complete",
+                  plan: true,
+                  answer: "Try the **bridge**.",
+                  activity: ["Read timeline"],
+                  affected: [],
+                  refs: {
+                    selected: [],
+                    tracks: {},
+                    cycle: { start_seconds: 1, end_seconds: 3 },
+                  },
+                },
+              ],
+            },
+            undo: "turn",
+          });
+      },
+    };
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await expect(page.getByText("bridge", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Activity · 1" }).click();
+  await expect(page.getByText("Read timeline")).toBeVisible();
+  await page.getByRole("button", { name: "Implement" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  expect(await page.evaluate(() => window.calls.slice(-2))).toEqual([
+    { command: "implement_agent_plan", id: "turn" },
+    { command: "undo_agent_turn", id: "turn" },
+  ]);
+});

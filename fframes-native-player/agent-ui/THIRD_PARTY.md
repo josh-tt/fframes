@@ -1,9 +1,9 @@
-The Message slots adapt the shadcn/ui Base UI registry's message component. QueueItem and PromptInputTools adapt the AI Elements queue and prompt-input components. Their layout is styled with local CSS. The picker uses Base UI Popover. React Markdown renders replies with an element allowlist.
+# Agent sidebar components
 
-Sources and upstream licenses
+The sidebar embeds the shadcn/ui Base Nova registry sources in `src/ui`. Each file comes from `https://ui.shadcn.com/r/styles/base-nova/<name>.json`. Local substitutions resolve registry imports, the standard clsx/tailwind-merge helper, and the Lucide icon choice. See LICENSE-shadcn. Tailwind compiles the registry classes into the offline bundle.
 
-- https://github.com/shadcn-ui/ui (MIT)
-- https://github.com/vercel/ai-elements (Apache-2.0)
-- See LICENSE-shadcn and LICENSE-ai-elements in this folder.
+The [Base AI Elements recipes](https://ui.shadcn.com/docs/ai-elements/base/prompt-input) compose these shared primitives. Message and Bubble render turns. Input Group provides the composer, with Dropdown Menu for references and Popover for the editable provider and model form. Trace presents queue entries, targets, activity, and plans. Marker and Button expose the existing turn undo. Activity contains public event descriptions. No provider reasoning or new tool events are synthesized.
 
-Run npm ci and npm run build here after frontend edits. The checked-in bundle.html allows offline native builds without Node or an HTTP server.
+Rust still owns persisted turns, reference resolution, provider invocation, queue operations and undo. Markdown uses the existing element allowlist. No AI SDK transport or hosted UI is required.
+
+Run npm ci, npm run build and npm test here after frontend edits. Commit bundle.html for offline native builds.
