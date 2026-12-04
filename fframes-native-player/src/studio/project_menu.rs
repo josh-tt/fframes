@@ -31,7 +31,76 @@ impl Chooser {
     }
 }
 
+impl Studio {
+    pub(crate) fn track_header_actions(
+        &self,
+        i: usize,
+        source: crate::projects::library::TrackRollSource,
+    ) -> Vec<(MenuAction, String, bool)> {
+        use MenuAction::*;
+        let Some(t) = self.arrangement.tracks.get(i) else {
+            return vec![];
+        };
+        let selected = t
+            .regions
+            .iter()
+            .filter(|r| self.selection.contains(&r.id))
+            .count();
+        let one = selected == 1 && self.selection.len() == 1;
+        let mut items = vec![
+            (
+                RollSelected(i),
+                "Roll Selected Regions".into(),
+                !t.state.locked && selected > 0,
+            ),
+            (
+                RollAll(i),
+                "Roll Entire Track".into(),
+                !t.state.locked && !t.regions.is_empty(),
+            ),
+            (HeaderLibraries(i), "Sample Libraries…".into(), true),
+            (InspectRegion, "Inspect source…".into(), one),
+            (
+                ProcessView("region"),
+                "Process selected region…".into(),
+                one,
+            ),
+            (
+                MatchRegion(false),
+                "Match region’s source file…".into(),
+                one,
+            ),
+            (
+                MatchRegion(true),
+                "Match source hit at region start…".into(),
+                one,
+            ),
+        ];
+        for v in crate::projects::library::TrackRollSource::CHOICES {
+            items.push((
+                TrackRollSource(i, v),
+                format!(
+                    "{}Roll source · {}",
+                    if v == source { "✓ " } else { "" },
+                    v.label()
+                ),
+                !t.state.locked,
+            ));
+        }
+        items
+    }
+}
 impl StudioLayout {
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) fn track_header_menu_anchor(&self, m: &Studio, i: usize) -> Option<(f32, f32)> {
+        let id = &m.arrangement.tracks.get(i)?.id;
+        let row = m.row_for_track(id)?;
+        let (_, top, height) = self
+            .visible_rows(m, m.state.scroll.audio)
+            .find(|(r, _, _)| *r == row)?;
+        let (menu, _) = self.roll_buttons(top, height);
+        Some((menu.left, menu.bottom))
+    }
     fn project_widgets(&self, m: &Studio) -> Vec<(MenuAction, String, Rect)> {
         use MenuAction::*;
         let Some(host) = &m.workspace else {
@@ -164,40 +233,15 @@ impl StudioLayout {
                     let (menu, dice) = self.roll_buttons(top, height);
                     out.push((HeaderRollMenu(i), "…".into(), menu));
                     out.push((HeaderDice(i), String::new(), dice));
-                    if m.roll_menu == Some(i) {
+                    if !cfg!(any(target_os = "macos", windows)) && m.roll_menu == Some(i) {
                         let y = (menu.bottom + 1.).min(self.timeline.bottom - 208.).max(0.);
                         let source = host
                             .lock()
                             .unwrap()
                             .track_roll_source(&id.0)
                             .unwrap_or_default();
-                        use crate::projects::library::TrackRollSource as Source;
-                        let choice = |s: Source| {
-                            format!(
-                                "{}Roll source · {}",
-                                if s == source { "✓ " } else { "" },
-                                s.label()
-                            )
-                        };
-                        for (j, (a, label)) in [
-                            (RollSelected(i), "Roll Selected Regions"),
-                            (RollAll(i), "Roll Entire Track"),
-                            (HeaderLibraries(i), "Sample Libraries…"),
-                            (InspectRegion, "Inspect source…"),
-                            (ProcessView("region"), "Process selected region…"),
-                            (MatchRegion(false), "Match region’s source file…"),
-                            (MatchRegion(true), "Match source hit at region start…"),
-                            (
-                                TrackRollSource(i, Source::AssignedPool),
-                                &choice(Source::AssignedPool),
-                            ),
-                            (
-                                TrackRollSource(i, Source::OriginalLibraryFolder),
-                                &choice(Source::OriginalLibraryFolder),
-                            ),
-                        ]
-                        .into_iter()
-                        .enumerate()
+                        for (j, (a, label, _enabled)) in
+                            m.track_header_actions(i, source).into_iter().enumerate()
                         {
                             popup.push((
                                 a,

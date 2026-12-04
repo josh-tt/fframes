@@ -221,3 +221,5 @@ The Libraries menu opens [Corpus tools](CORPUS_TOOLS.md). Its dataset and model 
 Open a library sample or a Project Media detail through **… → Open in Sample Editor**. The popup uses the platform menu on macOS and Windows. Find Matches opens the results in Libraries. Use `set-media-tab editor` to return to the retained sound, or `set-audio-processing-browser true --input JSON` to choose a source. Read `get-project.media_pane.tab` and `get-project.sample_editor` to see what the user opened. Processing previews leave the source and arrangement unchanged.
 
 The Libraries pool ellipsis opens a native dropdown on macOS and Windows. Dismissing it preserves the folder, selection and scroll position. Roll source choices appear for a track target, with the current choice checked.
+
+In Regions and Tracks, the track-header ellipsis opens a native menu on macOS and Windows. It applies to that track and checks its current Roll source. The dice remains a separate one-click Roll action. Packed Lanes has no track menu.

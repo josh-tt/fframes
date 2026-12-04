@@ -979,6 +979,29 @@ impl App<'_, '_> {
         value
     }
     #[cfg(any(target_os = "macos", windows))]
+    pub(super) fn show_track_header_popup(&mut self, i: usize) {
+        let studio = &self.config.studio;
+        let Some((x, y)) = self
+            .studio_layout()
+            .and_then(|l| l.track_header_menu_anchor(studio, i))
+        else {
+            return;
+        };
+        let Some(host) = &studio.workspace else {
+            return;
+        };
+        let source = host
+            .lock()
+            .unwrap()
+            .track_roll_source(&studio.arrangement.tracks[i].id)
+            .unwrap_or_default();
+        let items = studio.track_header_actions(i, source);
+        if let (Some(win), Some(menu)) = (&self.window, &mut self.native_menu) {
+            menu.actions_popup(win, items, x, y);
+        }
+        self.needs_redraw = true;
+    }
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn show_pool_popup(&mut self) {
         let Some(host) = self.config.studio.workspace.clone() else {
             return;
@@ -999,7 +1022,12 @@ impl App<'_, '_> {
             (r.left, r.bottom)
         });
         if let (Some(win), Some(menu), Some((x, y))) = (&self.window, &mut self.native_menu, rect) {
-            menu.pool(win, items, x, y);
+            menu.actions_popup(
+                win,
+                items.into_iter().map(|(a, l)| (a, l, true)).collect(),
+                x,
+                y,
+            );
         }
         self.needs_redraw = true;
     }

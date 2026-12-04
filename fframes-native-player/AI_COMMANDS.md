@@ -162,7 +162,7 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | `get-track-roll-source TRACK` | Read the persisted source used by the dice and roll-regions. |
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
-| `set-roll-menu [TRACK]` | Open the header menu on a track or dismiss. get-project reports roll_menu_track. |
+| `set-roll-menu [TRACK]` | Request the specified track’s header menu in Regions or Tracks. On macOS and Windows the native popup takes pointer and keyboard input until dismissed. Use the direct Roll, Roll source and library commands for unattended actions. |
 | `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder memberships, target pool, its numbered `track_target_label`, and the pool menu. Null when closed. |
 | `navigate-library-folder [FOLDER]` | Open a registered folder by library ID and relative path. Omit the folder to return to the roots. |
 | `set-library-layout LAYOUT` | Choose list or grid. |

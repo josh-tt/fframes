@@ -2763,6 +2763,10 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(any(target_os = "macos", windows))]
+        if let Some(i) = self.config.studio.roll_menu.take() {
+            self.show_track_header_popup(i);
+        }
+        #[cfg(any(target_os = "macos", windows))]
         if std::mem::take(&mut self.pool_popup_pending) {
             self.show_pool_popup();
         }

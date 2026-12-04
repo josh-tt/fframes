@@ -3984,6 +3984,45 @@ mod tests {
     }
 
     #[test]
+    fn track_header_actions_respect_selection_and_track_lock() {
+        use crate::projects::{MenuAction::*, library::TrackRollSource as Source};
+        let mut m = studio();
+        m.arrangement.tracks.push(fframes::SampleLane {
+            id: "kick".into(),
+            name: "Kick".into(),
+            state: Default::default(),
+            regions: vec![fframes::SampleRegion {
+                id: "hit".into(),
+                start: 0.,
+                duration: 0.1,
+                sample: "kick.wav".into(),
+                mix: Default::default(),
+            }],
+        });
+        let enabled = |m: &Studio, a| {
+            m.track_header_actions(0, Source::AssignedPool)
+                .into_iter()
+                .find(|(action, _, _)| *action == a)
+                .unwrap()
+                .2
+        };
+        m.selection.insert("another track's hit".into());
+        assert!(!enabled(&m, RollSelected(0)));
+        assert!(!enabled(&m, InspectRegion));
+        assert!(enabled(&m, RollAll(0)));
+        m.selection.clear();
+        m.selection.insert("hit".into());
+        assert!(enabled(&m, InspectRegion));
+        assert!(enabled(&m, RollSelected(0)));
+        m.arrangement.tracks[0].state.locked = true;
+        assert!(!enabled(&m, RollAll(0)));
+        assert!(!enabled(
+            &m,
+            TrackRollSource(0, Source::OriginalLibraryFolder)
+        ));
+        assert!(enabled(&m, HeaderLibraries(0)));
+    }
+    #[test]
     fn selected_regions_bound_one_cycle_across_tracks() {
         let mut model = studio();
         for (id, start, duration) in [

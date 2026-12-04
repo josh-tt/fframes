@@ -10,7 +10,7 @@ pub(crate) struct NativeMenu {
     recent: Submenu,
     actions: HashMap<muda::MenuId, MenuAction>,
     recent_ids: Vec<muda::MenuId>,
-    pool_actions: HashMap<muda::MenuId, MenuAction>,
+    popup_actions: HashMap<muda::MenuId, MenuAction>,
     #[cfg(windows)]
     hwnd: isize,
 }
@@ -86,7 +86,7 @@ impl NativeMenu {
             recent,
             actions,
             recent_ids: Vec::new(),
-            pool_actions: HashMap::new(),
+            popup_actions: HashMap::new(),
             #[cfg(windows)]
             hwnd,
         };
@@ -115,7 +115,7 @@ impl NativeMenu {
     pub(super) fn action(&self, id: &muda::MenuId) -> Option<MenuAction> {
         self.actions
             .get(id)
-            .or_else(|| self.pool_actions.get(id))
+            .or_else(|| self.popup_actions.get(id))
             .copied()
             .or(match id.0.as_str() {
                 "sample-editor" => Some(MenuAction::ProjectEditor),
@@ -146,28 +146,32 @@ impl NativeMenu {
         }
         Self::popup(window, &menu);
     }
-    pub(super) fn pool(
+    pub(super) fn actions_popup(
         &mut self,
         window: &Window,
-        items: Vec<(MenuAction, String)>,
+        items: Vec<(MenuAction, String, bool)>,
         x: f32,
         y: f32,
     ) {
         let menu = Menu::new();
-        self.pool_actions.clear();
-        for (action, label) in items {
+        self.popup_actions.clear();
+        for (action, label, enabled) in items {
             let id = if matches!(action, MenuAction::TrackRollSource(..)) {
                 let checked = label.starts_with("✓ ");
-                let item =
-                    muda::CheckMenuItem::new(label.trim_start_matches("✓ "), true, checked, None);
+                let item = muda::CheckMenuItem::new(
+                    label.trim_start_matches("✓ "),
+                    enabled,
+                    checked,
+                    None,
+                );
                 menu.append(&item).unwrap();
                 item.id().clone()
             } else {
-                let item = MenuItem::new(label, true, None);
+                let item = MenuItem::new(label, enabled, None);
                 menu.append(&item).unwrap();
                 item.id().clone()
             };
-            self.pool_actions.insert(id, action);
+            self.popup_actions.insert(id, action);
         }
         Self::popup_at(
             window,
