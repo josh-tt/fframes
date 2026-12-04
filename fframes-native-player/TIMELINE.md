@@ -157,7 +157,7 @@ Agents can use `inspect-project-media [KEY]`, `list-regions --sample-key KEY`, `
 
 The track menu and Libraries → Selected track pool share **Roll source**. Read it with
 `get-track-roll-source TRACK` and set it with `set-track-roll-source TRACK assigned-pool`
-or `set-track-roll-source TRACK sample-folder`. Setting the source is undoable and leaves
+or `set-track-roll-source TRACK original-library-folder`. Setting the source is undoable and leaves
 the sounds and pool assignment unchanged. The dice and `roll-regions` use the same setting.
 
 ## Internal model

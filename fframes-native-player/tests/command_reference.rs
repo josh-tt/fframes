@@ -70,3 +70,33 @@ fn zoom_uses_explicit_view_actions_in_cli_and_wire_requests() {
         );
     }
 }
+
+#[test]
+fn older_roll_settings_migrate_only_in_saved_projects() {
+    use fframes_native_player::projects::library::Pools;
+    let old = serde_json::json!({"song":{"grant":"","scopes":[]},"tracks":{},"track_roll_sources":{"kick":"sample-folder"}});
+    let pools: Pools = serde_json::from_value(old).unwrap();
+    assert_eq!(
+        serde_json::to_value(pools).unwrap()["track_roll_sources"]["kick"],
+        "original-library-folder"
+    );
+    for (value, valid) in [
+        ("sample-folder", false),
+        ("assigned-pool", true),
+        ("original-library-folder", true),
+    ] {
+        let cli = SessionCommand::augment_subcommands(clap::Command::new("session"));
+        assert_eq!(
+            cli.try_get_matches_from(["session", "set-track-roll-source", "kick", value])
+                .is_ok(),
+            valid
+        );
+        assert_eq!(
+            serde_json::from_value::<SessionCommand>(
+                serde_json::json!({"command":"set_track_roll_source","track":"kick","source":value})
+            )
+            .is_ok(),
+            valid
+        );
+    }
+}

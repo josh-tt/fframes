@@ -265,6 +265,8 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
     w.begin_generation();
     let change = w.roll(&t, false, &[a, b]).unwrap();
     assert!(!w.needs_reload());
+    assert_eq!(change["pool_origin"], "track");
+    assert!(change.get("scope").is_none());
     let changes = change["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 2);
     assert_eq!(changes[0]["new_asset_id"], changes[1]["new_asset_id"]);
@@ -300,8 +302,10 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
 }
 
 #[test]
-fn sample_folder_roll_uses_direct_siblings_per_asset_without_a_pool() {
-    use fframes_native_player::projects::library::TrackRollSource::{AssignedPool, SampleFolder};
+fn original_library_folder_roll_uses_direct_siblings_per_asset_without_a_pool() {
+    use fframes_native_player::projects::library::TrackRollSource::{
+        AssignedPool, OriginalLibraryFolder,
+    };
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let pack = root.join("Pack");
@@ -325,7 +329,7 @@ fn sample_folder_roll_uses_direct_siblings_per_asset_without_a_pool() {
     }
     assert_eq!(w.track_roll_source(&t).unwrap(), AssignedPool);
     let pool = w.pool_info(Some(&t), None).unwrap();
-    w.set_track_roll_source(&t, SampleFolder).unwrap();
+    w.set_track_roll_source(&t, OriginalLibraryFolder).unwrap();
     w.replay(false).unwrap();
     assert_eq!(w.track_roll_source(&t).unwrap(), AssignedPool);
     w.replay(true).unwrap();
@@ -339,10 +343,10 @@ fn sample_folder_roll_uses_direct_siblings_per_asset_without_a_pool() {
     assert_eq!(before, w.song().unwrap().bytes);
     wave(&pack.join("Claps/b.wav"), 21);
     w.register_library(&pack).unwrap();
-    let changes = w.roll(&t, true, &[]).unwrap()["changes"]
-        .as_array()
-        .unwrap()
-        .clone();
+    let reply = w.roll(&t, true, &[]).unwrap();
+    assert_eq!(reply.get("pool_origin"), Some(&serde_json::Value::Null));
+    assert_eq!(reply["roll_source"], "original-library-folder");
+    let changes = reply["changes"].as_array().unwrap().clone();
     assert_eq!(changes.len(), 3);
     assert_eq!(changes[0]["new_asset_id"], changes[1]["new_asset_id"]);
     for c in changes {
@@ -369,7 +373,7 @@ fn sample_folder_roll_uses_direct_siblings_per_asset_without_a_pool() {
             .doc
             .pools
             .track_roll_sources[&t],
-        SampleFolder
+        OriginalLibraryFolder
     );
     fs::rename(&pack, root.join("offline")).unwrap();
     assert!(w.roll(&t, true, &[]).unwrap_err().contains("offline"));

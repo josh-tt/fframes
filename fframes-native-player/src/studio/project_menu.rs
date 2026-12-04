@@ -172,8 +172,8 @@ impl StudioLayout {
                                 &choice(Source::AssignedPool),
                             ),
                             (
-                                TrackRollSource(i, Source::SampleFolder),
-                                &choice(Source::SampleFolder),
+                                TrackRollSource(i, Source::OriginalLibraryFolder),
+                                &choice(Source::OriginalLibraryFolder),
                             ),
                         ]
                         .into_iter()

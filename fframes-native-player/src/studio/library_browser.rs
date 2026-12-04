@@ -52,37 +52,23 @@ impl StudioLayout {
             (LibraryAddFolder, "Add folder to pool…"),
             (SongLibraries, "Song pool"),
             (TrackLibraries, "Selected track pool"),
-            (FolderSong, "Use for Song"),
-            (FolderTrack, "Use for Track"),
-            (LibraryClear, "Empty pool"),
-            (
-                LibraryReset,
-                if b.track.is_some() {
-                    "Inherit song pool"
-                } else {
-                    "Reset song pool"
-                },
-            ),
+            (ReplaceSongPool, "Replace song pool"),
+            (ReplaceTrackPool, "Replace track pool"),
+            (ClearLibraryPool, "Clear pool"),
+            (InheritSongPool, "Inherit song pool"),
         ]
         .into_iter()
         .enumerate()
         {
-            if matches!(a, FolderSong | FolderTrack) && b.scopes.len() != 1 {
+            if matches!(a, ReplaceSongPool | ReplaceTrackPool) && b.scopes.len() != 1 {
                 continue;
             }
-            let label = if a == FolderTrack {
-                b.track
-                    .as_ref()
-                    .and_then(|id| m.arrangement.tracks.iter().find(|t| &t.id == id))
-                    .or_else(|| m.active_arrangement_track())
-                    .map(|t| format!("Use for {}", t.name))
-                    .unwrap_or_else(|| label.into())
-            } else {
-                label.into()
-            };
+            if a == InheritSongPool && b.track.is_none() {
+                continue;
+            }
             push(
                 a,
-                label,
+                label.into(),
                 8. + (i % 2) as f32 * (half + 4.),
                 200. + (i / 2) as f32 * 26.,
                 half,

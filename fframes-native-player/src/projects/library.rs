@@ -26,23 +26,54 @@ pub struct Assignment {
 pub enum TrackRollSource {
     #[default]
     AssignedPool,
-    SampleFolder,
+    OriginalLibraryFolder,
 }
 impl TrackRollSource {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::AssignedPool => "Assigned pool",
-            Self::SampleFolder => "Sample’s own folder",
+            Self::OriginalLibraryFolder => "Original library folder",
         }
     }
-    pub(crate) const CHOICES: [Self; 2] = [Self::AssignedPool, Self::SampleFolder];
+    pub(crate) const CHOICES: [Self; 2] = [Self::AssignedPool, Self::OriginalLibraryFolder];
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pools {
     pub song: Assignment,
     pub tracks: BTreeMap<String, Assignment>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(deserialize_with = "read_saved_track_roll_sources")]
     pub track_roll_sources: BTreeMap<String, TrackRollSource>,
+}
+// Migrate the old project-file spelling on load. Live command values stay strict.
+fn read_saved_track_roll_sources<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BTreeMap<String, TrackRollSource>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Current(TrackRollSource),
+        Earlier(EarlierSource),
+    }
+    #[derive(Deserialize)]
+    enum EarlierSource {
+        #[serde(rename = "sample-folder")]
+        SampleFolder,
+    }
+    Ok(BTreeMap::<String, Saved>::deserialize(d)?
+        .into_iter()
+        .map(|(id, source)| {
+            (
+                id,
+                match source {
+                    Saved::Current(s) => s,
+                    Saved::Earlier(EarlierSource::SampleFolder) => {
+                        TrackRollSource::OriginalLibraryFolder
+                    }
+                },
+            )
+        })
+        .collect())
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Library {

@@ -19,7 +19,7 @@ pub(crate) struct RollInput {
     track: String,
     selected: Vec<(String, String)>,
     catalog: Arc<Catalog>,
-    mode: String,
+    pool_origin: Option<&'static str>,
     scopes: Vec<Source>,
     roll_source: TrackRollSource,
     media: Arc<fframes::ProjectAudioBank>,
@@ -77,9 +77,12 @@ impl Workspace {
             return Err("No regions to roll".into());
         }
         let roll_source = self.track_roll_source(track)?;
-        let (mode, scopes, approved) = match roll_source {
-            TrackRollSource::AssignedPool => self.resolved(Some(track), None)?,
-            TrackRollSource::SampleFolder => ("sample-folder", &[][..], true),
+        let (pool_origin, scopes, approved) = match roll_source {
+            TrackRollSource::AssignedPool => {
+                let (origin, scopes, approved) = self.resolved(Some(track), None)?;
+                (Some(origin), scopes, approved)
+            }
+            TrackRollSource::OriginalLibraryFolder => (None, &[][..], true),
         };
         if !approved || (roll_source == TrackRollSource::AssignedPool && scopes.is_empty()) {
             return Err("Assign an approved library pool first".into());
@@ -92,7 +95,7 @@ impl Workspace {
             track: track.into(),
             selected,
             catalog: self.catalog.clone(),
-            mode: mode.into(),
+            pool_origin,
             scopes: scopes.to_vec(),
             roll_source,
             media: song.media.clone(),
@@ -118,7 +121,7 @@ impl RollInput {
             track,
             selected,
             catalog,
-            mode,
+            pool_origin,
             media,
             scopes,
             roll_source,
@@ -164,7 +167,7 @@ impl RollInput {
             let original = fs::read(document::checked_file(&root, a)?)
                 .map_err(|e| format!("Original sample unavailable: {e}"))?;
             let siblings;
-            let candidates = if roll_source == TrackRollSource::SampleFolder {
+            let candidates = if roll_source == TrackRollSource::OriginalLibraryFolder {
                 let origin = a
                     .origin
                     .as_ref()
@@ -278,7 +281,7 @@ impl RollInput {
             roll_source,
             chosen,
             staged,
-            result: json!({"track_id":track,"roll_source":roll_source,"scope":mode,"changes":changes}),
+            result: json!({"track_id":track,"roll_source":roll_source,"pool_origin":pool_origin,"changes":changes}),
         })
     }
 }

@@ -160,8 +160,8 @@ The table below lists the live commands exposed by Metro Contact. Each row is a 
 | Command | Result |
 | --- | --- |
 | `get-track-roll-source TRACK` | Read the persisted source used by the dice and roll-regions. |
-| `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `sample-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
-| `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region. Undo and redo replay exact placements. |
+| `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
+| `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Open the header menu on a track or dismiss. get-project reports roll_menu_track. |
 | `list-library-tree` | Read owned folders, expansion and paging. |
 | `set-library-tree [--folder SPEC] [--expanded BOOL] [--offset N]` | Expand or collapse a tree node and page the folder list. Select it with set-library-browser --scope. |
@@ -187,7 +187,7 @@ Read `get-region-properties` after selecting regions. Use the returned **zero-ba
 | Edit voice or ducking | Dedicated boolean setters. With ducking enabled across the selection the inspector exposes depth, attack, hold, release, and merge gap. |
 | Process audio | Add, remove, reorder and edit stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, and LUFS normalization. Available parameters depend on effect type and the selected chains. See the [row definitions](src/region_inspector.rs). |
 
-There are currently no live commands for creating or deleting tracks or regions, adding or deleting sections, importing a sample folder, rolling a sample, setting a track mixer gain/pan stage, or writing automation or MIDI. Generating an arrangement in code or on disk is a separate workflow. A future library or Roll implementation can reuse the existing sample assignment once it has chosen a loaded source.
+Portable songs also support `add-audio-track`, `place-region`, and `roll-regions`. Registering a library indexes its folder. Use `import-library-sample` to copy an individual result into Project Media.
 
 ## Before adding a command
 

@@ -628,8 +628,8 @@ impl App<'_, '_> {
                 }
                 d.pick_folder().map(|path| C::RegisterLibrary { path })
             }
-            TreeSelect(_) | TreeExpand(_) | TreeBack | TreeMore | FolderSong | FolderTrack
-            | LibraryListen(_) | StopListen => {
+            TreeSelect(_) | TreeExpand(_) | TreeBack | TreeMore | ReplaceSongPool
+            | ReplaceTrackPool | LibraryListen(_) | StopListen => {
                 let w = host.lock().unwrap();
                 let Some(b) = w.browser.as_ref() else { return };
                 match a {
@@ -654,8 +654,8 @@ impl App<'_, '_> {
                             b.tree_offset + 6
                         }),
                     }),
-                    FolderSong | FolderTrack => {
-                        let t = if a == FolderTrack {
+                    ReplaceSongPool | ReplaceTrackPool => {
+                        let t = if a == ReplaceTrackPool {
                             let target = b.track.clone().or_else(|| {
                                 self.config
                                     .studio
@@ -700,8 +700,8 @@ impl App<'_, '_> {
                 .set_title("Register or rescan an audio library")
                 .pick_folder()
                 .map(|path| C::RegisterLibrary { path }),
-            LibraryAddFolder | LibraryBrowseFolder | LibraryReset | LibraryClear | LibraryPrev
-            | LibraryNext | LibraryImport(_) => {
+            LibraryAddFolder | LibraryBrowseFolder | InheritSongPool | ClearLibraryPool
+            | LibraryPrev | LibraryNext | LibraryImport(_) => {
                 let Some(b) = host.lock().unwrap().browser.clone() else {
                     return;
                 };
@@ -762,8 +762,8 @@ impl App<'_, '_> {
                             }
                         }
                     }
-                    LibraryReset | LibraryClear => Some(C::SetLibraryPool {
-                        inherit: a == LibraryReset && b.track.is_some(),
+                    InheritSongPool | ClearLibraryPool => Some(C::SetLibraryPool {
+                        inherit: a == InheritSongPool && b.track.is_some(),
                         track: b.track,
                         scope: vec![],
                     }),
