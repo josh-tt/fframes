@@ -128,12 +128,11 @@ extern "C" bool ff_fluid_stats(double *x,size_t n,double *out) noexcept {
 #include <flucoma/clients/rt/NoveltySliceClient.hpp>
 #include <flucoma/clients/rt/TransientSliceClient.hpp>
 namespace {
-template<class Client,class Configure>
-void spikes(const float *pcm,size_t n,float *out,Configure configure){
+template<class Client>
+void spikes(const float *pcm,size_t n,float *out, fluid::client::ParameterSet<typename Client::ParamDescType>& params){
   using namespace fluid;using namespace fluid::client;
   constexpr size_t block=64;
-  ParameterSet<typename Client::ParamDescType> params{Client::getParameterDescriptors(),FluidDefaultAllocator()};
-  configure(params);FluidContext ctx{block,FluidDefaultAllocator()};Client c(params,ctx);c.sampleRate(44100);c.reset(ctx);
+  FluidContext ctx{block,FluidDefaultAllocator()};Client c(params,ctx);c.sampleRate(44100);c.reset(ctx);
   const size_t delay=c.latency();bool before=false;
   std::array<float,block> in{},res{};
   std::vector<HostVector<float>> src{HostVector<float>(in.data(),0,block)},dst{HostVector<float>(res.data(),0,block)};
@@ -146,9 +145,23 @@ void spikes(const float *pcm,size_t n,float *out,Configure configure){
 }
 }
 extern "C" bool ff_fluid_spikes(const float *pcm,size_t n,float *out,double scale,bool novelty) noexcept{
- try{using namespace fluid::client;
-   if(novelty){spikes<noveltyslice::NoveltySliceClient>(pcm,n,out,[&](auto& p){p.template get<noveltyslice::kFFT>().setHop(256);p.template get<noveltyslice::kThreshold>()=0.15*scale;});}
-   else {spikes<transientslice::TransientSliceClient>(pcm,n,out,[&](auto& p){p.template get<transientslice::kThreshFwd>()=scale;p.template get<transientslice::kThreshBack>()=0.5*scale;p.template get<transientslice::kMinSeg>()=50;});}
-   return true;
- }catch(...){return false;}
+  try {
+    using namespace fluid;
+    using namespace fluid::client;
+    if (novelty) {
+      using Client = noveltyslice::NoveltySliceClient;
+      ParameterSet<Client::ParamDescType> params{Client::getParameterDescriptors(), FluidDefaultAllocator()};
+      params.get<noveltyslice::kFFT>().setHop(256);
+      params.get<noveltyslice::kThreshold>() = 0.15 * scale;
+      spikes<Client>(pcm, n, out, params);
+    } else {
+      using Client = transientslice::TransientSliceClient;
+      ParameterSet<Client::ParamDescType> params{Client::getParameterDescriptors(), FluidDefaultAllocator()};
+      params.get<transientslice::kThreshFwd>() = scale;
+      params.get<transientslice::kThreshBack>() = 0.5 * scale;
+      params.get<transientslice::kMinSeg>() = 50;
+      spikes<Client>(pcm, n, out, params);
+    }
+    return true;
+  } catch (...) { return false; }
 }

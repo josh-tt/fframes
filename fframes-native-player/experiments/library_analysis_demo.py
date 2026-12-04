@@ -33,7 +33,7 @@ for lib, path in zip(pairs[::2], pairs[1::2]):
     data=json.dumps(record,allow_nan=False).replace('<','\\u003c')
     cards.append(f'''<article><h2>{html.escape(Path(path).name)}</h2>
 <audio controls preload="metadata" src="data:audio/wav;base64,{wav}"></audio>
-<p class="overview"></p><label>Measurement <select></select></label> <button>Audition selection</button>
+<p class="overview"></p><p class="estimate"></p><label>Measurement <select></select></label> <button>Audition selection</button>
 <p class="bounds"></p><section></section><details><summary>File metadata and source properties</summary><pre>{html.escape(json.dumps(meta,indent=2))}</pre></details>
 <details><summary>Exact live analysis record</summary><pre>{html.escape(json.dumps(record,indent=2))}</pre></details>
 <script type="application/json">{data}</script></article>''')
@@ -50,6 +50,8 @@ for(const card of document.querySelectorAll('article')){
  sel=card.querySelector('select'),audio=card.querySelector('audio'),duration=d.families.timing.duration_seconds;
  let buffer;
  card.querySelector('.overview').textContent=d.slices.length+' detected hits across '+duration.toFixed(3)+' s';
+ const est=record.musical_estimate;
+ card.querySelector('.estimate').textContent=est?'Experimental whole-file key · '+(est.likely_musical_key||'Unknown')+' · '+(est.reason||est.input||est.estimator):'Whole-file key estimate pending';
  sel.add(new Option('Whole file',''));for(const s of d.slices)sel.add(new Option('Hit '+(s.index+1)+' · '+s.start_seconds.toFixed(3)+' s',s.index));
  function draw(){
  const s=sel.value===''?null:d.slices[+sel.value];card.querySelector('.bounds').textContent=s?'Source '+s.start_seconds.toFixed(4)+' – '+s.end_seconds.toFixed(4)+' s':'Whole-file averages';
