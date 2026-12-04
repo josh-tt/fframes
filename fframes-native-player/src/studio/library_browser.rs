@@ -36,7 +36,7 @@ impl StudioLayout {
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
         let height = if b.pool_menu {
-            (1 + usize::from(b.location.is_some()) * 2 + usize::from(b.track.is_some()) * 3) as f32
+            (1 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
                 * 27.
         } else {
             b.entries.len().div_ceil(cols) as f32 * h
@@ -140,6 +140,7 @@ impl StudioLayout {
         if b.pool_menu {
             let mut actions = vec![];
             if b.location.is_some() {
+                actions.push((LibraryRefresh, "Refresh library".into()));
                 actions.push((ReplaceSongPool, "Replace song pool".into()));
                 if track.is_some() || m.active_arrangement_track().is_some() {
                     actions.push((ReplaceTrackPool, "Replace track pool".into()));
@@ -295,6 +296,14 @@ impl StudioLayout {
                         r.top + if grid { 72. } else { 22. },
                         12.,
                         TEXT,
+                        false,
+                    );
+                    ui.clipped_text(
+                        &b.entries[i].metadata_summary,
+                        Rect::from_ltrb(x, r.top, r.right - 3., r.bottom),
+                        r.bottom - 3.,
+                        10.,
+                        QUIET,
                         false,
                     );
                 }

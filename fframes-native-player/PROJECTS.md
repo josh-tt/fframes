@@ -56,3 +56,13 @@ Roll prepares the new sample off the window thread. Roll, undo, and redo publish
 ## Exploratory ideas
 
 See [Audio ideas to revisit](AUDIO_IDEAS.md) for candidate libraries (Signalsmith Stretch, Signalsmith Plot and FluCoMa), sample analysis, similarity-aware Roll, mix comparisons, MIDI export and sampler possibilities.
+
+## Library file metadata
+
+Registration starts discovery, then one background worker reads every supported indexed file. The shared SQLite metadata cache is machine-local. Refresh checks file size and modification time, retries failed reads and retires removed paths after successful discovery. Cached metadata remains inspectable offline. Opening another song does not re-probe unchanged files. These reads do not import audio, change pool assignments or write song history.
+
+- `audio_file_metadata` contains recognized authored tags, with Broadcast Wave fields grouped separately. ID3, M4A, RIFF INFO and other container tags depend on what is present and exposed by the reader. Missing fields are omitted. RIFF IKEY is treated as keywords. Dedicated Apple Loops and Maschine readers are outside this pass.
+- `audio_file_properties` contains container format, audio channel count, sample rate and duration when available.
+- `audio_file_analysis` is reserved for versioned estimates and signal measurements. Its status remains `not_implemented` for every file. No BPM, key or slice boundaries are inferred in this pass.
+
+The browser and live search match filenames and recognized tag values. Use [the command inventory](AI_COMMANDS.md) for per-file lookup and scoped search coverage. See the [library analysis plan](LIBRARY_ANALYSIS_PLAN.md) for the deferred measurement work.

@@ -16,6 +16,8 @@ Granular region playback is a separate idea. A Rust grain engine could play shor
 
 ## Sample analysis, browsing and Roll
 
+See the [automatic library analysis plan](LIBRARY_ANALYSIS_PLAN.md) for the agreed scan-on-add behavior and the proposed implementation.
+
 [Sound Into Sound](https://learn.flucoma.org/explore/constanzo/) describes Rodrigo Constanzo’s sound matching and links to demonstration patches. The Folder Batch Processing example chooses a folder, calculates 28 values per file, and lets the musician inspect and save the dataset. The interesting part for fframes is doing the expensive work once so browsing and auditioning can stay fast. The 28 values are one artist’s choices.
 
 - Try [FluCoMa](https://learn.flucoma.org/reference/) for onset positions, loudness, pitch and spectral shape. Compare its cuts by ear with the Night Carrier approach on Cooh breaks and RDAM one-shots. Listen for ghost hits, flams, clipped attacks and ringing tails. Check [Rust binding coverage](https://github.com/emuell/flucoma-rs) before choosing an integration.

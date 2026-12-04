@@ -62,7 +62,7 @@ pub fn project_path(p: &Path) -> PathBuf {
 pub(super) fn supported(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         [
-            "wav", "aif", "aiff", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm",
+            "wav", "wave", "bwf", "aif", "aiff", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm",
         ]
         .contains(&e.to_ascii_lowercase().as_str())
     })

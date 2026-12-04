@@ -114,6 +114,8 @@ pub struct Library {
     pub files: Vec<String>,
     #[serde(default)]
     pub folders: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_stamps: Option<BTreeMap<String, super::file_metadata::FileStamp>>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
@@ -131,10 +133,15 @@ pub(super) fn safe(path: &str) -> bool {
 pub(super) fn under(file: &str, dir: &str) -> bool {
     dir.is_empty() || file.strip_prefix(dir).is_some_and(|s| s.starts_with('/'))
 }
-type Index = (Vec<String>, Vec<String>);
+type Index = (
+    Vec<String>,
+    Vec<String>,
+    BTreeMap<String, super::file_metadata::FileStamp>,
+);
 pub type Pending =
     std::collections::BTreeMap<String, (PathBuf, std::thread::JoinHandle<Result<Index>>)>;
 fn scan(root: &Path) -> Result<Index> {
+    let mut stamps = BTreeMap::new();
     let mut folders = vec![];
     let mut pending = vec![root.to_owned()];
     let mut files = vec![];
@@ -160,6 +167,9 @@ fn scan(root: &Path) -> Result<Index> {
                 };
                 let path = rel.replace(std::path::MAIN_SEPARATOR, "/");
                 if safe(&path) {
+                    if let Some(s) = super::file_metadata::FileStamp::read(&p) {
+                        stamps.insert(path.clone(), s);
+                    }
                     files.push(path)
                 }
             }
@@ -167,7 +177,7 @@ fn scan(root: &Path) -> Result<Index> {
     }
     files.sort();
     folders.sort();
-    Ok((files, folders))
+    Ok((files, folders, stamps))
 }
 impl Catalog {
     pub fn load(prefs: &Path) -> Result<Self> {
@@ -217,7 +227,7 @@ impl Workspace {
         &mut self,
         root: PathBuf,
         key: String,
-        (files, folders): Index,
+        (files, folders, stamps): Index,
     ) -> Result<()> {
         let mut c = (*self.catalog).clone();
         let l = Library {
@@ -230,6 +240,7 @@ impl Workspace {
             root,
             files,
             folders,
+            file_stamps: Some(stamps),
         };
         if let Some(old) = c.libraries.iter_mut().find(|l| l.id == key) {
             *old = l
@@ -238,6 +249,7 @@ impl Workspace {
         }
         c.persist(&self.prefs)?;
         self.catalog = c.into();
+        self.metadata.schedule(self.catalog.clone(), key, true);
         self.refresh_browser()
     }
     pub fn start_scan(&mut self, path: &Path) -> Result<String> {
@@ -258,6 +270,16 @@ impl Workspace {
         );
         Ok(key)
     }
+    pub fn library_sample_metadata(&self, s: &Source) -> Result<Value> {
+        let l = self.catalog.get(&s.library)?;
+        if !safe(&s.path)
+            || !self.catalog.owns(l, &s.path)
+            || l.files.binary_search(&s.path).is_err()
+        {
+            return Err("Unknown indexed library sample".into());
+        }
+        Ok(self.metadata.detail(l, &s.path))
+    }
     pub fn finish_scans(&mut self) -> bool {
         let done = self
             .pending
@@ -274,6 +296,7 @@ impl Workspace {
                 .and_then(|data| self.publish_library(root.clone(), key.clone(), data));
             self.scan_status.insert(key,json!({"state":if result.is_ok(){"ready"}else{"failed"},"error":result.err(),"root":root}));
         }
+        let updated = self.metadata.poll(&self.catalog) || updated;
         if updated {
             let _ = self.refresh_browser();
         }
@@ -327,7 +350,7 @@ impl Workspace {
         })
     }
     pub fn list_libraries(&self) -> Value {
-        json!({"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len()})).collect::<Vec<_>>()})
+        json!({"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len(),"audio_file_metadata_progress":self.metadata.progress(&self.catalog,l),"audio_file_analysis_status":"not_implemented"})).collect::<Vec<_>>()})
     }
     fn track_exists(&self, track: Option<&str>) -> Result<()> {
         let d = &self.song()?.doc;
@@ -544,6 +567,7 @@ impl Workspace {
         let exclusions = self.exclusions(track, overrides.is_some())?;
         let mut results = vec![];
         let mut total = 0;
+        let (mut eligible, mut ready, mut failed) = (0, 0, 0);
         let q = query.to_lowercase();
         if approved {
             for l in &self.catalog.libraries {
@@ -558,8 +582,22 @@ impl Workspace {
                     if self.catalog.owns(l, f)
                         && dirs.iter().any(|s| under(f, &s.path))
                         && included(scopes, exclusions, &l.id, f)
-                        && (q.is_empty() || f.to_lowercase().contains(&q))
                     {
+                        eligible += 1;
+                        let r = self.metadata.get(l, f);
+                        if let Some(v) = r {
+                            if v.error.is_some() {
+                                failed += 1
+                            } else {
+                                ready += 1
+                            }
+                        }
+                        if !q.is_empty()
+                            && !f.to_lowercase().contains(&q)
+                            && !r.is_some_and(|v| v.matches(&q))
+                        {
+                            continue;
+                        }
                         if total >= offset && results.len() < limit.min(200) {
                             results.push(Source {
                                 library: l.id.clone(),
@@ -572,7 +610,7 @@ impl Workspace {
             }
         }
         Ok(
-            json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset}),
+            json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset,"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),
         )
     }
     pub(super) fn exclusions(&self, track: Option<&str>, explicit: bool) -> Result<&[Source]> {
@@ -646,6 +684,7 @@ impl Source {
 pub struct BrowserEntry {
     pub source: Source,
     pub name: String,
+    pub metadata_summary: String,
     pub membership: Option<&'static str>,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -797,14 +836,30 @@ impl Workspace {
             } else {
                 relative.into()
             };
-            if !query.is_empty() && !name.to_lowercase().contains(&query) {
+            let l = self.catalog.get(&s.library).expect("registered library");
+            let record = (!is_dir).then(|| self.metadata.get(l, &s.path)).flatten();
+            if !query.is_empty()
+                && !name.to_lowercase().contains(&query)
+                && !record.is_some_and(|r| r.matches(&query))
+            {
                 return;
             }
             let membership = is_dir.then(|| a.folder_state(&s));
             entries.push(BrowserEntry {
-                source: s,
+                source: s.clone(),
                 name,
                 membership,
+                metadata_summary: if is_dir && relative.is_empty() {
+                    let p = self.metadata.progress(&self.catalog, l);
+                    format!(
+                        "Metadata {}/{} · {} failed",
+                        p["ready"], p["total"], p["failed"]
+                    )
+                } else if is_dir {
+                    String::new()
+                } else {
+                    record.map_or_else(|| "Metadata pending".into(), |r| r.summary())
+                },
             });
         };
         for s in self.tree() {

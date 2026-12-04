@@ -1,5 +1,6 @@
 //! The native song workspace and document lifecycle.
 pub mod document;
+mod file_metadata;
 pub mod library;
 mod roll;
 use document::{Loaded, Result, id};
@@ -34,6 +35,7 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    metadata: file_metadata::MetadataCache,
     pub pending: library::Pending,
     pub scan_status: std::collections::BTreeMap<String, Value>,
     pub auditioning: Option<library::Source>,
@@ -72,13 +74,25 @@ pub fn preferences() -> Result<PathBuf> {
 }
 impl Workspace {
     pub fn new(prefs: PathBuf) -> Result<Self> {
+        Self::initialize(prefs, true)
+    }
+    /// Exports use project-owned media and must not start library maintenance.
+    pub fn for_export(prefs: PathBuf) -> Result<Self> {
+        Self::initialize(prefs, false)
+    }
+    fn initialize(prefs: PathBuf, index_libraries: bool) -> Result<Self> {
         fs::create_dir_all(&prefs).map_err(|e| e.to_string())?;
         let recents = match fs::read(prefs.join("recent.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Self {
+        let mut workspace = Self {
+            metadata: if index_libraries {
+                file_metadata::MetadataCache::new(&prefs)?
+            } else {
+                file_metadata::MetadataCache::idle()
+            },
             browser: None,
             last_library_view: None,
             pending: Default::default(),
@@ -94,7 +108,26 @@ impl Workspace {
             reload: false,
             selection: None,
             track: None,
-        })
+        };
+        if !index_libraries {
+            return Ok(workspace);
+        }
+        let catalog = workspace.catalog.clone();
+        for l in &catalog.libraries {
+            if l.file_stamps.is_none() {
+                if l.root.is_dir() {
+                    workspace.start_scan(&l.root)?;
+                }
+            } else {
+                workspace
+                    .metadata
+                    .schedule(catalog.clone(), l.id.clone(), false);
+            }
+        }
+        Ok(workspace)
+    }
+    pub(crate) fn library_work_pending(&self) -> bool {
+        !self.pending.is_empty() || self.metadata.jobs_pending > 0
     }
     fn recent_list(&mut self, list: Vec<Recent>) -> Result<()> {
         document::atomic(
@@ -296,6 +329,7 @@ pub(crate) enum MenuAction {
     RollAll(usize),
     HeaderLibraries(usize),
     LibraryRegister,
+    LibraryRefresh,
     SpliceFolder,
     OpenLibraryFolder(usize),
     SetFolderIncluded(usize),

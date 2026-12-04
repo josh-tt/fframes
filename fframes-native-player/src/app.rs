@@ -2662,7 +2662,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 .as_ref()
                 .filter(|w| {
                     let w = w.lock().unwrap();
-                    !w.pending.is_empty() || w.auditioning.is_some()
+                    w.library_work_pending() || w.auditioning.is_some()
                 })
                 .map(|_| now + Duration::from_millis(80))
         });

@@ -81,6 +81,15 @@ pub enum SessionCommand {
         track: Option<String>,
     },
     ListLibraries,
+    /// Read authored tags, technical properties, and independent analysis availability.
+    GetLibrarySampleMetadata {
+        library: String,
+        path: String,
+    },
+    /// Rescan a registered root and refresh changed file metadata.
+    RefreshLibrary {
+        library: String,
+    },
     /// Read the current folder, contents, target and effective folder memberships.
     GetLibraryBrowser,
     /// Show the Project or Libraries tab in the media pane.

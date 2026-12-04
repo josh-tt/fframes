@@ -204,8 +204,8 @@ fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
         println!("{}", s.path.display());
         return Ok(ExitCode::SUCCESS);
     }
-    let w = Arc::new(Mutex::new(Workspace::new(prefs.clone())?));
     if let Some(Action::Export { document, args }) = args.action {
+        let w = Arc::new(Mutex::new(Workspace::for_export(prefs.clone())?));
         let s = document::Loaded::open(&document)?;
         for r in s.doc.arrangement.tracks.iter().flat_map(|t| &t.regions) {
             let a = s.doc.assets.iter().find(|a| a.id == r.sample).unwrap();
@@ -233,6 +233,7 @@ fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
         .renderers(fframes_skia_renderer::cli::SkiaRenderers::default())
         .run());
     }
+    std::fs::create_dir_all(&prefs)?;
     let lock = std::fs::File::options()
         .create(true)
         .truncate(false)
@@ -259,6 +260,7 @@ fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
         }
         Err(e) => return Err(e.into()),
     }
+    let w = Arc::new(Mutex::new(Workspace::new(prefs.clone())?));
     if let Some(path) = args.document {
         w.lock().unwrap().open(document::Loaded::open(&path)?)?;
     }

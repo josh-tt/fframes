@@ -67,6 +67,7 @@ impl App<'_, '_> {
                 end,
             } => return studio.list_lanes(lane, at, start, end),
             GetProject
+            | GetLibrarySampleMetadata { .. }
             | ListLibraries
             | GetLibraryBrowser
             | GetLibraryPool { .. }
@@ -86,6 +87,7 @@ impl App<'_, '_> {
                 unreachable!()
             }
             GetProject
+            | GetLibrarySampleMetadata { .. }
             | ListLibraries
             | GetLibraryBrowser
             | GetLibraryPool { .. }
@@ -100,6 +102,7 @@ impl App<'_, '_> {
             | AuditionLibrarySample { .. }
             | SetRollMenu { .. }
             | RollRegions { .. }
+            | RefreshLibrary { .. }
             | RegisterLibrary { .. }
             | SetTrackRollSource { .. }
             | SetLibraryPool { .. }

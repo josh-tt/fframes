@@ -213,6 +213,7 @@ impl App<'_, '_> {
             let read = matches!(
                 cmd,
                 GetProject
+                    | GetLibrarySampleMetadata { .. }
                     | ListLibraries
                     | GetLibraryBrowser
                     | GetLibraryPool { .. }
@@ -254,6 +255,13 @@ impl App<'_, '_> {
                 drop(w);
                 self.start_roll(track, entire_track, region, None)?;
                 return Ok(json!({"preparing":true}));
+            }
+            GetLibrarySampleMetadata { library, path } => {
+                return w.library_sample_metadata(&Source { library, path });
+            }
+            RefreshLibrary { library } => {
+                let root = w.catalog.get(&library)?.root.clone();
+                created = Some(w.start_scan(&root)?);
             }
             RegisterLibrary { path } => {
                 created = Some(w.start_scan(&path)?);
@@ -537,7 +545,8 @@ impl App<'_, '_> {
                 .add_filter(
                     "Audio",
                     &[
-                        "wav", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "aac", "mp2", "pcm",
+                        "wav", "wave", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "aac",
+                        "mp2", "pcm",
                     ],
                 )
                 .pick_file()
@@ -725,6 +734,15 @@ impl App<'_, '_> {
                         _ => unreachable!(),
                     }
                 }
+                LibraryRefresh => host
+                    .lock()
+                    .unwrap()
+                    .browser
+                    .as_ref()
+                    .and_then(|b| b.location.as_ref())
+                    .map(|s| C::RefreshLibrary {
+                        library: s.library.clone(),
+                    }),
                 LibraryRegister => rfd::FileDialog::new()
                     .set_title("Register or rescan an audio library")
                     .pick_folder()

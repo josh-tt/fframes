@@ -145,6 +145,10 @@ In landscape Regions view, click a hit to select it. Shift-click, Command-click 
 
 The demo saves each completed edit to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
 
+## Library file metadata
+
+In Libraries, each sample row shows a short file summary. BPM and key here are embedded tags. Library rows report metadata progress. Open a library and choose **… → Refresh library** to update its index. The corresponding live actions are `refresh-library`, `list-libraries`, and `get-library-sample-metadata`. See [portable projects](PROJECTS.md#library-file-metadata) for field meanings.
+
 ## Project Media
 
 The landscape arrange view opens with a Project Media panel beside the picture. **Media**, immediately left of the arrange view buttons, toggles the panel. Click the panel or open Media to focus it. Up and Down highlight the previous or next file in catalog order in either layout. Enter opens Used in and Escape returns to the catalog. In Used in, Up and Down inspect adjacent files. The speaker toggle auditions each newly highlighted, available sample. These keys leave the song transport alone. Agents can perform the same navigation with `browse-project-media next` or `previous`, and read the highlighted sample and browser keyboard focus with `list-project-media`. Its list/grid buttons and independent scrolling work like the web media browser. Each sample shows its key, duration, sample rate and the names of its arrangement tracks. Unused files stay in the inventory. Missing references appear first, with their keys and track usage intact. The preview skips their unavailable audio. Restore the same filename in `Samples/` and reopen, or assign an available source through the region inspector. Export still rejects missing references.

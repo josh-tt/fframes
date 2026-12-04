@@ -200,7 +200,8 @@ fn registered_child_owns_search_tree_and_file_resolution() {
     let parent = w.register_library(&root).unwrap();
     let child = w.start_scan(&sub).unwrap();
     for _ in 0..200 {
-        if w.finish_scans() {
+        w.finish_scans();
+        if w.catalog.get(&child).is_ok() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -508,4 +509,113 @@ fn excluded_sample_cannot_be_rolled_or_reapproved_by_editing_the_document() {
     w.open(Loaded::open(&song).unwrap()).unwrap();
     assert_eq!(w.pool_info(None, None).unwrap()["approved"], false);
     assert!(w.roll(&track, true, &[]).is_err());
+}
+
+#[test]
+fn embedded_metadata_is_shared_searchable_and_independent_of_analysis() {
+    use fframes_native_player::projects::library::Source;
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pack = root.join("Pack");
+    fs::create_dir(&pack).unwrap();
+    let prefs = root.join("prefs");
+    let file = pack.join("hit.wav");
+    fn tagged(path: &Path, title: &str) {
+        wave(path, 24);
+        let mut b = fs::read(path).unwrap();
+        fn chunk(b: &mut Vec<u8>, k: &[u8], v: &[u8]) {
+            b.extend(k);
+            b.extend((v.len() as u32).to_le_bytes());
+            b.extend(v);
+            if v.len() % 2 == 1 {
+                b.push(0)
+            }
+        }
+        let mut info = b"INFO".to_vec();
+        chunk(&mut info, b"INAM", title.as_bytes());
+        chunk(&mut info, b"IKEY", b"metallic");
+        chunk(&mut b, b"LIST", &info);
+        let mut bw = vec![0; 602];
+        bw[256..262].copy_from_slice(b"Studio");
+        bw[338..346].copy_from_slice(&48000u64.to_le_bytes());
+        bw[346] = 1;
+        chunk(&mut b, b"bext", &bw);
+        let len = (b.len() - 8) as u32;
+        b[4..8].copy_from_slice(&len.to_le_bytes());
+        fs::write(path, b).unwrap();
+    }
+    fn settle(w: &mut Workspace, index: usize, count: usize) {
+        let now = Instant::now();
+        loop {
+            w.finish_scans();
+            let p = &w.list_libraries()["libraries"][index]["audio_file_metadata_progress"];
+            if p["total"] == count && p["pending"] == 0 {
+                break;
+            }
+            assert!(now.elapsed() < Duration::from_secs(5), "{p}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    tagged(&file, "Copper");
+    wave(&pack.join("untagged.wav"), 24);
+    fs::write(pack.join("broken.wav"), b"not audio").unwrap();
+    let mut w = Workspace::new(prefs.clone()).unwrap();
+    w.open(document::new_project(&root.join("song")).unwrap())
+        .unwrap();
+    let id = w.register_library(&pack).unwrap();
+    let source = |p: &str| Source {
+        library: id.clone(),
+        path: p.into(),
+    };
+    settle(&mut w, 0, 3);
+    let read = |w: &Workspace, p: &str| w.library_sample_metadata(&source(p)).unwrap();
+    let r = read(&w, "hit.wav");
+    assert_eq!(r["audio_file_metadata"]["tags"]["title"], "Copper");
+    assert_eq!(r["audio_file_metadata"]["tags"]["keywords"], "metallic");
+    assert_eq!(
+        r["audio_file_metadata"]["broadcast_wave"]["originator"],
+        "Studio"
+    );
+    assert_eq!(
+        r["audio_file_metadata"]["broadcast_wave"]["time_reference_samples"],
+        "48000"
+    );
+    assert_eq!(r["audio_file_properties"]["sample_rate_hz"], 8000);
+    assert_eq!(r["audio_file_properties"]["channels"], 1);
+    assert_eq!(r["audio_file_properties"]["duration_seconds"], 0.1);
+    assert_eq!(r["audio_file_analysis_status"], "not_implemented");
+    assert!(r["audio_file_analysis"].is_null());
+    assert_eq!(
+        read(&w, "untagged.wav")["audio_file_metadata_status"],
+        "ready"
+    );
+    assert_eq!(
+        read(&w, "broken.wav")["audio_file_metadata_status"],
+        "failed"
+    );
+    let results = w
+        .search_pool(None, Some(&[source("")]), "Copper", 0, 10)
+        .unwrap();
+    assert_eq!(results["total"], 1);
+    assert_eq!(results["audio_file_metadata_progress"]["failed"], 1);
+    // Reopening another song reads the cache even with the source drive offline.
+    drop(w);
+    fs::rename(&pack, root.join("detached")).unwrap();
+    let mut w = Workspace::new(prefs).unwrap();
+    w.open(document::new_project(&root.join("second")).unwrap())
+        .unwrap();
+    settle(&mut w, 0, 3);
+    assert_eq!(read(&w, "hit.wav"), r);
+    fs::rename(root.join("detached"), &pack).unwrap();
+    tagged(&file, "New title");
+    fs::remove_file(pack.join("broken.wav")).unwrap();
+    w.register_library(&pack).unwrap();
+    settle(&mut w, 0, 2);
+    assert_eq!(
+        read(&w, "hit.wav")["audio_file_metadata"]["tags"]["title"],
+        "New title"
+    );
+    assert!(w.library_sample_metadata(&source("broken.wav")).is_err());
+    assert_eq!(w.song().unwrap().doc.assets.len(), 0);
 }

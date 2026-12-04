@@ -41,3 +41,6 @@ pub mod wgpu_layer;
 
 #[cfg(feature = "exif")]
 pub use exif;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod audio_file_metadata;
