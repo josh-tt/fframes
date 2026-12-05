@@ -2390,8 +2390,8 @@ impl StudioLayout {
                 .views
                 .iter()
                 .filter(|_| model.has_custom_lanes())
-                .map(|v| transport_buttons::view_width(v.kind))
-                .sum::<f32>()
+                .count() as f32
+                * transport_buttons::VIEW_TAB_WIDTH
             + if model.has_custom_lanes() {
                 6. // TabsList has 3pt padding on both sides
             } else {
@@ -2423,7 +2423,7 @@ impl StudioLayout {
             .iter()
             .filter(|_| model.has_custom_lanes())
             .map(move |view| {
-                let width = transport_buttons::view_width(view.kind);
+                let width = transport_buttons::VIEW_TAB_WIDTH;
                 let rect = Rect::from_xywh(left, y + 1.5, width, 25.);
                 left += width;
                 (
@@ -3281,23 +3281,12 @@ impl StudioLayout {
                             .set_stroke_width(1.);
                         canvas.draw_rrect(shape, &border);
                     }
-                    let f = ui
-                        .medium
-                        .with_size(transport_buttons::VIEW_LABEL_SIZE)
-                        .unwrap();
-                    canvas.draw_str(
-                        label,
-                        (
-                            rect.center_x() - f.measure_str(label, None).0 / 2.,
-                            rect.center_y() + f.metrics().1.cap_height / 2.,
-                        ),
-                        &f,
-                        &Ink::paint(if active {
-                            TEXT
-                        } else {
-                            crate::controls::mix(Color::from_rgb(163, 163, 163), TEXT, hover)
-                        }),
-                    );
+                    let color = if active {
+                        TEXT
+                    } else {
+                        crate::controls::mix(Color::from_rgb(163, 163, 163), TEXT, hover)
+                    };
+                    transport_buttons::glyph(canvas, control, active, rect, 16., color);
                 } else {
                     transport_buttons::icon(
                         canvas,
@@ -5027,12 +5016,12 @@ mod tests {
         for width in [320., 800., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
             let buttons: Vec<_> = layout.lane_buttons(&model).collect();
-            let font = Controls::new()
-                .font(true, 1.)
-                .with_size(transport_buttons::VIEW_LABEL_SIZE)
-                .unwrap();
-            for (_, label, rect) in &buttons {
-                assert!(rect.width() >= font.measure_str(*label, None).0 + 12.);
+            for (mode, label, rect) in &buttons {
+                assert_eq!(rect.width(), transport_buttons::VIEW_TAB_WIDTH);
+                assert_eq!(
+                    Some(*label),
+                    transport_buttons::label(Control::LaneView(*mode))
+                );
             }
             for pair in buttons.windows(2) {
                 assert_eq!(pair[1].2.left - pair[0].2.right, 0.);
@@ -5245,7 +5234,7 @@ mod tests {
                 draw(&mut layout, &state, &modes, &scroll, 1., true)
             );
         }
-        // Render the labels, since hit testing alone cannot detect misplaced glyphs.
+        // Check that the icon itself is visible inside each tab, excluding its border.
         let mut radio_model = studio();
         for kind in [TimelineViewMode::Regions, TimelineViewMode::Stems] {
             radio_model.views.push(LaneView {
@@ -5272,14 +5261,14 @@ mod tests {
                     assert_eq!(fill, 41, "idle tab shows the shared strip");
                 }
                 let mut ink_pixels = 0;
-                for y in rect.top.ceil() as usize..rect.bottom as usize {
-                    for x in rect.left.ceil() as usize..rect.right as usize {
-                        if pixels[(y * 800 + x) * 4] > 130 {
+                for y in rect.center_y() as usize - 8..rect.center_y() as usize + 8 {
+                    for x in rect.center_x() as usize - 8..rect.center_x() as usize + 8 {
+                        if pixels[(y * 800 + x) * 4] > fill + 35 {
                             ink_pixels += 1;
                         }
                     }
                 }
-                assert!(ink_pixels > 12, "label must be visible inside its button");
+                assert!(ink_pixels > 12, "{kind:?} icon must be visible inside its tab");
             }
             radio_model.cycle_lane_view();
         }

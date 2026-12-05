@@ -4,10 +4,11 @@ use fframes_skia_renderer::skia_safe::{PaintCap, PaintJoin, PaintStyle};
 use std::cell::LazyCell;
 pub(crate) const IDLE_FILL: Color = SURFACE;
 thread_local! {
-    static ICONS: LazyCell<[Path;7]> = LazyCell::new(|| [
+    static ICONS: LazyCell<[Path;11]> = LazyCell::new(|| [
         include_str!("lucide/folder.path"),include_str!("lucide/panel-right.path"),
         include_str!("lucide/message-square.path"),include_str!("lucide/repeat-2.path"),
         include_str!("lucide/expand.path"),include_str!("lucide/maximize.path"),include_str!("lucide/minimize.path"),
+        include_str!("lucide/layout-panel-top.path"),include_str!("lucide/rows-3.path"),include_str!("lucide/chart-no-axes-gantt.path"),include_str!("lucide/audio-lines.path"),
     ].map(|d|Path::from_svg(d).expect("valid Lucide geometry")));
 }
 pub(crate) fn icon(
@@ -54,6 +55,12 @@ pub(crate) fn glyph(canvas: &Canvas, c: Control, on: bool, r: Rect, size: f32, c
         Control::Focus => 4,
         Control::Fullscreen if on => 6,
         Control::Fullscreen => 5,
+        Control::LaneView(mode) => match mode {
+            TimelineViewMode::Regions => 7,
+            TimelineViewMode::Tracks => 8,
+            TimelineViewMode::PackedLanes => 9,
+            TimelineViewMode::Stems => 10,
+        },
         _ => return,
     };
     canvas.save();
@@ -83,21 +90,4 @@ pub(crate) fn label(c: Control) -> Option<&'static str> {
     })
 }
 
-// Default horizontal Tabs trigger: text-sm, px-1.5 and a transparent border.
-// Measure each static label once so rendering and hit testing use identical bounds.
-pub(super) const VIEW_LABEL_SIZE: f32 = 14.;
-const VIEW_MODES: [TimelineViewMode; 4] = [
-    TimelineViewMode::Regions,
-    TimelineViewMode::Tracks,
-    TimelineViewMode::Stems,
-    TimelineViewMode::PackedLanes,
-];
-pub(super) fn view_width(mode: TimelineViewMode) -> f32 {
-    thread_local! {
-        static WIDTHS: [f32;4] = {
-            let font = Controls::new().font(true, 1.).with_size(VIEW_LABEL_SIZE).unwrap();
-            VIEW_MODES.map(|m| font.measure_str(label(Control::LaneView(m)).unwrap(), None).0.ceil() + 14.)
-        };
-    }
-    WIDTHS.with(|w| w[VIEW_MODES.iter().position(|v| *v == mode).unwrap()])
-}
+pub(super) const VIEW_TAB_WIDTH: f32 = 28.;
