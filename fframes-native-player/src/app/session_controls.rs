@@ -10,6 +10,7 @@ impl App<'_, '_> {
         if matches!(
             command,
             GetAgentChat
+                | ListAgentTurnRegions { .. }
                 | AgentMediaCitation { .. }
                 | SearchAgentLibraryFolders { .. }
                 | SetAgentComposer { .. }
@@ -107,6 +108,7 @@ impl App<'_, '_> {
         }
         match command {
             GetAgentChat
+            | ListAgentTurnRegions { .. }
             | AgentMediaCitation { .. }
             | SearchAgentLibraryFolders { .. }
             | SetAgentComposer { .. }

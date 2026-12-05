@@ -365,3 +365,22 @@ test("sample chips resolve tool identity, pin details and never audition on open
   expect(await page.evaluate(()=>window.calls.filter(x=>["project","audition"].includes(x.action)).map(x=>[x.token,x.action]))).toEqual([[b,"audition"],[b,"project"]]);
   await expect(page.getByRole("button",{name:"Unknown.wav"})).toHaveCount(0);
 });
+
+test("changed regions disclose ten at a time and locate the selected hit", async({page})=>{
+  await page.addInitScript(()=>{
+    window.calls=[];window.rows=Array.from({length:23},(_,i)=>({id:"kick"+i,available:i!==22,track:"Kick 2",sample:"Kick.wav",start_seconds:284.564+i,group:i<3?"Added":"Muted"}));
+    window.ipc={postMessage(raw){const c=JSON.parse(raw);window.calls.push(c);if(c.command==="list_agent_turn_regions")queueMicrotask(()=>window.dispatchEvent(new CustomEvent("turn-regions",{detail:[c.turn,{rows:window.rows}]})))}};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  await page.evaluate(()=>window.agentState({history:{turns:[{id:"k",status:"complete",provider:"codex",text:"edit kicks",answer:"Done",affected:window.rows.map(r=>r.id),activity:[],refs:{selected:[],tracks:{}}}]}}));
+  const trigger=page.getByRole("button",{name:"Changed 23 regions"});
+  await expect(trigger).toHaveAttribute("aria-expanded","false");await trigger.press("Enter");
+  const hits=page.getByRole("button",{name:/Kick 2 · Kick.wav/});
+  await expect(hits).toHaveCount(10);await expect(page.getByText("Added · 3")).toBeVisible();
+  await expect(page.getByText("Muted · 20")).toBeVisible();await hits.first().press("Enter");
+  expect(await page.evaluate(()=>window.calls.filter(c=>c.command==="reveal_region"))).toEqual([{command:"reveal_region",id:"kick0",locate:true}]);
+  await page.getByRole("button",{name:"Show 10 more"}).click();await expect(hits).toHaveCount(20);
+  await page.getByRole("button",{name:"Show 3 more"}).click();await expect(page.getByRole("button",{name:"Region unavailable"})).toBeDisabled();
+  await trigger.click();await trigger.click();await expect(hits).toHaveCount(10);
+});

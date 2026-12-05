@@ -140,6 +140,43 @@ impl App<'_, '_> {
                 };
                 return self.session_command(command);
             }
+            ListAgentTurnRegions { turn } => {
+                let turn = chat
+                    .history
+                    .turns
+                    .iter()
+                    .find(|t| t.id == turn && t.status == "complete")
+                    .ok_or("Unknown completed Agent turn")?;
+                let w = studio
+                    .workspace
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .lock()
+                    .unwrap();
+                let names: std::collections::HashMap<_, _> = w
+                    .song()?
+                    .doc
+                    .assets
+                    .iter()
+                    .map(|a| (a.id.as_str(), a.name.as_str()))
+                    .collect();
+                let mut rows = Vec::new();
+                let mut missing = turn.affected.clone();
+                for (i, t) in studio.arrangement.tracks.iter().enumerate() {
+                    for r in &t.regions {
+                        if !missing.remove(&r.id) {
+                            continue;
+                        }
+                        rows.push(json!({"id":r.id,"group":turn.region_changes.get(&r.id).map(String::as_str).unwrap_or("Changed"),
+                            "track":format!("A{} {}",i+1,t.name),"sample":names.get(r.sample.as_str()).copied().unwrap_or(&r.sample),
+                            "start_seconds":r.start,"position":studio.arrangement.music.map(|m|m.position(r.start)), "available":true}));
+                    }
+                }
+                for id in missing {
+                    rows.push(json!({"id":id,"group":turn.region_changes.get(&id).map(String::as_str).unwrap_or("Changed"),"available":false}));
+                }
+                return Ok(json!({"rows":rows}));
+            }
             GetAgentChat => (),
             SetAgentComposer {
                 provider,
@@ -352,7 +389,9 @@ impl App<'_, '_> {
                             .lock()
                             .unwrap()
                             .mark_agent_edit(run.id.clone());
-                        chat.history.turns[i].affected = draft.affected.clone();
+                        let groups = draft.region_change_groups();
+                        chat.history.turns[i].affected = groups.keys().cloned().collect();
+                        chat.history.turns[i].region_changes = groups;
                     }
                     if draft.selection_changed && !draft.structural_edit {
                         let s = &mut self.config.studio;
@@ -528,6 +567,15 @@ impl App<'_, '_> {
                         }
                         continue;
                     }
+                    if let SessionCommand::ListAgentTurnRegions { ref turn } = c {
+                        let key = json!(turn);
+                        let result = self.agent_command(c).unwrap_or_else(|e| json!({"error":e}));
+                        #[cfg(any(target_os = "macos", windows))]
+                        if let Some(web) = &self.agent.web {
+                            let _=web.evaluate_script(&format!("window.dispatchEvent(new CustomEvent('turn-regions',{{detail:[{key},{result}]}}))"));
+                        }
+                        continue;
+                    }
                     if let SessionCommand::AgentMediaCitation {
                         ref turn,
                         ref token,
@@ -548,7 +596,10 @@ impl App<'_, '_> {
                         SessionCommand::SendAgentMessage { .. }
                             | SessionCommand::EditQueuedAgentMessage { .. }
                     );
-                    let result = if matches!(c, SessionCommand::Seek { .. }) {
+                    let result = if matches!(
+                        c,
+                        SessionCommand::Seek { .. } | SessionCommand::RevealRegion { .. }
+                    ) {
                         self.session_command(c)
                     } else {
                         self.agent_command(c)

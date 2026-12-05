@@ -65,6 +65,10 @@ pub enum RegionSelectionMode {
 pub enum SessionCommand {
     /// Read project conversation, queue, and currently undoable agent turn.
     GetAgentChat,
+    /// List regions affected by a completed Agent turn, with their current locations.
+    ListAgentTurnRegions {
+        turn: String,
+    },
     /// Inspect or act on a media reference issued by a tool in this chat turn.
     AgentMediaCitation {
         turn: String,

@@ -92,6 +92,48 @@ function TraceSection({ title, children, defaultOpen, status, icon: Icon = Activ
     </Trace>
   );
 }
+function ChangedRegions({turn, undo}) {
+  const [open,setOpen]=useState(false), [limit,setLimit]=useState(10), [result,setResult]=useState(null);
+  useEffect(()=>{
+    if (!open) return;
+    const receive=({detail:[id,data]})=>{if(id===turn.id)setResult(data)};
+    window.addEventListener("turn-regions",receive);
+    send("list_agent_turn_regions",{turn:turn.id});
+    return ()=>window.removeEventListener("turn-regions",receive);
+  },[open,turn.id,undo]);
+  const rows=result?.rows||[];
+  const groups=new Map();
+  for(const row of rows) {
+    if(!groups.has(row.group)) groups.set(row.group,[]);
+    groups.get(row.group).push(row);
+  }
+  let remaining=limit;
+  return <Trace><TraceCollapsible open={open} onOpenChange={next=>{setOpen(next);setLimit(10);setResult(null)}}>
+    <TraceCollapsibleTrigger><TraceLine><TraceTitle>Changed {turn.affected.length} {turn.affected.length===1?"region":"regions"}</TraceTitle></TraceLine></TraceCollapsibleTrigger>
+    <TraceCollapsibleContent><Trace>
+      {!result && <span>Loading regions…</span>}
+      {result?.error && <span role="alert">{result.error}</span>}
+      {[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([group,items])=>{
+        const visible=items.sort((a,b)=>(a.start_seconds??Infinity)-(b.start_seconds??Infinity)).slice(0,remaining);
+        remaining-=visible.length;
+        return visible.length>0 && <div key={group}>
+          <div className="text-xs font-medium text-muted-foreground">{group} · {items.length}</div>
+          {visible.map(r=>{
+            const ms=Math.round((r.start_seconds||0)*1000);
+            const time=Math.floor(ms/60000)+":"+String(Math.floor(ms/1000)%60).padStart(2,"0")+"."+String(ms%1000).padStart(3,"0");
+            return <button key={r.id} type="button" disabled={!r.available}
+              className="block w-full min-w-0 rounded-sm text-left hover:bg-muted focus-visible:outline-ring disabled:opacity-50"
+              onClick={()=>send("reveal_region",{id:r.id,locate:true})}>
+              <TraceLine><TraceTitle className="min-w-0 truncate" title={r.available?r.track+" · "+r.sample:undefined}>{r.available?r.track+" · "+r.sample:"Region unavailable"}</TraceTitle>
+              {r.available && <span className="ml-auto shrink-0 text-xs tabular-nums">{time}</span>}</TraceLine>
+            </button>
+          })}
+        </div>
+      })}
+      {limit<rows.length && <Button size="xs" variant="ghost" className="self-start" onClick={()=>setLimit(n=>n+10)}>Show {Math.min(10,rows.length-limit)} more</Button>}
+    </Trace></TraceCollapsibleContent>
+  </TraceCollapsible></Trace>;
+}
 const replyElements = [
   "p",
   "em",
@@ -440,11 +482,7 @@ function App() {
                       <Reply turn={t} running={t.status === "running"} text={t.answer} />
                     ))}
 
-                  {t.affected.length > 0 && (
-                    <small className="text-xs text-muted-foreground">
-                      Changed {t.affected.length} regions
-                    </small>
-                  )}
+                  {t.affected.length > 0 && <ChangedRegions turn={t} undo={s.undo}/>}
                   <MessageFooter className="gap-2 px-0">
                     {t.plan && t.status === "complete" && (
                       <Button

@@ -306,3 +306,18 @@ fn tool_citations_keep_duplicate_names_and_asset_origins_distinct() {
     d.cite_result("list_library_folders", &mut folders);
     assert!(d.citations[&token(&folders[0])].folder);
 }
+
+#[test]
+fn region_change_group_is_the_committed_difference() {
+    let mut d = Draft::new(song(), 5., false);
+    let mut hit = d.song.tracks[1].regions[0].clone();
+    hit.id = "new".into();
+    hit.mix.gain_db = -2.;
+    d.song.tracks[1].regions.push(hit);
+    d.song.tracks[0].regions[0].mix.muted = true;
+    d.affected = ["s", "k1", "new"].map(str::to_owned).into();
+    let groups = d.region_change_groups();
+    assert_eq!(groups["s"], "Muted");
+    assert_eq!(groups["new"], "Added");
+    assert!(!groups.contains_key("k1"));
+}

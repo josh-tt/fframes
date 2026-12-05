@@ -213,6 +213,7 @@ impl App<'_, '_> {
             let read = matches!(
                 cmd,
                 GetAgentChat
+                    | ListAgentTurnRegions { .. }
                     | SearchAgentLibraryFolders { .. }
                     | GetProject
                     | GetLibrarySampleMetadata { .. }

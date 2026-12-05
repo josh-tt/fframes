@@ -97,6 +97,8 @@ pub struct Turn {
     pub answer: String,
     pub activity: Vec<String>,
     pub affected: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub region_changes: BTreeMap<String, String>,
 }
 // Only used to detect changes between a plan and its implementation, never as an identity.
 pub fn fingerprint(song: &SampleArrangement) -> String {
@@ -195,6 +197,7 @@ impl Chat {
         }
         self.history.turns.push(Turn {
             citations: Default::default(),
+            region_changes: Default::default(),
             started_at_ms: None,
             elapsed_ms: None,
             id: id(),

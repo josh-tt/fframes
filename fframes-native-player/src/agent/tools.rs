@@ -429,6 +429,70 @@ impl Draft {
         self.affected.extend(ids.iter().cloned());
         Ok(json!({"region_ids":ids}))
     }
+    pub fn region_change_groups(&self) -> std::collections::BTreeMap<String, String> {
+        let index = |song: &SampleArrangement| {
+            song.tracks
+                .iter()
+                .flat_map(|t| {
+                    t.regions
+                        .iter()
+                        .filter(|r| self.affected.contains(&r.id))
+                        .map(|r| (r.id.clone(), (t.id.clone(), json!(r))))
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = index(&self.base);
+        let after = index(&self.song);
+        self.affected
+            .iter()
+            .filter_map(|id| {
+                let group = match (before.get(id), after.get(id)) {
+                    (None, Some(_)) => "Added",
+                    (Some(_), None) => "Removed",
+                    (Some((old_track, a)), Some((track, b))) => {
+                        if a == b && old_track == track {
+                            return None;
+                        }
+                        if a["mix"]["muted"] != b["mix"]["muted"] {
+                            if b["mix"]["muted"] == true {
+                                "Muted"
+                            } else {
+                                "Unmuted"
+                            }
+                        } else if a["sample"] != b["sample"] {
+                            "Sample replaced"
+                        } else if old_track != track || a["start"] != b["start"] {
+                            "Moved"
+                        } else if a["duration"] != b["duration"] {
+                            "Resized"
+                        } else {
+                            let x = &a["mix"];
+                            let y = &b["mix"];
+                            let keys: Vec<_> = y
+                                .as_object()?
+                                .keys()
+                                .filter(|k| x[*k] != y[*k])
+                                .map(String::as_str)
+                                .collect();
+                            match keys.as_slice() {
+                                ["gain_db"] => "Gain changed",
+                                ["pan"] => "Pan changed",
+                                ["effects"] => "Effects changed",
+                                ["rate"] => "Rate changed",
+                                keys if keys.iter().all(|k| k.starts_with("fade_")) => {
+                                    "Fades changed"
+                                }
+                                _ => "Edited",
+                            }
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((id.clone(), group.to_owned()))
+            })
+            .collect()
+    }
+
     pub fn changes(&self, live: &SampleArrangement) -> Result<Vec<RegionPosition>, String> {
         if let Some((name, reason)) = self.rejected_sections.iter().next() {
             return Err(format!(
