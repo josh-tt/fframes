@@ -223,7 +223,12 @@ impl App<'_, '_> {
                     .history
                     .turns
                     .iter()
-                    .find(|t| t.id == id && t.plan && t.status == "complete")
+                    .find(|t| {
+                        t.id == id
+                            && t.plan
+                            && t.region_list_from.is_none()
+                            && t.status == "complete"
+                    })
                     .ok_or("No completed plan")?
                     .clone();
                 if t.plan_base.as_ref() != Some(&crate::agent::fingerprint(&studio.arrangement)) {

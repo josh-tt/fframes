@@ -321,3 +321,37 @@ fn region_change_group_is_the_committed_difference() {
     assert_eq!(groups["new"], "Added");
     assert!(!groups.contains_key("k1"));
 }
+
+#[test]
+fn region_list_followup_reuses_last_edit_only_for_a_standalone_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut chat = Chat::open(dir.path().join("chat.json")).unwrap();
+    chat.enqueue(
+        "edit".into(),
+        "codex".into(),
+        String::new(),
+        false,
+        References::default(),
+    )
+    .unwrap();
+    let edit = &mut chat.history.turns[0];
+    edit.status = "complete".into();
+    edit.affected = (0..6).map(|i| i.to_string()).collect();
+    for text in [
+        "show me the six changed regions",
+        "List the 6 changed regions.",
+        "Could you show me the regions you changed?",
+    ] {
+        assert_eq!(
+            region_list_source(text, &chat.history.turns).unwrap().id,
+            chat.history.turns[0].id
+        );
+    }
+    for text in [
+        "show me the seven changed regions",
+        "show me the changed regions as a table",
+        "show me the six changed regions and mute them",
+    ] {
+        assert!(region_list_source(text, &chat.history.turns).is_none());
+    }
+}

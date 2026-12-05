@@ -399,3 +399,16 @@ test("Targets only lists captured inputs, independently of changed regions",asyn
   await expect(page.getByText("Library · Drums")).toBeVisible();await expect(page.getByText("Cycle · 1–2 s")).toBeVisible();
   await update({selected:["r"],tracks:{}});await expect(page.getByText("1 selected region")).toBeVisible();
 });
+
+test("region-list reply expands original edit in Plan without an Implement action",async({page})=>{
+  await page.addInitScript(()=>{window.calls=[];window.ipc={postMessage:s=>{const c=JSON.parse(s);window.calls.push(c);if(c.command==="list_agent_turn_regions")queueMicrotask(()=>window.dispatchEvent(new CustomEvent("turn-regions",{detail:[c.turn,{rows:[{id:"kick",track:"Kick 2",sample:"Sine Kick.wav",available:true,group:"Added",start_seconds:284.564}]}]})))}}});
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);await page.waitForFunction(()=>typeof window.agentState==="function");
+  await page.evaluate(()=>{const base={status:"complete",refs:{},activity:[],provider:"codex"};
+    window.agentState({history:{turns:[{...base,id:"edit",text:"add kick",answer:"Added",affected:["kick"]},{...base,id:"show",text:"show the changed regions",plan:true,region_list_from:"edit",affected:[],answer:"Showing one region."}]}})});
+  const replies=page.getByRole("article");
+  await expect(replies.first().getByRole("button",{name:"Changed 1 region"})).toHaveAttribute("aria-expanded","false");
+  await expect(replies.last().getByRole("button",{name:"Changed 1 region"})).toHaveAttribute("aria-expanded","true");
+  await expect(replies.last().getByRole("button",{name:"Implement"})).toHaveCount(0);
+  await replies.last().getByRole("button",{name:/Sine Kick.wav/}).click();
+  expect(await page.evaluate(()=>window.calls.filter(c=>c.command==="list_agent_turn_regions"||c.command==="reveal_region"))).toEqual([{command:"list_agent_turn_regions",turn:"edit"},{command:"reveal_region",id:"kick",locate:true}]);
+});

@@ -79,6 +79,9 @@ impl References {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Turn {
+    /// Read-only reply displaying the original edit's live region list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_list_from: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub citations: BTreeMap<String, Citation>,
     #[serde(default)]
@@ -100,6 +103,53 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub region_changes: BTreeMap<String, String>,
 }
+// Handle standalone display requests locally. Compound edits, explicit table requests,
+// ambiguous counts and other conversation continue through the usual provider.
+fn region_list_source<'a>(message: &str, history: &'a [Turn]) -> Option<&'a Turn> {
+    let normalized = message
+        .trim()
+        .trim_end_matches(['.', '?', '!'])
+        .to_ascii_lowercase();
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    let mut w = words.as_slice();
+    w = w.strip_prefix(&["please"]).unwrap_or(w);
+    w = w
+        .strip_prefix(&["can", "you"])
+        .or_else(|| w.strip_prefix(&["could", "you"]))
+        .unwrap_or(w);
+    w = w
+        .strip_prefix(&["show"])
+        .or_else(|| w.strip_prefix(&["list"]))?;
+    w = w.strip_prefix(&["me"]).unwrap_or(w);
+    if matches!(w.first(), Some(&"the" | &"those" | &"these")) {
+        w = &w[1..];
+    }
+    w = w.strip_suffix(&["please"]).unwrap_or(w);
+    let count = w
+        .strip_suffix(&["changed", "regions"])
+        .or_else(|| w.strip_suffix(&["changed", "region"]))
+        .or_else(|| w.strip_suffix(&["regions", "you", "changed"]))?;
+    let source = history
+        .iter()
+        .rev()
+        .find(|t| t.status == "complete" && !t.affected.is_empty())?;
+    match count {
+        [] => Some(source),
+        [word] => {
+            let n = word.parse::<usize>().ok().or_else(|| {
+                [
+                    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                    "ten", "eleven", "twelve",
+                ]
+                .iter()
+                .position(|s| s == word)
+            })?;
+            (n == source.affected.len()).then_some(source)
+        }
+        _ => None,
+    }
+}
+
 // Only used to detect changes between a plan and its implementation, never as an identity.
 pub fn fingerprint(song: &SampleArrangement) -> String {
     use std::hash::{DefaultHasher, Hasher};
@@ -196,6 +246,7 @@ impl Chat {
             return Err("Choose Codex or Claude".into());
         }
         self.history.turns.push(Turn {
+            region_list_from: None,
             citations: Default::default(),
             region_changes: Default::default(),
             started_at_ms: None,
@@ -231,6 +282,18 @@ impl Chat {
             return Ok(());
         };
         let t = &self.history.turns[i];
+        if let Some(source) = region_list_source(&t.text, &self.history.turns[..i]) {
+            let (source_id, n) = (source.id.clone(), source.affected.len());
+            let reply = &mut self.history.turns[i];
+            reply.region_list_from = Some(source_id);
+            reply.answer = format!(
+                "Showing {} changed {} from the previous edit.",
+                n,
+                if n == 1 { "region" } else { "regions" }
+            );
+            reply.status = "complete".into();
+            return self.save();
+        }
         for id in t.refs.tracks.values() {
             if !song.tracks.iter().any(|s| &s.id == id) {
                 return Err("Referenced track no longer exists".into());

@@ -105,8 +105,11 @@ function TurnTargets({refs}) {
     {cycle && <div>Cycle · {cycle.start_seconds}–{cycle.end_seconds} s</div>}
   </TraceSection>;
 }
-function ChangedRegions({turn, undo}) {
-  const [open,setOpen]=useState(false), [limit,setLimit]=useState(10), [result,setResult]=useState(null);
+function ReferencedRegions({source,undo}) {
+  return source ? <ChangedRegions turn={source} undo={undo} defaultOpen/> : <small>Original edit unavailable.</small>;
+}
+function ChangedRegions({turn, undo, defaultOpen=false}) {
+  const [open,setOpen]=useState(defaultOpen), [limit,setLimit]=useState(10), [result,setResult]=useState(null);
   useEffect(()=>{
     if (!open) return;
     const receive=({detail:[id,data]})=>{if(id===turn.id)setResult(data)};
@@ -447,8 +450,8 @@ function App() {
                 <MessageContent className="gap-3">
                   <TurnTargets refs={t.refs}/>
                   <small className="text-xs text-muted-foreground">
-                    {t.provider === "codex" ? "Codex" : "Claude"}
-                    {t.plan ? " · Plan" : ""}{t.status !== "complete" && t.status !== "running" ? " · " + t.status : ""}
+                    {t.region_list_from ? "Arrange" : t.provider === "codex" ? "Codex" : "Claude"}
+                    {t.plan && !t.region_list_from ? " · Plan" : ""}{t.status !== "complete" && t.status !== "running" ? " · " + t.status : ""}
                   </small>
                   {t.status === "failed" && (
                     <div role="alert">Turn failed. {t.activity.at(-1)}</div>
@@ -467,7 +470,7 @@ function App() {
                       ))}
                     </TraceSection>
                   )}
-                  {(t.status === "complete" || (t.plan && t.status === "running")) && t.answer &&
+                  {(t.status === "complete" || (t.plan && t.status === "running")) && !t.region_list_from && t.answer &&
                     (t.plan ? (
                       <TraceSection title="Plan" icon={Route} defaultOpen>
                         <Reply turn={t}
@@ -479,9 +482,10 @@ function App() {
                       <Reply turn={t} running={t.status === "running"} text={t.answer} />
                     ))}
 
+                  {t.region_list_from && <ReferencedRegions source={turns.find(v=>v.id===t.region_list_from)} undo={s.undo}/>}
                   {t.affected.length > 0 && <ChangedRegions turn={t} undo={s.undo}/>}
                   <MessageFooter className="gap-2 px-0">
-                    {t.plan && t.status === "complete" && (
+                    {t.plan && !t.region_list_from && t.status === "complete" && (
                       <Button
                         variant="outline"
                         size="sm"
