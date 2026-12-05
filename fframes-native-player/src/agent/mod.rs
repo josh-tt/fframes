@@ -3,6 +3,7 @@ mod citations;
 pub mod provider;
 pub(crate) mod region_search;
 pub use citations::Citation;
+mod reads;
 mod tools;
 use crate::projects::document::{atomic, id};
 use fframes::SampleArrangement;
@@ -321,7 +322,7 @@ impl Chat {
         {
             return Err("The song changed since this plan. Ask for an updated plan.".into());
         }
-        let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"user":t.text,"assistant":t.answer,"citations":t.citations,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
+        let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"turn_id":t.id,"user":t.text,"assistant":t.answer,"citations":t.citations,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
         let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements. When naming a sample or library folder in your reply, insert the exact citation token from its tool result in place of the filename. The app displays its name.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
         if t.plan {
             input["edit_mode_tools"] = json!(Draft::edit_catalog());
@@ -330,6 +331,11 @@ impl Chat {
             );
         }
         let mut draft = Draft::new(song.clone(), duration, t.plan);
+        draft.last_changed_turn = self.history.turns[..i]
+            .iter()
+            .rev()
+            .find(|t| t.status == "complete" && !t.affected.is_empty())
+            .map(|t| t.id.clone());
         draft.citation_turn = i + 1;
         for previous in self.history.turns[..i]
             .iter()

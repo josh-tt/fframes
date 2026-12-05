@@ -24,6 +24,52 @@ async function main() {
   fs.writeFileSync(path.join(root, mode+".json"), JSON.stringify(tools));
   const call = (name, args) => rpc("tools/call", {name, arguments:args});
   const args = JSON.parse(fs.readFileSync(path.join(root, "mute.json"), "utf8"));
+  const expected = JSON.parse(fs.readFileSync(path.join(root, "expected.json"), "utf8"));
+  const get = async (name, args = {}) => {
+    const r = await call(name, args);
+    assert(!r.isError, name + ": " + r.content[0].text);
+    return JSON.parse(r.content[0].text);
+  };
+  const observed = async (name, args) => {
+    const r = await get(name, args);
+    assert(r.captured_at_unix_ms > 0);
+    return r.value;
+  };
+  assert.equal((await get("get_song")).project.id, "mute-test");
+  const assets = await get("list_project_assets");
+  assert.equal(assets.length, 2);
+  assert.equal(assets.find(a=>a.asset_id==="offline").missing,true);
+  assert.deepEqual(assets.find(a=>a.asset_id==="asset").used_by,[{track_id:"track",name:"Kick",region_count:6}]);
+  assert.deepEqual((await observed("list_agent_turn_regions")).rows,expected.rows);
+  assert.equal(expected.rows.length,6);
+  assert.equal((await observed("list_agent_turn_regions",{turn_id:"older"})).rows[0].available,false);
+  assert.deepEqual(await observed("get_visible_arrangement"),expected.visible);
+  assert.deepEqual(await observed("get_track_string_info",{track_id:"track"}),expected.string);
+  assert.deepEqual(await observed("list_lanes",{at:0}),expected.lanes);
+  assert.equal((await observed("get_session_state")).playhead_seconds,0);
+  const context=await observed("get_library_browser");
+  assert.equal(context.browser.location.path,"Approved");
+  assert.equal((await get("get_track_roll_source",{track_id:"track"})).roll_source,"assigned-pool");
+  assert((await get("get_region_properties",{regions:["hit","untouched"]})).rows.some(r=>r.label==="Start s" && r.value==="Mixed"));
+  assert((await get("get_library_analysis_capabilities")).families.pitch);
+  const libs=await get("list_libraries");
+  assert.equal(libs.libraries.find(l=>l.id===expected.library).indexed_files,3);
+  const found=await get("search_library_samples",{query:"kick"});
+  assert.equal(found.total,2);
+  const {library,path:candidate}=found.results[1];
+  const source={library,path:candidate};
+  for(const [tool,key] of [["get_library_sample_metadata","audio_file_metadata"],["get_library_sample_analysis","audio_file_analysis"]]){
+    const detail=await get(tool,{source});
+    assert.deepEqual(detail.origin,source);
+    assert.equal(detail[key+"_status"],"ready");
+    assert(Object.hasOwn(detail,key));
+    assert(!Object.hasOwn(detail,key==="audio_file_analysis"?"audio_file_metadata":"audio_file_analysis"));
+    assert((await call(tool,{source:{library,path:"private.wav"}})).isError);
+  }
+  if(input.request.startsWith("Read the project")){
+    console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Read the project."}}));
+    return;
+  }
   const read = async () => {
     const r = await call("list_regions", {regions:args.regions});
     assert(!r.isError, r.content[0].text);

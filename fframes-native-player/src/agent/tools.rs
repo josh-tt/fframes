@@ -8,6 +8,7 @@ pub struct Draft {
     pub citations: std::collections::BTreeMap<String, super::Citation>,
     pub(crate) media: Option<crate::projects::agent_media::MediaDraft>,
     pub(crate) media_edit: bool,
+    pub(super) last_changed_turn: Option<String>,
     clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub selected: BTreeSet<String>,
     pub cycle: Option<std::ops::Range<f64>>,
@@ -29,6 +30,7 @@ impl Draft {
             citations: Default::default(),
             media: None,
             media_edit: false,
+            last_changed_turn: None,
             clipboard: None,
             selected: Default::default(),
             cycle: None,
@@ -58,7 +60,7 @@ impl Draft {
         let mut v = vec![
             tool(
                 "get_song",
-                "Read track IDs, section starts, tempo, and track mute/solo/lock",
+                "Read project identity, draft duration, track IDs, section starts, tempo and track flags",
                 json!({}),
                 json!([]),
             ),
@@ -76,12 +78,44 @@ impl Draft {
         v.push(tool("search_library_samples","Search the song pool by default. An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. Empty query lists eligible samples.",json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
         v.push(tool(
             "list_project_assets",
-            "List project sample IDs and names, including staged imports.",
+            "List project sample IDs, file availability, and usage by draft track, including staged imports.",
             json!({}),
             json!([]),
         ));
         v.push(tool("get_project_asset_analysis","Read cached signal measurements for the exact project asset's indexed library source. Returns whole-file families and pitch confidence/coverage when available; supply slice for one zero-based hit. Null pitch means no reliable estimate.",json!({"asset_id":string,"slice":{"type":"integer","minimum":0}}),json!(["asset_id"])));
         v.push(tool("get_project_asset_metadata","Read embedded file metadata and technical properties for the exact project asset's indexed library source. Separate from measured audio analysis.",json!({"asset_id":string}),json!(["asset_id"])));
+        v.push(tool(
+            "get_library_analysis_capabilities",
+            "List supported analysis families, descriptors and scopes.",
+            json!({}),
+            json!([]),
+        ));
+        v.push(tool("get_library_sample_analysis","Read cached measurements of an approved library candidate before import. Use the search result identity and the same track scope. Default is a whole-file summary.",json!({"source":source,"track_id":string,"slice":{"type":"integer","minimum":0}}),json!(["source"])));
+        v.push(tool("get_library_sample_metadata","Read authored file metadata for an approved candidate before import. Use its search result identity and the same track scope.",json!({"source":source,"track_id":string}),json!(["source"])));
+        v.push(tool("list_libraries","List registered library IDs, names, online status and scan progress. Discovery does not grant sample access.",json!({}),json!([])));
+        v.push(tool("get_library_browser","Read timestamped library location, layout and assignment target. Browsing does not grant access.",json!({}),json!([])));
+        v.push(tool(
+            "get_track_roll_source",
+            "Read the effective Roll source of a track by ID.",
+            json!({"track_id":string}),
+            json!(["track_id"]),
+        ));
+        v.push(tool("get_region_properties","Read draft inspector rows, mixed values and native inspector actions for region IDs or the captured selection.",json!({"regions":ids}),json!([])));
+        v.push(tool("get_session_state","Observe current window transport, selection and view with capture time. Use get_song for draft values.",json!({}),json!([])));
+        v.push(tool(
+            "get_visible_arrangement",
+            "Read timestamped visible rows, time bounds and inspector in the live window.",
+            json!({}),
+            json!([]),
+        ));
+        v.push(tool(
+            "get_track_string_info",
+            "Observe the track string and displayed sample at the current playhead.",
+            json!({"track_id":string}),
+            json!(["track_id"]),
+        ));
+        v.push(tool("list_lanes","Read packed display lanes and clips. Filter by one-based lane, point at, or half-open start/end in seconds.",json!({"lane":{"type":"integer","minimum":1},"at":{"type":"number","minimum":0},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0}}),json!([])));
+        v.push(tool("list_agent_turn_regions","Read exact changed region IDs and groups from a completed turn, including deleted IDs. Defaults to the most recent completed edit with changed regions.",json!({"turn_id":string}),json!([])));
         if !read_only {
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
@@ -112,6 +146,9 @@ impl Draft {
         v
     }
     pub fn call(&mut self, name: &str, a: &Value) -> Result<Value, String> {
+        if let Some(result) = self.read_tool(name, a)? {
+            return Ok(result);
+        }
         if name == "search_regions_by_sample_name" {
             let query = a["query"].as_str().ok_or("Missing query")?;
             let result = super::region_search::search(
@@ -153,7 +190,7 @@ impl Draft {
         }
         if name == "get_song" {
             return Ok(
-                json!({"selected_region_ids":self.selected,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
+                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
         }
         if matches!(
@@ -172,7 +209,7 @@ impl Draft {
             return match name {
                 "list_library_folders" => Ok(m.folders(q)),
                 "get_library_pool" => m.pool(t),
-                "list_project_assets" => Ok(m.assets()),
+                "list_project_assets" => m.assets(&self.song),
                 _ => m.search(
                     t,
                     q,

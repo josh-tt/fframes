@@ -25,11 +25,22 @@ def run(exe, root):
     project = song/"Project.json"
     project.write_text(json.dumps({
         "version":1,"id":"mute-test","title":"Mute catalog test","duration_seconds":2,"master_gain_db":0,
-        "assets":[{"id":"asset","name":"Kick.wav","path":"Samples/kick.wav"}],
+        "assets":[{"id":"asset","name":"Kick.wav","path":"Samples/kick.wav"},
+                  {"id":"offline","name":"Missing.wav","path":"Samples/missing.wav"}],
         "arrangement":{"tracks":[{"id":"track","name":"Kick","regions":[
-            {"id":rid,"start":start,"duration":0.125,"sample":"asset"} for rid,start in [("hit",0),("untouched",1)]
+            {"id":rid,"start":start,"duration":0.125,"sample":"asset"} for rid,start in [("hit",0),("untouched",1),("h3",0.25),("h4",0.5),("h5",0.75),("h6",1.25)]
         ]}]}
     }), encoding="utf-8")
+    pack = root/"Pack"
+    (pack/"Approved").mkdir(parents=True)
+    for relative in ["Approved/kick-a.wav","Approved/kick-b.wav","private.wav"]:
+        shutil.copy(song/"Samples/kick.wav", pack/relative)
+    # An existing six-hit edit as it is stored in a reopened project's chat.
+    ids = ["hit","untouched","h3","h4","h5","h6"]
+    turn = {"id":"kick-edit","provider":"codex","model":"","text":"Edit six kicks","answer":"Done",
+            "plan":False,"status":"complete","refs":{"selected":[],"tracks":{},"cycle":None},
+            "affected":ids,"activity":[],"region_changes":dict(zip(ids,["Added"]*3+["Muted"]*3))}
+    (song/"AgentChat.json").write_text(json.dumps({"turns":[dict(turn,id="older",affected=["gone"]),turn],"paused":False}))
     bindir = root/"bin"
     bindir.mkdir()
     fixture = Path(__file__).with_name("catalog_provider.cjs")
@@ -74,13 +85,32 @@ def run(exe, root):
     try:
         session_id = until(lambda:call("get-project"))["session_id"]
         call("select-regions","hit","untouched")
+        call("register-library",str(pack))
+        def indexed():
+            libs = call("list-libraries")["libraries"]
+            return next((l for l in libs if l["name"]=="Pack" and all(l[k]["ready"]==3 for k in ("audio_file_analysis_progress","audio_file_metadata_progress"))),None)
+        lib = until(indexed)
+        call("set-media-tab","libraries")
+        call("navigate-library-folder",lib["id"]+"/Approved")
+        expected = {"rows":call("list-agent-turn-regions","kick-edit")["rows"],
+                    "visible":call("get-visible-arrangement"),"string":call("get-track-string-info","track"),
+                    "lanes":call("list-lanes","--at","0"),"library":lib["id"]}
+        (root/"expected.json").write_text(json.dumps(expected))
+        def view():
+            s = call("get-session-state")
+            return {k:s.get(k) for k in ["playing","playhead_seconds","cycle","selected_region_ids","can_undo","can_redo","view","inspector","media_pane"]}
+        initial_view = view()
         baseline = project.read_bytes()
         before = states()
         assert before == {"hit":False,"untouched":False}
-        call("send-agent-message","--plan","Mute the hit region.")
+        call("send-agent-message","Read the project @library:Pack/Approved")
+        readonly = until(completed)
+        assert not readonly["affected"] and view()==initial_view and project.read_bytes()==baseline
+        call("send-agent-message","--plan","Mute the hit region. @library:Pack/Approved")
         plan = until(completed)
         assert not call("get-session-state")["can_undo"]
         validate_advertised(catalog,"plan",json.loads((root/"plan.json").read_text()))
+        assert view()==initial_view
         assert not plan["affected"] and states()==before and project.read_bytes()==baseline
         call("implement-agent-plan",plan["id"])
 
@@ -96,7 +126,7 @@ def run(exe, root):
         assert edit["affected"]==["hit"] and call("get-agent-chat")["undo"]==edit["id"]
         assert states()=={"hit":True,"untouched":False}
         saved=json.loads(project.read_bytes())["arrangement"]["tracks"][0]["regions"]
-        assert {r["id"]:r["mix"].get("muted",False) for r in saved}==states()
+        assert {r["id"]:r["mix"].get("muted",False) for r in saved} == (dict.fromkeys(ids,False) | {"hit":True})
         call("undo-agent-turn",edit["id"])
         # Project undo may reload the preview. Rebind to this fixture before inspecting it.
         session_id = None
@@ -111,8 +141,8 @@ def run(exe, root):
         history=call("get-session-state")
         assert not history["can_undo"] and history["can_redo"]
         restored=json.loads(project.read_bytes())["arrangement"]["tracks"][0]["regions"]
-        assert {r["id"]:r.get("mix",{}).get("muted",False) for r in restored}==before
-        print("Plan and Edit mappings validated. Plan refused mute, Edit staged and committed it, and one undo restored both regions.")
+        assert {r["id"]:r.get("mix",{}).get("muted",False) for r in restored} == dict.fromkeys(ids,False)
+        print("Plan and Edit read the same six-hit edit, UI state, and scoped library records. Read-only turns left the song untouched. Edit muted one kick and one undo restored all six.")
     finally:
         if os.name=="nt" and player.poll() is None:
             subprocess.run(["taskkill","/PID",str(player.pid),"/T","/F"],check=False)

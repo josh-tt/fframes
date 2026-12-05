@@ -65,14 +65,105 @@ impl MediaDraft {
             .map(|a| (a.id.as_str(), a.name.as_str()))
             .collect()
     }
-    pub fn assets(&self) -> Value {
-        json!(
-            self.doc
-                .assets
-                .iter()
-                .map(|a| json!({"asset_id":a.id,"name":a.name,"origin":a.origin}))
-                .collect::<Vec<_>>()
+    pub fn project_identity(&self) -> Value {
+        json!({"id":self.doc.id,"title":self.doc.title})
+    }
+    fn bound_workspace(&self) -> Result<std::sync::MutexGuard<'_, Workspace>> {
+        let w = self.workspace.lock().unwrap();
+        if w.session != self.session || w.reload {
+            return Err("Document session changed".into());
+        }
+        Ok(w)
+    }
+    pub fn window_read(&self, command: crate::session::SessionCommand) -> Result<Value> {
+        use crate::session::SessionCommand::*;
+        if !matches!(
+            command,
+            GetSessionState
+                | GetVisibleArrangement
+                | GetTrackStringInfo { .. }
+                | ListLanes { .. }
+                | ListAgentTurnRegions { .. }
+        ) {
+            return Err("Not a supported Agent window read".into());
+        }
+        // Release the workspace lock before asking the window thread to read it.
+        let prefs = self.bound_workspace()?.prefs.clone();
+        crate::session::request_bound(
+            &prefs,
+            Some(std::process::id()),
+            Some(self.session.clone()),
+            command,
         )
+        .map_err(|e| e.to_string())
+    }
+    pub fn browser_context(&self) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        Ok(
+            json!({"tab":w.media_tab(),"browser":w.browser.as_ref().map(|b|json!({"location":b.location,"breadcrumbs":b.breadcrumbs,"layout":b.layout,"assignment_target":if b.track.is_some(){"track"}else{"song"},"track_id":b.track,"query":b.query}))}),
+        )
+    }
+    pub fn library_status(&self) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        let mut list = w.list_libraries();
+        for row in list["libraries"].as_array_mut().into_iter().flatten() {
+            row.as_object_mut().unwrap().remove("root");
+        }
+        for scan in list["scans"]
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|o| o.values_mut())
+        {
+            *scan = json!({"state":scan["state"]});
+        }
+        Ok(list)
+    }
+    pub fn roll_source(&self, track: &str, song: &SampleArrangement) -> Result<Value> {
+        if !song.tracks.iter().any(|t| t.id == track) {
+            return Err("Unknown track".into());
+        }
+        Ok(
+            json!({"track_id":track,"roll_source":self.doc.pools.track_roll_sources.get(track).copied().unwrap_or_default()}),
+        )
+    }
+    pub fn candidate_details(
+        &self,
+        source: &Source,
+        track: Option<&str>,
+        analysis: bool,
+        slice: Option<usize>,
+    ) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        w.check_candidate_scope(track, self.scopes(), source)?;
+        let mut result = if analysis {
+            w.library_analysis_view(source, slice, slice.is_none())?
+        } else {
+            w.library_sample_metadata(source)?
+        };
+        result["origin"] = json!(source);
+        result["name"] = json!(source.path.rsplit('/').next());
+        Ok(result)
+    }
+    pub fn assets(&self, song: &SampleArrangement) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        let media = &w.song()?.media;
+        let mut usage = BTreeMap::<&str, Vec<Value>>::new();
+        for track in &song.tracks {
+            let mut counts = BTreeMap::<&str, usize>::new();
+            for r in &track.regions {
+                *counts.entry(&r.sample).or_default() += 1;
+            }
+            for (sample, count) in counts {
+                usage
+                    .entry(sample)
+                    .or_default()
+                    .push(json!({"track_id":track.id,"name":track.name,"region_count":count}));
+            }
+        }
+        Ok(json!(self.doc.assets.iter().map(|a|{
+            let staged=self.staged.iter().any(|(_,v,_)|v.id==a.id);
+            json!({"asset_id":a.id,"name":a.name,"origin":a.origin,"staged":staged,"missing":!staged && !self.root.join(&a.path).is_file(),"available":staged || media.get(&a.name).is_some(),"used_by":usage.remove(a.name.as_str()).unwrap_or_default()})
+        }).collect::<Vec<_>>()))
     }
     /// Read the indexed library source recorded on this exact project asset (including staged imports).
     pub fn asset_details(&self, id: &str, analysis: bool, slice: Option<usize>) -> Result<Value> {
@@ -85,7 +176,7 @@ impl MediaDraft {
         let origin = asset.origin.as_ref().ok_or(
             "Project asset has no indexed library origin; no cached library record is available",
         )?;
-        let w = self.workspace.lock().unwrap();
+        let w = self.bound_workspace()?;
         let mut v = if analysis {
             w.library_analysis_view(origin, slice, slice.is_none())?
         } else {
@@ -449,6 +540,10 @@ mod tests {
             .place(&mut song, &mut duration, &track, &id, &starts, None)
             .unwrap();
         assert_eq!(ids.len(), 16);
+        let staged_assets = draft.assets(&song).unwrap();
+        assert_eq!(staged_assets[0]["staged"], true);
+        assert_eq!(staged_assets[0]["missing"], false);
+        assert_eq!(staged_assets[0]["used_by"][0]["region_count"], 16);
         let mut w = shared.lock().unwrap();
         assert_eq!(json!(w.song().unwrap().doc), before);
         let history = w.undo.len();

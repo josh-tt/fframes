@@ -31,7 +31,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Keep full history and queue management with the user. |
-| `list-agent-turn-regions` | — | — | Missing | The sidebar can display a past edit by turn ID. A provider tool for the same read would support follow-up questions. |
+| `list-agent-turn-regions` | `list_agent_turn_regions` | `list_agent_turn_regions` | Available | Reads the same completed-edit rows as the sidebar, with live availability, change groups and stable region IDs. |
 | `agent-media-citation` | — | — | Keep out | The host resolves issued citation tokens. Keep reveal and audition gestures in the citation UI. |
 | `set-agent-composer` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
 | `send-agent-message` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
@@ -46,7 +46,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `get-project` | `list_project_assets` | `list_project_assets` | Partial | Asset IDs, names and origins only. Project identity and duration also come from turn context. Keep recent projects outside the provider response. |
+| `get-project` | `get_song` | `get_song` | Partial | Current project ID and title plus draft duration. Recent documents stay private. |
 | `new-project` | — | — | Keep out | These manage documents, paths or recent history outside the current song draft. |
 | `open-project` | — | — | Keep out | These manage documents, paths or recent history outside the current song draft. |
 | `save-project-as` | — | — | Keep out | These manage documents, paths or recent history outside the current song draft. |
@@ -60,7 +60,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `import-library-sample` | — | `import_library_sample` | Available | Stage or reuse the exact approved source. |
 | `import-audio` | — | — | Keep out | Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action. |
 | `relink-asset` | — | — | Keep out | Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action. |
-| `list-project-media` | `list_project_assets` | `list_project_assets` | Partial | Lists project assets, including staged imports. Native missing-file and usage detail are not fully mapped. |
+| `list-project-media` | `list_project_assets` | `list_project_assets` | Available | Draft-aware asset list with stable IDs, source, disk availability, staged imports and track usage. |
 | `audition-project-media` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 
 ## Library
@@ -69,13 +69,13 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|---|
 | `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder discovery grants no permission to import. |
 | `register-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
-| `list-libraries` | `list_library_folders` | `list_library_folders` | Partial | Lists registered roots by name/ID. Full catalog and scan status are outside this tool. |
+| `list-libraries` | `list_libraries` | `list_libraries` | Available | Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths. |
 | `refresh-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
-| `get-library-browser` | — | — | Missing | Offer a scoped read of what the user is looking at, including current assignment target. |
+| `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details. |
 | `navigate-library-folder` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-pool-folder-included` | — | — | Missing | Stage one membership change with inherited rules and local approvals intact. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
-| `get-track-roll-source` | — | — | Missing | Expose the effective source as a read and an explicit draft setter, independently of pool assignment. |
+| `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
 | `set-track-roll-source` | — | — | Missing | Expose the effective source as a read and an explicit draft setter, independently of pool assignment. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Read standing song or effective track pool. |
 | `set-library-pool` | — | `set_track_library_pool` | Partial | Only explicit track replacement, clearing or inheritance. No song-pool setter. |
@@ -85,8 +85,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `get-library-sample-metadata` | `get_project_asset_metadata` | `get_project_asset_metadata` | Partial | Exact project asset to indexed origin. Arbitrary scoped library candidates are a future extension. |
-| `get-library-analysis-capabilities` | — | — | Missing | Expose the read-only descriptor and scope inventory. |
+| `get-library-sample-metadata` | `get_library_sample_metadata` | `get_library_sample_metadata` | Partial | Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. |
+| `get-library-analysis-capabilities` | `get_library_analysis_capabilities` | `get_library_analysis_capabilities` | Available | Native descriptor and scope inventory. |
 | `set-library-inspection` | — | — | Keep out | Drive inspection by source ID. Leave drawer selection with the user. |
 | `set-library-inspection-detail` | — | — | Missing | Separate the analysis query from its drawer side effect before exposing. |
 | `audition-library-inspection` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
@@ -94,7 +94,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-library-matches` | — | — | Missing | Expose scoped ranked search with request IDs, polling and cancellation. |
 | `cancel-library-matches` | — | — | Missing | Expose scoped ranked search with request IDs, polling and cancellation. |
 | `audition-library-match` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
-| `get-library-sample-analysis` | `get_project_asset_analysis` | `get_project_asset_analysis` | Partial | Exact project asset to indexed origin. Whole-file summary or one slice. No arbitrary library source or bulk slice dump. |
+| `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. |
 
 ## Processing
 
@@ -140,7 +140,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `select-regions` | — | — | Missing | Add explicit track/ID selection with the same Cycle rules where applicable. |
 | `move-regions` | — | `set_region_property` (`start`) | Partial | Individual start edits only. Group-relative moves and moving between tracks are missing. |
 | `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. |
-| `get-region-properties` | `list_regions` | `list_regions` | Partial | Per-region serialized properties. The inspector’s mixed values and editable operations are not returned. |
+| `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
 | `set-region-property` | — | `set_region_property` | Partial | Gain, pan, rate, start, duration, offset, fades, mute and reverse. The full inspector/effects surface is missing. |
 | `set-region-gain` | — | `set_region_property` (`gain_db`) | Available | Absolute value on draft region IDs. |
 
@@ -198,19 +198,19 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-library-pool-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
 | `set-library-browser` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-file-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
-| `get-session-state` | `get_song` | `get_song` | Partial | Track flags, grid, sections, captured selection and Cycle are available. Live transport and view state are missing. |
-| `get-track-string-info` | — | — | Missing | Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits. |
+| `get-session-state` | `get_session_state` | `get_session_state` | Partial | Timestamped live transport, selection and view. Omits unrelated host state. Draft song values come from get_song. |
+| `get-track-string-info` | `get_track_string_info` | `get_track_string_info` | Available | Timestamped live visualizer track, active hit and held display label. |
 | `set-project-media` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `browse-project-media` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `inspect-project-media` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `set-media-auto-preview` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `set-media-track-expanded` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `set-media-locate-region` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
-| `get-visible-arrangement` | — | — | Missing | Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits. |
+| `get-visible-arrangement` | `get_visible_arrangement` | `get_visible_arrangement` | Available | Timestamped window rows, visible interval and inspector. |
 | `get-interaction` | — | — | Keep out | Pending pointer gestures and unsubmitted fields are transient. Keep draft actions tied to committed state. |
 | `inspect-section` | — | — | Keep out | Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately. |
 | `set-marker-source` | — | — | Keep out | Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately. |
-| `list-lanes` | — | — | Missing | Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits. |
+| `list-lanes` | `list_lanes` | `list_lanes` | Available | Packed window lanes and contributing clips with native point and range filters. |
 | `set-viewport` | — | — | Keep out | Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately. |
 | `set-scroll` | — | — | Keep out | Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately. |
 | `set-ruler` | — | — | Keep out | Editor display and snapping preferences. Draft placements already accept precise coordinates. |
@@ -241,3 +241,5 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Domain | Plan tool | Edit tool | Purpose |
 |---|---|---|---|
 | regions | — | `copy_time_range` | Capture an explicit seconds or musical range across tracks without moving Cycle. |
+| analysis | `get_project_asset_metadata` | `get_project_asset_metadata` | Read the indexed source by exact project asset ID, including staged imports. |
+| analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read the indexed source by exact project asset ID, including staged imports. |

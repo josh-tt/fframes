@@ -14,6 +14,8 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 
 ## Plans and deferred work
 
+- The [Agent access rollout](AGENT_ACCESS_PLAN.md) tracks the four batches for extending Plan and Edit.
+
 - [Automatic library analysis](LIBRARY_ANALYSIS_PLAN.md) is a completed plan with verification evidence.
 - The [FluCoMa access plan](FLUCOMA_ACCESS_PLAN.md) records the phased design. Use the feature guides above to check which operations shipped.
 - [Library search TODO](LIBRARY_TODO.md) tracks deferred scale and long-file work. [Audio ideas](AUDIO_IDEAS.md) collects possibilities for later discussion.

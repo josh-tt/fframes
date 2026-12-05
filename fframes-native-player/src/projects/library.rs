@@ -765,6 +765,17 @@ impl Workspace {
         overrides: Option<&[Source]>,
         s: &Source,
     ) -> Result<PathBuf> {
+        self.check_candidate_scope(track, overrides, s)?;
+        self.catalog.indexed_path(s)
+    }
+    /// Check local approval and folder rules without opening the source file.
+    /// Cached reads still check index membership and deepest-root ownership.
+    pub(super) fn check_candidate_scope(
+        &self,
+        track: Option<&str>,
+        overrides: Option<&[Source]>,
+        s: &Source,
+    ) -> Result<()> {
         let (_, scopes, approved) = self.resolved(track, overrides)?;
         if !approved
             || !safe(&s.path)
@@ -777,7 +788,7 @@ impl Workspace {
         {
             return Err("Sample outside the effective pool".into());
         }
-        self.catalog.indexed_path(s)
+        Ok(())
     }
     pub fn import_candidate(
         &mut self,

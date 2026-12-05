@@ -68,7 +68,19 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "search_library_samples",
             "list_project_assets",
             "get_project_asset_analysis",
-            "get_project_asset_metadata"
+            "get_project_asset_metadata",
+            "get_library_analysis_capabilities",
+            "get_library_sample_analysis",
+            "get_library_sample_metadata",
+            "list_libraries",
+            "get_library_browser",
+            "get_track_roll_source",
+            "get_region_properties",
+            "get_session_state",
+            "get_visible_arrangement",
+            "get_track_string_info",
+            "list_lanes",
+            "list_agent_turn_regions",
         ]
     );
     assert!(d.call("adjust_region_gain", &a).is_err());

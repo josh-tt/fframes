@@ -32,8 +32,9 @@ both = { tool = "search_regions_by_sample_name", args = { query = "kick" } }
 [[command]]
 name = "list-agent-turn-regions"
 domain = "agent"
-disposition = "Missing"
-note = "The sidebar can display a past edit by turn ID. A provider tool for the same read would support follow-up questions."
+disposition = "Available"
+note = "Reads the same completed-edit rows as the sidebar, with live availability, change groups and stable region IDs."
+both = { tool = "list_agent_turn_regions", args = { turn_id = "turn" } }
 
 [[command]]
 name = "agent-media-citation"
@@ -100,8 +101,8 @@ note = "Keep control of provider, mode, approval, cancellation and conversation 
 name = "get-project"
 domain = "project"
 disposition = "Partial"
-note = "Asset IDs, names and origins only. Project identity and duration also come from turn context. Keep recent projects outside the provider response."
-both = { tool = "list_project_assets", args = {} }
+note = "Current project ID and title plus draft duration. Recent documents stay private."
+both = { tool = "get_song", args = {} }
 
 [[command]]
 name = "register-library"
@@ -124,22 +125,23 @@ note = "Opening a native menu is a presentation detail."
 [[command]]
 name = "list-libraries"
 domain = "library"
-disposition = "Partial"
-note = "Lists registered roots by name/ID. Full catalog and scan status are outside this tool."
-both = { tool = "list_library_folders", args = { query = "Drums/" } }
+disposition = "Available"
+note = "Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths."
+both = { tool = "list_libraries", args = {} }
 
 [[command]]
 name = "get-library-sample-metadata"
 domain = "analysis"
 disposition = "Partial"
-note = "Exact project asset to indexed origin. Arbitrary scoped library candidates are a future extension."
-both = { tool = "get_project_asset_metadata", args = { asset_id = "asset" } }
+note = "Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read."
+both = { tool = "get_library_sample_metadata", args = { source = { library = "pack", path = "kick.wav" } } }
 
 [[command]]
 name = "get-library-analysis-capabilities"
 domain = "analysis"
-disposition = "Missing"
-note = "Expose the read-only descriptor and scope inventory."
+disposition = "Available"
+note = "Native descriptor and scope inventory."
+both = { tool = "get_library_analysis_capabilities", args = {} }
 
 [[command]]
 name = "run-audio-processing"
@@ -259,8 +261,8 @@ note = "Audition produces sound immediately. Expose on explicit request with a s
 name = "get-library-sample-analysis"
 domain = "analysis"
 disposition = "Partial"
-note = "Exact project asset to indexed origin. Whole-file summary or one slice. No arbitrary library source or bulk slice dump."
-both = { tool = "get_project_asset_analysis", args = { asset_id = "asset", slice = 0 } }
+note = "Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat."
+both = { tool = "get_library_sample_analysis", args = { source = { library = "pack", path = "kick.wav" }, slice = 0 } }
 
 [[command]]
 name = "refresh-library"
@@ -271,8 +273,9 @@ note = "Changing the machine-local catalog or starting a rescan should be an exp
 [[command]]
 name = "get-library-browser"
 domain = "library"
-disposition = "Missing"
-note = "Offer a scoped read of what the user is looking at, including current assignment target."
+disposition = "Partial"
+note = "Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details."
+both = { tool = "get_library_browser", args = {} }
 
 [[command]]
 name = "set-media-tab"
@@ -319,8 +322,9 @@ note = "Audition produces sound immediately. Expose on explicit request with a s
 [[command]]
 name = "get-track-roll-source"
 domain = "library"
-disposition = "Missing"
-note = "Expose the effective source as a read and an explicit draft setter, independently of pool assignment."
+disposition = "Available"
+note = "Reads the effective Roll source independently of the pool assignment."
+both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 
 [[command]]
 name = "set-track-roll-source"
@@ -435,20 +439,21 @@ note = "Opening a native menu is a presentation detail."
 name = "get-session-state"
 domain = "workspace"
 disposition = "Partial"
-note = "Track flags, grid, sections, captured selection and Cycle are available. Live transport and view state are missing."
-both = { tool = "get_song", args = {} }
+note = "Timestamped live transport, selection and view. Omits unrelated host state. Draft song values come from get_song."
+both = { tool = "get_session_state", args = {} }
 
 [[command]]
 name = "get-track-string-info"
 domain = "workspace"
-disposition = "Missing"
-note = "Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits."
+disposition = "Available"
+note = "Timestamped live visualizer track, active hit and held display label."
+both = { tool = "get_track_string_info", args = { track_id = "track" } }
 
 [[command]]
 name = "list-project-media"
 domain = "media"
-disposition = "Partial"
-note = "Lists project assets, including staged imports. Native missing-file and usage detail are not fully mapped."
+disposition = "Available"
+note = "Draft-aware asset list with stable IDs, source, disk availability, staged imports and track usage."
 both = { tool = "list_project_assets", args = {} }
 
 [[command]]
@@ -502,8 +507,9 @@ note = "Already available on clickable result rows. A direct provider action wou
 [[command]]
 name = "get-visible-arrangement"
 domain = "workspace"
-disposition = "Missing"
-note = "Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits."
+disposition = "Available"
+note = "Timestamped window rows, visible interval and inspector."
+both = { tool = "get_visible_arrangement", args = {} }
 
 [[command]]
 name = "get-interaction"
@@ -526,8 +532,9 @@ note = "Keep focus, display source, zoom and scroll under UI control. Add explic
 [[command]]
 name = "list-lanes"
 domain = "workspace"
-disposition = "Missing"
-note = "Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits."
+disposition = "Available"
+note = "Packed window lanes and contributing clips with native point and range filters."
+both = { tool = "list_lanes", args = { lane = 1, at = 0 } }
 
 [[command]]
 name = "set-viewport"
@@ -801,9 +808,9 @@ both = { tool = "list_regions", args = { regions = ["hit"] } }
 [[command]]
 name = "get-region-properties"
 domain = "regions"
-disposition = "Partial"
-note = "Per-region serialized properties. The inspector’s mixed values and editable operations are not returned."
-both = { tool = "list_regions", args = { regions = ["hit"] } }
+disposition = "Available"
+note = "Draft values and native inspector actions for exact IDs or the captured selection, including mixed values."
+both = { tool = "get_region_properties", args = { regions = ["hit"] } }
 
 [[command]]
 name = "set-region-property"
@@ -920,3 +927,15 @@ name = "copy_time_range"
 domain = "regions"
 note = "Capture an explicit seconds or musical range across tracks without moving Cycle."
 edit = { tool = "copy_time_range", args = { first_bar = 1, last_bar_inclusive = 4 } }
+
+[[provider_only]]
+name = "get_project_asset_metadata"
+domain = "analysis"
+note = "Read the indexed source by exact project asset ID, including staged imports."
+both = { tool = "get_project_asset_metadata", args = { asset_id = "asset" } }
+
+[[provider_only]]
+name = "get_project_asset_analysis"
+domain = "analysis"
+note = "Read the indexed source by exact project asset ID, including staged imports."
+both = { tool = "get_project_asset_analysis", args = { asset_id = "asset" } }

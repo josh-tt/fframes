@@ -49,6 +49,8 @@ impl Draft {
         match tool {
             "get_project_asset_analysis"
             | "get_project_asset_metadata"
+            | "get_library_sample_metadata"
+            | "get_library_sample_analysis"
             | "import_library_sample" => issue(self, result, false),
             "list_project_assets" | "list_library_folders" | "search_library_samples" => {
                 let rows = if tool == "search_library_samples" {
