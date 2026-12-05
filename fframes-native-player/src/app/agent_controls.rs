@@ -142,6 +142,9 @@ impl App<'_, '_> {
                     .position(|t| t.id == id && t.status == "queued")
                     .ok_or("Message is no longer queued")?;
                 chat.history.turns.remove(i);
+                if !chat.history.turns.iter().any(|t| t.status == "queued") {
+                    chat.history.paused = false;
+                }
                 chat.save()?;
             }
             EditQueuedAgentMessage { id, text } => {
@@ -176,7 +179,7 @@ impl App<'_, '_> {
                         t.status = "stopped".into();
                     }
                 }
-                chat.history.paused = true;
+                chat.history.paused = chat.history.turns.iter().any(|t| t.status == "queued");
                 chat.save()?;
             }
             ResumeAgentQueue => {
@@ -285,7 +288,8 @@ impl App<'_, '_> {
                     Err(e) => {
                         chat.history.turns[i].status = "failed".into();
                         chat.history.turns[i].activity.push(e);
-                        chat.history.paused = true;
+                        chat.history.paused =
+                            chat.history.turns.iter().any(|t| t.status == "queued");
                     }
                 }
                 chat.run.take();
@@ -321,7 +325,7 @@ impl App<'_, '_> {
                 t.status = "failed".into();
                 t.activity.push(e);
             }
-            chat.history.paused = true;
+            chat.history.paused = chat.history.turns.iter().any(|t| t.status == "queued");
             if let Err(e) = chat.save() {
                 self.agent.error = Some(e)
             }

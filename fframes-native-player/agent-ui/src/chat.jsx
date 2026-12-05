@@ -8,6 +8,7 @@ import {
   ArrowUp,
   Square,
   Route,
+  ListTodo,
   Activity,
   Crosshair,
   Copy,
@@ -317,10 +318,13 @@ function App() {
                     {t.provider === "codex" ? "Codex" : "Claude"}
                     {t.plan ? " · Plan" : ""} · {t.status}
                   </small>
+                  {t.status === "failed" && (
+                    <div role="alert">Turn failed. {t.activity.at(-1)}</div>
+                  )}
                   {t.activity.length > 0 && (
                     <TraceSection
                       key={t.status === "failed" ? "error" : "activity"}
-                      defaultOpen={t.status === "failed"}
+                      defaultOpen={false}
                       title={`Activity · ${t.activity.length}`}
                     >
                       {t.activity.map((v, i) => (
@@ -328,7 +332,7 @@ function App() {
                       ))}
                     </TraceSection>
                   )}
-                  {t.answer &&
+                  {t.status !== "failed" && t.answer &&
                     (t.plan ? (
                       <TraceSection title="Plan" icon={Route} defaultOpen>
                         <Reply
@@ -372,7 +376,7 @@ function App() {
                         </MarkerContent>
                       </Marker>
                     )}
-                    {t.answer && t.status !== "running" && (
+                    {t.status !== "failed" && t.answer && t.status !== "running" && (
                       <CopyReply text={t.answer} />
                     )}
                   </MessageFooter>
@@ -384,12 +388,13 @@ function App() {
       {s.error && <aside role="alert">{s.error}</aside>}
       {queue.length > 0 && (
         <Trace className="queue">
-          <small className="text-xs text-muted-foreground">
-            {queue.length} queued{" "}
+          <div className="flex items-center gap-2">
+
             {s.history.paused && (
-              <Button onClick={() => send("resume_agent_queue")}>Resume</Button>
+              <Button variant="outline" size="sm" onClick={() => send("resume_agent_queue")}>Resume queue</Button>
             )}
-          </small>
+          </div>
+          <TraceSection title={queue.length + " queued"} icon={ListTodo} defaultOpen>
           <ul>
             {queue.map(t => (
               <li key={t.id}>
@@ -421,10 +426,8 @@ function App() {
               </li>
             ))}
           </ul>
+          </TraceSection>
         </Trace>
-      )}
-      {s.history?.paused && !queue.length && (
-        <Button onClick={() => send("resume_agent_queue")}>Resume queue</Button>
       )}
       <div className="mx-auto w-full max-w-lg px-3 pb-3 pt-1">
         <InputGroup className="has-disabled:opacity-100 has-disabled:bg-background dark:has-disabled:bg-input/30">

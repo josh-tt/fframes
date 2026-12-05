@@ -247,3 +247,24 @@ test("arrangement plan list fits a narrow sidebar with its details visible", asy
   await expect(sections.last()).toContainText("leave room for the snare");
   expect(await sections.evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))).toBe(true);
 });
+
+test("a discarded draft shows its error and Resume only continues pending messages", async ({page})=>{
+  await page.setViewportSize({width:320,height:620});
+  await page.addInitScript(()=>{
+    window.calls=[];
+    window.ipc={postMessage(raw){window.calls.push(JSON.parse(raw).command)}};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  await page.evaluate(()=>{
+    window.failedTurn={id:"1",status:"failed",text:"Create sections",provider:"codex",answer:"Implemented 72 tracks.",activity:["Draft discarded."],affected:[],refs:{tracks:{},selected:[]}};
+    window.agentState({history:{paused:true,turns:[window.failedTurn]}});
+  });
+  await expect(page.getByRole("alert")).toContainText("Draft discarded");
+  await expect(page.getByText("Implemented 72 tracks.")).toHaveCount(0);
+  const resume=page.getByRole("button",{name:"Resume queue"});
+  await expect(resume).toHaveCount(0);
+  await page.evaluate(()=>window.agentState({history:{paused:true,turns:[window.failedTurn,{...window.failedTurn,id:"2",text:"Next request",status:"queued"}]}}));
+  await expect(resume).toBeVisible();expect((await resume.boundingBox()).width).toBeLessThan(160);
+  await resume.click();expect(await page.evaluate(()=>window.calls)).toContain("resume_agent_queue");
+});

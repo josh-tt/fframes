@@ -68,8 +68,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan can call only read tools. Its turn context includes the live Edit tool schemas so it can flag unsupported steps before Implement. |
 | `edit-queued-agent-message ID TEXT` | Update a pending message and resolve newly added references. |
 | `remove-queued-agent-message ID` | Remove a pending message. |
-| `stop-agent-turn` | Discard the active draft and pause the queue. |
-| `resume-agent-queue` | Resume pending messages in order. |
+| `stop-agent-turn` | Discard the active draft and pause any waiting messages. |
+| `resume-agent-queue` | Resume waiting messages in order. Does not retry a failed turn. |
 | `implement-agent-plan ID` | Start an editing turn using the plan and its captured targets. |
 | `undo-agent-turn ID` | Undo only if this turn owns the top native undo entry. |
 | `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |

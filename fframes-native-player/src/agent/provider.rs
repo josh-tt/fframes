@@ -88,11 +88,11 @@ fn serve(
                     Ok(v) => v.to_string(),
                     Err(e) => e,
                 };
-                let _ = tx.send(Event::Activity(format!(
-                    "{}{}",
-                    n,
-                    if error { " · failed" } else { "" }
-                )));
+                let _ = tx.send(Event::Activity(if error {
+                    format!("{n} · failed · {text}")
+                } else {
+                    n.to_owned()
+                }));
                 Ok(json!({"content":[{"type":"text","text":text}],"isError":error}))
             }
             _ => Err(json!({"code":-32601,"message":"Unknown method"})),

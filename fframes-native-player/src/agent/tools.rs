@@ -16,6 +16,7 @@ pub struct Draft {
     pub plan: bool,
     pub duration: f64,
     pub failed: bool,
+    rejected_sections: std::collections::BTreeMap<String, String>,
     pub structural_edit: bool,
 }
 impl Draft {
@@ -33,6 +34,7 @@ impl Draft {
             duration,
             plan,
             failed: false,
+            rejected_sections: Default::default(),
             structural_edit: false,
         }
     }
@@ -85,7 +87,7 @@ impl Draft {
                 json!([]),
             ));
             v.push(tool("copy_selected_regions","Copy whole regions into the private turn clipboard, preserving gaps. Defaults to the captured selection or the result of select_regions_in_cycle. Optionally supply explicit region IDs.",json!({"regions":ids}),json!([])));
-            v.push(tool("create_arrangement_section","Create a named musical section. Supply start_bar (one-based) OR start_seconds. Ends at the next section or song end. A first section after zero also creates an Opening section from zero. Does not create a video scene.",json!({"name":string,"start_bar":bar,"start_seconds":sec}),json!(["name"])));
+            v.push(tool("create_arrangement_section","Create a named musical section. Supply start_bar (one-based) OR start_seconds. Start must be within the current song duration. If a placement extends the song, you can retry a rejected section with the same name. Ends at the next section or song end. A first section after zero also creates an Opening section from zero. Does not create a video scene.",json!({"name":string,"start_bar":bar,"start_seconds":sec}),json!(["name"])));
             v.push(tool("rename_track","Rename an existing arrangement track by stable track ID. Preserves its regions and library assignment.",json!({"track_id":string,"name":string}),json!(["track_id","name"])));
             v.push(tool("add_audio_tracks","Append empty audio tracks in one undoable edit. Supply count=1 for a single track, optionally with a name.",json!({"count":{"type":"integer","minimum":1,"maximum":1024},"name":string}),json!(["count"])));
             v.push(tool("copy_time_range","Capture editable regions across all tracks into this turn’s private clipboard. Use first_bar and last_bar_inclusive (one-based), OR start_seconds and end_seconds (end exclusive). Does not edit the song or move transport.",json!({"first_bar":bar,"last_bar_inclusive":bar,"start_seconds":sec,"end_seconds":sec}),json!([])));
@@ -155,7 +157,19 @@ impl Draft {
             return Err("Plan is read-only".into());
         }
         let result = self.edit(name, a, &ids);
-        if result.is_err() {
+        // Section validation is atomic. A successful retry of the same named
+        // section resolves its rejection without clearing unrelated errors.
+        if name == "create_arrangement_section" {
+            let section = a["name"].as_str().unwrap_or("").trim().to_owned();
+            match &result {
+                Ok(_) => {
+                    self.rejected_sections.remove(&section);
+                }
+                Err(reason) => {
+                    self.rejected_sections.insert(section, reason.clone());
+                }
+            }
+        } else if result.is_err() {
             self.failed = true;
         }
         result
@@ -412,6 +426,11 @@ impl Draft {
         Ok(json!({"region_ids":ids}))
     }
     pub fn changes(&self, live: &SampleArrangement) -> Result<Vec<RegionPosition>, String> {
+        if let Some((name, reason)) = self.rejected_sections.iter().next() {
+            return Err(format!(
+                "Could not create arrangement section ‘{name}’. {reason}. Draft discarded."
+            ));
+        }
         if self.failed {
             return Err("Discarded draft after a rejected edit".into());
         }

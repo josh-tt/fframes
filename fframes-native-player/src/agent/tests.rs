@@ -237,3 +237,42 @@ fn arrangement_sections_and_existing_track_names_round_trip_in_draft() {
     );
     assert!(d.changes(&s).is_err());
 }
+
+#[test]
+fn rejected_section_can_be_retried_after_extending_song() {
+    let mut s = song();
+    s.music = Some(fframes::MusicalGrid {
+        bpm: 172.,
+        ..Default::default()
+    });
+    let mut d = Draft::new(s.clone(), 32., false);
+    let create = |d: &mut Draft, name: &str, bar: u32| {
+        d.call(
+            "create_arrangement_section",
+            &json!({"name":name,"start_bar":bar}),
+        )
+    };
+    create(&mut d, "Intro", 1).unwrap();
+    create(&mut d, "Drop", 17).unwrap();
+    assert!(create(&mut d, "Break", 33).is_err());
+    assert!(d.changes(&s).is_err());
+    d.call(
+        "copy_time_range",
+        &json!({"first_bar":1,"last_bar_inclusive":1}),
+    )
+    .unwrap();
+    d.call("paste_time_range", &json!({"destination_bar":112}))
+        .unwrap();
+    assert!((d.duration - 112. * s.music.unwrap().bar()).abs() < 1e-8);
+    for (name, bar) in [
+        ("Break", 33),
+        ("Drop II", 65),
+        ("Final drop", 89),
+        ("Outro", 105),
+    ] {
+        create(&mut d, name, bar).unwrap();
+    }
+    assert_eq!(d.song.sections.len(), 6);
+    assert!(d.changes(&s).is_ok());
+    assert!(d.changes(&d.song).is_err());
+}
