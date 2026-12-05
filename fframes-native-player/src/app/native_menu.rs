@@ -102,7 +102,22 @@ impl NativeMenu {
             view.append(&item).unwrap();
             view_items.push((c, item, None));
         }
-        root.append_items(&[&file, &track, &arrange, &view, &libraries])
+        root.append(&file).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            // AppKit dispatches these selectors to the focused text responder.
+            let edit = Submenu::new("Edit", true);
+            edit.append_items(&[
+                &Standard::cut(None),
+                &Standard::copy(None),
+                &Standard::paste(None),
+                &Standard::separator(),
+                &Standard::select_all(None),
+            ])
+            .unwrap();
+            root.append(&edit).unwrap();
+        }
+        root.append_items(&[&track, &arrange, &view, &libraries])
             .unwrap();
         #[cfg(windows)]
         let hwnd = {

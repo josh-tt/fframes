@@ -120,6 +120,15 @@ aside {
   border-radius: var(--radius);
   padding: 0.25rem;
 }
+
+/* Text in messages and the composer supports native selection in embedded WebKit. */
+[role="log"] [data-slot="bubble-content"],
+[role="log"] [data-streamdown],
+[role="log"] p,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
 </style><body><div id="root"></div><script>(()=>{var BW=Object.create;var dS=Object.defineProperty;var FW=Object.getOwnPropertyDescriptor;var HW=Object.getOwnPropertyNames;var UW=Object.getPrototypeOf,zW=Object.prototype.hasOwnProperty;var M=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(r){throw n=[r],r}};var Gr=(e,t)=>()=>{try{return t||e((t={exports:{}}).exports,t),t.exports}catch(n){throw t=0,n}},Rn=(e,t)=>{for(var n in t)dS(e,n,{get:t[n],enumerable:!0})},qW=(e,t,n,r)=>{if(t&&typeof t=="object"||typeof t=="function")for(let a of HW(t))!zW.call(e,a)&&a!==n&&dS(e,a,{get:()=>t[a],enumerable:!(r=FW(t,a))||r.enumerable});return e};var D=(e,t,n)=>(n=e!=null?BW(UW(e)):{},qW(t||!e||!e.__esModule?dS(n,"default",{value:e,enumerable:!0}):n,e));var pD=Gr(ot=>{"use strict";/**
  * @license React
  * react.production.js

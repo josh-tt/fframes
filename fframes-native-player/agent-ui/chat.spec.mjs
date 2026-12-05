@@ -437,3 +437,26 @@ test("sample-name search opens a paged group and reveals the exact placement",as
   await page.locator('a[href="#region-hit-10"]').click();
   expect(await page.evaluate(()=>window.calls.at(-1))).toMatchObject({command:"reveal_region",id:"hit-10",locate:true});
 });
+
+test("transcript drag selection and composer text shortcuts",async({page})=>{
+  await page.addInitScript(()=>window.ipc={postMessage(){}});
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  await page.evaluate(()=>window.agentState({history:{turns:[{id:"copy",provider:"codex",text:"Clipboard test",answer:"Drag these words to copy them.",status:"complete",refs:{},affected:[],activity:[]}]}}));
+  const reply=page.getByText("Drag these words to copy them.",{exact:true});
+  await page.evaluate(()=>document.fonts.ready);
+  const box=await reply.evaluate(el=>{
+    const range=document.createRange(); range.setStart(el.firstChild,0); range.setEnd(el.firstChild,16);
+    const {left,right,y,height}=range.getBoundingClientRect(); return {left,right,y:y+height/2};
+  });
+  await page.mouse.move(box.left+0.5,box.y); await page.mouse.down();
+  await page.mouse.move(box.right,box.y,{steps:15}); await page.mouse.up();
+  expect(await page.evaluate(()=>window.getSelection().toString())).toBe("Drag these words");
+  const primary=process.platform==="darwin"?"Meta":"Control";
+  await page.keyboard.press(primary+"+c");
+  const input=page.getByRole("textbox",{name:"Message",exact:true});
+  await input.fill("replace this draft"); await input.press(primary+"+a"); await input.press(primary+"+v");
+  await expect(input).toHaveValue("Drag these words");
+  await input.press(primary+"+a"); await input.press(primary+"+x"); await expect(input).toHaveValue("");
+  await input.press(primary+"+v"); await expect(input).toHaveValue("Drag these words");
+});

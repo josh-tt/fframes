@@ -50,3 +50,12 @@ aside {
   border-radius: var(--radius);
   padding: 0.25rem;
 }
+
+/* Text in messages and the composer supports native selection in embedded WebKit. */
+[role="log"] [data-slot="bubble-content"],
+[role="log"] [data-streamdown],
+[role="log"] p,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
