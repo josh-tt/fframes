@@ -95,7 +95,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | --- | --- |
 | `play-from-cycle-start` | Start or restart playback at the marked Cycle start, even when Cycle is disabled. Requires marks. |
 | `set-playing BOOL` | Explicit play or pause. Repeating the current state is a no-op. |
-| `seek [SECONDS] [--bar N --beat N] [--section ID] [--cycle-start]` | Supply exactly one destination. Immediate seek preserves play/pause and Cycle marks. Bars and denominator beats start at 1. |
+| `seek [SECONDS] [--bar N --beat N] [--section ID] [--cycle-start]` | Supply exactly one destination. Immediate seek preserves play/pause and Cycle marks. Clicking an explicit bar or clock time in an Agent reply uses this operation. A bar range seeks to its first bar. Bars and denominator beats start at 1. |
 | `navigate ACTION` | Relative navigation. Actions are previous_frame, next_frame, back_second, forward_second, previous, next, previous_scene, next_scene, home, end. Frame stepping pauses. |
 | `launch-section ID` | Launch a song section during playback, or locate immediately while paused. Leaves Cycle untouched. |
 | `set-section-launch-quantization MODE` | immediate, beat, or bar. Independent of edit snapping. |

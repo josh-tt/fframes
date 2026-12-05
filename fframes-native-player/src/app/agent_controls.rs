@@ -454,7 +454,11 @@ impl App<'_, '_> {
                         SessionCommand::SendAgentMessage { .. }
                             | SessionCommand::EditQueuedAgentMessage { .. }
                     );
-                    let result = self.agent_command(c);
+                    let result = if matches!(c, SessionCommand::Seek { .. }) {
+                        self.session_command(c)
+                    } else {
+                        self.agent_command(c)
+                    };
                     #[cfg(any(target_os = "macos", windows))]
                     if submitted && let Some(web) = &self.agent.web {
                         let _ = web.evaluate_script(&format!(

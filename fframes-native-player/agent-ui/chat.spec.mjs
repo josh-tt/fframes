@@ -301,3 +301,18 @@ test("edit text becomes a reply only after the native turn completes", async ({ 
   await expect(page.getByText("place_sample_regions")).toBeHidden();
   await expect(page.getByText(/Working for/)).toHaveCount(0);
 });
+
+test("reply positions seek only on click and leave code literal", async ({page}) => {
+  await page.addInitScript(() => {
+    window.calls=[];
+    window.ipc={postMessage(raw){window.calls.push(JSON.parse(raw));}};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  await page.evaluate(()=>window.agentState({history:{turns:[{id:"r",status:"complete",provider:"codex",text:"Smooth the handoff",answer:"Listen at **bars 200–201** or 4:37.125. Leave `bar 7` alone.",activity:[],affected:[],refs:{selected:[],tracks:{}}}]}}));
+  expect(await page.evaluate(()=>window.calls.filter(x=>x.command==="seek"))).toEqual([]);
+  await page.getByRole("button",{name:"bars 200–201"}).click();
+  await page.getByRole("button",{name:"4:37.125"}).press("Enter");
+  expect(await page.evaluate(()=>window.calls.filter(x=>x.command==="seek"))).toEqual([{command:"seek",bar:200,beat:1},{command:"seek",seconds:277.125}]);
+  await expect(page.getByRole("button",{name:"bar 7"})).toHaveCount(0);
+});

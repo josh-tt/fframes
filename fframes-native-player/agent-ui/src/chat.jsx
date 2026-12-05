@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { Streamdown } from "streamdown";
+import { Streamdown, defaultComponents } from "streamdown";
 import {
   Plus,
   Lightbulb,
@@ -117,7 +117,30 @@ const replyElements = [
   "td",
   "tbody",
 ];
+// Link explicit bar and clock positions in prose. Markdown code stays literal.
+const positionPattern = /\bbars?\s+([1-9]\d*)(?:\s*[-–—]\s*[1-9]\d*)?\b(?!\.\d)|(?<![\w:])(?:(\d+):)?(\d+):([0-5]\d)(\.\d+)?(?![\w:])/gi;
+function linkPositions(text) {
+  const parts = [];
+  let end = 0;
+  for (const m of text.matchAll(positionPattern)) {
+    const bar = Number(m[1]);
+    const dest = bar ? {bar, beat:1} : {seconds:Number(m[2] || 0)*3600 + Number(m[3])*60 + Number(m[4]) + Number(m[5] || 0)};
+    if (bar && !Number.isSafeInteger(bar)) continue;
+    parts.push(text.slice(end,m.index), <button key={m.index} type="button"
+      className="cursor-pointer underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-ring"
+      title={bar ? "Go to bar " + bar : "Go to " + m[0]} onClick={() => send("seek", dest)}>{m[0]}</button>);
+    end = m.index + m[0].length;
+  }
+  return parts.length ? [...parts, text.slice(end)] : text;
+}
+const positionComponents = Object.fromEntries(["p","strong","em","li","td","th","h1","h2","h3","h4","h5","h6"].map(tag => {
+  const Component = defaultComponents[tag] || tag;
+  return [tag, ({node, children, ...props}) => <Component {...(defaultComponents[tag] ? {node} : {})} {...props}>
+    {React.Children.map(children, child => typeof child === "string" ? linkPositions(child) : child)}
+  </Component>];
+}));
 const replyComponents = {
+  ...positionComponents,
   pre({ node }) {
     const code = node.children.find(child => child.tagName === "code");
     const value = (code?.children || [])

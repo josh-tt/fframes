@@ -1527,21 +1527,11 @@ impl StudioLayout {
             0.
         };
         self.set_track_header_width(state.track_header_width);
-        self.stage.left = if state.media_open {
-            (self.timeline.width() * 0.34).clamp(176., 420.)
-        } else {
-            0.
-        };
-        // Keep Agent independent of the browser, inspector and arrangement layout.
         let width = self.timeline.width();
-        self.stage.right = width
-            - if state.agent_open {
-                (width * 0.26)
-                    .clamp(100., 360.)
-                    .min((width - self.stage.left) * 0.5)
-            } else {
-                0.
-            };
+        // Both drawers use the Library width. Keep picture space on narrow windows.
+        let sidebar = (width * 0.34).clamp(176., 420.).min(width * 0.4);
+        self.stage.left = if state.media_open { sidebar } else { 0. };
+        self.stage.right = width - if state.agent_open { sidebar } else { 0. };
         self.zoom = state.viewport;
         let stage_height = state
             .preview_height_fraction
@@ -4930,6 +4920,7 @@ mod tests {
             state.agent_open = true;
             layout.apply_view_state(&state, 720., 8);
             let panel = layout.agent_panel().unwrap();
+            assert!((panel.width() - layout.media_panel().unwrap().width()).abs() < 0.001);
             assert_eq!(panel.left, layout.stage.right);
             assert_eq!(panel.bottom, layout.timeline.top);
             assert!(layout.stage.width() > 0.);
