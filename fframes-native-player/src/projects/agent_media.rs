@@ -493,6 +493,8 @@ mod tests {
         let mut song = w.song().unwrap().doc.arrangement.clone();
         let mut duration = w.song().unwrap().doc.duration_seconds;
         let track = song.tracks[0].id.clone();
+        // The native window consumes the initial open/reload before starting a turn.
+        w.begin_generation();
         let shared = Arc::new(Mutex::new(w));
         let mut draft = MediaDraft::new(shared.clone(), vec![]).unwrap();
         assert_eq!(draft.folders("Pack/")[0]["path"], "Drums");
