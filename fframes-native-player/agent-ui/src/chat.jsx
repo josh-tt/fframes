@@ -123,14 +123,30 @@ const positionPattern = /\bbars?\s+([1-9]\d*)(?:\s*[-–—]\s*[1-9]\d*)?\b(?!\.
 function linkPositions(text) {
   const parts = [];
   let end = 0;
-  for (const m of text.matchAll(positionPattern)) {
-    const bar = Number(m[1]);
-    const dest = bar ? {bar, beat:1} : {seconds:Number(m[2] || 0)*3600 + Number(m[3])*60 + Number(m[4]) + Number(m[5] || 0)};
-    if (bar && !Number.isSafeInteger(bar)) continue;
-    parts.push(text.slice(end,m.index), <button key={m.index} type="button"
+  // A continuation must immediately follow a bar and a list separator.
+  const nextBar = /(\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)([1-9]\d*)\b(?![.:]\d|\s*(?:%|dB\b|BPM\b|Hz\b|seconds?\b|beats?\b|tracks?\b|regions?\b))/iy;
+  function add(start,label,dest,title,ariaLabel) {
+    parts.push(text.slice(end,start), <button key={start} type="button"
       className="cursor-pointer underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-ring"
-      title={bar ? "Go to bar " + bar : "Go to " + m[0]} onClick={() => send("seek", dest)}>{m[0]}</button>);
-    end = m.index + m[0].length;
+      aria-label={ariaLabel} title={title} onClick={() => send("seek", dest)}>{label}</button>);
+    end = start + label.length;
+  }
+  for (const m of text.matchAll(positionPattern)) {
+    if (m.index < end) continue;
+    if (!m[1]) {
+      add(m.index,m[0],{seconds:Number(m[2] || 0)*3600 + Number(m[3])*60 + Number(m[4]) + Number(m[5] || 0)},"Go to " + m[0]);
+      continue;
+    }
+    const bar=Number(m[1]);
+    if (!Number.isSafeInteger(bar)) continue;
+    add(m.index,m[0],{bar,beat:1},"Go to bar " + bar);
+    if (!/^bars\b/i.test(m[0])) continue;
+    while (true) {
+      nextBar.lastIndex=end;
+      const next=nextBar.exec(text);
+      if (!next || !Number.isSafeInteger(Number(next[2]))) break;
+      add(end+next[1].length,next[2],{bar:Number(next[2]),beat:1},"Go to bar " + next[2],"Bar " + next[2]);
+    }
   }
   return parts.length ? [...parts, text.slice(end)] : text;
 }

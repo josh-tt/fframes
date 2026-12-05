@@ -314,11 +314,15 @@ test("reply positions seek only on click and leave code literal", async ({page})
   });
   await page.goto(pathToFileURL(resolve("bundle.html")).href);
   await page.waitForFunction(()=>typeof window.agentState==="function");
-  await page.evaluate(()=>window.agentState({history:{turns:[{id:"r",status:"complete",provider:"codex",text:"Smooth the handoff",answer:"Listen at **bars 200–201** or 4:37.125. Leave `bar 7` alone.",activity:[],affected:[],refs:{selected:[],tracks:{}}}]}}));
+  await page.evaluate(()=>window.agentState({history:{turns:[{id:"r",status:"complete",provider:"codex",text:"Smooth the handoff",answer:"Listen at **bars 200–201** or 4:37.125. **Half-time bridge · bars 204, 208, and 212.** Leave `bar 7` alone. Lower bars 9 and 13, 2 dB.",activity:[],affected:[],refs:{selected:[],tracks:{}}}]}}));
   expect(await page.evaluate(()=>window.calls.filter(x=>x.command==="seek"))).toEqual([]);
   await page.getByRole("button",{name:"bars 200–201"}).click();
   await page.getByRole("button",{name:"4:37.125"}).press("Enter");
   expect(await page.evaluate(()=>window.calls.filter(x=>x.command==="seek"))).toEqual([{command:"seek",bar:200,beat:1},{command:"seek",seconds:277.125}]);
+  for(const name of ["bars 204","Bar 208","Bar 212","bars 9","Bar 13"]) await page.getByRole("button",{name,exact:true}).press("Enter");
+  expect(await page.evaluate(()=>window.calls.filter(x=>x.command==="seek").slice(2))).toEqual(
+    [204,208,212,9,13].map(bar=>({command:"seek",bar,beat:1})));
+  await expect(page.getByRole("button",{name:"Bar 2",exact:true})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"bar 7"})).toHaveCount(0);
 });
 
