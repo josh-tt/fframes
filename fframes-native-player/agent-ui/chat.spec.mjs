@@ -229,3 +229,21 @@ test("choose a library subfolder with spaces and keep a request-scoped mention",
   expect(await page.evaluate(()=>window.calls.find(c=>c.command==="send_agent_message").text)).toContain('@library:"My Pack/Kick Drums"');
   expect(await page.evaluate(()=>window.calls.some(c=>c.command.includes("set_pool")))).toBe(false);
 });
+
+test("arrangement plan list fits a narrow sidebar with its details visible", async ({page}) => {
+  await page.setViewportSize({width: 320, height: 800});
+  await page.addInitScript(() => {
+    window.ipc = {postMessage(raw) {
+      if (JSON.parse(raw).command === "get_agent_chat") window.agentState({history: {turns: [{
+        id: "plan-list", text: "Plan an arrangement", provider: "codex", plan: true, status: "complete",
+        answer: "172 BPM\n\n- **Intro** · Bars 1–32 · 0:00–0:45. Bring the kick in late.\n- **First drop** · Bars 33–96. Bring in the two-step drums and leave room for the snare.",
+        activity: [], affected: [], refs: {selected: [], tracks: {}},
+      }]}});
+    }};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  const sections = page.getByRole("log").getByRole("listitem");
+  await expect(sections).toHaveCount(2);
+  await expect(sections.last()).toContainText("leave room for the snare");
+  expect(await sections.evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))).toBe(true);
+});

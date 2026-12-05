@@ -279,3 +279,9 @@ Plan and Edit can call `list_library_folders`, `get_library_pool`, `search_libra
 Edit can stage `import_library_sample` and `place_sample_regions`. Repeated hits can share one asset and have independent region IDs. Supply start times in seconds or zero-based quarter notes. `set_track_library_pool` is a separate persistent edit for an explicit assignment request. Omitting this tool preserves assignments. The native Libraries pool controls, Import into Project Media, and Project Media placement remain available. A completed chat turn publishes its placements and new asset references together as one undo step. Undo leaves unreferenced sample files available for exact redo.
 
 Editroom uses `list_libraries`, `search_library` / `list_samples`, `import_library_item` / `import_sample`, `add_clip`, and the higher-level `propose_beat`. Its `set_track` also configures standing library assignments. The sidebar uses one audio search, an explicit track-pool setter, and repeatable region placements so no genre-specific beat command is needed.
+
+### Arrangement plans and references
+
+Plan mode asks for a plain Markdown list with one item per section and a shared tempo stated once. An explicit request for a table takes precedence. Existing saved replies retain their original Markdown.
+
+Future inline references should identify a library or folder, a region by stable ID, or a bar range in the song. Keep the musical details readable in the plan itself. A reference to a proposed region should only offer navigation once the region exists. Clickable references in replies are not implemented yet.

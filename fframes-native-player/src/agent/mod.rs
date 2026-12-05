@@ -243,7 +243,7 @@ impl Chat {
         if t.plan {
             input["edit_mode_tools"] = json!(Draft::edit_catalog());
             input["planning"] = json!(
-                "These are all tools available to Implement. Check each requested outcome against them. State unsupported steps explicitly before proposing executable steps. Plan itself is read-only."
+                "These are all tools available to Implement. Check each requested outcome against them. State unsupported steps explicitly before proposing executable steps. Plan itself is read-only. For arrangement plans, use a plain Markdown list with one item per section. Put the section name, bar or time range, and musical details together. State a shared tempo once. Use a table only if requested."
             );
         }
         let mut draft = Draft::new(song.clone(), duration, t.plan);
