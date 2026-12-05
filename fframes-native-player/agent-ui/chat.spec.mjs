@@ -326,6 +326,19 @@ test("reply positions seek only on click and leave code literal", async ({page})
   await expect(page.getByRole("button",{name:"bar 7"})).toHaveCount(0);
 });
 
+test("completed reply links bar numbers when only the list is bold",async({page})=>{
+  await page.addInitScript(()=>{window.calls=[];window.ipc={postMessage:raw=>window.calls.push(JSON.parse(raw))};});
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  await page.evaluate(()=>window.agentState({history:{turns:[{id:"r",status:"complete",provider:"codex",text:"Use the kick",
+    answer:"Added {{ref:t16s56}} on the last sixteenth of bars **204, 208, and 212**. Each hit is 2 dB quieter than the original and has a 25 ms fade.",
+    citations:{t16s56:{label:"TT01_Analogue Sine Kick.wav"}},activity:[],affected:[],refs:{selected:[],tracks:{}}}]}}));
+  const reply=page.getByRole("log");
+  await expect(reply.getByRole("button",{name:"TT01_Analogue Sine Kick.wav"})).toBeVisible();
+  for(const bar of [204,208,212]) await reply.locator("strong button").filter({hasText:String(bar)}).click();
+  expect(await page.evaluate(()=>window.calls.filter(c=>c.command==="seek"))).toEqual([204,208,212].map(bar=>({command:"seek",bar,beat:1})));
+});
+
 test("sample chips resolve tool identity, pin details and never audition on open",async({page})=>{
   await page.addInitScript(()=>{
     window.calls=[];

@@ -120,15 +120,13 @@ const replyElements = [
 ];
 // Link explicit bar and clock positions in prose. Markdown code stays literal.
 const positionPattern = /\bbars?\s+([1-9]\d*)(?:\s*[-–—]\s*[1-9]\d*)?\b(?!\.\d)|(?<![\w:])(?:(\d+):)?(\d+):([0-5]\d)(\.\d+)?(?![\w:])/gi;
-function linkPositions(text) {
+function findPositions(text) {
   const parts = [];
   let end = 0;
   // A continuation must immediately follow a bar and a list separator.
   const nextBar = /(\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)([1-9]\d*)\b(?![.:]\d|\s*(?:%|dB\b|BPM\b|Hz\b|seconds?\b|beats?\b|tracks?\b|regions?\b))/iy;
   function add(start,label,dest,title,ariaLabel) {
-    parts.push(text.slice(end,start), <button key={start} type="button"
-      className="cursor-pointer underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-ring"
-      aria-label={ariaLabel} title={title} onClick={() => send("seek", dest)}>{label}</button>);
+    parts.push({start, end:start+label.length, dest, title, ariaLabel});
     end = start + label.length;
   }
   for (const m of text.matchAll(positionPattern)) {
@@ -148,12 +146,47 @@ function linkPositions(text) {
       add(end+next[1].length,next[2],{bar:Number(next[2]),beat:1},"Go to bar " + next[2],"Bar " + next[2]);
     }
   }
-  return parts.length ? [...parts, text.slice(end)] : text;
+  return parts;
 }
-const positionComponents = Object.fromEntries(["p","strong","em","li","td","th","h1","h2","h3","h4","h5","h6"].map(tag => {
+// Markdown emphasis can split a single bar phrase into several text nodes.
+// Read across emphasis, then place each control around its number in the original formatting.
+function positionChildren(children) {
+  let text="";
+  const emphasis = child => ["strong","em","del"].includes(child?.props?.node?.tagName ?? child?.type);
+  function collect(child) {
+    if(typeof child==="string") text+=child;
+    else if(emphasis(child)) React.Children.forEach(child.props.children,collect);
+    else text+="\0"; // Never read across inline code, links or block boundaries.
+  }
+  React.Children.forEach(children,collect);
+  const positions=findPositions(text);
+  let offset=0;
+  const plain=value=>value.includes("{{ref:")?<CitationText text={value} fallback={v=>v}/>:value;
+  function render(child) {
+    if(emphasis(child)) {
+      const Tag=child.props.node?.tagName ?? child.type;
+      return <Tag>{React.Children.map(child.props.children,render)}</Tag>;
+    }
+    if(typeof child!=="string"){offset++;return child;}
+    const start=offset;offset+=child.length;
+    let last=0;const out=[];
+    for(const pos of positions) {
+      if(pos.end<=start || pos.end>offset) continue;
+      const from=Math.max(0,pos.start-start), to=pos.end-start;
+      out.push(plain(child.slice(last,from)),<button key={pos.end} type="button"
+        className="cursor-pointer underline decoration-muted-foreground/60 decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:outline-ring"
+        aria-label={pos.ariaLabel ?? (pos.start<start ? pos.title : undefined)} title={pos.title}
+        onClick={()=>send("seek",pos.dest)}>{child.slice(from,to)}</button>);
+      last=to;
+    }
+    return out.length?[...out,plain(child.slice(last))]:plain(child);
+  }
+  return React.Children.map(children,render);
+}
+const positionComponents = Object.fromEntries(["p","li","td","th","h1","h2","h3","h4","h5","h6"].map(tag => {
   const Component = defaultComponents[tag] || tag;
   return [tag, ({node, children, ...props}) => <Component {...(defaultComponents[tag] ? {node} : {})} {...props}>
-    {React.Children.map(children, child => typeof child === "string" && child.includes("{{ref:") ? <CitationText text={child} fallback={linkPositions}/> : typeof child === "string" ? linkPositions(child) : child)}
+    {positionChildren(children)}
   </Component>];
 }));
 const replyComponents = {
