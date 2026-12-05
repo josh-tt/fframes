@@ -71,10 +71,15 @@ impl StudioLayout {
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
         let height = if b.processing_open {
-            (16 + b.processing_state["result"]["outputs"]
-                .as_array()
-                .map_or(0, Vec::len)
-                * 5) as f32
+            (22 + b.plugin_candidates.as_ref().map_or(0, Vec::len)
+                + b.plugin_info["parameters"]
+                    .as_object()
+                    .map_or(0, |p| p.len())
+                + b.plugin_draft["notes"].as_array().map_or(0, Vec::len)
+                + b.processing_state["result"]["outputs"]
+                    .as_array()
+                    .map_or(0, Vec::len)
+                    * 5) as f32
                 * 27.
         } else if b.corpus_open {
             (24 + b.corpus_state["result"].as_object().map_or(0, |o| {
@@ -295,7 +300,7 @@ impl StudioLayout {
             let editing = m
                 .metadata_input
                 .as_ref()
-                .filter(|(k, _, _)| k == "audio_job");
+                .filter(|(k, _, _)| k == "audio_job" || k.starts_with("plugin_"));
             add(
                 MatchLabel,
                 editing.map(|(_, _, s)| format!("{s}│")).unwrap_or_else(|| {
@@ -333,38 +338,114 @@ impl StudioLayout {
                 row(ProcessAction("cancel", 0), "Cancel job".into());
                 return out;
             }
+            if let Some(plugins) = &b.plugin_candidates {
+                row(
+                    ProcessAction("plugin_close", 0),
+                    "‹ Back to Sample Editor".into(),
+                );
+                row(ProcessAction("plugin_search", 0), "Filter plug-ins…".into());
+                for (i, k) in plugins.iter().enumerate() {
+                    row(ProcessAction("plugin_pick", i), k.clone());
+                }
+                return out;
+            }
+            row(
+                ProcessAction("plugins", 0),
+                "Choose offline plug-in…".into(),
+            );
+            if b.processing_input["asset"].is_string() {
+                row(
+                    ProcessAction("plugin_saved", 0),
+                    "Edit saved plug-in recipe…".into(),
+                );
+            }
+            if state["result"]["recipe"].is_object() {
+                row(
+                    ProcessAction("plugin_revise", 0),
+                    "Revise this plug-in take…".into(),
+                );
+            }
+            if b.plugin_draft.is_object() {
+                let q = &b.plugin_draft;
+                row(
+                    ProcessAction("plugin_render", 0),
+                    format!(
+                        "Render preview · {}",
+                        b.plugin_info["name"].as_str().unwrap_or("plug-in")
+                    ),
+                );
+                row(
+                    ProcessAction("plugin_tempo", 0),
+                    format!("Tempo · {} BPM", q["tempo"]),
+                );
+                row(
+                    ProcessAction("plugin_tail", 0),
+                    format!("Release tail · {} s", q["tail_seconds"]),
+                );
+                if b.plugin_info["instrument"] == true {
+                    for (i, n) in q["notes"].as_array().into_iter().flatten().enumerate() {
+                        row(
+                            ProcessAction("plugin_note", i),
+                            format!(
+                                "Note {} · {} · beat {} · {} beats",
+                                i + 1,
+                                n["pitch"],
+                                n["start"],
+                                n["duration"]
+                            ),
+                        );
+                    }
+                    row(ProcessAction("plugin_add", 0), "Add note…".into());
+                }
+                row(
+                    ProcessAction("plugin_automation", 0),
+                    "Edit automation points…".into(),
+                );
+                for (i, (k, v)) in b.plugin_info["parameters"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|x| x.iter())
+                    .enumerate()
+                {
+                    row(
+                        ProcessAction("plugin_param", i),
+                        format!("{k} · {}", q["parameters"].get(k).unwrap_or(v)),
+                    );
+                }
+            }
             if b.processing_input.is_null() {
                 row(
                     ProcessView("input"),
                     "Choose a library or project sample…".into(),
                 );
-                return out;
-            }
-            if b.processing_input["library"].is_string() {
-                row(ProcessView("analyze"), "Inspect file and hits".into());
-                row(ProcessView("matches"), "Find matches…".into());
-            }
-            if b.processing_input["asset"].is_string() || b.processing_input["library"].is_string()
-            {
-                row(ProcessView("listen"), "Audition source file".into());
-            }
-            row(ProcessView("input"), "Choose source…".into());
-            row(
-                ProcessView("other"),
-                format!("Second sound · {}", source(&b.processing_other)),
-            );
-            for (key, label) in [
-                ("hpss", "Separate harmonic / percussive"),
-                ("sines", "Separate sines / residual"),
-                ("transients", "Separate attack / body"),
-                ("nmf", "Find three recurring components"),
-                ("nmf_cross", "Rebuild rhythm with second sound"),
-                ("audio_transport", "Morph with second sound"),
-                ("nmf_filter", "Filter using second sound’s templates"),
-                ("nmf_morph", "Morph spectral templates"),
-                ("custom", "Custom processing request…"),
-            ] {
-                row(ProcessAction(key, 0), label.into());
+            } else {
+                if b.processing_input["library"].is_string() {
+                    row(ProcessView("analyze"), "Inspect file and hits".into());
+                    row(ProcessView("matches"), "Find matches…".into());
+                }
+                if b.processing_input["asset"].is_string()
+                    || b.processing_input["library"].is_string()
+                {
+                    row(ProcessView("listen"), "Audition source file".into());
+                }
+                row(ProcessView("input"), "Choose source…".into());
+                row(
+                    ProcessView("other"),
+                    format!("Second sound · {}", source(&b.processing_other)),
+                );
+                for (key, label) in [
+                    ("hpss", "Separate harmonic / percussive"),
+                    ("sines", "Separate sines / residual"),
+                    ("transients", "Separate attack / body"),
+                    ("nmf", "Find three recurring components"),
+                    ("nmf_cross", "Rebuild rhythm with second sound"),
+                    ("audio_transport", "Morph with second sound"),
+                    ("nmf_filter", "Filter using second sound’s templates"),
+                    ("nmf_morph", "Morph spectral templates"),
+                    ("custom", "Custom processing request…"),
+                ] {
+                    row(ProcessAction(key, 0), label.into());
+                }
             }
             if let Some(outputs) = state["result"]["outputs"].as_array() {
                 row(ProcessAction("stop", 0), "Stop audition".into());

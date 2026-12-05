@@ -78,7 +78,16 @@ jobs:
       - name: Validate Plan and Edit schemas and verify region mute through undo
         if: ${{ !inputs.match_scale }}
         run: |
-          python -m pip install jsonschema==4.25.1
+          python -m pip install jsonschema==4.25.1 pedalboard==0.9.26
+          export FFRAMES_PEDALBOARD_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          export FFRAMES_TEST_PLUGINS='CHOWTapeModel.vst3|Magical8bitPlug2.vst3'
+          plug_dir="$(cygpath -u "$LOCALAPPDATA")/Programs/Common/VST3"
+          mkdir -p "$plug_dir"
+          fixtures=https://raw.githubusercontent.com/spotify/pedalboard/ef2aa99cfd1f3e8fa7b253756036fdbcf229eec6/tests/plugins
+          curl --retry 3 -fLsS "$fixtures/effect/Windows/CHOWTapeModel.vst3" -o "$plug_dir/CHOWTapeModel.vst3"
+          curl --retry 3 -fLsS "$fixtures/instrument/Windows/Magical8bitPlug2.vst3" -o "$plug_dir/Magical8bitPlug2.vst3"
+          test "$(git hash-object "$plug_dir/CHOWTapeModel.vst3")" = 48f97cdb1e14b5e423d966d0267791d6f082c92d
+          test "$(git hash-object "$plug_dir/Magical8bitPlug2.vst3")" = 5255fd1349c26a45881a8a4a8813e55034d97f7c
           python fframes-native-player/tests/catalog_mute.py target/debug/fframes-projects.exe
       - name: Open the Agent webview on a disposable project
         if: ${{ !inputs.match_scale }}

@@ -1,6 +1,6 @@
 # Offline plug-in rendering with Pedalboard
 
-**Status — proposed.** The first milestone is a musician using Sample Editor or chat to audition a processed region or a synth phrase, revise it, and apply the chosen take to Arrange. Local experiments have rendered audio through AngleEQ and MIDI through Absynth 6 on macOS. The in-app integration and acceptance checks below are planned.
+**Status — implemented for the development helper.** See [setup, editing and storage](AUDIO_PROCESSING.md#offline-effects-and-instruments). The current format stores each clip revision in its rendered asset’s processing record. Packaged distribution and a graphical piano roll remain future work. The original design and acceptance criteria follow.
 
 ## 1. Run effects and synths in a helper
 

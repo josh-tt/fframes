@@ -1,0 +1,269 @@
+//! Offline plug-in jobs. The editor resolves all paths and owns every published asset.
+use super::*;
+use std::{
+    collections::BTreeMap,
+    fs,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn installed() -> BTreeMap<String, PathBuf> {
+    let mut roots = vec![];
+    if cfg!(target_os = "macos") {
+        for base in [
+            Some(PathBuf::from("/Library")),
+            std::env::var_os("HOME").map(|x| PathBuf::from(x).join("Library")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for folder in ["Components", "VST3"] {
+                roots.push(base.join("Audio/Plug-Ins").join(folder));
+            }
+        }
+    } else if cfg!(windows) {
+        for env in ["CommonProgramFiles", "LOCALAPPDATA"] {
+            if let Some(v) = std::env::var_os(env) {
+                roots.push(PathBuf::from(v).join(if env == "LOCALAPPDATA" {
+                    "Programs/Common/VST3"
+                } else {
+                    "VST3"
+                }));
+            }
+        }
+    }
+    fn scan(dir: &Path, prefix: &str, depth: u8, out: &mut BTreeMap<String, PathBuf>) {
+        if depth == 0 {
+            return;
+        }
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            match p.extension().and_then(|v| v.to_str()) {
+                Some("vst3" | "component") => {
+                    out.insert(format!("{prefix}/{name}"), p);
+                }
+                _ if entry.file_type().is_ok_and(|t| t.is_dir()) => {
+                    scan(&p, &format!("{prefix}/{name}"), depth - 1, out)
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (i, p) in roots.iter().enumerate() {
+        scan(
+            p,
+            &format!(
+                "{}-{}",
+                if p.ends_with("Components") {
+                    "au"
+                } else {
+                    "vst3"
+                },
+                i
+            ),
+            5,
+            &mut out,
+        );
+    }
+    out
+}
+pub(crate) fn list(query: &str) -> Value {
+    let q = query.to_lowercase();
+    json!(
+        installed()
+            .keys()
+            .filter(|k| k.to_lowercase().contains(&q))
+            .collect::<Vec<_>>()
+    )
+}
+fn helper(dir: &Path, req: Value, stop: &AtomicBool) -> Result<Value> {
+    let py = std::env::var_os("FFRAMES_PEDALBOARD_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or(super::super::preferences()?.join(if cfg!(windows) {
+            "pedalboard/Scripts/python.exe"
+        } else {
+            "pedalboard/bin/python"
+        }));
+    fs::write(
+        dir.join("request.json"),
+        serde_json::to_vec(&req).map_err(err)?,
+    )
+    .map_err(err)?;
+    let log = fs::File::create(dir.join("error.log")).map_err(err)?;
+    let mut child = Command::new(py)
+        .args(["-I", "-c", include_str!("pedalboard_worker.py")])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .map_err(|e| {
+            format!("Cannot start Pedalboard helper. Check the configured Python environment ({e})")
+        })?;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Plug-in job cancelled or timed out".into());
+        }
+        if let Some(status) = child.try_wait().map_err(err)? {
+            if !status.success() {
+                let log = fs::read_to_string(dir.join("error.log")).unwrap_or_default();
+                return Err(format!(
+                    "Plug-in helper exited {status}: {}",
+                    log.lines().last().unwrap_or("no diagnostic")
+                ));
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    serde_json::from_slice(&fs::read(dir.join("response.json")).map_err(err)?).map_err(err)
+}
+pub(crate) fn inspect(plugin: &str) -> Result<Value> {
+    let path = installed()
+        .remove(plugin)
+        .ok_or("Unknown installed plug-in")?;
+    let dir = tempfile::tempdir().map_err(err)?;
+    helper(
+        dir.path(),
+        json!({"version":1,"operation":"inspect","path":path}),
+        &AtomicBool::new(false),
+    )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Render {
+    pub plugin: Option<String>,
+    pub kind: Option<String>,
+    pub input: Option<Input>,
+    pub tempo: Option<f64>,
+    pub tail_seconds: Option<f64>,
+    pub notes: Option<Vec<Value>>,
+    pub parameters: Option<BTreeMap<String, f64>>,
+    pub automation: Option<Vec<Value>>,
+    pub from_job: Option<String>,
+    pub from_asset: Option<String>,
+}
+impl Workspace {
+    pub(crate) fn plugin_clip(&self, asset: &str) -> Result<Value> {
+        self.song()?
+            .doc
+            .assets
+            .iter()
+            .find(|a| a.id == asset)
+            .and_then(|a| a.processing.as_ref())
+            .filter(|p| p["recipe"].is_object())
+            .cloned()
+            .ok_or("Asset has no editable plug-in recipe".into())
+    }
+    pub(crate) fn render_plugin(&mut self, r: Render) -> Result<Value> {
+        if self.processing.busy() {
+            return Err("An audio job is running".into());
+        }
+        let mut patch = None;
+        let mut previous = Value::Null;
+        match (&r.from_job, &r.from_asset) {
+            (Some(j), None) => {
+                let p = self.processing.output(j)?;
+                previous = p.meta.clone();
+                patch = Some(fs::read(p.dir.path().join("patch.bin")).map_err(err)?);
+            }
+            (None, Some(a)) => {
+                if a.len() != 32 || !a.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("Invalid patch asset ID".into());
+                }
+                previous = self.plugin_clip(a)?;
+                let root = self.song()?.path.parent().unwrap();
+                let path = root
+                    .join(format!("PluginStates/{a}.bin"))
+                    .canonicalize()
+                    .map_err(err)?;
+                if !path.starts_with(root.join("PluginStates"))
+                    || previous["patch"] != format!("PluginStates/{a}.bin")
+                {
+                    return Err("Invalid patch reference".into());
+                }
+                patch = Some(fs::read(path).map_err(err)?);
+            }
+            (Some(_), Some(_)) => return Err("Choose a preview or an asset to revise".into()),
+            _ => {}
+        }
+        let mut q=previous.get("recipe").cloned().unwrap_or_else(||json!({"clip_id":id(),"notes":[],"automation":[],"parameters":{},"tempo":120,"tail_seconds":1}));
+        if previous.is_object() && (r.plugin.is_some() || r.kind.is_some() || r.input.is_some()) {
+            return Err("A revision preserves the source and plug-in".into());
+        }
+        macro_rules! set {
+            ($k:ident) => {
+                if let Some(v) = r.$k {
+                    q[stringify!($k)] = json!(v);
+                }
+            };
+        }
+        set!(plugin);
+        set!(kind);
+        set!(input);
+        set!(tempo);
+        set!(tail_seconds);
+        set!(parameters);
+        set!(notes);
+        set!(automation);
+        let path = installed()
+            .remove(q["plugin"].as_str().ok_or("Choose an installed plug-in")?)
+            .ok_or("Plug-in is not installed")?;
+        let source = match q["kind"].as_str() {
+            Some("effect") => {
+                let i: Input = serde_json::from_value(q["input"].clone()).map_err(err)?;
+                if i.library.is_some() {
+                    return Err("Import the library sample first".into());
+                }
+                Some(self.audio_input(&i)?)
+            }
+            Some("instrument") if q["input"].is_null() => None,
+            _ => {
+                return Err(
+                    "Choose an effect with project input or an instrument without input".into(),
+                );
+            }
+        };
+        let input = q["input"].clone();
+        self.processing.worker(json!("plugin"),input,move|stop,_|{
+            let dir=tempfile::tempdir().map_err(err)?;
+            if let Some(p)=patch{fs::write(dir.path().join("initial.bin"),p).map_err(err)?;}
+            if let Some(s)=&source{wav(&dir.path().join("input.wav"),&decode(s)?)?;}
+            let mut meta=helper(dir.path(),json!({"version":1,"operation":"render","path":path,"recipe":q,"expected_identifier":previous["plugin"]["identifier"]}),stop)?;
+            meta["source_start_seconds"]=json!(source.as_ref().map(|s|s.start));
+            meta["source_end_seconds"]=json!(source.as_ref().map(|s|s.start+meta["frames"].as_u64().unwrap_or_default() as f64/SR as f64-q["tail_seconds"].as_f64().unwrap_or(1.)));
+            meta["recipe"]=q;meta["backend"]=json!("Pedalboard");meta["outputs"]=json!(["render"]);
+            Ok(Product{dir,names:vec!["render".into()],events:vec![],meta})
+        })
+    }
+}
+impl Product {
+    pub(crate) fn stage_patch(
+        &self,
+        root: &Path,
+        asset: &super::super::document::Asset,
+    ) -> Result<Option<(tempfile::NamedTempFile, PathBuf)>> {
+        if self.meta["recipe"].is_null() {
+            return Ok(None);
+        }
+        let dir = root.join("PluginStates");
+        fs::create_dir_all(&dir).map_err(err)?;
+        if dir.canonicalize().map_err(err)? != dir {
+            return Err("Invalid project patch directory".into());
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(err)?;
+        std::io::copy(
+            &mut fs::File::open(self.dir.path().join("patch.bin")).map_err(err)?,
+            &mut tmp,
+        )
+        .map_err(err)?;
+        Ok(Some((tmp, dir.join(format!("{}.bin", asset.id)))))
+    }
+}

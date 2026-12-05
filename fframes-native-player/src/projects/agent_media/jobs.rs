@@ -11,6 +11,28 @@ pub(in crate::projects) struct Access {
     corpus: Option<(String, Vec<Source>)>,
     datasets: BTreeMap<String, Vec<Source>>,
 }
+impl Workspace {
+    pub(crate) fn start_plugin_preview(
+        &mut self,
+        q: crate::projects::processing::plugins::Render,
+    ) -> Result<Value> {
+        let v = self.render_plugin(q)?;
+        self.agent_jobs.audio = v["id"].as_str().map(str::to_owned);
+        let b = if self.media_tab() == "editor" {
+            self.browser.as_mut().unwrap()
+        } else {
+            self.saved_editor.get_or_insert_with(Default::default)
+        };
+        b.plugin_draft = Value::Null;
+        b.plugin_info = Value::Null;
+        b.plugin_candidates = None;
+        b.processing_open = true;
+        b.processing_state = v.clone();
+        b.processing_input = v["input"].clone();
+        b.scroll = 0.;
+        Ok(v)
+    }
+}
 impl MediaDraft {
     pub fn start_audio_job(&self, q: Request, track: Option<&str>) -> Result<Value> {
         let mut w = self.bound_workspace()?;
@@ -36,6 +58,13 @@ impl MediaDraft {
         b.processing_state = v.clone();
         b.scroll = 0.;
         Ok(v)
+    }
+    pub fn render_plugin(&self, q: crate::projects::processing::plugins::Render) -> Result<Value> {
+        let mut w = self.bound_workspace()?;
+        w.start_plugin_preview(q)
+    }
+    pub fn plugin_clip(&self, asset: &str) -> Result<Value> {
+        self.bound_workspace()?.plugin_clip(asset)
     }
     fn check_audio(w: &Workspace, id: &str) -> Result<()> {
         if w.agent_jobs.audio.as_deref() != Some(id) {
@@ -78,7 +107,7 @@ impl MediaDraft {
         let mut doc = self.doc.clone();
         doc.arrangement = doc.translate(song, true)?;
         doc.duration_seconds = *duration;
-        let (pending, v) = {
+        let (pending, patch, v) = {
             let w = self.bound_workspace()?;
             Self::check_audio(&w, id)?;
             let p = w.processing.product.as_ref().ok_or("No ready output")?;
@@ -94,6 +123,11 @@ impl MediaDraft {
                     _ => None,
                 }
             })?;
+            let patch = new
+                .as_ref()
+                .map(|(a, _)| p.stage_patch(&self.root, a))
+                .transpose()?
+                .flatten();
             let pending = if let Some((asset, path)) = new {
                 let dir = self.root.join("Samples");
                 if dir.canonicalize().ok().as_ref() != Some(&dir) {
@@ -113,12 +147,13 @@ impl MediaDraft {
             } else {
                 None
             };
-            (pending, v)
+            (pending, patch, v)
         };
         *song = doc.translate(&doc.arrangement, false)?;
         *duration = doc.duration_seconds;
         self.doc = doc;
         self.staged.extend(pending);
+        self.patches.extend(patch);
         Ok(v)
     }
     fn check_folders(&self, scopes: &[Source], track: Option<&str>) -> Result<()> {

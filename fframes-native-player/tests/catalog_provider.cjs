@@ -48,6 +48,33 @@ async function main() {
       assert(["running","cancelling"].includes(v.status),JSON.stringify(v));await wait(30);}
     throw Error("Job timed out");
   }
+  if(input.request==="Preview offline plug-ins") {
+    const {effect,instrument}=JSON.parse(fs.readFileSync(path.join(root,"plugins.json")));
+    const render=async request=>{
+      const {id}=await get("render_audio_plugin",{request});
+      const {result}=await finished("get_audio_processing",id,"ready");
+      for(const args of [{id,output:0},{id}]) {
+        const v=await call("audition_audio_processing",args);
+        if(v.isError && process.platform==="win32" && /Audio unavailable/.test(v.content[0].text))break;
+        assert(!v.isError,v.content[0].text);
+      }
+      return {id,result};
+    };
+    const p=await get("inspect_audio_plugin",{plugin:effect});
+    const key=("high" in p.parameters)?"high":Object.keys(p.parameters)[0];
+    await render({plugin:effect,kind:"effect",input:{asset:"asset"},parameters:{[key]:0.8},automation:[{parameter:key,beat:0.05,value:0.1}],tail_seconds:0.4});
+    const notes=[50,57,60].map((pitch,i)=>({id:"note-"+i,pitch,start:i,duration:0.7,channel:1,velocity:90}));
+    const a=await render({plugin:instrument,kind:"instrument",notes,tempo:120,tail_seconds:1});
+    notes[2]={...notes[2],pitch:72};
+    const b=await render({from_job:a.id,notes});
+    assert.deepEqual(b.result.recipe.notes,notes);assert.equal(a.result.recipe.clip_id,b.result.recipe.clip_id);
+    fs.writeFileSync(path.join(root,"take.json"),JSON.stringify(b));say("Preview ready.");return;
+  }
+  if(input.request==="Apply revised synth"){
+    const b=JSON.parse(fs.readFileSync(path.join(root,"take.json")));
+    await get("apply_audio_processing",{id:b.id,request:{action:"place",output:0,track:"dest",start:0}});
+    say("Applied.");return;
+  }
   if(input.request==="Exercise sample and corpus workers") {
     const audio=request=>get("run_audio_processing",{request});
     const corpus=request=>get("run_corpus_operation",{request});

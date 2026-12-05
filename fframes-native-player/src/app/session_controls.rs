@@ -88,6 +88,9 @@ impl App<'_, '_> {
             | GetLibrarySampleMetadata { .. }
             | GetAudioProcessing { .. }
             | GetCorpusJob { .. }
+            | ListAudioPlugins { .. }
+            | InspectAudioPlugin { .. }
+            | GetPluginClip { .. }
             | GetLibraryAnalysisCapabilities
             | FindLibraryMatches { .. }
             | GetLibraryMatches { .. }
@@ -138,6 +141,10 @@ impl App<'_, '_> {
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
             | SetAudioProcessingBrowser { .. }
+            | ListAudioPlugins { .. }
+            | InspectAudioPlugin { .. }
+            | GetPluginClip { .. }
+            | RenderAudioPlugin { .. }
             | RunAudioProcessing { .. }
             | AuditionAudioProcessing { .. }
             | ApplyAudioProcessing { .. }

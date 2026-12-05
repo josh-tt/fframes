@@ -149,6 +149,22 @@ pub enum SessionCommand {
     },
     /// List supported measurement families, scopes, algorithms and reserved capabilities.
     GetLibraryAnalysisCapabilities,
+    /// Discover installed AU and VST3 binaries without loading them.
+    ListAudioPlugins {
+        query: Option<String>,
+    },
+    /// Query the installed plug-in's identity and normalized parameters.
+    InspectAudioPlugin {
+        plugin: String,
+    },
+    /// Read an applied asset's editable render recipe.
+    GetPluginClip {
+        asset: String,
+    },
+    /// Start or revise a temporary offline plug-in render.
+    RenderAudioPlugin {
+        request: String,
+    },
     /// Process a library file, hit or project source on a worker. No project edit.
     RunAudioProcessing {
         request: String,

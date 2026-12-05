@@ -23,11 +23,33 @@ pub(super) fn schemas(plan: bool) -> Vec<Value> {
             need.clone(),
         ),
     ];
+    let plugin = json!({"plugin":s});
+    v.extend([
+        tool(
+            "list_audio_plugins",
+            "Find locally installed AU and VST3 candidates by name.",
+            json!({"query":s}),
+            json!([]),
+        ),
+        tool(
+            "inspect_audio_plugin",
+            "Read installed identity, instrument flag and normalized parameter keys.",
+            plugin,
+            json!(["plugin"]),
+        ),
+        tool(
+            "get_plugin_clip",
+            "Read the saved notes, automation, source and patch reference for a project asset.",
+            json!({"asset":s}),
+            json!(["asset"]),
+        ),
+    ]);
     if plan {
         return v;
     }
     let input = json!({"type":"object","description":"Choose one library ID/path, committed project asset ID, or committed region ID. Optional bounds are in seconds.","properties":{"library":s,"asset":s,"region":s,"slice":ix,"start":n,"end":n},"additionalProperties":false});
     v.extend([
+        tool("render_audio_plugin","Preview an installed effect on project audio or an instrument phrase. Revise from_job or from_asset with only the fields to replace. Note IDs are stable, times are clip-relative beats, channels 1–16. Poll and audition through audio processing. Apply explicitly.",json!({"request":{"type":"object","properties":{"plugin":s,"kind":{"enum":["effect","instrument"]},"input":input,"tempo":n,"tail_seconds":n,"notes":{"type":"array","items":{"type":"object","properties":{"id":s,"pitch":ix,"velocity":ix,"channel":ix,"start":n,"duration":n},"required":["id","pitch","velocity","start","duration"],"additionalProperties":false}},"parameters":{"type":"object","additionalProperties":n},"automation":{"type":"array","items":{"type":"object","properties":{"beat":n,"parameter":s,"value":n,"interpolation":{"enum":["step"]}},"required":["beat","parameter","value"],"additionalProperties":false}},"from_job":s,"from_asset":s},"additionalProperties":false}}),json!(["request"])),
         tool("run_audio_processing","Start a temporary Sample Editor job. Poll its ID. Outputs are zero-based. No song edit until apply_audio_processing.",json!({"track_id":s,"request":{"type":"object","properties":{"method":{"enum":["hpss","sines","transients","nmf","nmf_cross","audio_transport","nmf_filter","nmf_morph"]},"input":input,"other":input,"components":ix,"iterations":ix,"seed":ix,"interpolation":n,"event_threshold":n,"min_gap_seconds":n,"gains_db":{"type":"array","items":n}},"required":["method","input"],"additionalProperties":false}}),json!(["request"])),
         tool("cancel_audio_processing","Cancel an unfinished audio job by ID.",id.clone(),need.clone()),
         tool("audition_audio_processing","On request, play a ready output on the audition bus. Omit output to stop. Leaves the song and playhead alone.",json!({"id":s,"output":ix}),need.clone()),
@@ -42,6 +64,10 @@ impl Draft {
         if !matches!(
             name,
             "get_audio_processing"
+                | "list_audio_plugins"
+                | "inspect_audio_plugin"
+                | "get_plugin_clip"
+                | "render_audio_plugin"
                 | "get_corpus_job"
                 | "run_audio_processing"
                 | "cancel_audio_processing"
@@ -52,7 +78,16 @@ impl Draft {
         ) {
             return Ok(None);
         }
-        if self.plan && !matches!(name, "get_audio_processing" | "get_corpus_job") {
+        if self.plan
+            && !matches!(
+                name,
+                "get_audio_processing"
+                    | "get_corpus_job"
+                    | "list_audio_plugins"
+                    | "inspect_audio_plugin"
+                    | "get_plugin_clip"
+            )
+        {
             return Err("Plan is read-only".into());
         }
         let m = self.media.as_mut().ok_or("Open a project")?;
@@ -66,6 +101,16 @@ impl Draft {
             })
             .transpose()?;
         Ok(Some(match name {
+            "list_audio_plugins" => {
+                crate::projects::processing::plugins::list(a["query"].as_str().unwrap_or(""))
+            }
+            "inspect_audio_plugin" => crate::projects::processing::plugins::inspect(
+                a["plugin"].as_str().ok_or("Missing plug-in ID")?,
+            )?,
+            "get_plugin_clip" => m.plugin_clip(a["asset"].as_str().ok_or("Missing asset ID")?)?,
+            "render_audio_plugin" => m.render_plugin(
+                serde_json::from_value(a["request"].clone()).map_err(|e| e.to_string())?,
+            )?,
             "get_audio_processing" | "cancel_audio_processing" => {
                 m.audio_status(id()?, name.starts_with("cancel"))?
             }

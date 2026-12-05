@@ -326,6 +326,38 @@ def run(exe, root):
         session_id=None
         session_id=until(restored_session)
         assert doc()==after and (copied/output["path"]).read_bytes()==rendered
+        if os.environ.get("FFRAMES_TEST_PLUGINS"):
+            eq, synth=os.environ["FFRAMES_TEST_PLUGINS"].split("|")
+            def candidate(name):
+                return next(k for k in call("list-audio-plugins",name) if k.endswith("/"+name))
+            (root/"plugins.json").write_text(json.dumps(dict(effect=candidate(eq),instrument=candidate(synth))))
+            assert not call("inspect-audio-plugin",candidate(eq))["instrument"]
+            assert call("inspect-audio-plugin",candidate(synth))["instrument"]
+            turn("Preview offline plug-ins")
+            assert doc()==after
+            call("set-media-tab","editor")
+            ready=call("get-project")["library_browser"]["processing_state"]
+            assert [n["pitch"] for n in ready["result"]["recipe"]["notes"]]==[50,57,72]
+            applied=turn("Apply revised synth")
+            rendered_doc=doc()
+            a=rendered_doc["assets"][-1]
+            clip=call("get-plugin-clip",a["id"])
+            audio=(copied/a["path"]).read_bytes()
+            patch=(copied/clip["patch"]).read_bytes()
+            assert len(audio)>100000 and len(patch)>0 and len(applied["affected"])==1
+            call("undo-agent-turn",applied["id"])
+            session_id=None
+            session_id=until(restored_session)
+            assert doc()==after
+            call("redo")
+            session_id=None
+            session_id=until(restored_session)
+            call("open-project",str(project))
+            session_id=None
+            session_id=until(restored_session)
+            assert doc()==rendered_doc and call("get-plugin-clip",a["id"])==clip
+            assert (copied/a["path"]).read_bytes()==audio and (copied/clip["patch"]).read_bytes()==patch
+            print("Offline effect and synth passed through Agent, Sample Editor, Apply, undo, redo and reopen.")
         project=original_project
         call("open-project",str(project))
         session_id=None

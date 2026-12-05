@@ -146,6 +146,34 @@ note = "Native descriptor and scope inventory."
 both = { tool = "get_library_analysis_capabilities", args = {} }
 
 [[command]]
+name = "list-audio-plugins"
+domain = "audio_processing"
+disposition = "Available"
+note = "Discover installed plug-in candidates in standard AU and VST3 folders."
+both = { tool = "list_audio_plugins", args = { query = "EQ" } }
+
+[[command]]
+name = "inspect-audio-plugin"
+domain = "audio_processing"
+disposition = "Available"
+note = "Read plug-in identity, type, latency and normalized parameter keys."
+both = { tool = "inspect_audio_plugin", args = { plugin = "au-0/AngleEQ.component" } }
+
+[[command]]
+name = "get-plugin-clip"
+domain = "audio_processing"
+disposition = "Available"
+note = "Read the editable recipe and immutable patch reference for a rendered project asset."
+both = { tool = "get_plugin_clip", args = { asset = "asset" } }
+
+[[command]]
+name = "render-audio-plugin"
+domain = "audio_processing"
+disposition = "Available"
+note = "Render or revise a temporary plug-in take. Only Apply changes the project."
+edit = { tool = "render_audio_plugin", args = { request = { from_job = "job", tail_seconds = 1 } } }
+
+[[command]]
 name = "run-audio-processing"
 domain = "audio_processing"
 disposition = "Available"

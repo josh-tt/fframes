@@ -222,6 +222,9 @@ impl App<'_, '_> {
                     | GetLibraryMatches { .. }
                     | GetAudioProcessing { .. }
                     | GetCorpusJob { .. }
+                    | ListAudioPlugins { .. }
+                    | InspectAudioPlugin { .. }
+                    | GetPluginClip { .. }
                     | GetLibraryAnalysisCapabilities
                     | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
@@ -527,6 +530,23 @@ impl App<'_, '_> {
                 self.needs_redraw = true;
                 return Ok(self.library_browser_info(&w));
             }
+            ListAudioPlugins { query } => {
+                return Ok(crate::projects::processing::plugins::list(
+                    &query.unwrap_or_default(),
+                ));
+            }
+            InspectAudioPlugin { plugin } => {
+                return crate::projects::processing::plugins::inspect(&plugin);
+            }
+            GetPluginClip { asset } => return w.plugin_clip(&asset),
+            RenderAudioPlugin { request } => {
+                let v = w.start_plugin_preview(
+                    serde_json::from_str(&request)
+                        .map_err(|e| format!("Invalid plug-in recipe: {e}"))?,
+                )?;
+                self.needs_redraw = true;
+                return Ok(v);
+            }
             RunAudioProcessing { request } => {
                 let q = serde_json::from_str(&request)
                     .map_err(|e| format!("Invalid audio request: {e}"))?;
@@ -548,19 +568,16 @@ impl App<'_, '_> {
                 return Ok(w.processing.info());
             }
             AuditionAudioProcessing { id, output } => {
-                w.processing.verify(&id)?;
+                if w.processing.state["id"] != id {
+                    w.processing.output(&id)?;
+                }
                 #[cfg(not(feature = "audio"))]
                 return Err("Audio unavailable".into());
                 #[cfg(feature = "audio")]
                 {
                     let player = self.audition_output.ok_or("Audio unavailable")?;
                     if let Some(i) = output {
-                        let path = w
-                            .processing
-                            .product
-                            .as_ref()
-                            .ok_or("Job has no ready output")?
-                            .path(i)?;
+                        let path = w.processing.output(&id)?.path(i)?;
                         let pcm =
                             fframes::media::PreloadedAudioData::decode_raw_file_stereo(None, &path)
                                 .map_err(|e| format!("{e:?}"))?;
@@ -1148,6 +1165,128 @@ impl App<'_, '_> {
                         None
                     },
                 })
+            }
+            ProcessAction(act, i) if act == "plugins" || act.starts_with("plugin_") => {
+                let mut w = host.lock().unwrap();
+                let result = (|| -> Result<Option<C>, String> {
+                    let b = w.browser.as_ref().ok_or("Open Sample Editor")?;
+                    let q = &b.plugin_draft;
+                    let mut draft = q.clone();
+                    let mut info = b.plugin_info.clone();
+                    match act {
+                        "plugins" | "plugin_close" => {
+                            w.browser.as_mut().unwrap().plugin_candidates = if act == "plugins" {
+                                Some(
+                                    serde_json::from_value(
+                                        crate::projects::processing::plugins::list(""),
+                                    )
+                                    .unwrap(),
+                                )
+                            } else {
+                                None
+                            };
+                        }
+                        "plugin_search" => {
+                            self.config.studio.metadata_input =
+                                Some((act.into(), String::new(), String::new()))
+                        }
+                        "plugin_pick" | "plugin_revise" | "plugin_saved" => {
+                            if act == "plugin_pick" {
+                                let key = b
+                                    .plugin_candidates
+                                    .as_ref()
+                                    .and_then(|v| v.get(i))
+                                    .ok_or("Unknown plug-in")?;
+                                info = crate::projects::processing::plugins::inspect(key)?;
+                                draft = json!({"plugin":key,"kind":if info["instrument"]==true{"instrument"}else{"effect"},"parameters":{},"tempo":120,"tail_seconds":1,"automation":[],"notes":[]});
+                                if info["instrument"] == true {
+                                    draft["notes"] = json!([{"id":crate::projects::document::id(),"pitch":60,"velocity":96,"start":0,"duration":1,"channel":1}]);
+                                } else {
+                                    draft["input"] = b.processing_input.clone();
+                                }
+                            } else {
+                                let (meta, base) = if act == "plugin_saved" {
+                                    let a = b.processing_input["asset"]
+                                        .as_str()
+                                        .ok_or("Select a project asset")?;
+                                    (w.plugin_clip(a)?, json!({"from_asset":a}))
+                                } else {
+                                    (
+                                        b.processing_state["result"].clone(),
+                                        json!({"from_job":b.processing_state["id"]}),
+                                    )
+                                };
+                                draft = meta["recipe"].clone();
+                                info = crate::projects::processing::plugins::inspect(
+                                    draft["plugin"].as_str().ok_or("No plug-in recipe")?,
+                                )?;
+                                draft["base"] = base;
+                            }
+                            let b = w.browser.as_mut().unwrap();
+                            b.plugin_info = info;
+                            b.plugin_draft = draft;
+                            b.plugin_candidates = None;
+                            b.scroll = 0.;
+                        }
+                        "plugin_render" => {
+                            let mut req = draft.get("base").cloned().unwrap_or_else(|| json!({}));
+                            for k in ["notes", "parameters", "automation", "tempo", "tail_seconds"]
+                            {
+                                req[k] = draft[k].clone();
+                            }
+                            if draft["base"].is_null() {
+                                for k in ["kind", "plugin", "input"] {
+                                    req[k] = draft[k].clone();
+                                }
+                            }
+                            return Ok(Some(C::RenderAudioPlugin {
+                                request: req.to_string(),
+                            }));
+                        }
+                        _ => {
+                            let (key, value) = match act {
+                                "plugin_param" => {
+                                    let (k, v) = info["parameters"]
+                                        .as_object()
+                                        .and_then(|p| p.iter().nth(i))
+                                        .ok_or("Unknown parameter")?;
+                                    (k.clone(), q["parameters"].get(k).unwrap_or(v).to_string())
+                                }
+                                "plugin_note" | "plugin_add" => {
+                                    let n = &q["notes"][i];
+                                    (
+                                        i.to_string(),
+                                        if act == "plugin_note" {
+                                            format!(
+                                                "{} {} {} {} {}",
+                                                n["pitch"],
+                                                n["start"],
+                                                n["duration"],
+                                                n["velocity"],
+                                                n["channel"]
+                                            )
+                                        } else {
+                                            String::new()
+                                        },
+                                    )
+                                }
+                                "plugin_tempo" => (String::new(), q["tempo"].to_string()),
+                                "plugin_tail" => (String::new(), q["tail_seconds"].to_string()),
+                                _ => (String::new(), q["automation"].to_string()),
+                            };
+                            self.config.studio.metadata_input = Some((act.into(), key, value));
+                        }
+                    }
+                    Ok(None)
+                })();
+                self.needs_redraw = true;
+                match result {
+                    Ok(cmd) => cmd,
+                    Err(e) => {
+                        self.region_save_error = Some(e);
+                        None
+                    }
+                }
             }
             ProcessAction(act, i) => {
                 let w = host.lock().unwrap();

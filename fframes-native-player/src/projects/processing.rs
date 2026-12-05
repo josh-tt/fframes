@@ -1,4 +1,5 @@
 //! Explicit non-destructive audio jobs. Processing never writes into a project.
+pub(crate) mod plugins;
 use super::{
     Workspace,
     document::{Result, id},
@@ -536,6 +537,7 @@ fn execute(
 pub struct Jobs {
     pub state: Value,
     pub product: Option<Product>,
+    previous: Option<(String, Product)>,
     rx: Option<mpsc::Receiver<Result<Product>>>,
     stop: Arc<AtomicBool>,
     progress: Arc<AtomicUsize>,
@@ -545,21 +547,46 @@ impl Jobs {
         self.rx.is_some()
     }
     fn start(&mut self, q: Request, a: Resolved, b: Option<Resolved>) -> Result<Value> {
+        self.worker(json!(q.method), json!(q.input), move |s, p| {
+            execute(q, a, b, s, p)
+        })
+    }
+    pub(crate) fn output(&self, key: &str) -> Result<&Product> {
+        if self.state["id"] == key {
+            self.product.as_ref()
+        } else {
+            self.previous
+                .as_ref()
+                .filter(|(k, _)| k == key)
+                .map(|(_, p)| p)
+        }
+        .ok_or("Preview is unavailable".into())
+    }
+    fn worker(
+        &mut self,
+        method: Value,
+        input: Value,
+        work: impl FnOnce(&AtomicBool, &AtomicUsize) -> Result<Product> + Send + 'static,
+    ) -> Result<Value> {
         let (stop, prog) = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicUsize::new(0)),
         );
         let (s, p) = (stop.clone(), prog.clone());
         let (tx, rx) = mpsc::channel();
-        let method = q.method;
-        let input = json!(q.input);
+
         std::thread::Builder::new()
             .name("audio-processing".into())
             .spawn(move || {
-                let _ = tx.send(execute(q, a, b, &s, &p));
+                let _ = tx.send(work(&s, &p));
             })
             .map_err(|e| e.to_string())?;
-        self.product = None;
+        if let Some(old) = self.product.take() {
+            self.previous = Some((
+                self.state["id"].as_str().unwrap_or_default().to_owned(),
+                old,
+            ));
+        }
         self.rx = Some(rx);
         self.stop = stop;
         self.progress = prog;
@@ -670,8 +697,21 @@ impl Workspace {
             }
             let data = super::document::decode(&path)?;
             let dest = root.join(&a.path);
+            let staged = product.stage_patch(root, &a)?;
             super::document::copy_new(&path, &dest)?;
+            let mut published = None;
+            if let Some((tmp, p)) = staged {
+                if let Err(e) = tmp.persist_noclobber(&p) {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(e.to_string());
+                }
+                published = Some(p);
+            }
+
             if let Err(e) = song.save(doc) {
+                if let Some(p) = published {
+                    let _ = std::fs::remove_file(p);
+                }
                 let _ = std::fs::remove_file(dest);
                 return Err(e);
             }
@@ -710,6 +750,9 @@ impl Product {
             prov.as_object_mut().unwrap().remove("events");
             prov["output"] = json!(i);
             prov["job_id"] = json!(key);
+            if prov["recipe"].is_object() {
+                prov["patch"] = json!(format!("PluginStates/{}.bin", a.id));
+            }
             a.processing = Some(prov);
             doc.assets.push(a.clone());
             new_asset = Some((a, path))

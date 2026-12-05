@@ -16,6 +16,7 @@ pub(crate) struct MediaDraft {
     root: PathBuf,
     doc: Document,
     mentions: Vec<Source>,
+    patches: Vec<(tempfile::NamedTempFile, PathBuf)>,
     staged: Vec<(tempfile::NamedTempFile, document::Asset, AudioData<'static>)>,
     used: Vec<(Source, Option<String>)>,
     catalog: std::sync::Arc<super::library::Catalog>,
@@ -36,6 +37,7 @@ impl MediaDraft {
             root: song.path.parent().unwrap().to_owned(),
             doc: song.doc.clone(),
             mentions,
+            patches: vec![],
             staged: vec![],
             used: vec![],
             catalog: w.catalog.clone(),
@@ -322,6 +324,10 @@ impl MediaDraft {
         let mut published = vec![];
         let mut audio = vec![];
         let result = (|| {
+            for (tmp, p) in self.patches.drain(..) {
+                tmp.persist_noclobber(&p).map_err(|e| e.to_string())?;
+                published.push(p);
+            }
             for (tmp, a, data) in self.staged.drain(..) {
                 let dest = self.root.join(a.path);
                 tmp.persist_noclobber(&dest).map_err(|e| e.to_string())?;

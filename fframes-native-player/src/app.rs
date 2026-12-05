@@ -2425,6 +2425,69 @@ impl<'s, 'media> App<'s, 'media> {
             self.project_command(crate::session::SessionCommand::AddAudioTracks { count })?;
             return Ok(());
         }
+        if kind.starts_with("plugin_") {
+            let mut w = self
+                .config
+                .studio
+                .workspace
+                .as_ref()
+                .ok_or("Open a project")?
+                .lock()
+                .unwrap();
+            let b = w.browser.as_mut().ok_or("Open Sample Editor")?;
+            let q = &mut b.plugin_draft;
+            match kind {
+                "plugin_search" => {
+                    b.plugin_candidates = Some(
+                        serde_json::from_value(crate::projects::processing::plugins::list(value))
+                            .map_err(|e| e.to_string())?,
+                    );
+                    b.scroll = 0.;
+                }
+                "plugin_add" | "plugin_note" => {
+                    let v: Vec<_> = value.split_whitespace().collect();
+                    if v.len() != 5 {
+                        return Err(
+                            "Enter pitch, start beat, duration in beats, velocity and channel"
+                                .into(),
+                        );
+                    }
+                    let num = |i: usize| v[i].parse::<f64>().map_err(|_| "Invalid beat");
+                    let integer = |i: usize| v[i].parse::<u8>().map_err(|_| "Invalid MIDI value");
+                    let notes = q["notes"].as_array_mut().ok_or("Missing notes")?;
+                    let i = id.parse::<usize>().map_err(|_| "Invalid note")?;
+                    let key = if kind == "plugin_add" {
+                        crate::projects::document::id()
+                    } else {
+                        notes
+                            .get(i)
+                            .and_then(|n| n["id"].as_str())
+                            .ok_or("Unknown note")?
+                            .to_owned()
+                    };
+                    let n = serde_json::json!({"id":key,"pitch":integer(0)?,"start":num(1)?,"duration":num(2)?,"velocity":integer(3)?,"channel":integer(4)?});
+                    if kind == "plugin_add" {
+                        notes.push(n)
+                    } else {
+                        notes[i] = n
+                    }
+                }
+                "plugin_automation" => {
+                    q["automation"] = serde_json::from_str(value)
+                        .map_err(|e| format!("Invalid automation: {e}"))?
+                }
+                _ => {
+                    let n = value.parse::<f64>().map_err(|_| "Enter a number")?;
+                    let n = serde_json::json!(n);
+                    match kind {
+                        "plugin_param" => q["parameters"][id] = n,
+                        "plugin_tempo" => q["tempo"] = n,
+                        _ => q["tail_seconds"] = n,
+                    }
+                }
+            }
+            return Ok(());
+        }
         if kind == "audio_job" {
             self.project_command(crate::session::SessionCommand::RunAudioProcessing {
                 request: value.into(),

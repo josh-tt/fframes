@@ -101,6 +101,10 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
+| `list-audio-plugins` | `list_audio_plugins` | `list_audio_plugins` | Available | Discover installed plug-in candidates in standard AU and VST3 folders. |
+| `inspect-audio-plugin` | `inspect_audio_plugin` | `inspect_audio_plugin` | Available | Read plug-in identity, type, latency and normalized parameter keys. |
+| `get-plugin-clip` | `get_plugin_clip` | `get_plugin_clip` | Available | Read the editable recipe and immutable patch reference for a rendered project asset. |
+| `render-audio-plugin` | — | `render_audio_plugin` | Available | Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing` | — | `run_audio_processing` | Available | Start a temporary Sample Editor job from committed project media, a region, or an approved library sample. |
 | `get-audio-processing` | `get_audio_processing` | `get_audio_processing` | Available | Inspect an Agent-started job in the open project. |
 | `cancel-audio-processing` | — | `cancel_audio_processing` | Available | Cancel an unfinished Agent audio job. |
