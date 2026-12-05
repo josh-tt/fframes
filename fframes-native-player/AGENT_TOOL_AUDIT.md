@@ -89,7 +89,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-library-sample-metadata` | `get_library_sample_metadata` | `get_library_sample_metadata` | Partial | Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. |
 | `get-library-analysis-capabilities` | `get_library_analysis_capabilities` | `get_library_analysis_capabilities` | Available | Native descriptor and scope inventory. |
 | `set-library-inspection` | — | — | Keep out | Drive inspection by source ID. Leave drawer selection with the user. |
-| `set-library-inspection-detail` | `inspect_library_sample_detail` | `inspect_library_sample_detail` | Partial | Private source detail, one range or page per request. Leaves the inspection drawer unchanged. |
+| `set-library-inspection-detail` | `inspect_library_sample_detail` | `inspect_library_sample_detail` | Partial | Read an approved library source range or one page of a named curve, including pitch, confidence and envelope. Leaves the inspection drawer unchanged. |
 | `audition-library-inspection` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `find-library-matches` | `find_library_matches` | `find_library_matches` | Available | Rank candidates in the song pool, track pool or explicitly mentioned folders. |
 | `get-library-matches` | `get_library_matches` | `get_library_matches` | Partial | Read ranked source identities, intervals and citations from a job started in this turn. |

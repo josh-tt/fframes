@@ -223,8 +223,8 @@ note = "Drive inspection by source ID. Leave drawer selection with the user."
 name = "set-library-inspection-detail"
 domain = "analysis"
 disposition = "Partial"
-note = "Private source detail, one range or page per request. Leaves the inspection drawer unchanged."
-both = { tool = "inspect_library_sample_detail", args = { source = { library = "pack", path = "kick.wav" }, request = { start = 0.0, end = 0.1 } } }
+note = "Read an approved library source range or one page of a named curve, including pitch, confidence and envelope. Leaves the inspection drawer unchanged."
+both = { tool = "inspect_library_sample_detail", args = { source = { library = "pack", path = "kick.wav" }, request = { channel = "pitch", start = 0.0, end = 0.1 } } }
 
 [[command]]
 name = "audition-library-inspection"

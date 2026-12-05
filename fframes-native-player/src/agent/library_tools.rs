@@ -1,6 +1,6 @@
 //! Chat schemas for the library's native search, inspection and assignment operations.
 use super::Draft;
-use crate::projects::library::Source;
+use crate::projects::{inspection::detail::CHANNELS, library::Source};
 use serde_json::{Value, json};
 
 pub(super) fn schemas(read_only: bool) -> Vec<Value> {
@@ -34,7 +34,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         tool(
             "inspect_library_sample_detail",
             "Request one range or curve page from an authorized library source without opening its editor. Repeat the same arguments until ready.",
-            json!({"source":src,"track_id":s,"request":{"type":"object","properties":{"channel":s,"page":ix,"component":ix,"start":n,"end":n,"waveform_only":b,"set":set},"additionalProperties":false}}),
+            json!({"source":src,"track_id":s,"request":{"type":"object","properties":{"channel":{"type":"string","enum":CHANNELS,"description":"Time series over the requested source interval. Pitch is in Hz and may be null for low-confidence frames. Confidence and envelope are available for the same interval."},"page":ix,"component":ix,"start":n,"end":n,"waveform_only":b,"set":set},"additionalProperties":false}}),
             json!(["source"]),
         ),
     ];

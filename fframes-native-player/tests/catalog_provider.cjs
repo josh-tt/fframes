@@ -21,6 +21,8 @@ async function main() {
     return body.result;
   }
   const tools = (await rpc("tools/list")).tools;
+  const channels=tools.find(t=>t.name==="inspect_library_sample_detail").inputSchema.properties.request.properties.channel.enum;
+  for(const name of ["pitch","confidence","envelope"]) assert(channels.includes(name));
   fs.writeFileSync(path.join(root, mode+".json"), JSON.stringify(tools));
   const call = (name, args) => rpc("tools/call", {name, arguments:args});
   const args = JSON.parse(fs.readFileSync(path.join(root, "mute.json"), "utf8"));
@@ -106,6 +108,13 @@ async function main() {
     const second=matched.results[1].interval.source;
     fs.writeFileSync(path.join(root,"second.json"),JSON.stringify(second));
     await poll("inspect_library_sample_detail",{source:second,request:{waveform_only:true}},"ready");
+    let pitch;
+    for(const channel of ["pitch","confidence","envelope"]){
+      const r=await poll("inspect_library_sample_detail",{source:second,request:{channel,start:0,end:0.1}},"ready");
+      assert.equal(r.channel,channel);assert(r.values.length>0);
+      if(channel==="pitch"){pitch=r;assert.equal(r.unit,"Hz");}
+      else {assert.equal(r.first_frame_seconds,pitch.first_frame_seconds);assert.equal(r.hop_seconds,pitch.hop_seconds);assert.equal(r.values.length,pitch.values.length);}
+    }
     await get("cancel_library_matches",{id:(await get("find_library_matches",q)).id});
     say(matched.results.map((r,i)=>(i+1)+". "+r.citation).join("\n"));return;
   }

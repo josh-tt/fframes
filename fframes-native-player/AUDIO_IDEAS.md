@@ -25,6 +25,17 @@ See the [automatic library analysis plan](LIBRARY_ANALYSIS_PLAN.md) for the ship
 - Try “audition five snares from this track’s pool that resemble the selected hit but have a brighter attack.” Match the slice the region actually plays. Decide whether a Roll keeps its source offset or moves to a matching attack. Keep user tags, publisher metadata and machine suggestions distinguishable.
 - Revisit the sibling project `tt-beast-streaming-bpm-detection-ai-core-ml` (BPM Tempo Lab) for offline beat analysis. Preserve ambiguous half/double tempo estimates and allow short loops to have unknown tempo. Consider text-to-audio search if tags and measurements miss useful matches.
 
+## Percussion tuning and creative processing ideas
+
+The library inspector already returns pitch, confidence and envelope curves. These are follow-up ideas, in no committed order.
+
+- **Inspect a project asset or region directly.** Use its stable ID, including for a project-only recording with no library origin. For a trimmed kick, distinguish the source interval from its timeline placement and account for playback rate and reverse.
+- **Assess the audible ring.** Compare pitch, confidence and level across the decay. Try a ringing tom and a dry hat. “No reliable note” is a useful result. A strong spectral peak alone is insufficient evidence for tuning.
+- **Compare percussion with harmony.** First try existing chroma matching against a known chord sample. Separately test the arrangement question of which chord overlaps each hit as the song plays. Keep uncertainty visible for noisy percussion.
+- **Tune just the tail.** Preserve the attack and its sweep. The existing region rate control changes speed and pitch across the entire hit. Test the transition on a long kick against the bass.
+- **Morph over time.** Try a click that retains its attack and gradually takes on a chord’s tone. Compare a time-varying morph with the existing fixed blend and a two-region crossfade.
+- **Audition an edit in context before applying it.** Compare the original and proposed edit over the same Cycle at comparable levels. Preview and cancellation should leave the arrangement and history unchanged. Keep isolated Sample Editor audition available.
+
 ## Arrangement, mix and interchange
 
 - Compare the same Cycle range with and without selected tracks. Start with the existing mix analyzer for loudness and peaks, then audition what changed. Spectral and attack measurements may help pinpoint passages worth hearing.
