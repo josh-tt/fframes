@@ -107,7 +107,7 @@ impl Query {
             pairs.into_iter().map(|(f, d)| Rule::new(f, d)).collect()
         })
     }
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         if self.song_pool as u8 + self.scope.is_some() as u8 + self.track.is_some() as u8 > 1 {
             return Err("Choose only one song, track or folder scope".into());
         }
@@ -153,6 +153,34 @@ impl Query {
             }
         }
         Ok(())
+    }
+}
+impl Jobs {
+    pub(super) fn scoped(
+        &mut self,
+        q: Query,
+        source: Source,
+        offset: Option<f64>,
+        inc: Vec<Source>,
+        exc: Vec<Source>,
+        catalog: std::sync::Arc<super::library::Catalog>,
+        prefs: std::path::PathBuf,
+    ) -> Result<Value> {
+        q.validate()?;
+        q.slice_set.validate()?;
+        let id = self.submit(
+            search::Input {
+                q,
+                source,
+                offset,
+                inc,
+                exc,
+                catalog,
+                prefs,
+            },
+            false,
+        )?;
+        Ok(json!({"id":id,"status":"queued"}))
     }
 }
 impl Workspace {

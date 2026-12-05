@@ -37,6 +37,26 @@ pub(super) fn included(scopes: &[Source], exclusions: &[Source], lib: &str, path
     longest(scopes) > longest(exclusions)
 }
 impl Assignment {
+    pub(super) fn with_folder(
+        &self,
+        folder: Source,
+        on: bool,
+    ) -> Option<(Vec<Source>, Vec<Source>)> {
+        if self.folder_state(&folder) == if on { "full" } else { "none" } {
+            return None;
+        }
+        let (mut inc, mut exc) = (self.scopes.clone(), self.exclusions.clone());
+        inc.retain(|v| !contains(&folder, &v.library, &v.path));
+        exc.retain(|v| !contains(&folder, &v.library, &v.path));
+        if included(&inc, &exc, &folder.library, &folder.path) != on {
+            if on {
+                inc.push(folder)
+            } else {
+                exc.push(folder)
+            }
+        }
+        Some((inc, exc))
+    }
     fn folder_state(&self, s: &Source) -> &'static str {
         let on = included(&self.scopes, &self.exclusions, &s.library, &s.path);
         let opposite = if on { &self.exclusions } else { &self.scopes };
@@ -532,19 +552,9 @@ impl Workspace {
         if !self.resolved(track, None)?.2 {
             return Err("Approve the pool on this machine before editing its folders".into());
         }
-        if a.folder_state(&folder) == if on { "full" } else { "none" } {
+        let Some((inc, exc)) = a.with_folder(folder, on) else {
             return Ok(());
-        }
-        let (mut inc, mut exc) = (a.scopes.clone(), a.exclusions.clone());
-        inc.retain(|v| !contains(&folder, &v.library, &v.path));
-        exc.retain(|v| !contains(&folder, &v.library, &v.path));
-        if included(&inc, &exc, &folder.library, &folder.path) != on {
-            if on {
-                inc.push(folder)
-            } else {
-                exc.push(folder)
-            }
-        }
+        };
         self.write_pool(track, Some(inc), exc)
     }
     fn write_pool(
@@ -660,23 +670,7 @@ impl Workspace {
             }
             return Ok(("request", s, true));
         }
-        let pools = &self.song()?.doc.pools;
-        let (mode, a) = track
-            .and_then(|id| pools.tracks.get(id))
-            .map_or(("song", &pools.song), |a| ("track", a));
-        Ok((
-            mode,
-            &a.scopes,
-            a.scopes.is_empty()
-                || (self.catalog.grants.get(&a.grant) == Some(&a.scopes)
-                    && self
-                        .catalog
-                        .excluded_grants
-                        .get(&a.grant)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default()
-                        == a.exclusions),
-        ))
+        Ok(self.catalog.pool_rules(&self.song()?.doc.pools, track))
     }
     pub fn pool_info(&self, track: Option<&str>, overrides: Option<&[Source]>) -> Result<Value> {
         let (mode, scopes, approved) = self.resolved(track, overrides)?;
@@ -694,6 +688,26 @@ impl Workspace {
     ) -> Result<Value> {
         let (_, scopes, approved) = self.resolved(track, overrides)?;
         let exclusions = self.exclusions(track, overrides.is_some())?;
+        self.search_rules(
+            scopes,
+            exclusions,
+            approved,
+            query,
+            offset,
+            limit,
+            self.pool_info(track, overrides)?,
+        )
+    }
+    pub(super) fn search_rules(
+        &self,
+        scopes: &[Source],
+        exclusions: &[Source],
+        approved: bool,
+        query: &str,
+        offset: usize,
+        limit: usize,
+        pool: Value,
+    ) -> Result<Value> {
         let mut results = vec![];
         let (mut measured, mut analysis_failed) = (0, 0);
         let mut total = 0;
@@ -749,7 +763,7 @@ impl Workspace {
             }
         }
         Ok(
-            json!({"pool":self.pool_info(track,overrides)?,"results":results,"total":total,"offset":offset,"audio_file_analysis_progress":{"total":eligible,"ready":measured,"failed":analysis_failed,"pending":eligible-measured-analysis_failed},"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),
+            json!({"pool":pool,"results":results,"total":total,"offset":offset,"audio_file_analysis_progress":{"total":eligible,"ready":measured,"failed":analysis_failed,"pending":eligible-measured-analysis_failed},"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),
         )
     }
     pub(super) fn exclusions(&self, track: Option<&str>, explicit: bool) -> Result<&[Source]> {
@@ -1209,5 +1223,29 @@ impl Catalog {
             return Err("Library sample is missing or moved".into());
         }
         Ok(p)
+    }
+}
+
+impl Catalog {
+    pub(super) fn pool_rules<'a>(
+        &self,
+        pools: &'a Pools,
+        track: Option<&str>,
+    ) -> (&'static str, &'a [Source], bool) {
+        let (mode, a) = track
+            .and_then(|id| pools.tracks.get(id))
+            .map_or(("song", &pools.song), |a| ("track", a));
+        (
+            mode,
+            &a.scopes,
+            a.scopes.is_empty()
+                || (self.grants.get(&a.grant) == Some(&a.scopes)
+                    && self
+                        .excluded_grants
+                        .get(&a.grant)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                        == a.exclusions),
+        )
     }
 }

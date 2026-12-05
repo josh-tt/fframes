@@ -113,8 +113,9 @@ note = "Changing the machine-local catalog or starting a rescan should be an exp
 [[command]]
 name = "roll-regions"
 domain = "regions"
-disposition = "Missing"
-note = "Add draft-aware Roll with explicit track and region targets, staged imports, locks and one turn undo."
+disposition = "Available"
+note = "Roll a whole track or explicit regions. One replacement per distinct original asset."
+edit = { tool = "roll_regions", args = { track_id = "track", entire_track = true } }
 
 [[command]]
 name = "set-roll-menu"
@@ -212,8 +213,9 @@ note = "Drive inspection by source ID. Leave drawer selection with the user."
 [[command]]
 name = "set-library-inspection-detail"
 domain = "analysis"
-disposition = "Missing"
-note = "Separate the analysis query from its drawer side effect before exposing."
+disposition = "Partial"
+note = "Private source detail, one range or page per request. Leaves the inspection drawer unchanged."
+both = { tool = "inspect_library_sample_detail", args = { source = { library = "pack", path = "kick.wav" }, request = { start = 0.0, end = 0.1 } } }
 
 [[command]]
 name = "audition-library-inspection"
@@ -224,20 +226,23 @@ note = "Audition produces sound immediately. Expose on explicit request with a s
 [[command]]
 name = "find-library-matches"
 domain = "analysis"
-disposition = "Missing"
-note = "Expose scoped ranked search with request IDs, polling and cancellation."
+disposition = "Available"
+note = "Rank candidates in the song pool, track pool or explicitly mentioned folders."
+both = { tool = "find_library_matches", args = { source = "pack/kick.wav", k = 2 } }
 
 [[command]]
 name = "get-library-matches"
 domain = "analysis"
-disposition = "Missing"
-note = "Expose scoped ranked search with request IDs, polling and cancellation."
+disposition = "Partial"
+note = "Read ranked source identities, intervals and citations from a job started in this turn."
+both = { tool = "get_library_matches", args = { id = "job" } }
 
 [[command]]
 name = "cancel-library-matches"
 domain = "analysis"
-disposition = "Missing"
-note = "Expose scoped ranked search with request IDs, polling and cancellation."
+disposition = "Partial"
+note = "Cancel only a search started in this turn."
+both = { tool = "cancel_library_matches", args = { id = "job" } }
 
 [[command]]
 name = "set-library-match-search"
@@ -310,8 +315,9 @@ note = "Opening a native menu is a presentation detail."
 [[command]]
 name = "set-pool-folder-included"
 domain = "library"
-disposition = "Missing"
-note = "Stage one membership change with inherited rules and local approvals intact."
+disposition = "Available"
+note = "Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance."
+edit = { tool = "set_pool_folder_included", args = { folder = { library = "pack", path = "Drums" }, included = true } }
 
 [[command]]
 name = "audition-library-sample"
@@ -329,8 +335,9 @@ both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 [[command]]
 name = "set-track-roll-source"
 domain = "library"
-disposition = "Missing"
-note = "Expose the effective source as a read and an explicit draft setter, independently of pool assignment."
+disposition = "Available"
+note = "Set the track’s Roll source independently of folder assignment."
+edit = { tool = "set_track_roll_source", args = { track_id = "track", source = "original-library-folder" } }
 
 [[command]]
 name = "get-library-pool"
@@ -342,9 +349,9 @@ both = { tool = "get_library_pool", args = { track_id = "track" } }
 [[command]]
 name = "set-library-pool"
 domain = "library"
-disposition = "Partial"
-note = "Only explicit track replacement, clearing or inheritance. No song-pool setter."
-edit = { tool = "set_track_library_pool", args = { track_id = "track", inherit_song = true } }
+disposition = "Available"
+note = "Explicitly replace or clear song or track rules, or restore track inheritance."
+edit = { tool = "set_library_pool", args = { track_id = "track", inherit_song = true } }
 
 [[command]]
 name = "search-library"

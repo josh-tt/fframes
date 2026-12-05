@@ -23,22 +23,23 @@ pub(crate) struct RollInput {
     exclusions: Vec<Source>,
     scopes: Vec<Source>,
     roll_source: TrackRollSource,
+    pending: BTreeMap<String, PathBuf>,
     media: Arc<fframes::ProjectAudioBank>,
 }
 pub(crate) struct PreparedRoll {
     session: String,
     original: Vec<u8>,
-    doc: document::Document,
+    pub(super) doc: document::Document,
     scopes: Vec<Source>,
     roll_source: TrackRollSource,
-    chosen: Vec<Source>,
-    staged: Vec<(
+    pub(super) chosen: Vec<Source>,
+    pub(super) staged: Vec<(
         tempfile::NamedTempFile,
         PathBuf,
         String,
         fframes::AudioData<'static>,
     )>,
-    result: Value,
+    pub(super) result: Value,
 }
 impl Workspace {
     pub(crate) fn roll_input(
@@ -47,15 +48,51 @@ impl Workspace {
         entire: bool,
         regions: &[String],
     ) -> document::Result<RollInput> {
+        let song = self.song()?;
+        RollInput::from_document(
+            self.session.clone(),
+            song.bytes.clone(),
+            song.doc.clone(),
+            song.path.parent().unwrap().into(),
+            track,
+            entire,
+            regions,
+            self.catalog.clone(),
+            song.media.clone(),
+            Default::default(),
+        )
+    }
+    pub fn roll(
+        &mut self,
+        track: &str,
+        entire: bool,
+        regions: &[String],
+    ) -> document::Result<Value> {
+        let job = self.roll_input(track, entire, regions)?.prepare()?;
+        self.finish_roll(job)
+    }
+}
+impl RollInput {
+    pub(super) fn from_document(
+        session: String,
+        original: Vec<u8>,
+        doc: document::Document,
+        root: PathBuf,
+        track: &str,
+        entire: bool,
+        regions: &[String],
+        catalog: Arc<Catalog>,
+        media: Arc<fframes::ProjectAudioBank>,
+        pending: BTreeMap<String, PathBuf>,
+    ) -> document::Result<Self> {
         if entire && !regions.is_empty() {
             return Err("Specify either the entire track or explicit region IDs".into());
         }
         if !entire && regions.is_empty() {
             return Err("Select regions on this track first".into());
         }
-        let song = self.song()?;
-        let lane = song
-            .doc
+
+        let lane = doc
             .arrangement
             .tracks
             .iter()
@@ -77,45 +114,39 @@ impl Workspace {
         if selected.is_empty() {
             return Err("No regions to roll".into());
         }
-        let roll_source = self.track_roll_source(track)?;
-        let (pool_origin, scopes, approved) = match roll_source {
+        let roll_source = doc
+            .pools
+            .track_roll_sources
+            .get(track)
+            .copied()
+            .unwrap_or_default();
+        let (pool_origin, scopes, exclusions) = match roll_source {
             TrackRollSource::AssignedPool => {
-                let (origin, scopes, approved) = self.resolved(Some(track), None)?;
-                (Some(origin), scopes, approved)
+                let (mode, inc, approved) = catalog.pool_rules(&doc.pools, Some(track));
+                if !approved || inc.is_empty() {
+                    return Err("Assign an approved library pool first".into());
+                }
+                let a = doc.pools.tracks.get(track).unwrap_or(&doc.pools.song);
+                (Some(mode), inc.to_vec(), a.exclusions.clone())
             }
-            TrackRollSource::OriginalLibraryFolder => (None, &[][..], true),
+            TrackRollSource::OriginalLibraryFolder => (None, vec![], vec![]),
         };
-        if !approved || (roll_source == TrackRollSource::AssignedPool && scopes.is_empty()) {
-            return Err("Assign an approved library pool first".into());
-        }
-        Ok(RollInput {
-            session: self.session.clone(),
-            original: song.bytes.clone(),
-            doc: song.doc.clone(),
-            root: song.path.parent().unwrap().to_owned(),
+        Ok(Self {
+            session,
+            original,
+            doc,
+            root,
             track: track.into(),
             selected,
-            catalog: self.catalog.clone(),
+            catalog,
             pool_origin,
-            exclusions: self
-                .exclusions(Some(track), roll_source != TrackRollSource::AssignedPool)?
-                .to_vec(),
-            scopes: scopes.to_vec(),
+            scopes,
+            exclusions,
             roll_source,
-            media: song.media.clone(),
+            media,
+            pending,
         })
     }
-    pub fn roll(
-        &mut self,
-        track: &str,
-        entire: bool,
-        regions: &[String],
-    ) -> document::Result<Value> {
-        let job = self.roll_input(track, entire, regions)?.prepare()?;
-        self.finish_roll(job)
-    }
-}
-impl RollInput {
     pub(crate) fn prepare(self) -> document::Result<PreparedRoll> {
         let Self {
             session,
@@ -127,6 +158,7 @@ impl RollInput {
             catalog,
             pool_origin,
             media,
+            pending,
             exclusions,
             scopes,
             roll_source,
@@ -165,8 +197,12 @@ impl RollInput {
                 .iter()
                 .find(|a| a.id == *old)
                 .ok_or("Missing original asset")?;
-            let original = fs::read(document::checked_file(&root, a)?)
-                .map_err(|e| format!("Original sample unavailable: {e}"))?;
+            let original = fs::read(if let Some(p) = pending.get(&a.id) {
+                p.clone()
+            } else {
+                document::checked_file(&root, a)?
+            })
+            .map_err(|e| format!("Original sample unavailable: {e}"))?;
             let siblings;
             let candidates = if roll_source == TrackRollSource::OriginalLibraryFolder {
                 let origin = a
@@ -230,6 +266,7 @@ impl RollInput {
             let reuse = doc.assets.iter().find(|a| {
                 a.origin.as_ref() == Some(&source)
                     && (media.get(&a.name).is_some()
+                        || pending.contains_key(&a.id)
                         || staged.iter().any(|(_, _, key, _)| key == &a.name))
                     && a.id != *old
             });

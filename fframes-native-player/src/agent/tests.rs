@@ -81,6 +81,10 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "get_track_string_info",
             "list_lanes",
             "list_agent_turn_regions",
+            "find_library_matches",
+            "get_library_matches",
+            "cancel_library_matches",
+            "inspect_library_sample_detail",
         ]
     );
     assert!(d.call("adjust_region_gain", &a).is_err());

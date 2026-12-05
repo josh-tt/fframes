@@ -8,6 +8,8 @@ pub struct Citation {
     pub source: Option<Source>,
     pub asset_id: Option<String>,
     pub folder: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval: Option<Value>,
 }
 
 impl Draft {
@@ -42,6 +44,7 @@ impl Draft {
                     source,
                     asset_id,
                     folder,
+                    interval: row.get("interval").cloned(),
                 },
             );
             row["citation"] = json!(format!("{{{{ref:{token}}}}}"));
@@ -52,6 +55,12 @@ impl Draft {
             | "get_library_sample_metadata"
             | "get_library_sample_analysis"
             | "import_library_sample" => issue(self, result, false),
+            "get_library_matches" => {
+                for row in result["results"].as_array_mut().into_iter().flatten() {
+                    row["origin"] = row["interval"]["source"].clone();
+                    issue(self, row, false);
+                }
+            }
             "list_project_assets" | "list_library_folders" | "search_library_samples" => {
                 let rows = if tool == "search_library_samples" {
                     result["results"].as_array_mut()

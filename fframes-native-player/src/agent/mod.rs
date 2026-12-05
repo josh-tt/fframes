@@ -1,6 +1,7 @@
 //! Per-project conversation. Only the window thread can commit an agent draft.
 mod arrangement;
 mod citations;
+mod library_tools;
 pub mod provider;
 pub(crate) mod region_search;
 pub use citations::Citation;

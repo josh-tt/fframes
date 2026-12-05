@@ -73,12 +73,12 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `refresh-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
 | `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details. |
 | `navigate-library-folder` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
-| `set-pool-folder-included` | — | — | Missing | Stage one membership change with inherited rules and local approvals intact. |
+| `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
-| `set-track-roll-source` | — | — | Missing | Expose the effective source as a read and an explicit draft setter, independently of pool assignment. |
+| `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Read standing song or effective track pool. |
-| `set-library-pool` | — | `set_track_library_pool` | Partial | Only explicit track replacement, clearing or inheritance. No song-pool setter. |
+| `set-library-pool` | — | `set_library_pool` | Available | Explicitly replace or clear song or track rules, or restore track inheritance. |
 | `search-library` | `search_library_samples` | `search_library_samples` | Partial | Search the approved song/track pool or explicitly mentioned source. Scope is narrower than arbitrary native browsing. |
 
 ## Analysis
@@ -88,11 +88,11 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-library-sample-metadata` | `get_library_sample_metadata` | `get_library_sample_metadata` | Partial | Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. |
 | `get-library-analysis-capabilities` | `get_library_analysis_capabilities` | `get_library_analysis_capabilities` | Available | Native descriptor and scope inventory. |
 | `set-library-inspection` | — | — | Keep out | Drive inspection by source ID. Leave drawer selection with the user. |
-| `set-library-inspection-detail` | — | — | Missing | Separate the analysis query from its drawer side effect before exposing. |
+| `set-library-inspection-detail` | `inspect_library_sample_detail` | `inspect_library_sample_detail` | Partial | Private source detail, one range or page per request. Leaves the inspection drawer unchanged. |
 | `audition-library-inspection` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
-| `find-library-matches` | — | — | Missing | Expose scoped ranked search with request IDs, polling and cancellation. |
-| `get-library-matches` | — | — | Missing | Expose scoped ranked search with request IDs, polling and cancellation. |
-| `cancel-library-matches` | — | — | Missing | Expose scoped ranked search with request IDs, polling and cancellation. |
+| `find-library-matches` | `find_library_matches` | `find_library_matches` | Available | Rank candidates in the song pool, track pool or explicitly mentioned folders. |
+| `get-library-matches` | `get_library_matches` | `get_library_matches` | Partial | Read ranked source identities, intervals and citations from a job started in this turn. |
+| `cancel-library-matches` | `cancel_library_matches` | `cancel_library_matches` | Partial | Cancel only a search started in this turn. |
 | `audition-library-match` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. |
 
@@ -123,7 +123,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `search-regions-by-sample-name` | `search_regions_by_sample_name` | `search_regions_by_sample_name` | Available | Search draft placements by sample name. Chat renders live results on demand. |
-| `roll-regions` | — | — | Missing | Add draft-aware Roll with explicit track and region targets, staged imports, locks and one turn undo. |
+| `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. |
 | `place-region` | — | `place_sample_regions` | Available | Place a project asset on an explicit track at one or more positions. |
 | `reveal-region` | — | — | Explicit live | Already available on clickable result rows. A direct provider action would change selection and optionally transport. |
 | `adjust-region-gain` | — | `adjust_region_gain` | Available | Relative dB on stable IDs, preserving differences. |

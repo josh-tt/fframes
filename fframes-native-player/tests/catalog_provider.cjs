@@ -35,6 +35,72 @@ async function main() {
     assert(r.captured_at_unix_ms > 0);
     return r.value;
   };
+  {
+  const pack=expected.library;
+  const source={library:pack,path:"Private/private.wav"};
+  const approved={library:pack,path:"Approved"};
+  const say=text=>console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));
+  if(input.request==="Assign the pack to the song"){
+    await get("set_library_pool",{folders:[{library:pack,path:""}]});
+    assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");say("Assigned.");return;
+  }
+  if(input.request==="Find two matches"){
+    assert((await call("set_track_roll_source",{track_id:"dest",source:"assigned-pool"})).isError);
+    const q={source:pack+"/"+source.path,preset:"similar",criteria:[{field:"duration_seconds",direction:"match"}],k:2};
+    const job=await get("find_library_matches",q);
+    assert((await call("get_library_matches",{id:"not-my-job"})).isError);
+    async function poll(name,args,status){
+      for(let i=0;i<150;i++){
+        const v=await get(name,args);
+        if(v.status===status)return v;
+        assert(["queued","running"].includes(v.status),JSON.stringify(v));await wait(30);
+      }throw Error("worker timed out");
+    }
+    const matched=await poll("get_library_matches",{id:job.id},"complete");
+    assert.equal(matched.results.length,2);
+    const second=matched.results[1].interval.source;
+    fs.writeFileSync(path.join(root,"second.json"),JSON.stringify(second));
+    await poll("inspect_library_sample_detail",{source:second,request:{waveform_only:true}},"ready");
+    await get("cancel_library_matches",{id:(await get("find_library_matches",q)).id});
+    say(matched.results.map((r,i)=>(i+1)+". "+r.citation).join("\n"));return;
+  }
+  if(input.request==="Use the second one"){
+    const previous=input.conversation.at(-1);
+    const token=Array.from(previous.assistant.matchAll(/\{\{ref:([^}]+)\}\}/g))[1][1];
+    const selected=previous.citations[token].source;
+    const imported=await get("import_library_sample",{source:selected});
+    await get("place_sample_regions",{track_id:"dest",asset_id:imported.asset_id,start_seconds:[0.2,0.4]});say("Placed two hits.");return;
+  }
+  if(input.request==="Exclude Private on the destination and roll the repeated hits"){
+    assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");
+    assert.equal((await get("set_pool_folder_included",{track_id:"dest",folder:approved,included:true})).changed,false);
+    assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");
+    await get("set_pool_folder_included",{track_id:"dest",folder:{library:pack,path:"Private"},included:false});
+    const pool=await get("get_library_pool",{track_id:"dest"});assert.equal(pool.mode,"track");assert.equal(pool.exclusions[0].path,"Private");
+    assert.deepEqual((await get("get_library_pool")).exclusions,[]);
+    const eligible=await get("search_library_samples",{track_id:"dest"});assert.equal(eligible.total,2);
+    const rows=await get("list_regions",{track:"dest"});
+    const ids=rows.filter(r=>r.region.start<1).map(r=>r.region.id);assert.equal(ids.length,2);
+    const out=await get("roll_regions",{track_id:"dest",regions:ids});
+    assert.equal(out.changes.length,2);assert.equal(out.changes[0].new_asset_id,out.changes[1].new_asset_id);
+    assert.notEqual(out.changes[0].old_asset_id,out.changes[0].new_asset_id);
+    say("Rolled both.");return;
+  }
+  if(input.request==="Restore track inheritance"){
+    await get("set_track_roll_source",{track_id:"dest",source:"original-library-folder"});
+    await get("set_library_pool",{track_id:"dest",inherit_song:true});
+    assert.equal((await get("get_track_roll_source",{track_id:"dest"})).roll_source,"original-library-folder");
+    assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");say("Restored.");return;
+  }
+  if(input.request==="Try a roll without alternatives"){
+    await get("set_library_pool",{track_id:"dest",folders:[{library:pack,path:"Private"}]});
+    await get("set_track_roll_source",{track_id:"dest",source:"assigned-pool"});
+    const asset=await get("import_library_sample",{source,track_id:"dest"});
+    const placed=await get("place_sample_regions",{track_id:"dest",asset_id:asset.asset_id,start_seconds:[0.1]});
+    const rejected=await call("roll_regions",{track_id:"dest",regions:placed.region_ids});
+    assert(rejected.isError && /No alternative/.test(rejected.content[0].text));say("Unavailable.");return;
+  }
+  }
   if (input.request.includes("Move the two kicks")) {
     const move={regions:["hit","h3"],anchor:"hit",seconds:1.5,track_shift:1};
     if(mode==="plan") {
@@ -87,7 +153,7 @@ async function main() {
     assert.equal(detail[key+"_status"],"ready");
     assert(Object.hasOwn(detail,key));
     assert(!Object.hasOwn(detail,key==="audio_file_analysis"?"audio_file_metadata":"audio_file_analysis"));
-    assert((await call(tool,{source:{library,path:"private.wav"}})).isError);
+    assert((await call(tool,{source:{library,path:"Private/private.wav"}})).isError);
   }
   if(input.request.startsWith("Read the project")){
     console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Read the project."}}));

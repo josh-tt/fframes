@@ -1,4 +1,5 @@
 //! Project-owned imports remain temporary until the complete chat edit commits.
+mod library_operations;
 use super::{
     Shared, Workspace,
     document::{self, Document, Result},
@@ -16,7 +17,12 @@ pub(crate) struct MediaDraft {
     mentions: Vec<Source>,
     staged: Vec<(tempfile::NamedTempFile, document::Asset, AudioData<'static>)>,
     used: Vec<(Source, Option<String>)>,
-    assignments: BTreeMap<String, Option<Vec<Source>>>,
+    catalog: std::sync::Arc<super::library::Catalog>,
+    base_catalog: std::sync::Arc<super::library::Catalog>,
+    matches: super::matching::Jobs,
+    detail: super::inspection::detail::Jobs,
+    detail_key: Option<Value>,
+    rolled_sources: Vec<Source>,
 }
 impl MediaDraft {
     pub fn new(workspace: Shared, mentions: Vec<Source>) -> Result<Self> {
@@ -31,7 +37,12 @@ impl MediaDraft {
             mentions,
             staged: vec![],
             used: vec![],
-            assignments: Default::default(),
+            catalog: w.catalog.clone(),
+            base_catalog: w.catalog.clone(),
+            matches: Default::default(),
+            detail: Default::default(),
+            detail_key: None,
+            rolled_sources: vec![],
         })
     }
     fn scopes(&self) -> Option<&[Source]> {
@@ -44,7 +55,8 @@ impl MediaDraft {
             .agent_folder_choices(query, 100)
     }
     pub fn pool(&self, track: Option<&str>) -> Result<Value> {
-        self.workspace.lock().unwrap().pool_info(track, None)
+        let w = self.bound_workspace()?;
+        Ok(self.pool_view(&w, track, false))
     }
     pub fn search(
         &self,
@@ -53,10 +65,17 @@ impl MediaDraft {
         offset: usize,
         limit: usize,
     ) -> Result<Value> {
-        self.workspace
-            .lock()
-            .unwrap()
-            .search_pool(track, self.scopes(), query, offset, limit)
+        let w = self.bound_workspace()?;
+        let (_, inc, exc, approved) = self.rules(track, true);
+        w.search_rules(
+            inc,
+            exc,
+            approved,
+            query,
+            offset,
+            limit,
+            self.pool_view(&w, track, true),
+        )
     }
     pub fn asset_names(&self) -> std::collections::HashMap<&str, &str> {
         self.doc
@@ -142,7 +161,7 @@ impl MediaDraft {
         slice: Option<usize>,
     ) -> Result<Value> {
         let w = self.bound_workspace()?;
-        w.check_candidate_scope(track, self.scopes(), source)?;
+        self.check_scope(track, source)?;
         let mut result = if analysis {
             w.library_analysis_view(source, slice, slice.is_none())?
         } else {
@@ -197,7 +216,8 @@ impl MediaDraft {
     }
     pub fn import(&mut self, source: Source, track: Option<&str>) -> Result<Value> {
         let w = self.workspace.lock().unwrap();
-        let path = w.candidate_path(track, self.scopes(), &source)?;
+        self.check_scope(track, &source)?;
+        let path = w.catalog.indexed_path(&source)?;
         self.used.push((source.clone(), track.map(str::to_owned)));
         if let Some(a) = self.doc.assets.iter().find(|a| {
             a.origin.as_ref() == Some(&source)
@@ -238,29 +258,6 @@ impl MediaDraft {
         self.doc.assets.push(asset.clone());
         Ok(json!({"asset_id":asset.id,"name":asset.name,"origin":asset.origin}))
     }
-    pub fn assign(
-        &mut self,
-        song: &SampleArrangement,
-        track: &str,
-        folders: Option<Vec<Source>>,
-    ) -> Result<()> {
-        let lane = song
-            .tracks
-            .iter()
-            .find(|t| t.id == track)
-            .ok_or("Unknown track")?;
-        if lane.state.locked {
-            return Err("Track is locked".into());
-        }
-        if let Some(f) = &folders {
-            let tree = self.workspace.lock().unwrap().tree();
-            if f.iter().any(|x| !tree.contains(x)) {
-                return Err("Unknown library folder".into());
-            }
-        }
-        self.assignments.insert(track.into(), folders);
-        Ok(())
-    }
     pub fn place(
         &self,
         song: &mut SampleArrangement,
@@ -298,20 +295,21 @@ impl MediaDraft {
         if w.session != self.session || w.song()?.bytes != self.original {
             return Err("Project changed. Draft discarded.".into());
         }
-        for (s, t) in &self.used {
-            w.candidate_path(t.as_deref(), self.scopes(), s)?;
+        // Approval or catalog changes during a media transaction require a fresh turn.
+        if !std::sync::Arc::ptr_eq(&self.base_catalog, &w.catalog) {
+            return Err("Library changed during this turn. Retry the edit.".into());
+        }
+        for (s, _) in &self.used {
+            w.catalog.indexed_path(s)?;
+        }
+        for s in &self.rolled_sources {
+            w.catalog.indexed_path(s)?;
         }
         let mut next = self.doc.clone();
         next.arrangement = next.translate(song, true)?;
         next.duration_seconds = duration;
-        let mut cat = None;
-        if !self.assignments.is_empty() {
-            let mut c = (*w.catalog).clone();
-            for (t, scopes) in &self.assignments {
-                Workspace::prepare_pool(&mut c, &mut next.pools, Some(t), scopes.clone(), vec![])?;
-            }
-            cat = Some(c);
-        }
+        let cat = (!std::sync::Arc::ptr_eq(&self.catalog, &self.base_catalog))
+            .then(|| self.catalog.clone());
         next.validate()?;
         if json!(next) == json!(w.song()?.doc) {
             return Ok(false);
@@ -344,7 +342,7 @@ impl MediaDraft {
             w.song()?.media.insert(n, d);
         }
         if let Some(c) = cat {
-            w.catalog = c.into();
+            w.catalog = c;
         }
         w.undo.push(before);
         w.redo.clear();

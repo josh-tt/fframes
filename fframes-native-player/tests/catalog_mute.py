@@ -33,8 +33,13 @@ def run(exe, root):
     }), encoding="utf-8")
     pack = root/"Pack"
     (pack/"Approved").mkdir(parents=True)
-    for relative in ["Approved/kick-a.wav","Approved/kick-b.wav","private.wav"]:
-        shutil.copy(song/"Samples/kick.wav", pack/relative)
+    (pack/"Private").mkdir()
+    for i,relative in enumerate(["Approved/kick-a.wav","Approved/kick-b.wav","Private/private.wav"]):
+        with wave.open(str(pack/relative),"wb") as wav:
+            wav.setparams((1,2,8000,0,"NONE","not compressed"))
+            v=(2500+i*2000).to_bytes(2,"little",signed=True)
+            neg=(-2500-i*2000).to_bytes(2,"little",signed=True)
+            wav.writeframes((v*10+neg*10)*50)
     # An existing six-hit edit as it is stored in a reopened project's chat.
     ids = ["hit","untouched","h3","h4","h5","h6"]
     turn = {"id":"kick-edit","provider":"codex","model":"","text":"Edit six kicks","answer":"Done",
@@ -211,6 +216,55 @@ def run(exe, root):
         session_id=until(restored_session)
         assert pcm("redo")==moved
         print("Group move and track mute remained private until commit. One undo restored the arrangement and identical PCM. Redo reproduced the edited mix.")
+
+        def turn(message,plan=False):
+            nonlocal session_id
+            call("send-agent-message",*(["--plan"] if plan else []),message)
+            session_id=None  # Structural commits can restart the bound preview.
+            result=until(completed)
+            session_id=until(restored_session)
+            return result
+        def doc():
+            return json.loads(project.read_bytes())
+        turn("Assign the pack to the song")
+        snapshot=doc()
+        matched=turn("Find two matches",True)
+        assert len(matched["citations"])==2 and doc()==snapshot
+        second=json.loads((root/"second.json").read_text())
+        turn("Use the second one")
+        before_roll=doc()
+        def picks(d):
+            return [r for r in d["arrangement"]["tracks"][1]["regions"] if r["start"]<1]
+        hits=picks(before_roll)
+        assert len(hits)==2 and len({r["sample"] for r in hits})==1
+        asset=next(a for a in before_roll["assets"] if a["id"]==hits[0]["sample"])
+        assert asset["origin"]==second
+        before_audio=pcm("second")
+        rolled=turn("Exclude Private on the destination and roll the repeated hits")
+        after_roll=doc()
+        repl=picks(after_roll)
+        assert [r["id"] for r in repl]==[r["id"] for r in hits]
+        assert len({r["sample"] for r in repl})==1 and repl[0]["sample"]!=hits[0]["sample"]
+        after_audio=pcm("rolled")
+        assert after_audio!=before_audio
+        call("undo-agent-turn",rolled["id"])
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==before_roll and pcm("unrolled")==before_audio
+        call("redo")
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==after_roll and pcm("rerolled")==after_audio
+        turn("Restore track inheritance")
+        before_failure=doc()
+        call("send-agent-message","Try a roll without alternatives")
+        def failed():
+            t=call("get-agent-chat")["history"]["turns"][-1]
+            return t["status"]=="failed"
+        until(failed)
+        assert any("No alternative" in a for a in call("get-agent-chat")["history"]["turns"][-1]["activity"])
+        assert doc()==before_failure
+        print("Ranked follow-up used the exact second cited source. A track exclusion and repeated-hit Roll shared one undo. Redo restored identical IDs and PCM.")
     finally:
         if os.name=="nt" and player.poll() is None:
             subprocess.run(["taskkill","/PID",str(player.pid),"/T","/F"],check=False)

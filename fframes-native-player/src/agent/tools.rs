@@ -126,11 +126,11 @@ impl Draft {
         ));
         v.push(tool("list_lanes","Read packed display lanes and clips. Filter by one-based lane, point at, or half-open start/end in seconds.",json!({"lane":{"type":"integer","minimum":1},"at":{"type":"number","minimum":0},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0}}),json!([])));
         v.push(tool("list_agent_turn_regions","Read exact changed region IDs and groups from a completed turn, including deleted IDs. Defaults to the most recent completed edit with changed regions.",json!({"turn_id":string}),json!([])));
+        v.extend(super::library_tools::schemas(read_only));
         if !read_only {
             v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
-            v.push(tool("set_track_library_pool","Only for an explicit request to change a standing track assignment. Supply folders to replace the pool (empty clears it), OR inherit_song=true. Not needed to search, import, place a beat, or use a mention. Assignment applies after this turn commits.",json!({"track_id":string,"folders":{"type":"array","items":source},"inherit_song":{"type":"boolean"}}),json!(["track_id"])));
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
             v.push(tool("select_regions_in_cycle","Select every whole region overlapping the captured Cycle on all tracks, including when Cycle is disabled. Updates the Arrange selection on completion.",json!({}),json!([])));
@@ -157,6 +157,26 @@ impl Draft {
         v
     }
     pub fn call(&mut self, name: &str, a: &Value) -> Result<Value, String> {
+        if matches!(
+            name,
+            "search_library_samples"
+                | "get_library_pool"
+                | "get_library_sample_analysis"
+                | "get_library_sample_metadata"
+                | "import_library_sample"
+                | "inspect_library_sample_detail"
+        ) && let Some(t) = a.get("track_id")
+            && !self
+                .song
+                .tracks
+                .iter()
+                .any(|lane| t.as_str() == Some(lane.id.as_str()))
+        {
+            return Err("Unknown track".into());
+        }
+        if let Some(result) = self.library_read(name, a)? {
+            return Ok(result);
+        }
         if let Some(result) = self.read_tool(name, a)? {
             return Ok(result);
         }
@@ -271,6 +291,9 @@ impl Draft {
         result
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
+        if let Some(result) = self.library_write(name, a)? {
+            return Ok(result);
+        }
         if let Some(result) = self.arrangement_edit(name, a, ids)? {
             return Ok(result);
         }
@@ -285,27 +308,6 @@ impl Draft {
                 self.structural_edit = true;
                 self.media_edit = true;
                 return Ok(v);
-            }
-            "set_track_library_pool" => {
-                let t = a["track_id"].as_str().ok_or("Missing track_id")?;
-                let folders = match (
-                    a.get("folders"),
-                    a["inherit_song"].as_bool().unwrap_or(false),
-                ) {
-                    (None, true) => None,
-                    (Some(v), false) => Some(
-                        serde_json::from_value(v.clone())
-                            .map_err(|_| "Expected library folders")?,
-                    ),
-                    _ => return Err("Choose folders or inherit_song".into()),
-                };
-                self.media
-                    .as_mut()
-                    .ok_or("Open a project")?
-                    .assign(&self.song, t, folders)?;
-                self.structural_edit = true;
-                self.media_edit = true;
-                return Ok(json!({"track_id":t,"staged":true}));
             }
             "place_sample_regions" => {
                 let (v, unit) = match (a.get("start_seconds"), a.get("start_quarters")) {
