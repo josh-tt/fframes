@@ -119,6 +119,42 @@ fn interrupted_project_never_resumes_queued_edits_automatically() {
 }
 
 #[test]
+fn only_matching_unpaused_queue_continues_across_successful_reload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("AgentChat.json");
+    let mut chat = Chat::open(path.clone()).unwrap();
+    for _ in 0..2 {
+        chat.enqueue(
+            "hello".into(),
+            "codex".into(),
+            "".into(),
+            false,
+            References::default(),
+        )
+        .unwrap();
+    }
+    let id = chat.history.turns[1].id.clone();
+    chat.history.turns[0].status = "complete".into();
+    chat.save().unwrap();
+    let paused = |handoff| {
+        Chat::open_after_reload(path.clone(), handoff)
+            .unwrap()
+            .history
+            .paused
+    };
+    assert!(!paused(Some(&id)));
+    assert!(paused(Some("another-turn")));
+    assert!(paused(None));
+    chat.history.paused = true;
+    chat.save().unwrap();
+    assert!(paused(Some(&id)));
+    chat.history.paused = false;
+    chat.history.turns[0].status = "running".into();
+    chat.save().unwrap();
+    assert!(paused(Some(&id)));
+}
+
+#[test]
 fn plans_see_the_actual_edit_schemas_without_exposing_write_tools() {
     let song = song();
     let edit = Draft::new(song.clone(), 5., false);

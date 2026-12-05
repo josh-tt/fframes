@@ -218,6 +218,9 @@ pub struct Chat {
 }
 impl Chat {
     pub fn open(path: PathBuf) -> Result<Self, String> {
+        Self::open_after_reload(path, None)
+    }
+    pub(crate) fn open_after_reload(path: PathBuf, queued: Option<&str>) -> Result<Self, String> {
         let mut h: History = match std::fs::read(&path) {
             Ok(b) => {
                 serde_json::from_slice(&b).map_err(|e| format!("Cannot read Agent history: {e}"))?
@@ -225,12 +228,17 @@ impl Chat {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => History::default(),
             Err(e) => return Err(e.to_string()),
         };
+        let interrupted = h.turns.iter().any(|t| t.status == "running");
         for t in &mut h.turns {
             if t.status == "running" {
                 t.status = "interrupted".into()
             }
         }
-        h.paused = h.turns.iter().any(|t| t.status == "queued");
+        h.paused = h
+            .turns
+            .iter()
+            .find(|t| t.status == "queued")
+            .is_some_and(|t| interrupted || h.paused || Some(t.id.as_str()) != queued);
         Ok(Self {
             history: h,
             path,

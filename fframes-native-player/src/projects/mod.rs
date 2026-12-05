@@ -48,6 +48,8 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    /// First queued turn carried through a successful Agent edit reload, in memory only.
+    pub(crate) agent_queue_handoff: Option<String>,
     pub(crate) restored_track_selection: Option<String>,
     pub(crate) restored_region_selection: Option<std::collections::BTreeSet<String>>,
     pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
@@ -223,6 +225,7 @@ impl Workspace {
             catalog: Arc::new(library::Catalog::load(&prefs)?),
             prefs,
             recents,
+            agent_queue_handoff: None,
             current: None,
             session: id(),
             undo: vec![],
@@ -302,6 +305,7 @@ impl Workspace {
                 }
             }
         }
+        self.agent_queue_handoff = None;
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;

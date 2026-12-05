@@ -76,7 +76,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `edit-queued-agent-message ID TEXT` | Update a pending message and resolve newly added references. |
 | `remove-queued-agent-message ID` | Remove a pending message. |
 | `stop-agent-turn` | Discard the active draft and pause any waiting messages. |
-| `resume-agent-queue` | Resume waiting messages in order. Does not retry a failed turn. |
+| `resume-agent-queue` | Resume waiting messages in order after Stop, failure, or reopening the project. Successful edits continue the queue automatically, including when applying a render reloads the arrangement. Resume does not retry a failed turn. |
 | `implement-agent-plan ID` | Start an editing turn using the plan and its captured targets. |
 | `undo-agent-turn ID` | Undo only if this turn owns the top native undo entry. |
 | `get-session-state` | Transport, pending launch, Cycle, music and grid, views and layout, track IDs and flags, selection, sections, scenes, history availability, focus and last edit error. |

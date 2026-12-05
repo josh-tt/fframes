@@ -14,6 +14,7 @@ pub(crate) struct AgentPanel {
     web: Option<wry::WebView>,
     pub(crate) wake: Option<winit::event_loop::EventLoopProxy<PlayerEvent>>,
     inbox: Option<mpsc::Receiver<String>>,
+    checked_queue_handoff: bool,
     ready: bool,
     visible: bool,
     bounds: Option<[i32; 4]>,
@@ -29,7 +30,7 @@ impl AgentPanel {
 impl App<'_, '_> {
     fn init_chat(&mut self) -> Result<(), String> {
         if self.agent.chat.is_none() {
-            let w = self
+            let mut w = self
                 .config
                 .studio
                 .workspace
@@ -43,7 +44,10 @@ impl App<'_, '_> {
                 .parent()
                 .ok_or("Missing project folder")?
                 .join("AgentChat.json");
-            self.agent.chat = Some(Chat::open(path)?);
+            self.agent.chat = Some(match w.agent_queue_handoff.take() {
+                Some(id) => Chat::open_after_reload(path, Some(&id))?,
+                None => Chat::open(path)?,
+            });
         }
         Ok(())
     }
@@ -471,6 +475,15 @@ impl App<'_, '_> {
                 if let Err(e) = chat.save() {
                     self.agent.error = Some(e);
                     chat.history.paused = true
+                } else if chat.history.turns[i].status == "complete"
+                    && !chat.history.paused
+                    && let Some(next) = chat.history.turns.iter().find(|t| t.status == "queued")
+                    && let Some(w) = &self.config.studio.workspace
+                {
+                    let mut w = w.lock().unwrap();
+                    if w.reload {
+                        w.agent_queue_handoff = Some(next.id.clone());
+                    }
                 }
             }
         }
@@ -508,6 +521,19 @@ impl App<'_, '_> {
         self.agent.chat = Some(chat);
     }
     pub(super) fn tick_agent(&mut self) {
+        // The next message must also start when the sidebar is hidden.
+        if !std::mem::replace(&mut self.agent.checked_queue_handoff, true)
+            && self.agent.chat.is_none()
+            && self
+                .config
+                .studio
+                .workspace
+                .as_ref()
+                .is_some_and(|w| w.lock().unwrap().agent_queue_handoff.is_some())
+            && let Err(e) = self.init_chat()
+        {
+            self.agent.error = Some(e);
+        }
         #[cfg(any(target_os = "macos", windows))]
         {
             let panel = self

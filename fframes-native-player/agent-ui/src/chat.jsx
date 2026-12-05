@@ -78,18 +78,19 @@ function WorkingTime({start}) {
   }, [start]);
   return start == null ? "Working…" : "Working for " + durationLabel(now - start);
 }
-function TraceSection({ title, children, defaultOpen, status, icon: Icon = Activity }) {
+function TraceSection({ title, children, defaultOpen, status, action, icon: Icon = Activity }) {
+  const trigger = (
+    <TraceCollapsibleTrigger>
+      <TraceLine status={status}>
+        <TraceIcon><Icon /></TraceIcon>
+        <TraceTitle>{title}</TraceTitle>
+      </TraceLine>
+    </TraceCollapsibleTrigger>
+  );
   return (
     <Trace>
       <TraceCollapsible defaultOpen={defaultOpen}>
-        <TraceCollapsibleTrigger>
-          <TraceLine status={status}>
-            <TraceIcon>
-              <Icon />
-            </TraceIcon>
-            <TraceTitle>{title}</TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
+        {action ? <div className="flex items-center justify-between gap-2">{trigger}{action}</div> : trigger}
         <TraceCollapsibleContent>{children}</TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
@@ -560,18 +561,13 @@ function App() {
       {s.error && <aside role="alert">{s.error}</aside>}
       {queue.length > 0 && (
         <Trace className="queue">
-          <div className="flex items-center gap-2">
-
-            {s.history.paused && (
-              <Button variant="outline" size="sm" onClick={() => send("resume_agent_queue")}>Resume queue</Button>
-            )}
-          </div>
-          <TraceSection title={queue.length + " queued"} icon={ListTodo} defaultOpen>
+          <TraceSection title={queue.length + " queued"} icon={ListTodo} defaultOpen
+            action={s.history.paused && <Button variant="outline" size="xs" aria-label="Resume queue" onClick={() => send("resume_agent_queue")}>Resume</Button>}>
           <ul>
             {queue.map(t => (
               <li key={t.id}>
                 <TraceLine className="w-full">
-                  <TraceTitle className="flex-1">{t.text}</TraceTitle>
+                  <TraceTitle className="flex-1 whitespace-pre-wrap wrap-anywhere">{t.text}</TraceTitle>
                   <Button
                     variant="ghost"
                     size="sm"

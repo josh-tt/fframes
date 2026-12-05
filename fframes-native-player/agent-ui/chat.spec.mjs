@@ -271,8 +271,13 @@ test("a discarded draft shows its error and Resume only continues pending messag
   await expect(page.getByText("Implemented 72 tracks.")).toHaveCount(0);
   const resume=page.getByRole("button",{name:"Resume queue"});
   await expect(resume).toHaveCount(0);
-  await page.evaluate(()=>window.agentState({history:{paused:true,turns:[window.failedTurn,{...window.failedTurn,id:"2",text:"Next request",status:"queued"}]}}));
+  await page.evaluate(()=>window.agentState({history:{paused:true,turns:[window.failedTurn,{...window.failedTurn,id:"2",text:"Use a different Massive sound for each note with cutoff automated so it sounds more interesting",status:"queued"}]}}));
   await expect(resume).toBeVisible();expect((await resume.boundingBox()).width).toBeLessThan(160);
+  const toggle = page.getByRole("button",{name:"1 queued"});
+  const row = page.locator(".queue li [data-slot=trace-title]");
+  const box = await toggle.boundingBox(), button = await resume.boundingBox();
+  expect(Math.abs((box.y+box.height/2)-(button.y+button.height/2))).toBeLessThan(2);
+  expect(await row.evaluate(el=>el.clientHeight>parseFloat(getComputedStyle(el).lineHeight)*1.5 && el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight+1)).toBe(true);
   await resume.click();expect(await page.evaluate(()=>window.calls)).toContain("resume_agent_queue");
 });
 
