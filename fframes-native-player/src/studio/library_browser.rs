@@ -426,6 +426,13 @@ impl StudioLayout {
                     ),
                 );
                 row(
+                    ProcessAction("plugin_name", 0),
+                    format!(
+                        "Take name · {}",
+                        q["render_name"].as_str().unwrap_or("Plug-in name")
+                    ),
+                );
+                row(
                     ProcessAction("plugin_tempo", 0),
                     format!("Tempo · {} BPM", q["tempo"]),
                 );

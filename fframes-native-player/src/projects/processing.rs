@@ -843,7 +843,12 @@ impl Product {
         };
         if let Some(i) = output {
             let path = product.path(i)?;
-            let mut a = doc.asset(&format!("{}.wav", product.names[i]));
+            let mut a = doc.asset(&format!(
+                "{}.wav",
+                product.meta["outputs"][i]
+                    .as_str()
+                    .unwrap_or(&product.names[i])
+            ));
             let mut prov = product.meta.clone();
             prov.as_object_mut().unwrap().remove("events");
             prov["output"] = json!(i);

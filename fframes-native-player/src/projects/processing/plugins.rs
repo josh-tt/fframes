@@ -138,10 +138,26 @@ pub(crate) fn inspect(plugin: &str) -> Result<Value> {
     details["plugin_key"] = json!(plugin);
     Ok(details)
 }
+/// Human-readable stem only. Output files always use host-owned paths.
+pub(crate) fn take_name(value: &str) -> Result<String> {
+    let value = value.trim();
+    let stem = value
+        .get(value.len().saturating_sub(4)..)
+        .filter(|s| s.eq_ignore_ascii_case(".wav"))
+        .map_or(value, |_| value[..value.len() - 4].trim_end());
+    if stem.len() > 200 || !super::super::document::valid_name(stem) {
+        return Err(
+            "Enter a short take name without path separators or reserved filename characters"
+                .into(),
+        );
+    }
+    Ok(stem.to_owned())
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Render {
     pub plugin: Option<String>,
+    pub render_name: Option<String>,
     pub kind: Option<String>,
     pub input: Option<Input>,
     pub tempo: Option<f64>,
@@ -215,6 +231,9 @@ impl Workspace {
                 }
             };
         }
+        if let Some(name) = r.render_name {
+            q["render_name"] = json!(take_name(&name)?);
+        }
         set!(plugin);
         set!(kind);
         set!(input);
@@ -272,9 +291,13 @@ impl Workspace {
             let mut meta=helper(dir.path(),req,stop)?;
             meta["source_start_seconds"]=json!(bounds.map(|b|b.0));
             meta["source_end_seconds"]=json!(bounds.map(|b|b.1));
+            let label=q["render_name"].as_str().map(str::to_owned)
+                .or_else(||meta["plugin"]["name"].as_str().and_then(|s|take_name(s).ok()))
+                .unwrap_or_else(||"Plug-in take".to_owned());
+            q["render_name"]=json!(label);
             meta["recipe"]=q;
             meta["backend"]=json!("Pedalboard");
-            meta["outputs"]=json!(["render"]);
+            meta["outputs"]=json!([label]);
             Ok(Product{dir,names:vec!["render".into()],events:vec![],meta})
         })
     }
@@ -300,5 +323,20 @@ impl Product {
         )
         .map_err(err)?;
         Ok(Some((tmp, dir.join(format!("{}.bin", asset.id)))))
+    }
+}
+
+#[cfg(test)]
+mod naming_tests {
+    use super::take_name;
+    #[test]
+    fn take_labels_are_stems_and_never_paths() {
+        assert_eq!(
+            take_name("  Absynth – Glass Tide.WAV  ").unwrap(),
+            "Absynth – Glass Tide"
+        );
+        for invalid in ["", ".wav", "../lead", "Sub/Lead", "CON", "hat\nnoise"] {
+            assert!(take_name(invalid).is_err(), "{invalid}");
+        }
     }
 }

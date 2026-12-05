@@ -54,6 +54,8 @@ In Sample Editor, choose **Choose offline plug-in…**, filter by name and pick 
 
 Applying an output to Project Media or Arrange queues FluCoMa analysis of the saved WAV. In chat, `get_project_asset_analysis` reads its summary or a single hit by project asset ID. Previewing or cancelling a take starts no analysis. For a chat edit, analysis starts when the edit commits. Measurements live in the local preferences cache (`project-render-analysis.sqlite`). Opening a project reuses matching measurements and queues older renders that have none. This does not register a library or change a Roll pool. To browse these WAVs as library sounds, register their folder normally.
 
+Set **Take name** in Sample Editor or supply `render_name` in chat or a live render request. Apply uses that label for the project WAV and its regions. Omit it to use the plug-in name. Revisions retain the name unless changed. Duplicate names use the usual project numbering.
+
 The helper requires a local Python environment with `pedalboard==0.9.26`. Install it in a virtual environment named `pedalboard` inside the player's preferences directory or set `FFRAMES_PEDALBOARD_PYTHON` to its Python executable. Plug-ins and their licenses and sample content must be installed on that machine. The app does not redistribute Python, Pedalboard, or plug-ins.
 
 Pedalboard is the only plug-in host. The helper requests stereo for instrument renders. Pedalboard does not expose a separate audio input for an external sidechain. A plug-in with a fixed mono main input and stereo output can fail during loading, before MIDI is sent.

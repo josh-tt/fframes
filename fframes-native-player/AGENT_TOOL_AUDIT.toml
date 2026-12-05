@@ -170,7 +170,7 @@ both = { tool = "get_plugin_clip", args = { asset = "asset" } }
 name = "render-audio-plugin"
 domain = "audio_processing"
 disposition = "Available"
-note = "Render or revise a temporary plug-in take. Only Apply changes the project."
+note = "Render or revise a temporary plug-in take. Optional render_name labels the applied project asset and its regions. Only Apply changes the project."
 edit = { tool = "render_audio_plugin", args = { request = { from_job = "job", tail_seconds = 1 } } }
 
 [[command]]

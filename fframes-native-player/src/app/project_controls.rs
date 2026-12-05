@@ -1259,8 +1259,14 @@ impl App<'_, '_> {
                         }
                         "plugin_render" => {
                             let mut req = draft.get("base").cloned().unwrap_or_else(|| json!({}));
-                            for k in ["notes", "parameters", "automation", "tempo", "tail_seconds"]
-                            {
+                            for k in [
+                                "notes",
+                                "parameters",
+                                "automation",
+                                "tempo",
+                                "tail_seconds",
+                                "render_name",
+                            ] {
                                 req[k] = draft[k].clone();
                             }
                             if draft["base"].is_null() {
@@ -1299,6 +1305,10 @@ impl App<'_, '_> {
                                         },
                                     )
                                 }
+                                "plugin_name" => (
+                                    String::new(),
+                                    q["render_name"].as_str().unwrap_or("").to_owned(),
+                                ),
                                 "plugin_tempo" => (String::new(), q["tempo"].to_string()),
                                 "plugin_tail" => (String::new(), q["tail_seconds"].to_string()),
                                 _ => (String::new(), q["automation"].to_string()),

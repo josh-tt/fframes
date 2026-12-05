@@ -2437,6 +2437,20 @@ impl<'s, 'media> App<'s, 'media> {
             let b = w.browser.as_mut().ok_or("Open Sample Editor")?;
             let q = &mut b.plugin_draft;
             match kind {
+                "plugin_name" => {
+                    q["render_name"] = if value.trim().is_empty() {
+                        serde_json::json!(
+                            b.plugin_info["name"]
+                                .as_str()
+                                .and_then(
+                                    |s| crate::projects::processing::plugins::take_name(s).ok()
+                                )
+                                .unwrap_or_else(|| "Plug-in take".into())
+                        )
+                    } else {
+                        serde_json::json!(crate::projects::processing::plugins::take_name(value)?)
+                    };
+                }
                 "plugin_search" => {
                     b.plugin_candidates = Some(
                         serde_json::from_value(crate::projects::processing::plugins::list(value))

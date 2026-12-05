@@ -80,7 +80,7 @@ pub(super) fn decode(p: &Path) -> Result<AudioData<'static>> {
     }
     Ok(AudioData::Preloaded(data))
 }
-fn valid_name(n: &str) -> bool {
+pub(super) fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && !n.ends_with(['.', ' '])
         && !n
