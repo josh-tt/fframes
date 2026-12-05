@@ -384,3 +384,18 @@ test("changed regions disclose ten at a time and locate the selected hit", async
   await page.getByRole("button",{name:"Show 3 more"}).click();await expect(page.getByRole("button",{name:"Region unavailable"})).toBeDisabled();
   await trigger.click();await trigger.click();await expect(hits).toHaveCount(10);
 });
+
+test("Targets only lists captured inputs, independently of changed regions",async({page})=>{
+  await page.addInitScript(()=>{window.ipc={postMessage(){}};});
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  const update=refs=>page.evaluate(refs=>window.agentState({history:{turns:[{id:"k",status:"complete",provider:"codex",text:"Implement this plan @",answer:"Done",affected:["r"],activity:[],refs}]}}),refs);
+  const targets=page.getByRole("button",{name:"Targets",exact:true});
+  await update({selected:[],tracks:{}});await expect(targets).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Changed 1 region"})).toBeVisible();
+  await update({selected:[],tracks:{"@a1":"kick"},cycle:{start_seconds:1,end_seconds:2},libraries:{Drums:{}}});
+  await targets.click();await expect(page.getByText("@a1 · kick")).toBeVisible();
+  await expect(page.getByText("0 selected regions")).toHaveCount(0);
+  await expect(page.getByText("Library · Drums")).toBeVisible();await expect(page.getByText("Cycle · 1–2 s")).toBeVisible();
+  await update({selected:["r"],tracks:{}});await expect(page.getByText("1 selected region")).toBeVisible();
+});

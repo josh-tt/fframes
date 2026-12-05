@@ -92,6 +92,19 @@ function TraceSection({ title, children, defaultOpen, status, icon: Icon = Activ
     </Trace>
   );
 }
+function TurnTargets({refs}) {
+  const count=refs?.selected?.length ?? 0;
+  const tracks=Object.entries(refs?.tracks ?? {});
+  const libraries=Object.keys(refs?.libraries ?? {});
+  const cycle=refs?.cycle;
+  if (!count && !tracks.length && !libraries.length && !cycle) return null;
+  return <TraceSection title="Targets" icon={Crosshair}>
+    {count>0 && <div>{count} selected {count===1?"region":"regions"}</div>}
+    {tracks.map(([alias,id])=><div key={alias}>{alias} · {id}</div>)}
+    {libraries.map(label=><div key={label}>Library · {label}</div>)}
+    {cycle && <div>Cycle · {cycle.start_seconds}–{cycle.end_seconds} s</div>}
+  </TraceSection>;
+}
 function ChangedRegions({turn, undo}) {
   const [open,setOpen]=useState(false), [limit,setLimit]=useState(10), [result,setResult]=useState(null);
   useEffect(()=>{
@@ -432,23 +445,7 @@ function App() {
               </Message>
               <Message>
                 <MessageContent className="gap-3">
-                  {(t.text.includes("@") || t.affected.length > 0) && (
-                    <TraceSection title="Targets" icon={Crosshair}>
-                      <div>{t.refs.selected.length} selected regions</div>
-                      {Object.entries(t.refs.tracks).map(([k, v]) => (
-                        <div key={k}>
-                          {k} · {v}
-                        </div>
-                      ))}
-                      {Object.keys(t.refs.libraries || {}).map(label => <div key={label}>Library · {label}</div>)}
-                      {t.refs.cycle && (
-                        <div>
-                          Cycle · {t.refs.cycle.start_seconds}–
-                          {t.refs.cycle.end_seconds} s
-                        </div>
-                      )}
-                    </TraceSection>
-                  )}
+                  <TurnTargets refs={t.refs}/>
                   <small className="text-xs text-muted-foreground">
                     {t.provider === "codex" ? "Codex" : "Claude"}
                     {t.plan ? " · Plan" : ""}{t.status !== "complete" && t.status !== "running" ? " · " + t.status : ""}
