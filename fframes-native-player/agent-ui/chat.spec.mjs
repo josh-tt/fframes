@@ -192,10 +192,12 @@ test("narrow sidebar keeps short bubbles on one line and renders fenced code", a
   await page.goto(pathToFileURL(resolve("bundle.html")).href);
   const block = page.locator('[data-slot="code-block"]');
   await expect(block.locator('[data-slot="code-block-line"]')).toHaveCount(2);
+  // A stale clipboard must not let a broken Copy button pass.
+  await page.evaluate(() => navigator.clipboard.writeText("before copying the code block"));
   await block.getByRole("button", { name: "Copy" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "start 241\nend 245"
-  );
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  // Windows can return CRLF. Preserve all other whitespace and line boundaries.
+  expect(copied.replaceAll("\r\n", "\n")).toBe("start 241\nend 245");
   expect(
     await page.getByText("try again", { exact: true }).evaluate(el => {
       const r = document.createRange();
