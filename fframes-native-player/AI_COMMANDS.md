@@ -66,6 +66,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `paste-at-playhead` | Paste the project clipboard at the current transport position as editable regions. Each paste is one undo step. |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
 | `search-agent-library-folders [QUERY]` | Sidebar reference picker. Lists registered roots, searches leaf names and pack-relative paths, or browses children with a trailing slash. No pool changes. |
+| `search-regions-by-sample-name QUERY [--asset-id ID] [--offset N]` | Group placed regions by sample name, or page through the placements for one asset. |
 | `list-agent-turn-regions TURN` | Read changed region IDs, recorded change groups, availability and current track, sample and exact start. Use `reveal-region ID --locate` to select and navigate. Older turns use Changed. A standalone chat request such as “show me the six changed regions” displays the most recent edit’s list expanded when the count matches. The reply stores its source turn ID in `region_list_from`. |
 | `agent-media-citation TURN TOKEN ACTION` | Resolve a saved tool citation by identity. Actions are details, audition, library and project (Used in). Details is read-only. |
 | `get-agent-chat` | Read the current project's transcript, turn timing (started_at_ms is Unix milliseconds, elapsed_ms is the final duration excluding queue time), pending messages, captured references, and undoable agent turn ID. |
