@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
+import {copyChatText} from "./clipboard";
 import {CitationContext, CitationText, plainCitationText} from "./media-citation";
 import { createRoot } from "react-dom/client";
 import { Streamdown, defaultComponents } from "streamdown";
@@ -293,7 +294,7 @@ const replyComponents = {
         <CodeBlockHeader>
           <CodeBlockTitle>{language || "Code"}</CodeBlockTitle>
           <CodeBlockActions>
-            <CodeBlockCopyButton value={value} />
+            <CodeBlockCopyButton value={value} copyText={copyChatText} />
           </CodeBlockActions>
         </CodeBlockHeader>
         <CodeBlockContent lineNumbers>{value}</CodeBlockContent>
@@ -303,12 +304,14 @@ const replyComponents = {
 };
 function CopyReply({ text }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
   return (
+    <>
     <Button
       variant="ghost"
       size="icon-sm"
@@ -316,15 +319,19 @@ function CopyReply({ text }) {
       title={copied ? "Copied" : "Copy reply"}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(text);
+          setFailed(false);
+          await copyChatText(text);
           setCopied(true);
         } catch {
+          setFailed(true);
           setCopied(false);
         }
       }}
     >
       {copied ? <Check /> : <Copy />}
     </Button>
+    {failed && <small role="alert">Couldn’t copy reply.</small>}
+    </>
   );
 }
 function Reply({ text, running, turn }) {

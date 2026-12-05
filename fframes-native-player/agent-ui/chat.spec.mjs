@@ -460,3 +460,22 @@ test("transcript drag selection and composer text shortcuts",async({page})=>{
   await input.press(primary+"+a"); await input.press(primary+"+x"); await expect(input).toHaveValue("");
   await input.press(primary+"+v"); await expect(input).toHaveValue("Drag these words");
 });
+
+test("reply and code copy buttons paste their exact text without the async clipboard API",async({page})=>{
+  await page.addInitScript(()=>{
+    window.ipc={postMessage(){}};
+    Object.defineProperty(navigator,"clipboard",{value:undefined});
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  const code="kick(1)\nsnare(2)";
+  const answer="Beat 🥁\n\n```js\n"+code+"\n```";
+  await page.evaluate(answer=>window.agentState({history:{turns:[{id:"copy",provider:"codex",text:"Test",answer,status:"complete",refs:{},affected:[],activity:[]}]}}),answer);
+  const input=page.getByRole("textbox",{name:"Message",exact:true});
+  for (const [button,expected] of [["Copy reply",answer],["Copy",code]]) {
+    await page.getByRole("button",{name:button,exact:true}).click();
+    await input.fill("");
+    await input.press(process.platform==="darwin"?"Meta+v":"Control+v");
+    await expect(input).toHaveValue(expected);
+  }
+});

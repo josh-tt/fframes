@@ -86,13 +86,15 @@ function CodeBlockActions({
 
 function CodeBlockCopyButton({
   value,
+  copyText = (text: string) => navigator.clipboard.writeText(text),
   variant = "ghost",
   size = "icon-xs",
   className,
   onClick,
   ...props
-}: React.ComponentProps<typeof Button> & { value: string }) {
+}: React.ComponentProps<typeof Button> & { value: string; copyText?: (text: string) => Promise<void> }) {
   const [copied, setCopied] = React.useState(false)
+  const [failed, setFailed] = React.useState(false)
 
   React.useEffect(() => {
     if (!copied) {
@@ -115,12 +117,16 @@ function CodeBlockCopyButton({
           "hover:bg-foreground/5 dark:hover:bg-foreground/10",
           className
         )}
-        onClick={(event) => {
+        onClick={async (event) => {
           onClick?.(event)
-          navigator.clipboard
-            .writeText(value)
-            .then(() => setCopied(true))
-            .catch(() => {})
+          setFailed(false)
+          try {
+            await copyText(value)
+            setCopied(true)
+          } catch {
+            setCopied(false)
+            setFailed(true)
+          }
         }}
         {...props}
       >
@@ -132,6 +138,7 @@ function CodeBlockCopyButton({
           />
         )}
       </Button>
+      {failed && <small role="alert">Couldn’t copy code.</small>}
       <span aria-live="polite" className="sr-only">
         {copied ? "Copied" : ""}
       </span>
