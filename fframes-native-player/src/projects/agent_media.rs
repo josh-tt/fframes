@@ -63,7 +63,7 @@ impl MediaDraft {
             self.doc
                 .assets
                 .iter()
-                .map(|a| json!({"asset_id":a.id,"name":a.name}))
+                .map(|a| json!({"asset_id":a.id,"name":a.name,"origin":a.origin}))
                 .collect::<Vec<_>>()
         )
     }
@@ -79,7 +79,7 @@ impl MediaDraft {
                     .is_some_and(|s| s.media.get(&a.name).is_some())
                     || self.staged.iter().any(|(_, v, _)| v.id == a.id))
         }) {
-            return Ok(json!({"asset_id":a.id,"name":a.name}));
+            return Ok(json!({"asset_id":a.id,"name":a.name,"origin":a.origin}));
         }
         drop(w);
         let dir = self.root.join("Samples");
@@ -108,7 +108,7 @@ impl MediaDraft {
         let audio = document::decode(tmp.path())?;
         self.staged.push((tmp, asset.clone(), audio));
         self.doc.assets.push(asset.clone());
-        Ok(json!({"asset_id":asset.id,"name":asset.name}))
+        Ok(json!({"asset_id":asset.id,"name":asset.name,"origin":asset.origin}))
     }
     pub fn assign(
         &mut self,
@@ -225,6 +225,52 @@ impl MediaDraft {
     }
 }
 impl Workspace {
+    pub(crate) fn citation_details(
+        &self,
+        c: &crate::agent::Citation,
+    ) -> Result<(Value, Option<String>)> {
+        let song = self.song()?;
+        let asset = if let Some(id) = &c.asset_id {
+            song.doc.assets.iter().find(|a| &a.id == id)
+        } else {
+            let mut matching = song
+                .doc
+                .assets
+                .iter()
+                .filter(|a| !c.folder && c.source.is_some() && a.origin == c.source);
+            matching.next().filter(|_| matching.next().is_none())
+        };
+        let src = c.source.as_ref();
+        let lib = src.and_then(|s| self.catalog.get(&s.library).ok());
+        let meta = src
+            .filter(|_| !c.folder)
+            .and_then(|s| self.library_sample_metadata(s).ok());
+        let library_online = src.is_some_and(|s| !c.folder && self.catalog.indexed_path(s).is_ok());
+        let count = src.zip(lib).filter(|_| c.folder).and_then(|(s, l)| {
+            (l.root.join(&s.path).is_dir()
+                && (s.path.is_empty() || l.folders.contains(&s.path))
+                && self.catalog.owns(l, &s.path))
+            .then(|| {
+                let prefix = format!("{}/", s.path);
+                l.files
+                    .iter()
+                    .filter(|f| {
+                        (s.path.is_empty() || f.starts_with(&prefix)) && self.catalog.owns(l, f)
+                    })
+                    .count()
+            })
+        });
+        let duration = asset
+            .and_then(|a| song.media.get(&a.name))
+            .and_then(|data| match data {
+                AudioData::Preloaded(d) => Some(d.duration_in_seconds()),
+                _ => None,
+            });
+        Ok((
+            json!({"library_name":lib.map(|l|&l.name),"path":src.map(|s|&s.path),"can_audition":!c.folder && if c.asset_id.is_some() {duration.is_some()} else {library_online},"library_available":count.is_some()||meta.is_some(),"project_path":asset.map(|a|&a.path),"duration_seconds":duration,"sample_count":count,"metadata":meta}),
+            asset.map(|a| a.name.clone()),
+        ))
+    }
     pub fn agent_folder_choices(&self, query: &str, limit: usize) -> Value {
         let q = query.to_lowercase();
         let mut rows = vec![];

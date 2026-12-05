@@ -64,6 +64,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `paste-at-playhead` | Paste the project clipboard at the current transport position as editable regions. Each paste is one undo step. |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
 | `search-agent-library-folders [QUERY]` | Sidebar reference picker. Lists registered roots, searches leaf names and pack-relative paths, or browses children with a trailing slash. No pool changes. |
+| `agent-media-citation TURN TOKEN ACTION` | Resolve a saved tool citation by identity. Actions are details, audition, library and project (Used in). Details is read-only. |
 | `get-agent-chat` | Read the current project's transcript, turn timing (started_at_ms is Unix milliseconds, elapsed_ms is the final duration excluding queue time), pending messages, captured references, and undoable agent turn ID. |
 | `send-agent-message TEXT [--provider NAME] [--model MODEL] [--plan]` | Send now or queue. Plan can call only read tools. Its turn context includes the live Edit tool schemas so it can flag unsupported steps before Implement. |
 | `edit-queued-agent-message ID TEXT` | Update a pending message and resolve newly added references. |

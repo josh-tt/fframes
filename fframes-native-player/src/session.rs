@@ -65,6 +65,13 @@ pub enum RegionSelectionMode {
 pub enum SessionCommand {
     /// Read project conversation, queue, and currently undoable agent turn.
     GetAgentChat,
+    /// Inspect or act on a media reference issued by a tool in this chat turn.
+    AgentMediaCitation {
+        turn: String,
+        token: String,
+        #[arg(value_parser=["details","audition","library","project"])]
+        action: String,
+    },
     /// Find registered packs and subfolders for chat autocomplete, without changing a pool.
     SearchAgentLibraryFolders {
         #[arg(default_value = "")]

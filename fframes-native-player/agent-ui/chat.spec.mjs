@@ -316,3 +316,26 @@ test("reply positions seek only on click and leave code literal", async ({page})
   expect(await page.evaluate(()=>window.calls.filter(x=>x.command==="seek"))).toEqual([{command:"seek",bar:200,beat:1},{command:"seek",seconds:277.125}]);
   await expect(page.getByRole("button",{name:"bar 7"})).toHaveCount(0);
 });
+
+test("sample chips resolve tool identity, pin details and never audition on open",async({page})=>{
+  await page.addInitScript(()=>{
+    window.calls=[];
+    window.ipc={postMessage(raw){
+      const c=JSON.parse(raw);window.calls.push(c);
+      if(c.action==="details") queueMicrotask(()=>window.dispatchEvent(new CustomEvent("citation-detail",{detail:[[c.turn,c.token],{library_name:"Pack Two",path:"Hits/Kick.wav",can_audition:true,library_available:true,project_path:"Samples/Kick.wav",duration_seconds:.125}]})));
+    }};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(()=>typeof window.agentState==="function");
+  const a="1".repeat(32),b="2".repeat(32);
+  await page.evaluate(([a,b])=>window.agentState({history:{turns:[{id:"t",status:"complete",provider:"codex",text:"Compare kicks",answer:"Use {{ref:"+a+"}} or `{{ref:"+b+"}}`. Unknown.wav is plain text.",activity:[],affected:[],citations:{[a]:{label:"Kick.wav"},[b]:{label:"Kick.wav"}},refs:{selected:[],tracks:{}}}]}}),[a,b]);
+  const chips=page.getByRole("button",{name:"Kick.wav",exact:true});await expect(chips).toHaveCount(2);
+  await chips.nth(1).hover();await expect(page.getByText("Pack Two / Hits/Kick.wav")).toBeVisible();
+  await chips.nth(1).click();await page.mouse.move(0,0);
+  await expect(page.getByText("0.125 s")).toBeVisible();
+  expect(await page.evaluate(()=>window.calls.filter(x=>x.action&&x.action!=="details"))).toHaveLength(0);
+  await page.getByRole("button",{name:"Audition sample"}).click();
+  await page.getByRole("button",{name:"Used in Project"}).click();
+  expect(await page.evaluate(()=>window.calls.filter(x=>["project","audition"].includes(x.action)).map(x=>[x.token,x.action]))).toEqual([[b,"audition"],[b,"project"]]);
+  await expect(page.getByRole("button",{name:"Unknown.wav"})).toHaveCount(0);
+});

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
+import {CitationContext, CitationText, plainCitationText} from "./media-citation";
 import { createRoot } from "react-dom/client";
 import { Streamdown, defaultComponents } from "streamdown";
 import {
@@ -136,11 +137,16 @@ function linkPositions(text) {
 const positionComponents = Object.fromEntries(["p","strong","em","li","td","th","h1","h2","h3","h4","h5","h6"].map(tag => {
   const Component = defaultComponents[tag] || tag;
   return [tag, ({node, children, ...props}) => <Component {...(defaultComponents[tag] ? {node} : {})} {...props}>
-    {React.Children.map(children, child => typeof child === "string" ? linkPositions(child) : child)}
+    {React.Children.map(children, child => typeof child === "string" && child.includes("{{ref:") ? <CitationText text={child} fallback={linkPositions}/> : typeof child === "string" ? linkPositions(child) : child)}
   </Component>];
 }));
 const replyComponents = {
   ...positionComponents,
+  code({node,children,...props}) {
+    const Code=defaultComponents.code;
+    if(typeof children==="string" && /^\{\{ref:[0-9a-f]{32}\}\}$/.test(children)) return <CitationText text={children} fallback={v=>v}/>;
+    return <Code node={node} {...props}>{children}</Code>;
+  },
   pre({ node }) {
     const code = node.children.find(child => child.tagName === "code");
     const value = (code?.children || [])
@@ -189,9 +195,9 @@ function CopyReply({ text }) {
     </Button>
   );
 }
-function Reply({ text, running }) {
+function Reply({ text, running, turn }) {
   return (
-    <Streamdown
+    <CitationContext.Provider value={turn}><Streamdown
       mode={running ? "streaming" : "static"}
       components={replyComponents}
       controls={false}
@@ -200,7 +206,7 @@ function Reply({ text, running }) {
       skipHtml
     >
       {text}
-    </Streamdown>
+    </Streamdown></CitationContext.Provider>
   );
 }
 function App() {
@@ -328,7 +334,7 @@ function App() {
                 <MessageContent>
                   <Bubble variant="muted" align="end">
                     <BubbleContent className="whitespace-pre-wrap">
-                      {t.text}
+                      {plainCitationText(t.text,t.citations)}
                     </BubbleContent>
                   </Bubble>
                 </MessageContent>
@@ -376,13 +382,13 @@ function App() {
                   {(t.status === "complete" || (t.plan && t.status === "running")) && t.answer &&
                     (t.plan ? (
                       <TraceSection title="Plan" icon={Route} defaultOpen>
-                        <Reply
+                        <Reply turn={t}
                           running={t.status === "running"}
                           text={t.answer}
                         />
                       </TraceSection>
                     ) : (
-                      <Reply running={t.status === "running"} text={t.answer} />
+                      <Reply turn={t} running={t.status === "running"} text={t.answer} />
                     ))}
 
                   {t.affected.length > 0 && (
@@ -418,7 +424,7 @@ function App() {
                       </Marker>
                     )}
                     {t.status === "complete" && t.answer && (
-                      <CopyReply text={t.answer} />
+                      <CopyReply text={plainCitationText(t.answer,t.citations)} />
                     )}
                   </MessageFooter>
                 </MessageContent>

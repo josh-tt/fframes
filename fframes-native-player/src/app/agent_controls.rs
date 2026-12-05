@@ -71,6 +71,75 @@ impl App<'_, '_> {
         );
         let chat = self.agent.chat.as_mut().unwrap();
         match cmd {
+            AgentMediaCitation {
+                turn,
+                token,
+                action,
+            } => {
+                let c = chat
+                    .history
+                    .turns
+                    .iter()
+                    .find(|t| t.id == turn && t.status == "complete")
+                    .and_then(|t| t.citations.get(&token))
+                    .ok_or("Unknown citation in this turn")?
+                    .clone();
+                let (details, key) = studio
+                    .workspace
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .lock()
+                    .unwrap()
+                    .citation_details(&c)?;
+                if action == "details" {
+                    return Ok(details);
+                }
+                let source = c.source.as_ref();
+                let command = match action.as_str() {
+                    "project" => InspectProjectMedia {
+                        key: Some(key.ok_or("Sample is no longer in Project Media")?),
+                    },
+                    "audition" if c.asset_id.is_some() => AuditionProjectMedia {
+                        key: Some(key.ok_or("Sample is no longer in Project Media")?),
+                    },
+                    "audition" if !c.folder => {
+                        let src = source.ok_or("No library source")?;
+                        AuditionLibrarySample {
+                            sample: Some(src.spec()),
+                            slice: None,
+                            track: None,
+                            scope: vec![src.library.clone()],
+                        }
+                    }
+                    "library" if details["library_available"] == true => {
+                        let src = source.unwrap();
+                        self.session_command(SetMediaTab {
+                            tab: "libraries".into(),
+                        })?;
+                        if c.folder {
+                            NavigateLibraryFolder {
+                                folder: Some(src.spec()),
+                            }
+                        } else {
+                            let mut parent = src.clone();
+                            let (dir, leaf) = src.path.rsplit_once('/').unwrap_or(("", &src.path));
+                            parent.path = dir.to_owned();
+                            let shared = self.config.studio.workspace.as_ref().unwrap();
+                            let mut w = shared.lock().unwrap();
+                            w.navigate_folder(Some(parent))?;
+                            let browser = w.browser.as_mut().ok_or("Open Libraries first")?;
+                            browser.query = leaf.to_owned();
+                            browser.selected = Some(src.clone());
+                            browser.scroll = 0.;
+                            w.refresh_browser()?;
+                            self.needs_redraw = true;
+                            return Ok(json!({"selected":src}));
+                        }
+                    }
+                    _ => return Err("Citation action unavailable".into()),
+                };
+                return self.session_command(command);
+            }
             GetAgentChat => (),
             SetAgentComposer {
                 provider,
@@ -131,7 +200,9 @@ impl App<'_, '_> {
                     false,
                     t.refs,
                 )?;
-                chat.history.turns.last_mut().unwrap().plan_base = base;
+                let implementation = chat.history.turns.last_mut().unwrap();
+                implementation.plan_base = base;
+                implementation.citations = t.citations;
                 chat.save()?;
             }
             RemoveQueuedAgentMessage { id } => {
@@ -236,6 +307,14 @@ impl App<'_, '_> {
                         return Err("Project is changing. Draft discarded.".into());
                     }
                     let mut draft = run.draft.lock().unwrap();
+                    let turn = &mut chat.history.turns[i];
+                    for part in turn.answer.split("{{ref:").skip(1) {
+                        if let Some((token, _)) = part.split_once("}}")
+                            && let Some(c) = draft.citations.get(token)
+                        {
+                            turn.citations.insert(token.to_owned(), c.clone());
+                        }
+                    }
                     let changes = draft.changes(&self.config.studio.arrangement)?;
                     if !changes.is_empty() || draft.structural_edit {
                         if draft.structural_edit {
@@ -446,6 +525,21 @@ impl App<'_, '_> {
                                 json!(q),
                                 rows
                             ));
+                        }
+                        continue;
+                    }
+                    if let SessionCommand::AgentMediaCitation {
+                        ref turn,
+                        ref token,
+                        ref action,
+                    } = c
+                        && action == "details"
+                    {
+                        let key = json!([turn, token]);
+                        let result = self.agent_command(c).unwrap_or_else(|e| json!({"error":e}));
+                        #[cfg(any(target_os = "macos", windows))]
+                        if let Some(web) = &self.agent.web {
+                            let _=web.evaluate_script(&format!("window.dispatchEvent(new CustomEvent('citation-detail',{{detail:[{key},{result}]}}))"));
                         }
                         continue;
                     }

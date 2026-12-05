@@ -10,6 +10,7 @@ impl App<'_, '_> {
         if matches!(
             command,
             GetAgentChat
+                | AgentMediaCitation { .. }
                 | SearchAgentLibraryFolders { .. }
                 | SetAgentComposer { .. }
                 | SendAgentMessage { .. }
@@ -106,6 +107,7 @@ impl App<'_, '_> {
         }
         match command {
             GetAgentChat
+            | AgentMediaCitation { .. }
             | SearchAgentLibraryFolders { .. }
             | SetAgentComposer { .. }
             | SendAgentMessage { .. }

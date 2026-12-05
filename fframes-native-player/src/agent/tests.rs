@@ -276,3 +276,32 @@ fn rejected_section_can_be_retried_after_extending_song() {
     assert!(d.changes(&s).is_ok());
     assert!(d.changes(&d.song).is_err());
 }
+
+#[test]
+fn tool_citations_keep_duplicate_names_and_asset_origins_distinct() {
+    let mut d = Draft::new(song(), 5., false);
+    let mut r = json!({"results":[{"library":"a","path":"Kits/Kick.wav"},{"library":"b","path":"Kits/Kick.wav"}]});
+    d.cite_result("search_library_samples", &mut r);
+    let token = |v: &Value| {
+        v["citation"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("{{ref:")
+            .trim_end_matches("}}")
+            .to_owned()
+    };
+    let k = token(&r["results"][0]);
+    let j = token(&r["results"][1]);
+    assert_ne!(k, j);
+    assert_eq!(d.citations[&k].label, d.citations[&j].label);
+    assert_eq!(d.citations[&j].source.as_ref().unwrap().library, "b");
+    let mut asset = json!({"asset_id":"asset-b","name":"Kit Kick","origin":{"library":"b","path":"Kits/Kick.wav"}});
+    d.cite_result("import_library_sample", &mut asset);
+    assert_eq!(
+        d.citations[&token(&asset)].asset_id.as_deref(),
+        Some("asset-b")
+    );
+    let mut folders = json!([{"label":"Pack / Kits","library":"a","path":"Kits"}]);
+    d.cite_result("list_library_folders", &mut folders);
+    assert!(d.citations[&token(&folders[0])].folder);
+}

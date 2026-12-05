@@ -82,7 +82,11 @@ fn serve(
             Some("tools/list") => Ok(json!({"tools":draft.lock().unwrap().catalog()})),
             Some("tools/call") => {
                 let n = m["params"]["name"].as_str().unwrap_or("");
-                let r = draft.lock().unwrap().call(n, &m["params"]["arguments"]);
+                let mut draft = draft.lock().unwrap();
+                let r = draft.call(n, &m["params"]["arguments"]).map(|mut v| {
+                    draft.cite_result(n, &mut v);
+                    v
+                });
                 let error = r.is_err();
                 let text = match r {
                     Ok(v) => v.to_string(),

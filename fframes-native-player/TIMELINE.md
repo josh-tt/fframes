@@ -264,6 +264,8 @@ Agent chat uses the same capture and paste operations with an independent clipbo
 
 Open **Agent** beside Media in the native landscape workspace. The local Codex or Claude CLI uses its existing login. Choose the provider in the composer, type a message and press Enter. Shift+Enter inserts a line break. Messages sent while busy are queued. Stop discards the current draft and pauses subsequent work. Plan is read-only until Implement starts a new turn.
 
+Sample and folder chips in Agent replies come from tool results. Hover or focus for details, or click to keep the card open. Audition is explicit. Show in Libraries uses the registered library and relative path. Used in Project opens the matching asset’s region list. A plain filename in an older reply has no recorded identity and stays plain.
+
 Use `@selected`, a track such as `@A1`, and `@cycle` to capture the current region IDs, track ID, and marked seconds when sending. A reference survives later selection changes. Changed or removed targets can cause the edit to be refused. Each completed edit is one project undo step. The transcript and queue are saved in AgentChat.json beside Project.json. Opening a project never automatically resumes its pending messages.
 
 The first provider tools read track/section state and pages of regions. They adjust relative gain and set absolute region gain, pan, rate, start, duration, source offset, fades, mute, or reverse. Writes are staged on a private copy until provider completion. The local CLI sends the request and relevant song context to its configured provider. Audio files are not sent by these tools. See the [command inventory](AI_COMMANDS.md) for direct live access.

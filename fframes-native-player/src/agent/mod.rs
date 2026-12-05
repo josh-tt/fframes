@@ -1,5 +1,7 @@
 //! Per-project conversation. Only the window thread can commit an agent draft.
+mod citations;
 pub mod provider;
+pub use citations::Citation;
 mod tools;
 use crate::projects::document::{atomic, id};
 use fframes::SampleArrangement;
@@ -77,6 +79,8 @@ impl References {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub citations: BTreeMap<String, Citation>,
     #[serde(default)]
     pub started_at_ms: Option<u64>,
     #[serde(default)]
@@ -190,6 +194,7 @@ impl Chat {
             return Err("Choose Codex or Claude".into());
         }
         self.history.turns.push(Turn {
+            citations: Default::default(),
             started_at_ms: None,
             elapsed_ms: None,
             id: id(),
@@ -245,8 +250,8 @@ impl Chat {
         {
             return Err("The song changed since this plan. Ask for an updated plan.".into());
         }
-        let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"user":t.text,"assistant":t.answer,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
-        let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
+        let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"user":t.text,"assistant":t.answer,"citations":t.citations,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
+        let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements. When naming a sample or library folder in your reply, insert the exact citation token from its tool result in place of the filename. The app displays its name.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
         if t.plan {
             input["edit_mode_tools"] = json!(Draft::edit_catalog());
             input["planning"] = json!(
@@ -254,6 +259,15 @@ impl Chat {
             );
         }
         let mut draft = Draft::new(song.clone(), duration, t.plan);
+        for previous in self.history.turns[..i]
+            .iter()
+            .rev()
+            .filter(|v| v.status == "complete")
+            .take(16)
+        {
+            draft.citations.extend(previous.citations.clone());
+        }
+        draft.citations.extend(t.citations.clone());
         draft.media = Some(crate::projects::agent_media::MediaDraft::new(
             workspace,
             t.refs.libraries.values().cloned().collect(),

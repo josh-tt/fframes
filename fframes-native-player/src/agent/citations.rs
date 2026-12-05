@@ -1,0 +1,56 @@
+//! Only successful tool results issue citations. Tokens are scoped to one saved turn.
+use super::*;
+use crate::projects::library::Source;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Citation {
+    pub label: String,
+    pub source: Option<Source>,
+    pub asset_id: Option<String>,
+    pub folder: bool,
+}
+
+impl Draft {
+    pub fn cite_result(&mut self, tool: &str, result: &mut Value) {
+        fn issue(d: &mut Draft, row: &mut Value, folder: bool) {
+            let source = row
+                .get("origin")
+                .or_else(|| row.get("library").map(|_| &*row))
+                .and_then(|v| serde_json::from_value::<Source>(v.clone()).ok());
+            let asset_id = row["asset_id"].as_str().map(str::to_owned);
+            let label = row["name"]
+                .as_str()
+                .or(row["label"].as_str())
+                .or_else(|| source.as_ref()?.path.rsplit('/').next());
+            let Some(label) = label else { return };
+            if source.is_none() && asset_id.is_none() {
+                return;
+            }
+            let token = crate::projects::document::id();
+            d.citations.insert(
+                token.clone(),
+                Citation {
+                    label: label.into(),
+                    source,
+                    asset_id,
+                    folder,
+                },
+            );
+            row["citation"] = json!(format!("{{{{ref:{token}}}}}"));
+        }
+        match tool {
+            "import_library_sample" => issue(self, result, false),
+            "list_project_assets" | "list_library_folders" | "search_library_samples" => {
+                let rows = if tool == "search_library_samples" {
+                    result["results"].as_array_mut()
+                } else {
+                    result.as_array_mut()
+                };
+                for row in rows.into_iter().flatten() {
+                    issue(self, row, tool == "list_library_folders");
+                }
+            }
+            _ => (),
+        }
+    }
+}
