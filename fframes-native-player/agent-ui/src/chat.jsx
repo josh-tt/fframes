@@ -143,7 +143,7 @@ function ChangedRegions({turn, undo, defaultOpen=false}) {
             const title=time+" · "+r.track+" · "+r.sample;
             return <a key={r.id} href={"#region-"+encodeURIComponent(r.id)} title={title}
               onClick={e=>{e.preventDefault();send("reveal_region",{id:r.id,locate:true})}}>
-              <TraceLine><TraceTitle>{title}<span className="sr-only"> (go to region)</span></TraceTitle>
+              <TraceLine><TraceTitle><span className="inline-block tabular-nums" style={{minWidth:Math.max(8,time.length)+"ch"}}>{time}</span>{" · "+r.track+" · "+r.sample}<span className="sr-only"> (go to region)</span></TraceTitle>
                 <TraceIcon><ArrowUpRightIcon/></TraceIcon></TraceLine>
             </a>
           })}
