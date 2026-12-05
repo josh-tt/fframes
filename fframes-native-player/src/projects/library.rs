@@ -835,6 +835,7 @@ pub struct Browser {
     pub processing_input: Value,
     pub processing_other: Value,
     pub processing_state: Value,
+    pub plugin_adding_effect: bool,
     pub plugin_candidates: Option<Vec<String>>,
     pub plugin_draft: Value,
     pub plugin_info: Value,

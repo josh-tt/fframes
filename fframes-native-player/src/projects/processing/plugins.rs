@@ -69,6 +69,7 @@ fn installed() -> BTreeMap<String, PathBuf> {
             &mut out,
         );
     }
+    out.insert("builtin/Reverb".into(), PathBuf::from("builtin/Reverb"));
     out
 }
 pub(crate) fn list(query: &str) -> Value {
@@ -153,9 +154,21 @@ pub(crate) fn take_name(value: &str) -> Result<String> {
     }
     Ok(stem.to_owned())
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EffectStage {
+    #[serde(default = "id")]
+    id: String,
+    plugin: String,
+    #[serde(default)]
+    parameters: BTreeMap<String, f64>,
+    #[serde(default)]
+    automation: Vec<Value>,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Render {
+    pub effects: Option<Vec<EffectStage>>,
     pub plugin: Option<String>,
     pub render_name: Option<String>,
     pub kind: Option<String>,
@@ -242,7 +255,37 @@ impl Workspace {
         set!(parameters);
         set!(notes);
         set!(automation);
-        let path = installed()
+        set!(effects);
+        let mut plugins = installed();
+        let mut effect_paths = Vec::new();
+        if let Some(stages) = q["effects"].as_array() {
+            if stages.len() > 16 {
+                return Err("Choose at most 16 chain effects".into());
+            }
+            let mut ids = std::collections::HashSet::new();
+            for s in stages {
+                let key = s["id"].as_str().unwrap_or("");
+                if key.is_empty()
+                    || key.len() > 64
+                    || !key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    || !ids.insert(key)
+                {
+                    return Err(
+                        "Effect IDs must be distinct short letters, digits, underscores or hyphens"
+                            .into(),
+                    );
+                }
+                effect_paths.push(
+                    plugins
+                        .get(s["plugin"].as_str().ok_or("Missing effect plug-in")?)
+                        .ok_or("Unknown chain effect. Use its exact key from list_audio_plugins.")?
+                        .clone(),
+                );
+            }
+        }
+        let path = plugins
             .remove(q["plugin"].as_str().ok_or("Choose an installed plug-in")?)
             .ok_or("Unknown plug-in key. Use the exact key from list_audio_plugins or plugin_key from inspect_audio_plugin.")?;
         let source = match q["kind"].as_str() {
@@ -287,7 +330,7 @@ impl Workspace {
                 bounds=Some((source.start,source.start + channels[0].len() as f64 / SR as f64));
                 wav(&dir.path().join("input.wav"),&channels)?;
             }
-            let req=json!({"version":1,"operation":"render","path":path,"recipe":q,"expected_identifier":previous["plugin"]["identifier"]});
+            let req=json!({"version":1,"operation":"render","path":path,"recipe":q,"effect_paths":effect_paths,"previous_effects":previous["effects"],"expected_identifier":previous["plugin"]["identifier"]});
             let mut meta=helper(dir.path(),req,stop)?;
             meta["source_start_seconds"]=json!(bounds.map(|b|b.0));
             meta["source_end_seconds"]=json!(bounds.map(|b|b.1));

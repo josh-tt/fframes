@@ -12,8 +12,9 @@ WORKER = Path(__file__).resolve().parents[1] / "src/projects/processing/pedalboa
 
 
 def test(effect, synth, folder):
-    def invoke(path, recipe=None):
+    def invoke(path, recipe=None, **extra):
         req = {"version": 1, "path": str(path), "operation": "inspect" if recipe is None else "render", "recipe": recipe}
+        req.update(extra)
         (folder/"request.json").write_text(json.dumps(req))
         subprocess.run([sys.executable, "-I", str(WORKER)], cwd=folder, check=True, timeout=60)
         result = json.loads((folder/"response.json").read_bytes())
@@ -46,6 +47,22 @@ def test(effect, synth, folder):
     revised = invoke(synth,q)
     assert original.shape == revised.shape == (2,112800)
     assert np.max(np.abs(original)) > 1e-4 and np.max(np.abs(revised[:,48000:64800]-original[:,48000:64800])) > 1e-4
+    # A dry/wet change on an identical note and patch must change the actual waveform.
+    # Also fetch the original source patch from the saved chain when deleting all effects.
+    (folder/"initial.bin").unlink()
+    stages = [dict(id="tone", plugin="test-eq", parameters={param:0.65}),
+              dict(id="space", plugin="builtin/Reverb", parameters={"wet_level":0.0,"dry_level":0.75})]
+    paths = [str(effect),"builtin/Reverb"]
+    req = dict(q, effects=stages)
+    dry = invoke(synth, req, effect_paths=paths)
+    prev = json.loads((folder/"response.json").read_text())["effects"]
+    (folder/"initial.bin").write_bytes((folder/"patch.bin").read_bytes())
+    stages[1]["parameters"]["wet_level"] = 0.7
+    wet = invoke(synth, req, effect_paths=paths, previous_effects=prev)
+    assert dry.shape == wet.shape and np.isfinite(wet).all()
+    assert np.max(np.abs(dry-wet)) > 1e-4
+    restored = invoke(synth, dict(q,effects=[]), previous_effects=prev)
+    assert restored.shape == dry.shape and np.max(np.abs(restored)) > 1e-4
     print("Verified stereo render lengths, signal changes and patch restoration in fresh helper processes.")
 
 

@@ -75,6 +75,10 @@ impl StudioLayout {
                 + b.plugin_info["parameters"]
                     .as_object()
                     .map_or(0, |p| p.len())
+                + b.plugin_draft["effects"].as_array().map_or(0, Vec::len)
+                + b.plugin_info["selected_fx"]["info"]["parameters"]
+                    .as_object()
+                    .map_or(0, |params| params.len() + 3)
                 + b.plugin_draft["notes"].as_array().map_or(0, Vec::len)
                 + b.processing_state["result"]["outputs"]
                     .as_array()
@@ -440,6 +444,45 @@ impl StudioLayout {
                     ProcessAction("plugin_tail", 0),
                     format!("Release tail · {} s", q["tail_seconds"]),
                 );
+                row(
+                    ProcessAction("plugin_add_effect", 0),
+                    "Add chain effect…".into(),
+                );
+                for (i, stage) in q["effects"].as_array().into_iter().flatten().enumerate() {
+                    row(
+                        ProcessAction("plugin_fx_open", i),
+                        format!(
+                            "{}. {}",
+                            i + 1,
+                            stage["plugin"].as_str().unwrap_or("Effect")
+                        ),
+                    );
+                    let sel = &b.plugin_info["selected_fx"];
+                    if sel["index"].as_u64() == Some(i as u64) {
+                        if i > 0 {
+                            row(
+                                ProcessAction("plugin_fx_up", i),
+                                "Move effect earlier".into(),
+                            );
+                        }
+                        row(ProcessAction("plugin_fx_remove", i), "Remove effect".into());
+                        row(
+                            ProcessAction("plugin_fx_auto", i),
+                            "Edit effect automation…".into(),
+                        );
+                        for (j, (k, v)) in sel["info"]["parameters"]
+                            .as_object()
+                            .into_iter()
+                            .flat_map(|p| p.iter())
+                            .enumerate()
+                        {
+                            row(
+                                ProcessAction("plugin_fx_param", j),
+                                format!("{k} · {}", stage["parameters"].get(k).unwrap_or(v)),
+                            );
+                        }
+                    }
+                }
                 if b.plugin_info["instrument"] == true {
                     for (i, n) in q["notes"].as_array().into_iter().flatten().enumerate() {
                         row(

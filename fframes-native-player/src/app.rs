@@ -2437,6 +2437,25 @@ impl<'s, 'media> App<'s, 'media> {
             let b = w.browser.as_mut().ok_or("Open Sample Editor")?;
             let q = &mut b.plugin_draft;
             match kind {
+                "plugin_fx_auto" => {
+                    let i = id.parse::<usize>().map_err(|_| "Invalid effect")?;
+                    let stage = q["effects"].get_mut(i).ok_or("Missing effect")?;
+                    stage["automation"] = serde_json::from_str(value)
+                        .map_err(|e| format!("Invalid automation: {e}"))?;
+                }
+                "plugin_fx_param" => {
+                    let (i, k) = id.split_once('/').ok_or("Invalid effect parameter")?;
+                    let stage = q["effects"]
+                        .get_mut(i.parse::<usize>().map_err(|_| "Invalid effect")?)
+                        .ok_or("Missing effect")?;
+                    let v = value
+                        .parse::<f64>()
+                        .map_err(|_| "Enter a value between 0 and 1")?;
+                    if !(0.0..=1.0).contains(&v) {
+                        return Err("Enter a value between 0 and 1".into());
+                    }
+                    stage["parameters"][k] = serde_json::json!(v);
+                }
                 "plugin_name" => {
                     q["render_name"] = if value.trim().is_empty() {
                         serde_json::json!(
@@ -3383,6 +3402,25 @@ mod tests {
                 .unwrap();
             app.project_menu_action(ProcessAction("plugin_pick", index));
             if is_synth {
+                for key in ["AngleEQ.component", "builtin/Reverb"] {
+                    app.project_menu_action(ProcessAction("plugin_add_effect", 0));
+                    app.edit_metadata("plugin_search", "", key).unwrap();
+                    let index = shared
+                        .lock()
+                        .unwrap()
+                        .browser
+                        .as_ref()
+                        .unwrap()
+                        .plugin_candidates
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .position(|p| p.ends_with(key))
+                        .unwrap();
+                    app.project_menu_action(ProcessAction("plugin_pick", index));
+                }
+                app.edit_metadata("plugin_fx_param", "1/wet_level", "0.35")
+                    .unwrap();
                 app.project_menu_action(ProcessAction("plugin_note", 0));
                 app.edit_metadata("plugin_note", "0", "72 0 1 96 1")
                     .unwrap();
@@ -3398,6 +3436,11 @@ mod tests {
             let job = shared.lock().unwrap().processing.info();
             assert_eq!(job["status"], "ready", "{job}");
             if is_synth {
+                assert_eq!(
+                    job["result"]["recipe"]["effects"][1]["parameters"]["wet_level"],
+                    0.35
+                );
+                assert_eq!(job["result"]["effects"].as_array().unwrap().len(), 2);
                 assert_eq!(job["result"]["recipe"]["notes"][0]["pitch"], 72);
             }
             app.project_menu_action(ProcessAction("play", 0));

@@ -207,10 +207,10 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
 | `show-audio-processing-result JOB` | Open this retained preview in Sample Editor without starting audio, applying it, or moving the playhead. |
 | `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Open Sample Editor with a library, project asset or region input, or return to the source browser. Read the active tab and retained sample_editor input through get-project. |
-| `list-audio-plugins [QUERY]` | Discover installed plug-in candidates in standard AU and VST3 folders. |
+| `list-audio-plugins [QUERY]` | Discover installed plug-ins in standard AU and VST3 folders plus Pedalboard’s built-in Reverb. |
 | `inspect-audio-plugin PLUGIN` | Read plug-in identity, the exact plugin_key accepted by Render, type, latency and normalized parameter keys. |
 | `get-plugin-clip ASSET` | Read the editable recipe and patch reference by project asset ID. Agent Edit can also read assets staged by Apply in the same turn. |
-| `render-audio-plugin JSON` | Optional `render_name` labels the take in Project Media and Arrange. Render or revise a temporary plug-in take. Only Apply changes the project. |
+| `render-audio-plugin JSON` | Optional `effects` lists downstream effect stages in signal order (including `builtin/Reverb`). Keep stage IDs on revision. Optional `render_name` labels the take in Project Media and Arrange. Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing JSON` | Start an offline [audio processing job](AUDIO_PROCESSING.md). Returns a job ID. |
 | `get-audio-processing [ID]` | Read progress or a retained result by its original job ID, including output indices and source bounds. |
 | `cancel-audio-processing ID` | Cancel the pending job and discard its temporary outputs. |

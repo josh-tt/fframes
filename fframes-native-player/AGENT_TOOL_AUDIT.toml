@@ -149,7 +149,7 @@ both = { tool = "get_library_analysis_capabilities", args = {} }
 name = "list-audio-plugins"
 domain = "audio_processing"
 disposition = "Available"
-note = "Discover installed plug-in candidates in standard AU and VST3 folders."
+note = "Discover installed plug-ins in standard AU and VST3 folders plus Pedalboard’s built-in Reverb."
 both = { tool = "list_audio_plugins", args = { query = "EQ" } }
 
 [[command]]
@@ -170,7 +170,7 @@ both = { tool = "get_plugin_clip", args = { asset = "asset" } }
 name = "render-audio-plugin"
 domain = "audio_processing"
 disposition = "Available"
-note = "Render or revise a temporary plug-in take. Optional render_name labels the applied project asset and its regions. Only Apply changes the project."
+note = "Render or revise an instrument or effect with an ordered offline effects chain. Optional render_name labels the applied project asset and its regions. Only Apply changes the project."
 edit = { tool = "render_audio_plugin", args = { request = { from_job = "job", tail_seconds = 1 } } }
 
 [[command]]

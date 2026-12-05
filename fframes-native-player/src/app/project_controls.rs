@@ -1203,8 +1203,11 @@ impl App<'_, '_> {
                     let mut draft = q.clone();
                     let mut info = b.plugin_info.clone();
                     match act {
-                        "plugins" | "plugin_close" => {
-                            w.browser.as_mut().unwrap().plugin_candidates = if act == "plugins" {
+                        "plugins" | "plugin_add_effect" | "plugin_close" => {
+                            w.browser.as_mut().unwrap().plugin_adding_effect =
+                                act == "plugin_add_effect";
+                            w.browser.as_mut().unwrap().plugin_candidates = if act != "plugin_close"
+                            {
                                 Some(
                                     serde_json::from_value(
                                         crate::projects::processing::plugins::list(""),
@@ -1218,6 +1221,59 @@ impl App<'_, '_> {
                         "plugin_search" => {
                             self.config.studio.metadata_input =
                                 Some((act.into(), String::new(), String::new()))
+                        }
+                        "plugin_pick" if b.plugin_adding_effect => {
+                            let key = b
+                                .plugin_candidates
+                                .as_ref()
+                                .and_then(|v| v.get(i))
+                                .ok_or("Choose an effect")?;
+                            let fx = crate::projects::processing::plugins::inspect(key)?;
+                            if fx["instrument"] == true {
+                                return Err("Choose an effect, not an instrument".into());
+                            }
+                            if !draft["effects"].is_array() {
+                                draft["effects"] = json!([]);
+                            }
+                            let stages = draft["effects"].as_array_mut().unwrap();
+                            if stages.len() >= 16 {
+                                return Err("Choose at most 16 chain effects".into());
+                            }
+                            stages.push(json!({"id":crate::projects::document::id(),"plugin":key,"parameters":{},"automation":[]}));
+                            info["selected_fx"] = json!({"index":stages.len()-1,"info":fx});
+                            let b = w.browser.as_mut().unwrap();
+                            b.plugin_candidates = None;
+                            b.plugin_adding_effect = false;
+                            b.plugin_draft = draft;
+                            b.plugin_info = info;
+                        }
+                        "plugin_fx_open" => {
+                            let key = draft["effects"][i]["plugin"]
+                                .as_str()
+                                .ok_or("Missing effect")?;
+                            info["selected_fx"] = if info["selected_fx"]["index"].as_u64()
+                                == Some(i as u64)
+                            {
+                                serde_json::Value::Null
+                            } else {
+                                json!({"index":i,"info":crate::projects::processing::plugins::inspect(key)?})
+                            };
+                            w.browser.as_mut().unwrap().plugin_info = info;
+                        }
+                        "plugin_fx_remove" | "plugin_fx_up" => {
+                            let stages =
+                                draft["effects"].as_array_mut().ok_or("Missing effects")?;
+                            if i >= stages.len() {
+                                return Err("Missing effect".into());
+                            }
+                            if act == "plugin_fx_remove" {
+                                stages.remove(i);
+                            } else if i > 0 {
+                                stages.swap(i, i - 1);
+                            }
+                            let b = w.browser.as_mut().unwrap();
+                            b.plugin_draft = draft;
+                            b.plugin_info["selected_fx"] = serde_json::Value::Null;
                         }
                         "plugin_pick" | "plugin_revise" | "plugin_saved" => {
                             if act == "plugin_pick" {
@@ -1260,6 +1316,7 @@ impl App<'_, '_> {
                         "plugin_render" => {
                             let mut req = draft.get("base").cloned().unwrap_or_else(|| json!({}));
                             for k in [
+                                "effects",
                                 "notes",
                                 "parameters",
                                 "automation",
@@ -1280,6 +1337,26 @@ impl App<'_, '_> {
                         }
                         _ => {
                             let (key, value) = match act {
+                                "plugin_fx_param" => {
+                                    let sel = &info["selected_fx"];
+                                    let idx =
+                                        sel["index"].as_u64().ok_or("Choose a chain effect")?
+                                            as usize;
+                                    let (k, v) = sel["info"]["parameters"]
+                                        .as_object()
+                                        .and_then(|p| p.iter().nth(i))
+                                        .ok_or("Unknown effect parameter")?;
+                                    (
+                                        format!("{idx}/{k}"),
+                                        draft["effects"][idx]["parameters"]
+                                            .get(k)
+                                            .unwrap_or(v)
+                                            .to_string(),
+                                    )
+                                }
+                                "plugin_fx_auto" => {
+                                    (i.to_string(), draft["effects"][i]["automation"].to_string())
+                                }
                                 "plugin_param" => {
                                     let (k, v) = info["parameters"]
                                         .as_object()
