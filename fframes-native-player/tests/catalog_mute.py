@@ -102,7 +102,7 @@ def run(exe, root):
         session_id = None
         def restored_session():
             info = call("get-project")
-            assert Path(info["project"]["path"]).resolve() == project.resolve()
+            assert project.samefile(info["project"]["path"]), info["project"]
             call("get-region-properties")
             return info["session_id"]
         session_id = until(restored_session)
