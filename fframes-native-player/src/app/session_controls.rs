@@ -431,6 +431,16 @@ impl App<'_, '_> {
                 self.config.studio.selected_section = None;
                 self.config.studio.refresh_metadata();
             }
+            CreateArrangementSection {
+                name,
+                start_bar,
+                start_seconds,
+            } => {
+                let id = self.create_arrangement_section(&name, start_bar, start_seconds)?;
+                return Ok(
+                    json!({"section_id":id,"arrangement_sections":self.config.studio.arrangement.sections}),
+                );
+            }
             RenameTrack { id, name } => self.edit_metadata("track", &id, &name)?,
             RenameSection { id, name } => self.edit_metadata("section", &id, &name)?,
             MoveSectionBoundary { id, seconds } => {

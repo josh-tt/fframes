@@ -553,9 +553,9 @@ impl Studio {
     pub fn refresh_metadata(&mut self) {
         self.project_media.invalidate();
         let sections = &self.arrangement.sections;
-        if self.show_video_scenes {
+        if self.show_video_scenes || sections.is_empty() {
             self.index.scenes.clone_from(&self.video_scenes);
-        } else if !sections.is_empty() {
+        } else {
             let fps = self.index.fps as f64;
             self.index.scenes = sections
                 .iter()
@@ -3339,15 +3339,19 @@ impl StudioLayout {
         }
 
         if let Some((kind, _, count)) = &model.metadata_input
-            && kind == "audio_track_count"
+            && (kind == "audio_track_count" || kind == "create_section")
         {
             let r = self.transport;
             ui.fill(r, SURFACE);
             canvas.draw_str(
-                format!(
-                    "Add audio tracks   ·   Count: {}▏    Enter to add · Esc to cancel",
-                    count
-                ),
+                if kind == "create_section" {
+                    format!("Section name   ·   {count}▏    Enter to create · Esc to cancel")
+                } else {
+                    format!(
+                        "Add audio tracks   ·   Count: {}▏    Enter to add · Esc to cancel",
+                        count
+                    )
+                },
                 (16., r.center_y() + 4.),
                 &font,
                 &Ink::paint(TEXT),
@@ -5268,7 +5272,10 @@ mod tests {
                         }
                     }
                 }
-                assert!(ink_pixels > 12, "{kind:?} icon must be visible inside its tab");
+                assert!(
+                    ink_pixels > 12,
+                    "{kind:?} icon must be visible inside its tab"
+                );
             }
             radio_model.cycle_lane_view();
         }

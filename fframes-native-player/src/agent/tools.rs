@@ -85,6 +85,8 @@ impl Draft {
                 json!([]),
             ));
             v.push(tool("copy_selected_regions","Copy whole regions into the private turn clipboard, preserving gaps. Defaults to the captured selection or the result of select_regions_in_cycle. Optionally supply explicit region IDs.",json!({"regions":ids}),json!([])));
+            v.push(tool("create_arrangement_section","Create a named musical section. Supply start_bar (one-based) OR start_seconds. Ends at the next section or song end. A first section after zero also creates an Opening section from zero. Does not create a video scene.",json!({"name":string,"start_bar":bar,"start_seconds":sec}),json!(["name"])));
+            v.push(tool("rename_track","Rename an existing arrangement track by stable track ID. Preserves its regions and library assignment.",json!({"track_id":string,"name":string}),json!(["track_id","name"])));
             v.push(tool("add_audio_tracks","Append empty audio tracks in one undoable edit. Supply count=1 for a single track, optionally with a name.",json!({"count":{"type":"integer","minimum":1,"maximum":1024},"name":string}),json!(["count"])));
             v.push(tool("copy_time_range","Capture editable regions across all tracks into this turn’s private clipboard. Use first_bar and last_bar_inclusive (one-based), OR start_seconds and end_seconds (end exclusive). Does not edit the song or move transport.",json!({"first_bar":bar,"last_bar_inclusive":bar,"start_seconds":sec,"end_seconds":sec}),json!([])));
             v.push(tool("paste_time_range","Place the captured regions on their original tracks at destination_bar (one-based) OR destination_seconds. Preserves destination material, extends duration if needed, leaves playhead and Cycle alone.",json!({"destination_bar":bar,"destination_seconds":sec}),json!([])));
@@ -220,6 +222,37 @@ impl Draft {
                 self.structural_edit = true;
                 self.media_edit = true;
                 return Ok(json!({"region_ids":ids}));
+            }
+            "create_arrangement_section" => {
+                let bar = a
+                    .get("start_bar")
+                    .map(|v| serde_json::from_value(v.clone()).map_err(|_| "Invalid start_bar"))
+                    .transpose()?;
+                let seconds = a
+                    .get("start_seconds")
+                    .map(|v| v.as_f64().ok_or("Invalid start_seconds"))
+                    .transpose()?;
+                let id = crate::edit_history::ArrangementEdit::create_arrangement_section(
+                    &mut self.song,
+                    a["name"].as_str().ok_or("Missing name")?,
+                    bar,
+                    seconds,
+                    self.duration,
+                )?;
+                self.structural_edit = true;
+                return Ok(json!({"section_id":id}));
+            }
+            "rename_track" => {
+                let id = a["track_id"].as_str().ok_or("Missing track_id")?;
+                let name = a["name"].as_str().ok_or("Missing name")?;
+                let before = crate::edit_history::ArrangementEdit::apply_metadata(
+                    &mut self.song,
+                    "track",
+                    id,
+                    name,
+                )?;
+                self.structural_edit |= before != name;
+                return Ok(json!({"track_id":id,"name":name}));
             }
             "add_audio_tracks" => {
                 let count = a["count"]

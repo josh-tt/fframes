@@ -273,3 +273,9 @@ The first provider tools read track/section state and pages of regions. They adj
 Ask the agent to place hits on an empty track using the song pool. The agent can search the pool, import its choices into Project Media, and place editable regions at exact seconds or quarter-note offsets. A turn commits as one edit. Undo removes newly added asset references along with the hits, and Redo restores the same samples and region IDs.
 
 Type `@` and choose `@library:` to browse registered packs. Type part of a folder name to filter, or use the arrow beside a pack to browse its children. Selecting a result inserts a quoted, qualified folder name. The message captures the library ID and relative folder. That choice scopes the request and leaves the track assignment untouched. To persist an assignment, ask explicitly or use the Libraries pool controls. For manual placement, import from Libraries and place the asset on the selected track from Project Media.
+
+### Creating musical arrangement sections
+
+Use **Arrange → Create Arrangement Section at Playhead…**, type the section name, and press Enter. Escape cancels. The starting position is captured when the menu is chosen. A section lasts until the next section or the song end. If the first section starts after zero, the editor also names the preceding span **Opening** in the same undo step. Existing boundaries cannot be duplicated. Use the section inspector to rename an existing boundary.
+
+The live command is `create-arrangement-section NAME --start-bar BAR` or `--start-seconds SECONDS`. The sidebar exposes `create_arrangement_section` and `rename_track` in Edit mode and lists both capabilities in Plan mode. Section creation leaves the video scenes, playhead, Cycle, and audio regions unchanged.

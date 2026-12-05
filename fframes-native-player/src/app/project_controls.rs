@@ -1799,6 +1799,14 @@ impl App<'_, '_> {
                 self.needs_redraw = true;
                 return;
             }
+            CreateArrangementSectionAtPlayhead => {
+                let seconds = self.transport_seconds();
+                self.config.studio.metadata_input =
+                    Some(("create_section".into(), seconds.to_string(), String::new()));
+                self.studio_open = true;
+                self.needs_redraw = true;
+                return;
+            }
             AddSingleAudioTrack => Some(C::AddAudioTrack { name: None }),
             Import => source().map(|path| C::ImportAudio { path }),
             Recent(i) | Forget(i) => {

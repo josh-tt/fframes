@@ -11,6 +11,10 @@ pub(crate) enum Direction {
 #[derive(Default)]
 pub(crate) struct ArrangementEdit {
     grid: Option<(Option<fframes::MusicalGrid>, fframes::MusicalGrid)>,
+    sections: Option<(
+        Vec<fframes::ArrangementSection>,
+        Vec<fframes::ArrangementSection>,
+    )>,
     metadata: Option<(String, String, String, String)>,
     track_state: Option<(String, fframes::SampleTrackState, fframes::SampleTrackState)>,
     before: Vec<SavedPlacement>,
@@ -45,6 +49,7 @@ impl ArrangementEdit {
             placements
         };
         Self {
+            sections: None,
             grid: None,
             metadata: None,
             track_state: None,
@@ -59,6 +64,7 @@ impl ArrangementEdit {
         after: fframes::SampleTrackState,
     ) -> Self {
         Self {
+            sections: None,
             grid: None,
             metadata: None,
             track_state: Some((id, before, after)),
@@ -74,8 +80,57 @@ impl ArrangementEdit {
         }
     }
 
+    pub fn sections(
+        before: Vec<fframes::ArrangementSection>,
+        after: Vec<fframes::ArrangementSection>,
+    ) -> Self {
+        Self {
+            sections: Some((before, after)),
+            ..Self::default()
+        }
+    }
+    pub fn create_arrangement_section(
+        song: &mut SampleArrangement,
+        name: &str,
+        bar: Option<u32>,
+        seconds: Option<f64>,
+        duration: f64,
+    ) -> Result<String, String> {
+        let start = match (bar, seconds) {
+            (Some(b), None) if b > 0 => {
+                f64::from(b - 1) * song.music.ok_or("Bars require a musical grid")?.bar()
+            }
+            (None, Some(s)) => s,
+            _ => return Err("Specify either a positive start bar or start seconds".into()),
+        };
+        if name.trim().is_empty() {
+            return Err("Enter a section name".into());
+        }
+        if !start.is_finite() || !(0.0..duration).contains(&start) {
+            return Err("Section must start within the song".into());
+        }
+        let i = song.sections.partition_point(|s| s.start < start);
+        if song.sections.get(i).is_some_and(|s| s.start == start) {
+            return Err("An arrangement section already starts here".into());
+        }
+        let make = |name: &str, start| fframes::ArrangementSection {
+            id: crate::projects::document::id(),
+            name: name.into(),
+            start,
+        };
+        let section = make(name.trim(), start);
+        let id = section.id.clone();
+        if song.sections.is_empty() && start > 0. {
+            song.sections.push(make("Opening", 0.));
+            song.sections.push(section)
+        } else {
+            song.sections.insert(i, section)
+        }
+        Ok(id)
+    }
     pub fn metadata(kind: &str, id: &str, before: String, after: String) -> Self {
         Self {
+            sections: None,
             grid: None,
             metadata: Some((kind.into(), id.into(), before, after)),
             track_state: None,
@@ -124,6 +179,14 @@ impl ArrangementEdit {
         };
         let ids: BTreeSet<_> = placements.iter().map(|p| p.region.id.as_str()).collect();
         let mut project = current.clone();
+        if let Some((before, after)) = &self.sections {
+            project.sections = match direction {
+                Direction::Undo => before,
+                Direction::Redo => after,
+            }
+            .clone();
+            return (project, Vec::new());
+        }
         if let Some((before, after)) = self.grid {
             project.music = match direction {
                 Direction::Undo => before,

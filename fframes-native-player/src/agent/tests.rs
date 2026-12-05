@@ -208,3 +208,32 @@ fn selected_regions_keep_whole_edges_and_tracks_are_an_atomic_structural_edit() 
     assert_eq!(d.song.tracks[3].name, "Audio 4");
     assert!(d.changes(&d.song).is_err());
 }
+
+#[test]
+fn arrangement_sections_and_existing_track_names_round_trip_in_draft() {
+    let mut s = song();
+    s.music = Some(fframes::MusicalGrid::default());
+    let mut d = Draft::new(s.clone(), 32., false);
+    let created = d
+        .call(
+            "create_arrangement_section",
+            &json!({"name":"Drop","start_bar":3}),
+        )
+        .unwrap();
+    d.call("rename_track", &json!({"track_id":"k","name":"Main Kick"}))
+        .unwrap();
+    let read = d.call("get_song", &json!({})).unwrap();
+    assert_eq!(read["sections"][0]["start"], 0.);
+    assert_eq!(read["sections"][1]["id"], created["section_id"]);
+    assert_eq!(read["sections"][1]["start"], 2. * s.music.unwrap().bar());
+    assert_eq!(read["tracks"][1]["name"], "Main Kick");
+    assert!(d.changes(&s).is_ok());
+    assert!(
+        d.call(
+            "create_arrangement_section",
+            &json!({"name":"Duplicate","start_bar":3})
+        )
+        .is_err()
+    );
+    assert!(d.changes(&s).is_err());
+}

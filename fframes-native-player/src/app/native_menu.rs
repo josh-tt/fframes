@@ -68,6 +68,13 @@ impl NativeMenu {
             true,
             SpliceFolder,
         );
+        let arrange = Submenu::new("Arrange", true);
+        add(
+            &arrange,
+            "Create Arrangement Section at Playhead…",
+            open,
+            CreateArrangementSectionAtPlayhead,
+        );
         let view = Submenu::new("View", true);
         use crate::studio::TimelineViewMode::*;
         let mut view_items = Vec::new();
@@ -95,7 +102,7 @@ impl NativeMenu {
             view.append(&item).unwrap();
             view_items.push((c, item, None));
         }
-        root.append_items(&[&file, &track, &view, &libraries])
+        root.append_items(&[&file, &track, &arrange, &view, &libraries])
             .unwrap();
         #[cfg(windows)]
         let hwnd = {

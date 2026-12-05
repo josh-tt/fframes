@@ -499,6 +499,18 @@ pub enum SessionCommand {
         #[arg(value_parser=["previous_frame","next_frame","back_second","forward_second","previous","next","previous_scene","next_scene","home","end"])]
         action: String,
     },
+    /// Start a named musical section at one-based bar or timeline seconds. Leaves video scenes unchanged.
+    CreateArrangementSection {
+        name: String,
+        #[arg(
+            long,
+            conflicts_with = "start_seconds",
+            required_unless_present = "start_seconds"
+        )]
+        start_bar: Option<u32>,
+        #[arg(long)]
+        start_seconds: Option<f64>,
+    },
     /// Rename an arrangement track by ID.
     RenameTrack {
         id: String,

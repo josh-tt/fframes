@@ -2372,7 +2372,42 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn create_arrangement_section(
+        &mut self,
+        name: &str,
+        start_bar: Option<u32>,
+        start_seconds: Option<f64>,
+    ) -> Result<String, String> {
+        let studio = &self.config.studio;
+        if !studio.editable_arrangement {
+            return Err("No editable arrangement".into());
+        }
+        let mut project = studio.arrangement.clone();
+        let before = project.sections.clone();
+        let id = ArrangementEdit::create_arrangement_section(
+            &mut project,
+            name,
+            start_bar,
+            start_seconds,
+            studio.duration_seconds(),
+        )?;
+        let edit = ArrangementEdit::sections(before, project.sections.clone());
+        if !self.commit_arrangement(project, Vec::new()) {
+            return Err(self.region_save_error.clone().unwrap_or_default());
+        }
+        self.config.studio.history.record(edit);
+        Ok(id)
+    }
+
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if kind == "create_section" {
+            self.create_arrangement_section(
+                value,
+                None,
+                Some(id.parse().map_err(|_| "Invalid section start")?),
+            )?;
+            return Ok(());
+        }
         if kind == "audio_track_count" {
             let count = value
                 .trim()

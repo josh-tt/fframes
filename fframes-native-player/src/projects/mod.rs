@@ -532,6 +532,7 @@ pub(crate) enum MenuAction {
     #[cfg(any(target_os = "macos", windows))]
     SampleActions,
     Relink,
+    CreateArrangementSectionAtPlayhead,
     AddSingleAudioTrack,
     PromptAudioTrackCount,
     Place,

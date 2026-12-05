@@ -128,7 +128,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-region-ducking BOOL` | Enable or disable ducking on the selection. |
 | `set-region-fade-curve CURVE` | Set linear, equal_power, s_curve, or exponential. |
 | `set-track-state [--track-id ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omitting the ID targets the active arrangement track. Returns the resolved ID, state and changed flag. |
-| `rename-track ID NAME` | Rename an arrangement track. |
+| `create-arrangement-section NAME [--start-bar BAR] [--start-seconds SECONDS]` | Create a named musical section at exactly one of the two positions. Returns its stable ID. Also available in chat as `create_arrangement_section`. |
+| `rename-track ID NAME` | Rename an arrangement track. Also available in chat as `rename_track`. |
 | `rename-section ID NAME` | Rename a song section. |
 | `move-section-boundary ID SECONDS` | Move the boundary at the start of that song section. The neighboring section shares the boundary. |
 | `set-tempo BPM` | Set tempo independently of the time signature. |
