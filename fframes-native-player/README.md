@@ -18,6 +18,7 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 
 - [Automatic library analysis](LIBRARY_ANALYSIS_PLAN.md) is a completed plan with verification evidence.
 - The [FluCoMa access plan](FLUCOMA_ACCESS_PLAN.md) records the phased design. Use the feature guides above to check which operations shipped.
+- [Offline plug-in hosting](OFFLINE_PLUGIN_HOST_PLAN.md) covers effect and synth previews, editable MIDI and automation, and the Absynth acceptance test.
 - [Library search TODO](LIBRARY_TODO.md) tracks deferred scale and long-file work. [Audio ideas](AUDIO_IDEAS.md) collects possibilities for later discussion.
 
 For command changes, follow the [catalog workflow](../AGENTS.md#live-ai-access-to-native-preview-controls). Edit the [TOML source](AGENT_TOOL_AUDIT.toml) and regenerate the access guide.
