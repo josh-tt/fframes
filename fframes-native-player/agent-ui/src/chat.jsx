@@ -9,7 +9,6 @@ import {
   Square,
   Route,
   ListTodo,
-  LoaderCircle,
   Activity,
   Crosshair,
   Copy,
@@ -66,26 +65,21 @@ function durationLabel(ms) {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return h ? `${h}h ${m}m ${s % 60}s` : m ? `${m}m ${s % 60}s` : `${s}s`;
 }
-function ActiveTurn({start, plan}) {
+function WorkingTime({start}) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (start == null) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [start]);
-  return <div className="px-4 pb-2 text-sm" role="status" aria-live="off"
-    title={plan ? "Planning" : "Working on a draft. Arrange updates when the edit is applied."}>
-    <Trace><TraceLine status="running"><TraceIcon><LoaderCircle className="motion-safe:animate-spin" /></TraceIcon>
-      <TraceTitle>{start == null ? "Working…" : "Working for " + durationLabel(now - start)}</TraceTitle>
-    </TraceLine></Trace>
-  </div>;
+  return start == null ? "Working…" : "Working for " + durationLabel(now - start);
 }
-function TraceSection({ title, children, defaultOpen, icon: Icon = Activity }) {
+function TraceSection({ title, children, defaultOpen, status, icon: Icon = Activity }) {
   return (
     <Trace>
       <TraceCollapsible defaultOpen={defaultOpen}>
         <TraceCollapsibleTrigger>
-          <TraceLine>
+          <TraceLine status={status}>
             <TraceIcon>
               <Icon />
             </TraceIcon>
@@ -337,17 +331,20 @@ function App() {
                   )}
                   <small className="text-xs text-muted-foreground">
                     {t.provider === "codex" ? "Codex" : "Claude"}
-                    {t.plan ? " · Plan" : ""} · {t.elapsed_ms != null && t.status === "complete" ? "Worked for " + durationLabel(t.elapsed_ms) : t.elapsed_ms != null ? t.status + " after " + durationLabel(t.elapsed_ms) : t.status}
+                    {t.plan ? " · Plan" : ""}{t.status !== "complete" && t.status !== "running" ? " · " + t.status : ""}
                   </small>
                   {t.status === "failed" && (
                     <div role="alert">Turn failed. {t.activity.at(-1)}</div>
                   )}
-                  {t.activity.length > 0 && (
+                  {(t.activity.length > 0 || t.status === "running" || t.elapsed_ms != null) && (
                     <TraceSection
-                      key={t.status === "failed" ? "error" : "activity"}
                       defaultOpen={false}
-                      title={`Activity · ${t.activity.length}`}
+                      status={t.status === "running" ? "running" : undefined}
+                      title={t.status === "running" ? <WorkingTime start={t.started_at_ms} />
+                        : t.status === "complete" && t.elapsed_ms != null ? "Worked for " + durationLabel(t.elapsed_ms)
+                        : `Activity · ${t.activity.length}`}
                     >
+                      {!t.activity.length && <div>No tool calls yet.</div>}
                       {t.activity.map((v, i) => (
                         <div key={i}>{v}</div>
                       ))}
@@ -450,7 +447,6 @@ function App() {
           </TraceSection>
         </Trace>
       )}
-      {active && <ActiveTurn key={active.id} start={active.started_at_ms} plan={active.plan} />}
       <div className="mx-auto w-full max-w-lg px-3 pb-3 pt-1">
         <InputGroup className="has-disabled:opacity-100 has-disabled:bg-background dark:has-disabled:bg-input/30">
           {edit && (

@@ -275,16 +275,29 @@ test("edit text becomes a reply only after the native turn completes", async ({ 
   await page.waitForFunction(() => typeof window.agentState === "function");
   const update = status => page.evaluate(status => window.agentState({
     history: { turns: [{ id: "draft", text: "Make the beat", status, provider: "codex",
-      started_at_ms: Date.now() - 65000, elapsed_ms: status === "complete" ? 3723000 : null,
+      started_at_ms: Date.now() - 51000, elapsed_ms: status === "complete" ? 134000 : null,
       plan: false, answer: "The beat is ready.", activity: ["place_sample_regions"], affected: [],
       refs: { selected: [], tracks: {} } }] },
   }), status);
   await update("running");
-  await expect(page.getByRole("status")).toContainText("Working for 1m 5s");
-  await expect(page.getByRole("status")).toContainText("Working for 1m 6s");
+  const trigger = page.getByRole("button", { name: /Working for/ });
+  const title = trigger.locator('[data-slot="trace-title"]');
+  await expect(trigger).toHaveAccessibleName("Working for 51s");
+  await expect(title).toHaveCSS("animation-name", "tw-shimmer");
+  await expect.poll(() => title.evaluate(el => el.getAnimations()[0]?.currentTime)).toBeGreaterThan(0);
+  await expect(trigger).toHaveAccessibleName("Working for 52s");
+  await trigger.click();
+  await expect(page.getByText("place_sample_regions")).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(title).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(page.getByText("The beat is ready.")).toHaveCount(0);
   await update("complete");
   await expect(page.getByText("The beat is ready.")).toBeVisible();
-  await expect(page.getByText(/Worked for 1h 2m 3s/)).toBeVisible();
+  const done = page.getByRole("button", {name:"Worked for 2m 14s"});
+  await expect(done.locator('[data-slot="trace-title"]')).toHaveCSS("animation-name","none");
+  await expect(done).toHaveAttribute("aria-expanded","true");
+  await done.click();
+  await expect(page.getByText("place_sample_regions")).toBeHidden();
   await expect(page.getByText(/Working for/)).toHaveCount(0);
 });
