@@ -357,6 +357,13 @@ def run(exe, root):
             session_id=until(restored_session)
             assert doc()==rendered_doc and call("get-plugin-clip",a["id"])==clip
             assert (copied/a["path"]).read_bytes()==audio and (copied/clip["patch"]).read_bytes()==patch
+            fork=root/"Saved plug-in project"
+            call("save-project-as",str(fork))
+            project=fork/"Project.json"
+            session_id=None
+            session_id=until(restored_session)
+            assert call("get-plugin-clip",a["id"])==clip and (fork/clip["patch"]).read_bytes()==patch
+            assert (fork/a["path"]).read_bytes()==audio
             print("Offline effect and synth passed through Agent, Sample Editor, Apply, undo, redo and reopen.")
         project=original_project
         call("open-project",str(project))

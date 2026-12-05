@@ -240,6 +240,21 @@ impl StudioLayout {
         }
         out
     }
+    pub(crate) fn visible_editor_actions(&self, model: &Studio, browser: &Browser) -> Vec<String> {
+        if !browser.editor || !browser.processing_open {
+            return vec![];
+        }
+        self.library_widgets(model, browser)
+            .into_iter()
+            .filter_map(|(action, label, _)| {
+                matches!(
+                    action,
+                    MenuAction::ProcessAction(..) | MenuAction::ProcessView(..)
+                )
+                .then_some(label)
+            })
+            .collect()
+    }
     pub(super) fn library_widgets(
         &self,
         m: &Studio,
@@ -331,6 +346,15 @@ impl StudioLayout {
                 }
                 y += 27.;
             };
+            if state["previous_preview_id"].is_string() {
+                row(
+                    ProcessAction("previous", 0),
+                    "Listen to previous plug-in take".into(),
+                );
+                if state["status"] != "ready" {
+                    row(ProcessAction("stop", 0), "Stop audition".into());
+                }
+            }
             if state["status"] == "cancelling" {
                 return out;
             }

@@ -88,6 +88,7 @@ jobs:
           curl --retry 3 -fLsS "$fixtures/instrument/Windows/Magical8bitPlug2.vst3" -o "$plug_dir/Magical8bitPlug2.vst3"
           test "$(git hash-object "$plug_dir/CHOWTapeModel.vst3")" = 48f97cdb1e14b5e423d966d0267791d6f082c92d
           test "$(git hash-object "$plug_dir/Magical8bitPlug2.vst3")" = 5255fd1349c26a45881a8a4a8813e55034d97f7c
+          python fframes-native-player/tests/plugin_worker.py "$(cygpath -w "$plug_dir/CHOWTapeModel.vst3")" "$(cygpath -w "$plug_dir/Magical8bitPlug2.vst3")"
           python fframes-native-player/tests/catalog_mute.py target/debug/fframes-projects.exe
       - name: Open the Agent webview on a disposable project
         if: ${{ !inputs.match_scale }}

@@ -974,6 +974,12 @@ impl App<'_, '_> {
     fn library_browser_info(&self, w: &crate::projects::Workspace) -> serde_json::Value {
         let mut value = json!(w.browser);
         if let Some(b) = &w.browser {
+            if b.editor
+                && let Some(layout) = self.studio_layout()
+            {
+                value["visible_editor_actions"] =
+                    json!(layout.visible_editor_actions(&self.config.studio, b));
+            }
             value["match_audition"] = w.match_audition.clone();
             value["track_target_label"] = json!(self.config.studio.library_track_target_label(b));
         }
@@ -1293,6 +1299,13 @@ impl App<'_, '_> {
                 let Some(b) = &w.browser else { return };
                 let id = w.processing.state["id"].as_str().unwrap_or("").to_string();
                 match act {
+                    "previous" => Some(C::AuditionAudioProcessing {
+                        id: w.processing.info()["previous_preview_id"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_owned(),
+                        output: Some(0),
+                    }),
                     "play" | "stop" => Some(C::AuditionAudioProcessing {
                         id,
                         output: (act == "play").then_some(i),

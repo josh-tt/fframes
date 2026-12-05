@@ -83,7 +83,9 @@ impl MediaDraft {
     pub fn preview_output(&self, id: &str, output: Option<usize>) -> Result<Value> {
         let prefs = {
             let w = self.bound_workspace()?;
-            Self::check_audio(&w, id)?;
+            if w.processing.info()["previous_preview_id"] != id {
+                Self::check_audio(&w, id)?;
+            }
             w.prefs.clone()
         };
         crate::session::request_bound(

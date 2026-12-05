@@ -344,6 +344,9 @@ fn create(dir: &Path, d: Document, files: Vec<(PathBuf, String)>) -> Result<Load
     let mut created = Vec::new();
     let result = (|| {
         fs::create_dir(dir.join("Samples")).map_err(err)?;
+        if files.iter().any(|(_, p)| p.starts_with("PluginStates/")) {
+            fs::create_dir(dir.join("PluginStates")).map_err(err)?;
+        }
         for (src, path) in files {
             let path = dir.join(path);
             copy_new(&src, &path)?;
@@ -360,6 +363,7 @@ fn create(dir: &Path, d: Document, files: Vec<(PathBuf, String)>) -> Result<Load
         for path in created {
             let _ = fs::remove_file(path);
         }
+        let _ = fs::remove_dir(dir.join("PluginStates"));
         let _ = fs::remove_dir(dir.join("Samples"));
         let _ = fs::remove_dir(dir);
     }
@@ -388,6 +392,19 @@ pub fn save_as(song: &Loaded, dir: &Path) -> Result<Loaded> {
     let root = song.path.parent().unwrap();
     let mut files = vec![];
     for a in &d.assets {
+        if let Some(patch) = a.processing.as_ref().and_then(|p| p["patch"].as_str()) {
+            if a.id.len() != 32
+                || !a.id.bytes().all(|b| b.is_ascii_hexdigit())
+                || patch != format!("PluginStates/{}.bin", a.id)
+            {
+                return Err("Invalid project patch reference".into());
+            }
+            let p = root.join(patch).canonicalize().map_err(err)?;
+            if !p.starts_with(root.join("PluginStates")) {
+                return Err("Invalid project patch file".into());
+            }
+            files.push((p, patch.to_owned()));
+        }
         let p = checked_file(root, a)?;
         if p.try_exists().map_err(err)? {
             files.push((p, a.path.clone()))

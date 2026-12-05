@@ -222,7 +222,22 @@ impl Workspace {
                 if i.library.is_some() {
                     return Err("Import the library sample first".into());
                 }
-                Some(self.audio_input(&i)?)
+                let resolved = self.audio_input(&i)?;
+                if let Some(region) = i.region {
+                    let original = self
+                        .song()?
+                        .doc
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .flat_map(|t| &t.regions)
+                        .find(|r| r.id == region)
+                        .ok_or("Unknown region")?;
+                    q["source_region_id"] = json!(region);
+                    q["input"] =
+                        json!({"asset":original.sample,"start":resolved.start,"end":resolved.end});
+                }
+                Some(resolved)
             }
             Some("instrument") if q["input"].is_null() => None,
             _ => {
@@ -232,14 +247,24 @@ impl Workspace {
             }
         };
         let input = q["input"].clone();
-        self.processing.worker(json!("plugin"),input,move|stop,_|{
-            let dir=tempfile::tempdir().map_err(err)?;
-            if let Some(p)=patch{fs::write(dir.path().join("initial.bin"),p).map_err(err)?;}
-            if let Some(s)=&source{wav(&dir.path().join("input.wav"),&decode(s)?)?;}
-            let mut meta=helper(dir.path(),json!({"version":1,"operation":"render","path":path,"recipe":q,"expected_identifier":previous["plugin"]["identifier"]}),stop)?;
-            meta["source_start_seconds"]=json!(source.as_ref().map(|s|s.start));
-            meta["source_end_seconds"]=json!(source.as_ref().map(|s|s.start+meta["frames"].as_u64().unwrap_or_default() as f64/SR as f64-q["tail_seconds"].as_f64().unwrap_or(1.)));
-            meta["recipe"]=q;meta["backend"]=json!("Pedalboard");meta["outputs"]=json!(["render"]);
+        self.processing.worker(json!("plugin"), input, move |stop, _| {
+            let dir = tempfile::tempdir().map_err(err)?;
+            if let Some(p) = patch {
+                fs::write(dir.path().join("initial.bin"), p).map_err(err)?;
+            }
+            let mut bounds=None;
+            if let Some(source)=source{
+                let channels=decode(&source)?;
+                bounds=Some((source.start,source.start + channels[0].len() as f64 / SR as f64));
+                wav(&dir.path().join("input.wav"),&channels)?;
+            }
+            let req=json!({"version":1,"operation":"render","path":path,"recipe":q,"expected_identifier":previous["plugin"]["identifier"]});
+            let mut meta=helper(dir.path(),req,stop)?;
+            meta["source_start_seconds"]=json!(bounds.map(|b|b.0));
+            meta["source_end_seconds"]=json!(bounds.map(|b|b.1));
+            meta["recipe"]=q;
+            meta["backend"]=json!("Pedalboard");
+            meta["outputs"]=json!(["render"]);
             Ok(Product{dir,names:vec!["render".into()],events:vec![],meta})
         })
     }

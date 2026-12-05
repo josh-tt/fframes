@@ -596,6 +596,12 @@ impl Jobs {
     pub fn info(&self) -> Value {
         let mut v = self.state.clone();
         if !v.is_null() {
+            if let Some((id, old)) = &self.previous
+                && old.meta["recipe"].is_object()
+                && v["method"] == "plugin"
+            {
+                v["previous_preview_id"] = json!(id);
+            }
             v["progress_percent"] = json!(self.progress.load(Ordering::Relaxed));
             if self.busy() && self.stop.load(Ordering::Relaxed) {
                 v["status"] = json!("cancelling")
