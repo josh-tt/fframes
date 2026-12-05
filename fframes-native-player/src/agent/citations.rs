@@ -47,7 +47,9 @@ impl Draft {
             row["citation"] = json!(format!("{{{{ref:{token}}}}}"));
         }
         match tool {
-            "import_library_sample" => issue(self, result, false),
+            "get_project_asset_analysis"
+            | "get_project_asset_metadata"
+            | "import_library_sample" => issue(self, result, false),
             "list_project_assets" | "list_library_folders" | "search_library_samples" => {
                 let rows = if tool == "search_library_samples" {
                     result["results"].as_array_mut()

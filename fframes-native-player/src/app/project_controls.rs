@@ -623,41 +623,7 @@ impl App<'_, '_> {
                 slice,
                 summary_only,
             } => {
-                if slice.is_some() && summary_only {
-                    return Err("Choose one slice or a whole-file summary".into());
-                }
-                let mut result = w.library_sample_analysis(&Source { library, path })?;
-                if let Some(data) = result["audio_file_analysis"].as_object_mut() {
-                    if let Some(index) = slice {
-                        let s = data
-                            .get_mut("slices")
-                            .and_then(|s| s.get_mut(index))
-                            .ok_or("Slice index unavailable for this record")?
-                            .take();
-                        data.remove("slices");
-                        data.remove("families");
-                        data.insert("slice".into(), s);
-                    } else if summary_only {
-                        data.remove("slices");
-                    }
-                    if let Some(f) = data.get_mut("families") {
-                        crate::projects::note::annotate(f);
-                    }
-                    if let Some(f) = data.get_mut("slice").and_then(|s| s.get_mut("families")) {
-                        crate::projects::note::annotate(f);
-                    }
-                    for s in data
-                        .get_mut("slices")
-                        .and_then(|s| s.as_array_mut())
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Some(f) = s.get_mut("families") {
-                            crate::projects::note::annotate(f);
-                        }
-                    }
-                }
-                return Ok(result);
+                return w.library_analysis_view(&Source { library, path }, slice, summary_only);
             }
             GetLibrarySampleMetadata { library, path } => {
                 return w.library_sample_metadata(&Source { library, path });

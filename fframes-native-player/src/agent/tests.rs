@@ -66,7 +66,9 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "list_library_folders",
             "get_library_pool",
             "search_library_samples",
-            "list_project_assets"
+            "list_project_assets",
+            "get_project_asset_analysis",
+            "get_project_asset_metadata"
         ]
     );
     assert!(d.call("adjust_region_gain", &a).is_err());
@@ -386,4 +388,66 @@ fn search_placed_regions_pages_the_same_asset_without_editing() {
     assert_eq!(page["rows"][0]["id"], "hit10");
     assert_eq!(draft.region_search.as_deref(), Some("KiCk"));
     assert!(draft.changes(&s).unwrap().is_empty());
+}
+
+#[test]
+fn agent_access_audit_matches_native_commands_and_each_provider_mode() {
+    use clap::Subcommand;
+    let cli = crate::session::SessionCommand::augment_subcommands(clap::Command::new("session"));
+    let native: BTreeSet<_> = cli.get_subcommands().map(|c| c.get_name()).collect();
+    let mut audited = BTreeSet::new();
+    let mut modes = [BTreeSet::new(), BTreeSet::new()];
+    let mut additional = false;
+    for line in include_str!("../../AGENT_TOOL_AUDIT.md").lines() {
+        if line.starts_with("## Additional provider operations") {
+            additional = true;
+        }
+        if !line.starts_with("| `") {
+            continue;
+        }
+        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let name = cells[0].trim_matches('`');
+        if additional {
+            assert_eq!(cells.len(), 3);
+            assert!(!cells[2].is_empty());
+            assert!(matches!(cells[1], "Plan and Edit" | "Edit"));
+            if cells[1] == "Plan and Edit" {
+                modes[0].insert(name);
+            }
+            modes[1].insert(name);
+        } else {
+            assert_eq!(cells.len(), 5);
+            assert!(audited.insert(name), "Duplicate command {name}");
+            assert!(
+                matches!(
+                    cells[3],
+                    "Partial" | "Available" | "Missing" | "Explicit live" | "Keep out"
+                ),
+                "{name}"
+            );
+            assert!(!cells[4].is_empty(), "Missing rationale for {name}");
+            for (i, cell) in cells[1..3].iter().enumerate() {
+                if *cell != "—" {
+                    modes[i].insert(cell.trim_matches('`'));
+                }
+            }
+            assert_eq!(
+                cells[2] != "—",
+                matches!(cells[3], "Partial" | "Available"),
+                "{name}"
+            );
+        }
+    }
+    assert_eq!(
+        audited, native,
+        "Update AGENT_TOOL_AUDIT.md for changed native commands"
+    );
+    for (i, plan) in [true, false].into_iter().enumerate() {
+        let tools = Draft::new(song(), 5., plan).catalog();
+        let callable: BTreeSet<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            modes[i], callable,
+            "Update AGENT_TOOL_AUDIT.md for changed provider tools (plan={plan})"
+        );
+    }
 }

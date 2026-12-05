@@ -74,6 +74,28 @@ impl MediaDraft {
                 .collect::<Vec<_>>()
         )
     }
+    /// Read the indexed library source recorded on this exact project asset (including staged imports).
+    pub fn asset_details(&self, id: &str, analysis: bool, slice: Option<usize>) -> Result<Value> {
+        let asset = self
+            .doc
+            .assets
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("Unknown project asset ID")?;
+        let origin = asset.origin.as_ref().ok_or(
+            "Project asset has no indexed library origin; no cached library record is available",
+        )?;
+        let w = self.workspace.lock().unwrap();
+        let mut v = if analysis {
+            w.library_analysis_view(origin, slice, slice.is_none())?
+        } else {
+            w.library_sample_metadata(origin)?
+        };
+        v["asset_id"] = json!(id);
+        v["name"] = json!(asset.name);
+        v["origin"] = json!(origin);
+        Ok(v)
+    }
     pub fn import(&mut self, source: Source, track: Option<&str>) -> Result<Value> {
         let w = self.workspace.lock().unwrap();
         let path = w.candidate_path(track, self.scopes(), &source)?;
@@ -388,6 +410,33 @@ mod tests {
             .unwrap()
             .to_owned();
         assert_eq!(draft.import(source, None).unwrap()["asset_id"], id);
+        for plan in [true, false] {
+            let mut agent = crate::agent::Draft::new(song.clone(), duration, plan);
+            agent.media = Some(draft);
+            for (tool, field, other) in [
+                (
+                    "get_project_asset_analysis",
+                    "audio_file_analysis",
+                    "audio_file_metadata",
+                ),
+                (
+                    "get_project_asset_metadata",
+                    "audio_file_metadata",
+                    "audio_file_analysis",
+                ),
+            ] {
+                assert!(
+                    agent.call(tool, &json!({"asset_id":"kick.wav"})).is_err(),
+                    "filename must not be used as an ID"
+                );
+                let data = agent.call(tool, &json!({"asset_id":id})).unwrap();
+                assert_eq!(data["asset_id"], id);
+                assert_eq!(data["origin"]["path"], "Drums/kick.wav");
+                assert!(data.get(field).is_some() && data.get(other).is_none());
+            }
+            assert!(agent.affected.is_empty());
+            draft = agent.media.take().unwrap();
+        }
         song.tracks[0].state.locked = true;
         assert!(
             draft

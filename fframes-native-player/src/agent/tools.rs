@@ -80,6 +80,8 @@ impl Draft {
             json!({}),
             json!([]),
         ));
+        v.push(tool("get_project_asset_analysis","Read cached signal measurements for the exact project asset's indexed library source. Returns whole-file families and pitch confidence/coverage when available; supply slice for one zero-based hit. Null pitch means no reliable estimate.",json!({"asset_id":string,"slice":{"type":"integer","minimum":0}}),json!(["asset_id"])));
+        v.push(tool("get_project_asset_metadata","Read embedded file metadata and technical properties for the exact project asset's indexed library source. Separate from measured audio analysis.",json!({"asset_id":string}),json!(["asset_id"])));
         if !read_only {
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
@@ -126,6 +128,28 @@ impl Draft {
                 self.region_search = Some(query.to_owned())
             }
             return Ok(result);
+        }
+        if matches!(
+            name,
+            "get_project_asset_analysis" | "get_project_asset_metadata"
+        ) {
+            let id = a["asset_id"].as_str().ok_or("Expected project asset_id")?;
+            let slice = a
+                .get("slice")
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .ok_or("Expected a zero-based slice index")
+                })
+                .transpose()?;
+            if name == "get_project_asset_metadata" && slice.is_some() {
+                return Err("Metadata has no slices".into());
+            }
+            return self.media.as_ref().ok_or("Open a project")?.asset_details(
+                id,
+                name == "get_project_asset_analysis",
+                slice,
+            );
         }
         if name == "get_song" {
             return Ok(

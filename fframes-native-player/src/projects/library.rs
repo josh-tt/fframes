@@ -280,6 +280,48 @@ impl Workspace {
         let l = self.indexed_sample(s)?;
         self.analysis.analysis_detail(l, &s.path)
     }
+    pub fn library_analysis_view(
+        &self,
+        source: &Source,
+        slice: Option<usize>,
+        summary_only: bool,
+    ) -> Result<Value> {
+        if slice.is_some() && summary_only {
+            return Err("Choose one slice or a whole-file summary".into());
+        }
+        let mut result = self.library_sample_analysis(source)?;
+        if let Some(data) = result["audio_file_analysis"].as_object_mut() {
+            if let Some(index) = slice {
+                let s = data
+                    .get_mut("slices")
+                    .and_then(|s| s.get_mut(index))
+                    .ok_or("Slice index unavailable for this record")?
+                    .take();
+                data.remove("slices");
+                data.remove("families");
+                data.insert("slice".into(), s);
+            } else if summary_only {
+                data.remove("slices");
+            }
+            if let Some(f) = data.get_mut("families") {
+                crate::projects::note::annotate(f);
+            }
+            if let Some(f) = data.get_mut("slice").and_then(|s| s.get_mut("families")) {
+                crate::projects::note::annotate(f);
+            }
+            for s in data
+                .get_mut("slices")
+                .and_then(|s| s.as_array_mut())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(f) = s.get_mut("families") {
+                    crate::projects::note::annotate(f);
+                }
+            }
+        }
+        Ok(result)
+    }
     fn indexed_sample(&self, s: &Source) -> Result<&Library> {
         let l = self.catalog.get(&s.library)?;
         if !safe(&s.path)
