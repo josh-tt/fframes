@@ -275,13 +275,16 @@ test("edit text becomes a reply only after the native turn completes", async ({ 
   await page.waitForFunction(() => typeof window.agentState === "function");
   const update = status => page.evaluate(status => window.agentState({
     history: { turns: [{ id: "draft", text: "Make the beat", status, provider: "codex",
+      started_at_ms: Date.now() - 65000, elapsed_ms: status === "complete" ? 3723000 : null,
       plan: false, answer: "The beat is ready.", activity: ["place_sample_regions"], affected: [],
       refs: { selected: [], tracks: {} } }] },
   }), status);
   await update("running");
-  await expect(page.getByRole("status")).toContainText("Working on a draft");
+  await expect(page.getByRole("status")).toContainText("Working for 1m 5s");
+  await expect(page.getByRole("status")).toContainText("Working for 1m 6s");
   await expect(page.getByText("The beat is ready.")).toHaveCount(0);
   await update("complete");
   await expect(page.getByText("The beat is ready.")).toBeVisible();
-  await expect(page.getByText("Working on a draft.", {exact:false})).toHaveCount(0);
+  await expect(page.getByText(/Worked for 1h 2m 3s/)).toBeVisible();
+  await expect(page.getByText(/Working for/)).toHaveCount(0);
 });

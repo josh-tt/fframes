@@ -176,6 +176,7 @@ impl App<'_, '_> {
             StopAgentTurn => {
                 if let Some(r) = chat.run.take() {
                     if let Some(t) = chat.history.turns.iter_mut().find(|t| t.id == r.id) {
+                        t.elapsed_ms = Some(r.started.elapsed().as_millis() as u64);
                         t.status = "stopped".into();
                     }
                 }
@@ -283,6 +284,7 @@ impl App<'_, '_> {
                     }
                     Ok(())
                 });
+                chat.history.turns[i].elapsed_ms = Some(run.started.elapsed().as_millis() as u64);
                 match result {
                     Ok(()) => chat.history.turns[i].status = "complete".into(),
                     Err(e) => {

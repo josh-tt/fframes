@@ -9,6 +9,7 @@ import {
   Square,
   Route,
   ListTodo,
+  LoaderCircle,
   Activity,
   Crosshair,
   Copy,
@@ -60,6 +61,25 @@ import { Item } from "@/components/ui/item";
 import { Button } from "@/components/ui/button";
 const send = (command, args = {}) =>
   window.ipc.postMessage(JSON.stringify({ command, ...args }));
+function durationLabel(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h}h ${m}m ${s % 60}s` : m ? `${m}m ${s % 60}s` : `${s}s`;
+}
+function ActiveTurn({start, plan}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (start == null) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [start]);
+  return <div className="px-4 pb-2 text-sm" role="status" aria-live="off"
+    title={plan ? "Planning" : "Working on a draft. Arrange updates when the edit is applied."}>
+    <Trace><TraceLine status="running"><TraceIcon><LoaderCircle className="motion-safe:animate-spin" /></TraceIcon>
+      <TraceTitle>{start == null ? "Working…" : "Working for " + durationLabel(now - start)}</TraceTitle>
+    </TraceLine></Trace>
+  </div>;
+}
 function TraceSection({ title, children, defaultOpen, icon: Icon = Activity }) {
   return (
     <Trace>
@@ -207,7 +227,8 @@ function App() {
   }, []);
   const turns = s.history?.turns || [],
     queue = turns.filter(t => t.status === "queued"),
-    busy = turns.some(t => t.status === "running");
+    active = turns.find(t => t.status === "running"),
+    busy = Boolean(active);
   useLayoutEffect(() => {
     if (atEnd.current && sc.current)
       sc.current.scrollTop = sc.current.scrollHeight;
@@ -316,13 +337,8 @@ function App() {
                   )}
                   <small className="text-xs text-muted-foreground">
                     {t.provider === "codex" ? "Codex" : "Claude"}
-                    {t.plan ? " · Plan" : ""} · {t.status}
+                    {t.plan ? " · Plan" : ""} · {t.elapsed_ms != null && t.status === "complete" ? "Worked for " + durationLabel(t.elapsed_ms) : t.elapsed_ms != null ? t.status + " after " + durationLabel(t.elapsed_ms) : t.status}
                   </small>
-                  {t.status === "running" && !t.plan && (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      Working on a draft. Arrange updates when the edit is applied.
-                    </p>
-                  )}
                   {t.status === "failed" && (
                     <div role="alert">Turn failed. {t.activity.at(-1)}</div>
                   )}
@@ -434,6 +450,7 @@ function App() {
           </TraceSection>
         </Trace>
       )}
+      {active && <ActiveTurn key={active.id} start={active.started_at_ms} plan={active.plan} />}
       <div className="mx-auto w-full max-w-lg px-3 pb-3 pt-1">
         <InputGroup className="has-disabled:opacity-100 has-disabled:bg-background dark:has-disabled:bg-input/30">
           {edit && (

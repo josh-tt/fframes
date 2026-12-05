@@ -77,6 +77,10 @@ impl References {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Turn {
+    #[serde(default)]
+    pub started_at_ms: Option<u64>,
+    #[serde(default)]
+    pub elapsed_ms: Option<u64>,
     pub id: String,
     pub text: String,
     pub provider: String,
@@ -125,6 +129,7 @@ pub enum Event {
     Done(Result<(), String>),
 }
 pub struct Run {
+    pub started: std::time::Instant,
     pub id: String,
     pub draft: Arc<Mutex<Draft>>,
     pub cancel: Arc<AtomicBool>,
@@ -185,6 +190,8 @@ impl Chat {
             return Err("Choose Codex or Claude".into());
         }
         self.history.turns.push(Turn {
+            started_at_ms: None,
+            elapsed_ms: None,
             id: id(),
             text,
             provider,
@@ -261,6 +268,7 @@ impl Chat {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, events) = mpsc::channel();
         let run = Run {
+            started: std::time::Instant::now(),
             id: t.id.clone(),
             draft: draft.clone(),
             cancel: cancel.clone(),
@@ -270,6 +278,10 @@ impl Chat {
         if t.plan {
             self.history.turns[i].plan_base = Some(fingerprint(song));
         }
+        self.history.turns[i].started_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_millis() as u64);
         self.history.turns[i].status = "running".into();
         self.save()?;
         self.run = Some(run);
