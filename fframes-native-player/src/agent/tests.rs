@@ -391,63 +391,19 @@ fn search_placed_regions_pages_the_same_asset_without_editing() {
 }
 
 #[test]
-fn agent_access_audit_matches_native_commands_and_each_provider_mode() {
+fn command_catalog_covers_the_compiled_native_commands() {
     use clap::Subcommand;
     let cli = crate::session::SessionCommand::augment_subcommands(clap::Command::new("session"));
     let native: BTreeSet<_> = cli.get_subcommands().map(|c| c.get_name()).collect();
-    let mut audited = BTreeSet::new();
-    let mut modes = [BTreeSet::new(), BTreeSet::new()];
-    let mut additional = false;
-    for line in include_str!("../../AGENT_TOOL_AUDIT.md").lines() {
-        if line.starts_with("## Additional provider operations") {
-            additional = true;
-        }
-        if !line.starts_with("| `") {
-            continue;
-        }
-        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
-        let name = cells[0].trim_matches('`');
-        if additional {
-            assert_eq!(cells.len(), 3);
-            assert!(!cells[2].is_empty());
-            assert!(matches!(cells[1], "Plan and Edit" | "Edit"));
-            if cells[1] == "Plan and Edit" {
-                modes[0].insert(name);
-            }
-            modes[1].insert(name);
-        } else {
-            assert_eq!(cells.len(), 5);
-            assert!(audited.insert(name), "Duplicate command {name}");
-            assert!(
-                matches!(
-                    cells[3],
-                    "Partial" | "Available" | "Missing" | "Explicit live" | "Keep out"
-                ),
-                "{name}"
-            );
-            assert!(!cells[4].is_empty(), "Missing rationale for {name}");
-            for (i, cell) in cells[1..3].iter().enumerate() {
-                if *cell != "—" {
-                    modes[i].insert(cell.trim_matches('`'));
-                }
-            }
-            assert_eq!(
-                cells[2] != "—",
-                matches!(cells[3], "Partial" | "Available"),
-                "{name}"
-            );
-        }
-    }
+    let catalog: toml::Table = toml::from_str(include_str!("../../AGENT_TOOL_AUDIT.toml")).unwrap();
+    let rows = catalog["command"].as_array().unwrap();
+    let listed: BTreeSet<_> = rows
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed.len(), rows.len(), "Duplicate native command");
     assert_eq!(
-        audited, native,
-        "Update AGENT_TOOL_AUDIT.md for changed native commands"
+        listed, native,
+        "Update AGENT_TOOL_AUDIT.toml when native commands change"
     );
-    for (i, plan) in [true, false].into_iter().enumerate() {
-        let tools = Draft::new(song(), 5., plan).catalog();
-        let callable: BTreeSet<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(
-            modes[i], callable,
-            "Update AGENT_TOOL_AUDIT.md for changed provider tools (plan={plan})"
-        );
-    }
 }

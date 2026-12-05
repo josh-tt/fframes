@@ -39,6 +39,7 @@ muda = {version="0.20.0",default-features=false}
 wry = "0.57.2"
 
 [dev-dependencies]
+toml = "0.8"
 fframes = { workspace = true, features = ["compile-time-svgtree"] }
 hello-world-example = { path = "../examples/hello-world" }
 

@@ -1,0 +1,922 @@
+# Developer inventory only. Editing this file cannot grant Agent access.
+version = 1
+
+[domains]
+agent = "Conversation, turn results, queue and provider controls."
+project = "Document lifecycle, project identity and recent projects."
+media = "Project-owned assets, imports, relinking and usage."
+library = "Registered sample roots, folder discovery, search and pool assignments."
+analysis = "Authored metadata, measured descriptors, inspection and similarity search."
+processing = "Audio processing, corpus jobs and their outputs."
+tracks = "Arrangement track creation, identity and track state."
+regions = "Placement search, selection, clipboard operations, Roll and region properties."
+sections = "Named musical sections and their boundaries."
+transport = "Playback, playhead navigation, launches and Cycle."
+timing = "Tempo, meter and the musical grid."
+workspace = "Visible panes, menus, viewport, display preferences and gestures."
+history = "Global undo and redo."
+
+[[command]]
+name = "get-agent-chat"
+domain = "agent"
+disposition = "Keep out"
+note = "The host supplies conversation context. Keep full history and queue management with the user."
+
+[[command]]
+name = "search-regions-by-sample-name"
+domain = "regions"
+disposition = "Available"
+note = "Search draft placements by sample name. Chat renders live results on demand."
+both = { tool = "search_regions_by_sample_name", args = { query = "kick" } }
+
+[[command]]
+name = "list-agent-turn-regions"
+domain = "agent"
+disposition = "Missing"
+note = "The sidebar can display a past edit by turn ID. A provider tool for the same read would support follow-up questions."
+
+[[command]]
+name = "agent-media-citation"
+domain = "agent"
+disposition = "Keep out"
+note = "The host resolves issued citation tokens. Keep reveal and audition gestures in the citation UI."
+
+[[command]]
+name = "search-agent-library-folders"
+domain = "library"
+disposition = "Available"
+note = "Folder discovery grants no permission to import."
+both = { tool = "list_library_folders", args = { query = "Drums/" } }
+
+[[command]]
+name = "set-agent-composer"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "send-agent-message"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "edit-queued-agent-message"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "remove-queued-agent-message"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "implement-agent-plan"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "undo-agent-turn"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "stop-agent-turn"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "resume-agent-queue"
+domain = "agent"
+disposition = "Keep out"
+note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+
+[[command]]
+name = "get-project"
+domain = "project"
+disposition = "Partial"
+note = "Asset IDs, names and origins only. Project identity and duration also come from turn context. Keep recent projects outside the provider response."
+both = { tool = "list_project_assets", args = {} }
+
+[[command]]
+name = "register-library"
+domain = "library"
+disposition = "Keep out"
+note = "Changing the machine-local catalog or starting a rescan should be an explicit library-management action."
+
+[[command]]
+name = "roll-regions"
+domain = "regions"
+disposition = "Missing"
+note = "Add draft-aware Roll with explicit track and region targets, staged imports, locks and one turn undo."
+
+[[command]]
+name = "set-roll-menu"
+domain = "workspace"
+disposition = "Keep out"
+note = "Opening a native menu is a presentation detail."
+
+[[command]]
+name = "list-libraries"
+domain = "library"
+disposition = "Partial"
+note = "Lists registered roots by name/ID. Full catalog and scan status are outside this tool."
+both = { tool = "list_library_folders", args = { query = "Drums/" } }
+
+[[command]]
+name = "get-library-sample-metadata"
+domain = "analysis"
+disposition = "Partial"
+note = "Exact project asset to indexed origin. Arbitrary scoped library candidates are a future extension."
+both = { tool = "get_project_asset_metadata", args = { asset_id = "asset" } }
+
+[[command]]
+name = "get-library-analysis-capabilities"
+domain = "analysis"
+disposition = "Missing"
+note = "Expose the read-only descriptor and scope inventory."
+
+[[command]]
+name = "run-audio-processing"
+domain = "processing"
+disposition = "Missing"
+note = "Add explicit background jobs with bounded inputs, provenance and ownership. Starting work consumes resources."
+
+[[command]]
+name = "get-audio-processing"
+domain = "processing"
+disposition = "Missing"
+note = "Expose progress and results scoped to the requesting job."
+
+[[command]]
+name = "cancel-audio-processing"
+domain = "processing"
+disposition = "Missing"
+note = "Allow cancellation by owned job ID."
+
+[[command]]
+name = "audition-audio-processing"
+domain = "processing"
+disposition = "Explicit live"
+note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+
+[[command]]
+name = "apply-audio-processing"
+domain = "processing"
+disposition = "Missing"
+note = "Stage import or replacement of a completed result in the editing turn."
+
+[[command]]
+name = "set-audio-processing-browser"
+domain = "workspace"
+disposition = "Keep out"
+note = "Opening or closing a panel is host UI. Expose its underlying jobs separately."
+
+[[command]]
+name = "run-corpus-operation"
+domain = "processing"
+disposition = "Missing"
+note = "Add explicit background jobs with bounded inputs, provenance and ownership. Starting work consumes resources."
+
+[[command]]
+name = "get-corpus-job"
+domain = "processing"
+disposition = "Missing"
+note = "Expose progress and results scoped to the requesting job."
+
+[[command]]
+name = "cancel-corpus-job"
+domain = "processing"
+disposition = "Missing"
+note = "Allow cancellation by owned job ID."
+
+[[command]]
+name = "set-corpus-browser"
+domain = "workspace"
+disposition = "Keep out"
+note = "Opening or closing a panel is host UI. Expose its underlying jobs separately."
+
+[[command]]
+name = "set-library-inspection"
+domain = "analysis"
+disposition = "Keep out"
+note = "Drive inspection by source ID. Leave drawer selection with the user."
+
+[[command]]
+name = "set-library-inspection-detail"
+domain = "analysis"
+disposition = "Missing"
+note = "Separate the analysis query from its drawer side effect before exposing."
+
+[[command]]
+name = "audition-library-inspection"
+domain = "analysis"
+disposition = "Explicit live"
+note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+
+[[command]]
+name = "find-library-matches"
+domain = "analysis"
+disposition = "Missing"
+note = "Expose scoped ranked search with request IDs, polling and cancellation."
+
+[[command]]
+name = "get-library-matches"
+domain = "analysis"
+disposition = "Missing"
+note = "Expose scoped ranked search with request IDs, polling and cancellation."
+
+[[command]]
+name = "cancel-library-matches"
+domain = "analysis"
+disposition = "Missing"
+note = "Expose scoped ranked search with request IDs, polling and cancellation."
+
+[[command]]
+name = "set-library-match-search"
+domain = "workspace"
+disposition = "Keep out"
+note = "Use the search operation and result IDs without changing the visible results list."
+
+[[command]]
+name = "select-library-match-result"
+domain = "workspace"
+disposition = "Keep out"
+note = "Use the search operation and result IDs without changing the visible results list."
+
+[[command]]
+name = "audition-library-match"
+domain = "analysis"
+disposition = "Explicit live"
+note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+
+[[command]]
+name = "get-library-sample-analysis"
+domain = "analysis"
+disposition = "Partial"
+note = "Exact project asset to indexed origin. Whole-file summary or one slice. No arbitrary library source or bulk slice dump."
+both = { tool = "get_project_asset_analysis", args = { asset_id = "asset", slice = 0 } }
+
+[[command]]
+name = "refresh-library"
+domain = "library"
+disposition = "Keep out"
+note = "Changing the machine-local catalog or starting a rescan should be an explicit library-management action."
+
+[[command]]
+name = "get-library-browser"
+domain = "library"
+disposition = "Missing"
+note = "Offer a scoped read of what the user is looking at, including current assignment target."
+
+[[command]]
+name = "set-media-tab"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+
+[[command]]
+name = "set-library-viewport"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+
+[[command]]
+name = "navigate-library-folder"
+domain = "library"
+disposition = "Keep out"
+note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+
+[[command]]
+name = "set-library-layout"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+
+[[command]]
+name = "set-library-pool-menu"
+domain = "workspace"
+disposition = "Keep out"
+note = "Opening a native menu is a presentation detail."
+
+[[command]]
+name = "set-pool-folder-included"
+domain = "library"
+disposition = "Missing"
+note = "Stage one membership change with inherited rules and local approvals intact."
+
+[[command]]
+name = "audition-library-sample"
+domain = "library"
+disposition = "Explicit live"
+note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+
+[[command]]
+name = "get-track-roll-source"
+domain = "library"
+disposition = "Missing"
+note = "Expose the effective source as a read and an explicit draft setter, independently of pool assignment."
+
+[[command]]
+name = "set-track-roll-source"
+domain = "library"
+disposition = "Missing"
+note = "Expose the effective source as a read and an explicit draft setter, independently of pool assignment."
+
+[[command]]
+name = "get-library-pool"
+domain = "library"
+disposition = "Available"
+note = "Read standing song or effective track pool."
+both = { tool = "get_library_pool", args = { track_id = "track" } }
+
+[[command]]
+name = "set-library-pool"
+domain = "library"
+disposition = "Partial"
+note = "Only explicit track replacement, clearing or inheritance. No song-pool setter."
+edit = { tool = "set_track_library_pool", args = { track_id = "track", inherit_song = true } }
+
+[[command]]
+name = "search-library"
+domain = "library"
+disposition = "Partial"
+note = "Search the approved song/track pool or explicitly mentioned source. Scope is narrower than arbitrary native browsing."
+both = { tool = "search_library_samples", args = { query = "kick", limit = 10 } }
+
+[[command]]
+name = "import-library-sample"
+domain = "media"
+disposition = "Available"
+note = "Stage or reuse the exact approved source."
+edit = { tool = "import_library_sample", args = { source = { library = "pack", path = "Drums/kick.wav" } } }
+
+[[command]]
+name = "set-library-browser"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+
+[[command]]
+name = "new-project"
+domain = "project"
+disposition = "Keep out"
+note = "These manage documents, paths or recent history outside the current song draft."
+
+[[command]]
+name = "open-project"
+domain = "project"
+disposition = "Keep out"
+note = "These manage documents, paths or recent history outside the current song draft."
+
+[[command]]
+name = "save-project-as"
+domain = "project"
+disposition = "Keep out"
+note = "These manage documents, paths or recent history outside the current song draft."
+
+[[command]]
+name = "remove-recent-project"
+domain = "project"
+disposition = "Keep out"
+note = "These manage documents, paths or recent history outside the current song draft."
+
+[[command]]
+name = "locate-recent-project"
+domain = "project"
+disposition = "Keep out"
+note = "These manage documents, paths or recent history outside the current song draft."
+
+[[command]]
+name = "import-audio"
+domain = "media"
+disposition = "Keep out"
+note = "Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action."
+
+[[command]]
+name = "relink-asset"
+domain = "media"
+disposition = "Keep out"
+note = "Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action."
+
+[[command]]
+name = "add-audio-tracks"
+domain = "tracks"
+disposition = "Available"
+note = "Append one or more tracks to the draft."
+edit = { tool = "add_audio_tracks", args = { count = 2 } }
+
+[[command]]
+name = "add-audio-track"
+domain = "tracks"
+disposition = "Available"
+note = "Append one or more tracks to the draft."
+edit = { tool = "add_audio_tracks", args = { count = 1 } }
+
+[[command]]
+name = "place-region"
+domain = "regions"
+disposition = "Available"
+note = "Place a project asset on an explicit track at one or more positions."
+edit = { tool = "place_sample_regions", args = { track_id = "track", asset_id = "asset", start_seconds = [0.0] } }
+
+[[command]]
+name = "set-file-menu"
+domain = "workspace"
+disposition = "Keep out"
+note = "Opening a native menu is a presentation detail."
+
+[[command]]
+name = "get-session-state"
+domain = "workspace"
+disposition = "Partial"
+note = "Track flags, grid, sections, captured selection and Cycle are available. Live transport and view state are missing."
+both = { tool = "get_song", args = {} }
+
+[[command]]
+name = "get-track-string-info"
+domain = "workspace"
+disposition = "Missing"
+note = "Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits."
+
+[[command]]
+name = "list-project-media"
+domain = "media"
+disposition = "Partial"
+note = "Lists project assets, including staged imports. Native missing-file and usage detail are not fully mapped."
+both = { tool = "list_project_assets", args = {} }
+
+[[command]]
+name = "set-project-media"
+domain = "workspace"
+disposition = "Keep out"
+note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+
+[[command]]
+name = "browse-project-media"
+domain = "workspace"
+disposition = "Keep out"
+note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+
+[[command]]
+name = "inspect-project-media"
+domain = "workspace"
+disposition = "Keep out"
+note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+
+[[command]]
+name = "audition-project-media"
+domain = "media"
+disposition = "Explicit live"
+note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+
+[[command]]
+name = "set-media-auto-preview"
+domain = "workspace"
+disposition = "Keep out"
+note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+
+[[command]]
+name = "set-media-track-expanded"
+domain = "workspace"
+disposition = "Keep out"
+note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+
+[[command]]
+name = "set-media-locate-region"
+domain = "workspace"
+disposition = "Keep out"
+note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+
+[[command]]
+name = "reveal-region"
+domain = "regions"
+disposition = "Explicit live"
+note = "Already available on clickable result rows. A direct provider action would change selection and optionally transport."
+
+[[command]]
+name = "get-visible-arrangement"
+domain = "workspace"
+disposition = "Missing"
+note = "Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits."
+
+[[command]]
+name = "get-interaction"
+domain = "workspace"
+disposition = "Keep out"
+note = "Pending pointer gestures and unsubmitted fields are transient. Keep draft actions tied to committed state."
+
+[[command]]
+name = "inspect-section"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately."
+
+[[command]]
+name = "set-marker-source"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately."
+
+[[command]]
+name = "list-lanes"
+domain = "workspace"
+disposition = "Missing"
+note = "Expose a read of the visualizer or visible arrangement so chat can identify the same tracks and hits."
+
+[[command]]
+name = "set-viewport"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately."
+
+[[command]]
+name = "set-scroll"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately."
+
+[[command]]
+name = "adjust-region-gain"
+domain = "regions"
+disposition = "Available"
+note = "Relative dB on stable IDs, preserving differences."
+edit = { tool = "adjust_region_gain", args = { regions = ["hit"], db = -1.0 } }
+
+[[command]]
+name = "set-region-mute"
+domain = "regions"
+disposition = "Available"
+note = "Plan reads the mute flag with list_regions. Edit sets it on explicit IDs in the draft. Committing the turn creates one undo step. Track mute is independent."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "muted", value = true } }
+
+[[command]]
+name = "set-region-reverse"
+domain = "regions"
+disposition = "Available"
+note = "Absolute value on draft region IDs."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "reverse", value = true } }
+
+[[command]]
+name = "set-region-voice"
+domain = "regions"
+disposition = "Missing"
+note = "Add the native value domains to the draft region setter."
+
+[[command]]
+name = "set-region-ducking"
+domain = "regions"
+disposition = "Missing"
+note = "Add the native value domains to the draft region setter."
+
+[[command]]
+name = "set-region-fade-curve"
+domain = "regions"
+disposition = "Missing"
+note = "Add the native value domains to the draft region setter."
+
+[[command]]
+name = "navigate"
+domain = "transport"
+disposition = "Explicit live"
+note = "Transport changes are immediate. Offer deliberately outside draft commit, only on request."
+
+[[command]]
+name = "create-arrangement-section"
+domain = "sections"
+disposition = "Available"
+note = "Create a named musical boundary in the draft."
+edit = { tool = "create_arrangement_section", args = { name = "Drop", start_bar = 17 } }
+
+[[command]]
+name = "rename-track"
+domain = "tracks"
+disposition = "Available"
+note = "Rename by stable track ID."
+edit = { tool = "rename_track", args = { track_id = "track", name = "Kick" } }
+
+[[command]]
+name = "rename-section"
+domain = "sections"
+disposition = "Missing"
+note = "Support named musical boundaries in the draft with existing validation."
+
+[[command]]
+name = "move-section-boundary"
+domain = "sections"
+disposition = "Missing"
+note = "Support named musical boundaries in the draft with existing validation."
+
+[[command]]
+name = "set-cycle-scene"
+domain = "transport"
+disposition = "Explicit live"
+note = "Marks a video scene and seeks. Make both consequences explicit."
+
+[[command]]
+name = "set-grid"
+domain = "timing"
+disposition = "Missing"
+note = "Stage project grid changes. Preserve the native timing and undo semantics."
+
+[[command]]
+name = "set-tempo"
+domain = "timing"
+disposition = "Missing"
+note = "Stage project grid changes. Preserve the native timing and undo semantics."
+
+[[command]]
+name = "set-meter"
+domain = "timing"
+disposition = "Missing"
+note = "Stage project grid changes. Preserve the native timing and undo semantics."
+
+[[command]]
+name = "set-ruler"
+domain = "workspace"
+disposition = "Keep out"
+note = "Editor display and snapping preferences. Draft placements already accept precise coordinates."
+
+[[command]]
+name = "set-snap"
+domain = "workspace"
+disposition = "Keep out"
+note = "Editor display and snapping preferences. Draft placements already accept precise coordinates."
+
+[[command]]
+name = "set-cycle-range"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "move-cycle"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "resize-cycle"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "set-cycle-bars"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "set-cycle-section"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "copy-cycle-range"
+domain = "regions"
+disposition = "Available"
+note = "Clip to captured Cycle bounds using a private draft clipboard."
+edit = { tool = "copy_cycle_range", args = {} }
+
+[[command]]
+name = "select-regions-in-cycle"
+domain = "regions"
+disposition = "Available"
+note = "Stage selection of whole overlapping regions."
+edit = { tool = "select_regions_in_cycle", args = {} }
+
+[[command]]
+name = "copy-selected-regions"
+domain = "regions"
+disposition = "Available"
+note = "Copies whole regions from captured selection or explicit IDs."
+edit = { tool = "copy_selected_regions", args = { regions = ["hit"] } }
+
+[[command]]
+name = "paste-at-playhead"
+domain = "regions"
+disposition = "Partial"
+note = "Agent supplies destination seconds or bar. There is no implicit live-playhead target."
+edit = { tool = "paste_time_range", args = { destination_seconds = 4.0 } }
+
+[[command]]
+name = "set-cycle-to-selection"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "mark-in"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "mark-out"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "clear-cycle"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "set-cycle-enabled"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes the user’s transport loop. Expose only for explicit Cycle requests."
+
+[[command]]
+name = "seek"
+domain = "transport"
+disposition = "Explicit live"
+note = "Transport changes are immediate. Offer deliberately outside draft commit, only on request."
+
+[[command]]
+name = "play-from-cycle-start"
+domain = "transport"
+disposition = "Explicit live"
+note = "Transport changes are immediate. Offer deliberately outside draft commit, only on request."
+
+[[command]]
+name = "launch-section"
+domain = "transport"
+disposition = "Explicit live"
+note = "Transport changes are immediate. Offer deliberately outside draft commit, only on request."
+
+[[command]]
+name = "cancel-section-launch"
+domain = "transport"
+disposition = "Explicit live"
+note = "Transport changes are immediate. Offer deliberately outside draft commit, only on request."
+
+[[command]]
+name = "set-section-launch-quantization"
+domain = "transport"
+disposition = "Explicit live"
+note = "Changes future live launches. Require an explicit request."
+
+[[command]]
+name = "set-playing"
+domain = "transport"
+disposition = "Explicit live"
+note = "Transport changes are immediate. Offer deliberately outside draft commit, only on request."
+
+[[command]]
+name = "select-track-regions"
+domain = "regions"
+disposition = "Missing"
+note = "Add explicit track/ID selection with the same Cycle rules where applicable."
+
+[[command]]
+name = "select-regions"
+domain = "regions"
+disposition = "Missing"
+note = "Add explicit track/ID selection with the same Cycle rules where applicable."
+
+[[command]]
+name = "move-regions"
+domain = "regions"
+disposition = "Partial"
+note = "Individual start edits only. Group-relative moves and moving between tracks are missing."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "start", value = 2.0 } }
+
+[[command]]
+name = "list-regions"
+domain = "regions"
+disposition = "Available"
+note = "Paged draft read by track or exact IDs."
+both = { tool = "list_regions", args = { regions = ["hit"] } }
+
+[[command]]
+name = "get-region-properties"
+domain = "regions"
+disposition = "Partial"
+note = "Per-region serialized properties. The inspector’s mixed values and editable operations are not returned."
+both = { tool = "list_regions", args = { regions = ["hit"] } }
+
+[[command]]
+name = "set-region-property"
+domain = "regions"
+disposition = "Partial"
+note = "Gain, pan, rate, start, duration, offset, fades, mute and reverse. The full inspector/effects surface is missing."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "pan", value = 0.5 } }
+
+[[command]]
+name = "set-region-gain"
+domain = "regions"
+disposition = "Available"
+note = "Absolute value on draft region IDs."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "gain_db", value = -2.0 } }
+
+[[command]]
+name = "undo"
+domain = "history"
+disposition = "Keep out"
+note = "Global history can undo another user action. Keep user undo and turn-scoped undo in the host."
+
+[[command]]
+name = "redo"
+domain = "history"
+disposition = "Keep out"
+note = "Global history can undo another user action. Keep user undo and turn-scoped undo in the host."
+
+[[command]]
+name = "set-view"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "select-row"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-follow"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-expand"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-mix-visualizer"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-normalize-display"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-agent-pane"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-inspector"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-layout"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-fullscreen"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-focus-view"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-controls-visible"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "zoom"
+domain = "workspace"
+disposition = "Keep out"
+note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-track-state"
+domain = "tracks"
+disposition = "Missing"
+note = "Expose explicit track mute, solo and lock setters with existing lock and playback semantics."
+
+[[provider_only]]
+name = "copy_time_range"
+domain = "regions"
+note = "Capture an explicit seconds or musical range across tracks without moving Cycle."
+edit = { tool = "copy_time_range", args = { first_bar = 1, last_bar_inclusive = 4 } }
