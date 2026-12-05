@@ -268,3 +268,20 @@ test("a discarded draft shows its error and Resume only continues pending messag
   await expect(resume).toBeVisible();expect((await resume.boundingBox()).width).toBeLessThan(160);
   await resume.click();expect(await page.evaluate(()=>window.calls)).toContain("resume_agent_queue");
 });
+
+test("edit text becomes a reply only after the native turn completes", async ({ page }) => {
+  await page.addInitScript(() => { window.ipc = { postMessage() {} }; });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.waitForFunction(() => typeof window.agentState === "function");
+  const update = status => page.evaluate(status => window.agentState({
+    history: { turns: [{ id: "draft", text: "Make the beat", status, provider: "codex",
+      plan: false, answer: "The beat is ready.", activity: ["place_sample_regions"], affected: [],
+      refs: { selected: [], tracks: {} } }] },
+  }), status);
+  await update("running");
+  await expect(page.getByRole("status")).toContainText("Working on a draft");
+  await expect(page.getByText("The beat is ready.")).toHaveCount(0);
+  await update("complete");
+  await expect(page.getByText("The beat is ready.")).toBeVisible();
+  await expect(page.getByText("Working on a draft.", {exact:false})).toHaveCount(0);
+});

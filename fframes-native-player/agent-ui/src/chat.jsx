@@ -318,6 +318,11 @@ function App() {
                     {t.provider === "codex" ? "Codex" : "Claude"}
                     {t.plan ? " · Plan" : ""} · {t.status}
                   </small>
+                  {t.status === "running" && !t.plan && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Working on a draft. Arrange updates when the edit is applied.
+                    </p>
+                  )}
                   {t.status === "failed" && (
                     <div role="alert">Turn failed. {t.activity.at(-1)}</div>
                   )}
@@ -332,7 +337,7 @@ function App() {
                       ))}
                     </TraceSection>
                   )}
-                  {t.status !== "failed" && t.answer &&
+                  {(t.status === "complete" || (t.plan && t.status === "running")) && t.answer &&
                     (t.plan ? (
                       <TraceSection title="Plan" icon={Route} defaultOpen>
                         <Reply
@@ -376,7 +381,7 @@ function App() {
                         </MarkerContent>
                       </Marker>
                     )}
-                    {t.status !== "failed" && t.answer && t.status !== "running" && (
+                    {t.status === "complete" && t.answer && (
                       <CopyReply text={t.answer} />
                     )}
                   </MessageFooter>
