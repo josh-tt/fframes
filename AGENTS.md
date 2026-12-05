@@ -17,6 +17,14 @@ fframes is a Rust-based video generation framework that renders videos from SVG-
 
 Consult the [AI command reference](fframes-native-player/AI_COMMANDS.md) and the target executable’s help before proposing a new command. It covers live commands, inspector operations, standard project commands, and how agents connect. Keep the reference current when a command or its behavior changes.
 
+When adding, renaming or removing a native session command, or changing its Agent mapping, update the [TOML command catalog](fframes-native-player/AGENT_TOOL_AUDIT.toml) in the same change.
+
+1. Choose the domain whose definition matches what the command controls. Record its access disposition and explain any limitation. For each mode that exposes it, include an example tool call with valid arguments. Use `both` when Plan and Edit share the same call.
+2. From the repository root, run `python3 fframes-native-player/tools/command_catalog.py` and include the [generated guide](fframes-native-player/AGENT_TOOL_AUDIT.md) with the TOML change. Add `--check` to verify the guide is current without rewriting it.
+3. CI compares the catalog with the compiled session command list and checks example calls against the tool schemas actually advertised in Plan and Edit. The catalog only describes access. When changing permissions or behavior, test the real operation in each affected mode.
+
+See the [native-player documentation index](fframes-native-player/README.md) for current feature guides and design plans.
+
 Ship each new or changed arrangement, transport, or view control with its UI, AI readback, and direct live session command. An agent must be able to inspect the current value or selection, apply the same action to the running preview, and read back the result without simulating clicks or reopening the project.
 
 Use the same validation, track locks, playback updates, persistence, and undo behavior as the UI. Expose the command through `session --help` and document it in [the native timeline guide](fframes-native-player/TIMELINE.md).

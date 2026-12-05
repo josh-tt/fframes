@@ -1,0 +1,21 @@
+# Native player
+
+Start with [Portable song projects](PROJECTS.md) to build and open the player, create a song, or work with project media. The [timeline guide](TIMELINE.md) covers arranging, playback and editor controls.
+
+## What works today
+
+| To find out… | Read |
+| --- | --- |
+| Which commands can I run against the open player? | [AI command reference](AI_COMMANDS.md) and the executable’s `session --help` |
+| Which of those commands can the in-app Agent call? | [Plan and Edit access by command](AGENT_TOOL_AUDIT.md). The mode columns show current tools. The disposition and notes also record proposed changes. |
+| What can I learn about a sample? | [Analysis measurements](FLUCOMA.md) and [inspecting a library sound](LIBRARY_INSPECTION.md) |
+| How can I find related sounds or work with a dataset? | [Library matches](LIBRARY_MATCHES.md) and [corpus tools](CORPUS_TOOLS.md) |
+| What can the Sample Editor do to audio? | [Audio processing jobs](AUDIO_PROCESSING.md) |
+
+## Plans and deferred work
+
+- [Automatic library analysis](LIBRARY_ANALYSIS_PLAN.md) is a completed plan with verification evidence.
+- The [FluCoMa access plan](FLUCOMA_ACCESS_PLAN.md) records the phased design. Use the feature guides above to check which operations shipped.
+- [Library search TODO](LIBRARY_TODO.md) tracks deferred scale and long-file work. [Audio ideas](AUDIO_IDEAS.md) collects possibilities for later discussion.
+
+For command changes, follow the [catalog workflow](../AGENTS.md#live-ai-access-to-native-preview-controls). Edit the [TOML source](AGENT_TOOL_AUDIT.toml) and regenerate the access guide.
