@@ -107,6 +107,29 @@ function TurnTargets({refs}) {
     {cycle && <div>Cycle · {cycle.start_seconds}–{cycle.end_seconds} s</div>}
   </TraceSection>;
 }
+function regionTime(seconds) {
+  const ms=Math.round(seconds*1000);
+  return Math.floor(ms/60000)+":"+String(Math.floor(ms/1000)%60).padStart(2,"0")+"."+String(ms%1000).padStart(3,"0");
+}
+function RegionSearch({query}) {
+  const [asset,setAsset]=useState(null), [offset,setOffset]=useState(0), [result,setResult]=useState(null);
+  useEffect(()=>{
+    const receive=({detail:[[q,id,page],data]})=>{if(q===query && id===asset && page===offset)setResult(data)};
+    window.addEventListener("region-search",receive);
+    send("search_regions_by_sample_name",{query,asset_id:asset,offset});
+    return ()=>window.removeEventListener("region-search",receive);
+  },[query,asset,offset]);
+  if(!result)return <small>Finding matching regions…</small>;
+  if(result.error)return <small role="alert">{result.error}</small>;
+  return <TraceSection defaultOpen title={result.total+" matching regions · "+result.unmuted+" unmuted · "+result.muted+" muted"} icon={GlobeIcon}>
+    <Trace>{result.groups.map(g=><TraceCollapsible key={g.asset_id} open={asset===g.asset_id} onOpenChange={open=>{setAsset(open?g.asset_id:null);setOffset(0)}}>
+      <TraceCollapsibleTrigger><TraceLine><TraceTitle>{g.name} · {g.count}</TraceTitle></TraceLine></TraceCollapsibleTrigger>
+      <TraceCollapsibleContent><Trace>{asset===g.asset_id && result.rows.filter(r=>r.asset_id===asset).map(r=><a key={r.id} href={"#region-"+encodeURIComponent(r.id)} onClick={e=>{e.preventDefault();send("reveal_region",{id:r.id,locate:true})}}>
+        <TraceLine><TraceTitle><span className="tabular-nums">{regionTime(r.start_seconds)}</span>{" · "+r.track+(r.muted?" · Muted":"")}</TraceTitle><TraceIcon><ArrowUpRightIcon/></TraceIcon></TraceLine>
+      </a>)}{g.count>10 && <div><Button variant="ghost" size="xs" disabled={!offset} onClick={()=>setOffset(n=>n-10)}>Previous 10</Button><Button variant="ghost" size="xs" disabled={offset+10>=g.count} onClick={()=>setOffset(n=>n+10)}>Next 10</Button></div>}</Trace></TraceCollapsibleContent>
+    </TraceCollapsible>)}</Trace>
+  </TraceSection>;
+}
 function ReferencedRegions({source,undo}) {
   return source ? <ChangedRegions turn={source} undo={undo} defaultOpen/> : <small>Original edit unavailable.</small>;
 }
@@ -137,13 +160,12 @@ function ChangedRegions({turn, undo, defaultOpen=false}) {
         return visible.length>0 && <React.Fragment key={group}>
           {(groups.size>1 || group!=="Changed") && <TraceLine><TraceTitle>{group} · {items.length}</TraceTitle></TraceLine>}
           {visible.map(r=>{
-            const ms=Math.round((r.start_seconds||0)*1000);
-            const time=Math.floor(ms/60000)+":"+String(Math.floor(ms/1000)%60).padStart(2,"0")+"."+String(ms%1000).padStart(3,"0");
+            const time=regionTime(r.start_seconds||0);
             if (!r.available) return <TraceLine key={r.id}><TraceTitle>Region unavailable</TraceTitle></TraceLine>;
             const title=time+" · "+r.track+" · "+r.sample;
             return <a key={r.id} href={"#region-"+encodeURIComponent(r.id)} title={title}
               onClick={e=>{e.preventDefault();send("reveal_region",{id:r.id,locate:true})}}>
-              <TraceLine><TraceTitle><span className="inline-block tabular-nums" style={{minWidth:Math.max(8,time.length)+"ch"}}>{time}</span>{" · "+r.track+" · "+r.sample}<span className="sr-only"> (go to region)</span></TraceTitle>
+              <TraceLine><TraceTitle><span className="tabular-nums">{time}</span>{" · "+r.track+" · "+r.sample}<span className="sr-only"> (go to region)</span></TraceTitle>
                 <TraceIcon><ArrowUpRightIcon/></TraceIcon></TraceLine>
             </a>
           })}
@@ -485,6 +507,7 @@ function App() {
                       <Reply turn={t} running={t.status === "running"} text={t.answer} />
                     ))}
 
+                  {t.region_search && t.status==="complete" && <RegionSearch query={t.region_search}/>}
                   {t.region_list_from && <ReferencedRegions source={turns.find(v=>v.id===t.region_list_from)} undo={s.undo}/>}
                   {t.affected.length > 0 && <ChangedRegions turn={t} undo={s.undo}/>}
                   <MessageFooter className="gap-2 px-0">

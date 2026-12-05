@@ -1,6 +1,7 @@
 //! Per-project conversation. Only the window thread can commit an agent draft.
 mod citations;
 pub mod provider;
+pub(crate) mod region_search;
 pub use citations::Citation;
 mod tools;
 use crate::projects::document::{atomic, id};
@@ -82,6 +83,8 @@ pub struct Turn {
     /// Read-only reply displaying the original edit's live region list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region_list_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_search: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub citations: BTreeMap<String, Citation>,
     #[serde(default)]
@@ -248,6 +251,7 @@ impl Chat {
         }
         self.history.turns.push(Turn {
             region_list_from: None,
+            region_search: None,
             citations: Default::default(),
             region_changes: Default::default(),
             started_at_ms: None,

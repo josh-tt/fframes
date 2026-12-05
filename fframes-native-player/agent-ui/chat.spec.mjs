@@ -415,3 +415,25 @@ test("region-list reply expands original edit in Plan without an Implement actio
   await row.click();
   expect(await page.evaluate(()=>window.calls.filter(c=>c.command==="list_agent_turn_regions"||c.command==="reveal_region"))).toEqual([{command:"list_agent_turn_regions",turn:"edit"},{command:"reveal_region",id:"kick",locate:true}]);
 });
+
+test("sample-name search opens a paged group and reveals the exact placement",async({page})=>{
+  await page.addInitScript(()=>{
+    window.calls=[];
+    window.ipc={postMessage(raw){
+      const cmd=JSON.parse(raw);window.calls.push(cmd);
+      if(cmd.command==="search_regions_by_sample_name"){
+        const {query,asset_id,offset}=cmd;
+        const rows=asset_id?Array.from({length:Math.min(10,12-offset)},(_,i)=>({asset_id,id:"hit-"+(offset+i),track:"A1 Kick",start_seconds:offset+i})): [];
+        queueMicrotask(()=>window.dispatchEvent(new CustomEvent("region-search",{detail:[[query,asset_id,offset],{total:12,muted:1,unmuted:11,groups:[{asset_id:"k",name:"Kick.wav",count:12}],rows}]})));
+      }
+    }};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.evaluate(()=>window.agentState({history:{turns:[{id:"find",provider:"codex",text:"find kick",answer:"Found kicks.",status:"complete",refs:{},affected:[],activity:[],region_search:"kick"}]}}));
+  await page.getByRole("button",{name:"Kick.wav · 12"}).click();
+  await expect(page.locator('a[href^="#region-"]')).toHaveCount(10);
+  await page.getByRole("button",{name:"Next 10"}).click();
+  await expect(page.locator('a[href^="#region-"]')).toHaveCount(2);
+  await page.locator('a[href="#region-hit-10"]').click();
+  expect(await page.evaluate(()=>window.calls.at(-1))).toMatchObject({command:"reveal_region",id:"hit-10",locate:true});
+});

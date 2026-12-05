@@ -288,3 +288,9 @@ Editroom uses `list_libraries`, `search_library` / `list_samples`, `import_libra
 Plan mode asks for a plain Markdown list with one item per section and a shared tempo stated once. An explicit request for a table takes precedence. Existing saved replies retain their original Markdown.
 
 Future inline references should identify a library or folder, a region by stable ID, or a bar range in the song. Keep the musical details readable in the plan itself. A reference to a proposed region should only offer navigation once the region exists. Clickable references in replies are not implemented yet.
+
+### Find placed regions by sample name
+
+`session search-regions-by-sample-name QUERY` searches sample display names in the arrangement (case-insensitive substring). It returns total, region mute counts and groups keyed by asset ID. Add `--asset-id ID --offset N` for ten placements in start-time order. Each includes a stable region ID for `reveal-region ID --locate`.
+
+Plan and Edit expose the same query as `search_regions_by_sample_name`. A displayed query is saved with the turn and rerun against the open arrangement in chat. Pass `show_in_chat=false` for intermediate lookups. Searching leaves selection, playback and undo unchanged.

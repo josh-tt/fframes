@@ -58,6 +58,13 @@ impl MediaDraft {
             .unwrap()
             .search_pool(track, self.scopes(), query, offset, limit)
     }
+    pub fn asset_names(&self) -> std::collections::HashMap<&str, &str> {
+        self.doc
+            .assets
+            .iter()
+            .map(|a| (a.id.as_str(), a.name.as_str()))
+            .collect()
+    }
     pub fn assets(&self) -> Value {
         json!(
             self.doc

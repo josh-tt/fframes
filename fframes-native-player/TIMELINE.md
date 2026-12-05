@@ -283,3 +283,7 @@ Use **Arrange → Create Arrangement Section at Playhead…**, type the section 
 The live command is `create-arrangement-section NAME --start-bar BAR` or `--start-seconds SECONDS`. The sidebar exposes `create_arrangement_section` and `rename_track` in Edit mode and lists both capabilities in Plan mode. Section creation leaves the video scenes, playhead, Cycle, and audio regions unchanged.
 
 The Agent’s **Changed regions** footer expands in place, grouped by the recorded edit and shown ten at a time. Older replies list their regions under **Changed**. Clicking an available row selects it and locates its current start without starting or pausing playback. Use `list-agent-turn-regions TURN` for the same list and `reveal-region ID --locate` for the same action.
+
+### Finding placements from chat
+
+Ask the Agent to show regions using a sample name. The region search groups current placements by project asset, including muted regions. Open a sample for ten hits at a time. Click a timestamp row to select that region and locate its current start. The corresponding read-only command is `session search-regions-by-sample-name QUERY [--asset-id ID] [--offset N]`.

@@ -16,6 +16,7 @@ pub struct Draft {
     pub song: SampleArrangement,
     pub affected: BTreeSet<String>,
     pub plan: bool,
+    pub region_search: Option<String>,
     pub duration: f64,
     pub failed: bool,
     rejected_sections: std::collections::BTreeMap<String, String>,
@@ -37,6 +38,7 @@ impl Draft {
             affected: Default::default(),
             duration,
             plan,
+            region_search: None,
             failed: false,
             rejected_sections: Default::default(),
             structural_edit: false,
@@ -67,6 +69,7 @@ impl Draft {
                 json!([]),
             ),
         ];
+        v.push(tool("search_regions_by_sample_name","Find placed timeline regions by case-insensitive sample filename substring. Returns counts by asset and displays a navigable grouped result in chat. Pass asset_id to read ten exact placements at offset. Set show_in_chat=false for internal lookups.",json!({"query":string,"asset_id":string,"offset":{"type":"integer","minimum":0},"show_in_chat":{"type":"boolean"}}),json!(["query"])));
         let source = json!({"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false});
         v.push(tool("list_library_folders","Discover registered pack and folder names for setup. Empty query lists roots; a trailing slash browses children. Listing never grants sample access.",json!({"query":string}),json!([])));
         v.push(tool("get_library_pool","Read standing song pool or effective track pool, including inherited scopes and local approval.",json!({"track_id":string}),json!([])));
@@ -107,6 +110,23 @@ impl Draft {
         v
     }
     pub fn call(&mut self, name: &str, a: &Value) -> Result<Value, String> {
+        if name == "search_regions_by_sample_name" {
+            let query = a["query"].as_str().ok_or("Missing query")?;
+            let result = super::region_search::search(
+                &self.song,
+                self.media
+                    .as_ref()
+                    .map(|m| m.asset_names())
+                    .unwrap_or_default(),
+                query,
+                a["asset_id"].as_str(),
+                a["offset"].as_u64().unwrap_or(0) as usize,
+            )?;
+            if a["show_in_chat"].as_bool().unwrap_or(true) {
+                self.region_search = Some(query.to_owned())
+            }
+            return Ok(result);
+        }
         if name == "get_song" {
             return Ok(
                 json!({"selected_region_ids":self.selected,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),

@@ -65,6 +65,15 @@ pub enum RegionSelectionMode {
 pub enum SessionCommand {
     /// Read project conversation, queue, and currently undoable agent turn.
     GetAgentChat,
+    /// Find placed regions by sample filename. Supply an asset ID for ten placements at offset.
+    SearchRegionsBySampleName {
+        query: String,
+        #[arg(long)]
+        asset_id: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        #[serde(default)]
+        offset: usize,
+    },
     /// List regions affected by a completed Agent turn, with their current locations.
     ListAgentTurnRegions {
         turn: String,

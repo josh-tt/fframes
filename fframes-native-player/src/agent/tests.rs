@@ -62,6 +62,7 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
         [
             "get_song",
             "list_regions",
+            "search_regions_by_sample_name",
             "list_library_folders",
             "get_library_pool",
             "search_library_samples",
@@ -355,4 +356,34 @@ fn region_list_followup_reuses_last_edit_only_for_a_standalone_request() {
     ] {
         assert!(region_list_source(text, &chat.history.turns).is_none());
     }
+}
+
+#[test]
+fn search_placed_regions_pages_the_same_asset_without_editing() {
+    let mut s = song();
+    let original = s.tracks[1].regions[0].clone();
+    for n in 1..13 {
+        let mut r = original.clone();
+        r.id = format!("hit{n}");
+        r.start = n as f64;
+        r.mix.muted = n == 12;
+        s.tracks[1].regions.push(r);
+    }
+    let mut draft = Draft::new(s.clone(), 20., true);
+    let summary = draft
+        .call("search_regions_by_sample_name", &json!({"query":"KiCk"}))
+        .unwrap();
+    assert_eq!(summary["total"], 13);
+    assert_eq!(summary["muted"], 1);
+    assert_eq!(summary["groups"][0]["count"], 13);
+    let page = draft
+        .call(
+            "search_regions_by_sample_name",
+            &json!({"query":"kick","asset_id":"kick","offset":10,"show_in_chat":false}),
+        )
+        .unwrap();
+    assert_eq!(page["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(page["rows"][0]["id"], "hit10");
+    assert_eq!(draft.region_search.as_deref(), Some("KiCk"));
+    assert!(draft.changes(&s).unwrap().is_empty());
 }

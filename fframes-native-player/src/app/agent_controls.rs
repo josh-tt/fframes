@@ -64,6 +64,34 @@ impl App<'_, '_> {
                 .unwrap()
                 .agent_folder_choices(&query, 40));
         }
+        if let SearchRegionsBySampleName {
+            query,
+            asset_id,
+            offset,
+        } = cmd
+        {
+            let s = &self.config.studio;
+            let w = s
+                .workspace
+                .as_ref()
+                .ok_or("Open a project")?
+                .lock()
+                .unwrap();
+            let names = w
+                .song()?
+                .doc
+                .assets
+                .iter()
+                .map(|a| (a.id.as_str(), a.name.as_str()))
+                .collect();
+            return crate::agent::region_search::search(
+                &s.arrangement,
+                names,
+                &query,
+                asset_id.as_deref(),
+                offset,
+            );
+        }
         self.init_chat()?;
         let studio = &self.config.studio;
         let cycle = studio.cycle_range.as_ref().map(
@@ -350,6 +378,7 @@ impl App<'_, '_> {
                     }
                     let mut draft = run.draft.lock().unwrap();
                     let turn = &mut chat.history.turns[i];
+                    turn.region_search = draft.region_search.clone();
                     for part in turn.answer.split("{{ref:").skip(1) {
                         if let Some((token, _)) = part.split_once("}}")
                             && let Some(c) = draft.citations.get(token)
@@ -569,6 +598,20 @@ impl App<'_, '_> {
                                 json!(q),
                                 rows
                             ));
+                        }
+                        continue;
+                    }
+                    if let SessionCommand::SearchRegionsBySampleName {
+                        ref query,
+                        ref asset_id,
+                        offset,
+                    } = c
+                    {
+                        let key = json!([query, asset_id, offset]);
+                        let result = self.agent_command(c).unwrap_or_else(|e| json!({"error":e}));
+                        #[cfg(any(target_os = "macos", windows))]
+                        if let Some(web) = &self.agent.web {
+                            let _=web.evaluate_script(&format!("window.dispatchEvent(new CustomEvent('region-search',{{detail:[{key},{result}]}}))"));
                         }
                         continue;
                     }
