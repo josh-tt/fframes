@@ -7,7 +7,8 @@ project = "Document lifecycle, project identity and recent projects."
 media = "Project-owned assets, imports, relinking and usage."
 library = "Registered sample roots, folder discovery, search and pool assignments."
 analysis = "Authored metadata, measured descriptors, inspection and similarity search."
-processing = "Audio processing, corpus jobs and their outputs."
+audio_processing = "Offline audio processing jobs, output audition and application to a project."
+corpus = "Jobs that fit and query sample datasets and models."
 tracks = "Arrangement track creation, identity and track state."
 regions = "Placement search, selection, clipboard operations, Roll and region properties."
 sections = "Named musical sections and their boundaries."
@@ -146,35 +147,35 @@ both = { tool = "get_library_analysis_capabilities", args = {} }
 
 [[command]]
 name = "run-audio-processing"
-domain = "processing"
+domain = "audio_processing"
 disposition = "Available"
 note = "Start a temporary Sample Editor job from committed project media, a region, or an approved library sample."
 edit = { tool = "run_audio_processing", args = { request = { method = "transients", input = { asset = "asset" } } } }
 
 [[command]]
 name = "get-audio-processing"
-domain = "processing"
+domain = "audio_processing"
 disposition = "Available"
 note = "Inspect an Agent-started job in the open project."
 both = { tool = "get_audio_processing", args = { id = "job" } }
 
 [[command]]
 name = "cancel-audio-processing"
-domain = "processing"
+domain = "audio_processing"
 disposition = "Available"
 note = "Cancel an unfinished Agent audio job."
 edit = { tool = "cancel_audio_processing", args = { id = "job" } }
 
 [[command]]
 name = "audition-audio-processing"
-domain = "processing"
+domain = "audio_processing"
 disposition = "Available"
 note = "Play a ready output on request. Omit output to stop the preview."
 edit = { tool = "audition_audio_processing", args = { id = "job", output = 0 } }
 
 [[command]]
 name = "apply-audio-processing"
-domain = "processing"
+domain = "audio_processing"
 disposition = "Available"
 note = "Explicitly stage import, placement, replacement or groove in the turn undo step."
 edit = { tool = "apply_audio_processing", args = { id = "job", request = { action = "replace", output = 0, region = "hit" } } }
@@ -187,21 +188,21 @@ note = "Opening or closing a panel is host UI. Expose its underlying jobs separa
 
 [[command]]
 name = "run-corpus-operation"
-domain = "processing"
+domain = "corpus"
 disposition = "Partial"
 note = "Fit approved folders and query or model datasets fitted in this project session. Global listing and deletion stay in Libraries."
 edit = { tool = "run_corpus_operation", args = { request = { operation = "fit", name = "Kicks", scopes = ["pack/Kicks"], features = ["duration_seconds"] } } }
 
 [[command]]
 name = "get-corpus-job"
-domain = "processing"
+domain = "corpus"
 disposition = "Available"
 note = "Read an Agent corpus job and its result by ID in the open project."
 both = { tool = "get_corpus_job", args = { id = "job" } }
 
 [[command]]
 name = "cancel-corpus-job"
-domain = "processing"
+domain = "corpus"
 disposition = "Available"
 note = "Cancel an unfinished Agent corpus job."
 edit = { tool = "cancel_corpus_job", args = { id = "job" } }

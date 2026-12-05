@@ -17,7 +17,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | media | Project-owned assets, imports, relinking and usage. |
 | library | Registered sample roots, folder discovery, search and pool assignments. |
 | analysis | Authored metadata, measured descriptors, inspection and similarity search. |
-| processing | Audio processing, corpus jobs and their outputs. |
+| audio_processing | Offline audio processing jobs, output audition and application to a project. |
+| corpus | Jobs that fit and query sample datasets and models. |
 | tracks | Arrangement track creation, identity and track state. |
 | regions | Placement search, selection, clipboard operations, Roll and region properties. |
 | sections | Named musical sections and their boundaries. |
@@ -96,7 +97,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `audition-library-match` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. |
 
-## Processing
+## Audio_Processing
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
@@ -105,6 +106,11 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `cancel-audio-processing` | — | `cancel_audio_processing` | Available | Cancel an unfinished Agent audio job. |
 | `audition-audio-processing` | — | `audition_audio_processing` | Available | Play a ready output on request. Omit output to stop the preview. |
 | `apply-audio-processing` | — | `apply_audio_processing` | Available | Explicitly stage import, placement, replacement or groove in the turn undo step. |
+
+## Corpus
+
+| Native command | Plan tool | Edit tool | Disposition | Scope or next step |
+|---|---|---|---|---|
 | `run-corpus-operation` | — | `run_corpus_operation` | Partial | Fit approved folders and query or model datasets fitted in this project session. Global listing and deletion stay in Libraries. |
 | `get-corpus-job` | `get_corpus_job` | `get_corpus_job` | Available | Read an Agent corpus job and its result by ID in the open project. |
 | `cancel-corpus-job` | — | `cancel_corpus_job` | Available | Cancel an unfinished Agent corpus job. |
