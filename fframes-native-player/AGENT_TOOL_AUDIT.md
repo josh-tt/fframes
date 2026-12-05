@@ -102,8 +102,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `list-audio-plugins` | `list_audio_plugins` | `list_audio_plugins` | Available | Discover installed plug-in candidates in standard AU and VST3 folders. |
-| `inspect-audio-plugin` | `inspect_audio_plugin` | `inspect_audio_plugin` | Available | Read plug-in identity, type, latency and normalized parameter keys. |
-| `get-plugin-clip` | `get_plugin_clip` | `get_plugin_clip` | Available | Read the editable recipe and immutable patch reference for a rendered project asset. |
+| `inspect-audio-plugin` | `inspect_audio_plugin` | `inspect_audio_plugin` | Available | Read plug-in identity, the exact plugin_key accepted by Render, type, latency and normalized parameter keys. |
+| `get-plugin-clip` | `get_plugin_clip` | `get_plugin_clip` | Available | Read the editable recipe and patch reference by project asset ID. Agent Edit can also read assets staged by Apply in the same turn. |
 | `render-audio-plugin` | — | `render_audio_plugin` | Available | Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing` | — | `run_audio_processing` | Available | Start a temporary Sample Editor job from committed project media, a region, or an approved library sample. |
 | `get-audio-processing` | `get_audio_processing` | `get_audio_processing` | Available | Inspect the current or a retained Agent-accessible audio job by ID in the open project. |
@@ -253,5 +253,5 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|
 | regions | — | `copy_time_range` | Capture an explicit seconds or musical range across tracks without moving Cycle. |
 | analysis | `get_project_asset_metadata` | `get_project_asset_metadata` | Read the indexed source by exact project asset ID, including staged imports. |
-| analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read the indexed source by exact project asset ID, including staged imports. |
+| analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read measurements by project asset ID from the applied render itself or the indexed source of a library import. |
 | regions | — | `paste_time_range` | Paste the turn clipboard at explicit seconds or a bar without moving the playhead. |

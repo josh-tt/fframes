@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 pub(crate) struct MediaDraft {
     pub workspace: Shared,
+    preview_lifetime: std::sync::Arc<()>,
     session: String,
     original: Vec<u8>,
     root: PathBuf,
@@ -32,6 +33,7 @@ impl MediaDraft {
         let song = w.song()?;
         Ok(Self {
             workspace: workspace.clone(),
+            preview_lifetime: Default::default(),
             session: w.session.clone(),
             original: song.bytes.clone(),
             root: song.path.parent().unwrap().to_owned(),
@@ -203,6 +205,25 @@ impl MediaDraft {
             .iter()
             .find(|a| a.id == id)
             .ok_or("Unknown project asset ID")?;
+        if analysis && asset.processing.is_some() {
+            let w = self.bound_workspace()?;
+            let mut v = if self.staged.iter().any(|(_, a, _)| a.id == id) {
+                json!({"analysis_source":"project_render","audio_file_analysis_status":"pending_commit","audio_file_analysis":null})
+            } else {
+                let cache = w
+                    .render_analysis
+                    .as_ref()
+                    .ok_or("Project analysis unavailable")?;
+                super::library::analysis_view(
+                    cache.detail(&self.root.join(&asset.path))?,
+                    slice,
+                    slice.is_none(),
+                )?
+            };
+            v["asset_id"] = json!(id);
+            v["name"] = json!(asset.name);
+            return Ok(v);
+        }
         let origin = asset.origin.as_ref().ok_or(
             "Project asset has no indexed library origin; no cached library record is available",
         )?;
@@ -321,6 +342,7 @@ impl MediaDraft {
         if !self.staged.is_empty() {
             before.assets = Some(w.song()?.doc.assets.clone());
         }
+        let mut renders = vec![];
         let mut published = vec![];
         let mut audio = vec![];
         let result = (|| {
@@ -331,6 +353,9 @@ impl MediaDraft {
             for (tmp, a, data) in self.staged.drain(..) {
                 let dest = self.root.join(a.path);
                 tmp.persist_noclobber(&dest).map_err(|e| e.to_string())?;
+                if a.processing.is_some() {
+                    renders.push(dest.clone());
+                }
                 published.push(dest);
                 audio.push((a.name, data));
             }
@@ -344,6 +369,11 @@ impl MediaDraft {
                 let _ = fs::remove_file(p);
             }
             return Err(e);
+        }
+        if let Some(cache) = &w.render_analysis {
+            for path in renders {
+                cache.schedule(path);
+            }
         }
         for (n, d) in audio {
             w.song()?.media.insert(n, d);

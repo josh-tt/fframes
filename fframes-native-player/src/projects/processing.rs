@@ -541,6 +541,7 @@ pub struct Jobs {
     // also releases their temporary WAVs. Opening another project drops the cache.
     ready: std::collections::VecDeque<(Value, Product, bool)>,
     pub(crate) agent_access: bool,
+    turn_previews: std::collections::BTreeMap<String, std::sync::Weak<()>>,
     rx: Option<mpsc::Receiver<Result<Product>>>,
     stop: Arc<AtomicBool>,
     progress: Arc<AtomicUsize>,
@@ -585,10 +586,8 @@ impl Jobs {
             })
             .map_err(|e| e.to_string())?;
         if let Some(old) = self.product.take() {
-            if self.ready.len() == 8 {
-                self.ready.pop_front();
-            }
             self.ready.push_back((self.info(), old, self.agent_access));
+            self.trim_previews();
         }
         self.agent_access = false;
         self.rx = Some(rx);
@@ -630,6 +629,30 @@ impl Jobs {
             })
             .collect()
     }
+    pub(crate) fn grant_for_turn(&mut self, lifetime: &Arc<()>) {
+        self.agent_access = true;
+        if let Some(id) = self.state["id"].as_str() {
+            self.turn_previews
+                .insert(id.to_owned(), Arc::downgrade(lifetime));
+        }
+    }
+    fn trim_previews(&mut self) {
+        if self.ready.len() <= 8 && self.turn_previews.is_empty() {
+            return;
+        }
+        self.turn_previews
+            .retain(|_, lease| lease.strong_count() != 0);
+        let mut excess = self.ready.len().saturating_sub(8);
+        self.ready.retain(|(state, _, _)| {
+            if excess == 0 {
+                return true;
+            }
+            excess -= 1;
+            state["id"]
+                .as_str()
+                .is_some_and(|id| self.turn_previews.contains_key(id))
+        });
+    }
     pub(crate) fn granted(&self, key: &str) -> bool {
         (self.state["id"] == key && self.agent_access)
             || self
@@ -668,6 +691,7 @@ impl Jobs {
         Ok(())
     }
     pub fn poll(&mut self) -> bool {
+        self.trim_previews();
         let Some(rx) = &self.rx else { return false };
         let r = match rx.try_recv() {
             Ok(v) => v,
@@ -773,6 +797,9 @@ impl Workspace {
                 return Err(e);
             }
             song.media.insert(a.name, data);
+            if let Some(cache) = &self.render_analysis {
+                cache.schedule(dest);
+            }
         } else {
             song.save(doc)?
         }
@@ -921,6 +948,40 @@ impl Product {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn active_turn_keeps_early_takes_until_its_draft_is_dropped() {
+        let mut jobs = Jobs::default();
+        let turn = Arc::new(());
+        let mut ids = vec![];
+        for _ in 0..12 {
+            let state = jobs
+                .worker(json!("plugin"), Value::Null, |_, _| {
+                    Ok(Product {
+                        dir: tempfile::tempdir().unwrap(),
+                        names: vec!["render".into()],
+                        events: vec![],
+                        meta: json!({}),
+                    })
+                })
+                .unwrap();
+            jobs.grant_for_turn(&turn);
+            while !jobs.poll() {
+                std::thread::yield_now();
+            }
+            ids.push(state["id"].as_str().unwrap().to_owned());
+        }
+        for id in &ids {
+            assert!(jobs.granted(id) && jobs.output(id).is_ok());
+        }
+        drop(turn);
+        jobs.poll();
+        for id in &ids[..3] {
+            assert!(!jobs.granted(id) && jobs.output(id).is_err());
+        }
+        for id in &ids[3..] {
+            assert!(jobs.granted(id) && jobs.output(id).is_ok());
+        }
+    }
     fn req(m: &str) -> Request {
         serde_json::from_value(json!({"method":m,"input":{"asset":"x"},"iterations":12})).unwrap()
     }
@@ -996,7 +1057,7 @@ mod tests {
     fn stereo_job_is_temporary_and_arrangement_edits_reuse_the_same_audio() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
-        let mut w = Workspace::for_export(base.join("prefs")).unwrap();
+        let mut w = Workspace::new(base.join("prefs")).unwrap();
         w.open(super::super::document::new_project(&base.join("Song")).unwrap())
             .unwrap();
         let track = w.add_audio_tracks(1, Some("A".into())).unwrap().remove(0);
@@ -1085,6 +1146,22 @@ mod tests {
             .find(|a| a.id == new)
             .unwrap();
         assert!(a.processing.is_some());
+        assert!(a.origin.is_none());
+        let path = doc.parent().unwrap().join(&a.path);
+        let cache = w.render_analysis.as_ref().unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            let v = cache.detail(&path).unwrap();
+            if v["audio_file_analysis_status"] != "pending" {
+                assert_eq!(v["audio_file_analysis_status"], "ready", "{v}");
+                assert!(v["audio_file_analysis"]["families"]["pitch"].is_object());
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 15);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(w.catalog.libraries.is_empty());
+        assert_eq!(w.search_pool(None, None, "", 0, 10).unwrap()["total"], 0);
         std::fs::remove_file(doc.parent().unwrap().join(&a.path)).unwrap();
         let saved = std::fs::read(&doc).unwrap();
         assert!(w.start_processing(q()).is_err());

@@ -18,7 +18,7 @@ The portable projects app and the standalone Metro Contact preview both register
 
 Plan and Edit can read project media usage, prior edit results, native inspector values and current window observations. Window observations carry a capture timestamp. Use `get_song` and `get_region_properties` for the turn’s draft values. For a library candidate, pass its exact library ID and relative path from search to `get_library_sample_metadata` or `get_library_sample_analysis` with the same track scope. These reads leave the sample in the library and preserve the assignment and selection.
 
-For a placed sound, use its exact ID from `list_project_assets` with `get_project_asset_analysis` or `get_project_asset_metadata` in either chat mode. Both resolve the indexed library origin, including a staged import. Analysis defaults to the whole-file summary. Pass a zero-based `slice` for one hit. Metadata returns authored tags and file properties. Unknown IDs and assets without indexed origins cannot supply these cached records. Neither tool analyzes project audio on demand.
+For a placed sound, use its exact ID from `list_project_assets` with `get_project_asset_analysis` or `get_project_asset_metadata` in either chat mode. For library imports both resolve the indexed origin, including staged imports. For an applied render, analysis measures the project WAV in the background after Apply commits. Check `audio_file_analysis_status` before reading measurements. A staged chat render reports `pending_commit`. Reopening reuses the local cache or schedules missing measurements. Renders do not register libraries or enter Roll pools. Analysis defaults to the whole-file summary. Pass a zero-based `slice` for one hit. Metadata returns authored tags and file properties. Metadata still requires an indexed origin. Unknown IDs cannot supply either record. Neither tool analyzes project audio on demand.
 
 ### Standard project CLI inventory
 
@@ -208,8 +208,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `show-audio-processing-result JOB` | Open this retained preview in Sample Editor without starting audio, applying it, or moving the playhead. |
 | `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Open Sample Editor with a library, project asset or region input, or return to the source browser. Read the active tab and retained sample_editor input through get-project. |
 | `list-audio-plugins [QUERY]` | Discover installed plug-in candidates in standard AU and VST3 folders. |
-| `inspect-audio-plugin PLUGIN` | Read plug-in identity, type, latency and normalized parameter keys. |
-| `get-plugin-clip ASSET` | Read the editable recipe and immutable patch reference for a rendered project asset. |
+| `inspect-audio-plugin PLUGIN` | Read plug-in identity, the exact plugin_key accepted by Render, type, latency and normalized parameter keys. |
+| `get-plugin-clip ASSET` | Read the editable recipe and patch reference by project asset ID. Agent Edit can also read assets staged by Apply in the same turn. |
 | `render-audio-plugin JSON` | Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing JSON` | Start an offline [audio processing job](AUDIO_PROCESSING.md). Returns a job ID. |
 | `get-audio-processing [ID]` | Read progress or a retained result by its original job ID, including output indices and source bounds. |

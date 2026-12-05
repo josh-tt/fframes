@@ -12,6 +12,7 @@ mod library_filters;
 pub mod matching;
 pub(crate) mod note;
 pub(crate) mod processing;
+mod render_analysis;
 mod roll;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
@@ -59,6 +60,7 @@ pub struct Workspace {
     pub matches: matching::Jobs,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
+    render_analysis: Option<render_analysis::Cache>,
     pub pending: library::Pending,
     pub scan_status: std::collections::BTreeMap<String, Value>,
     pub auditioning: Option<library::Source>,
@@ -198,6 +200,9 @@ impl Workspace {
             detail: Default::default(),
             match_audition: Value::Null,
             matches: Default::default(),
+            render_analysis: index_libraries
+                .then(|| render_analysis::Cache::new(&prefs))
+                .transpose()?,
             analysis: if index_libraries {
                 file_metadata::FileCache::new(&prefs, true)?
             } else {
@@ -290,6 +295,13 @@ impl Workspace {
         self.restored_region_selection = None;
         self.time_range_clipboard = None;
         self.resume_transport = None;
+        if let Some(cache) = &self.render_analysis {
+            for a in &song.doc.assets {
+                if a.processing.is_some() {
+                    cache.schedule(song.path.parent().unwrap().join(&a.path));
+                }
+            }
+        }
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;

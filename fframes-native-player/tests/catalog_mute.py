@@ -89,6 +89,8 @@ def run(exe, root):
 
     try:
         session_id = until(lambda:call("get-project"))["session_id"]
+        call("set-playing","false")
+        call("seek","0")
         call("select-regions","hit","untouched")
         call("register-library",str(pack))
         def indexed():

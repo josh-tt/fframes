@@ -61,6 +61,7 @@ async function main() {
       return {id,result};
     };
     const p=await get("inspect_audio_plugin",{plugin:effect});
+    assert.equal(p.plugin_key,effect);
     const key=("high" in p.parameters)?"high":Object.keys(p.parameters)[0];
     await render({plugin:effect,kind:"effect",input:{asset:"asset"},parameters:{[key]:0.8},automation:[{parameter:key,beat:0.05,value:0.1}],tail_seconds:0.4});
     const notes=[50,57,60].map((pitch,i)=>({id:"note-"+i,pitch,start:i,duration:0.7,channel:1,velocity:90}));
@@ -76,8 +77,12 @@ async function main() {
     assert.equal((await get("get_audio_processing",{id:b.earlier})).result.recipe.notes[2].pitch,60);
     assert((await call("apply_audio_processing",{id:"not-a-job",request:place})).isError);
     assert((await call("apply_audio_processing",{id:b.earlier,request:{...place,output:99}})).isError);
-    await get("apply_audio_processing",{id:b.earlier,request:place});
-    await get("apply_audio_processing",{id:b.id,request:{...place,start:1}});
+    for (const [id,start,pitch] of [[b.earlier,0,60],[b.id,1,72]]) {
+      const applied=await get("apply_audio_processing",{id,request:{...place,start}});
+      const clip=await get("get_plugin_clip",{asset:applied.asset});
+      assert.equal(clip.recipe.notes[2].pitch,pitch);
+      assert.equal(clip.job_id,id);
+    }
 
     say("Applied.");return;
   }

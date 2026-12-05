@@ -156,14 +156,14 @@ both = { tool = "list_audio_plugins", args = { query = "EQ" } }
 name = "inspect-audio-plugin"
 domain = "audio_processing"
 disposition = "Available"
-note = "Read plug-in identity, type, latency and normalized parameter keys."
+note = "Read plug-in identity, the exact plugin_key accepted by Render, type, latency and normalized parameter keys."
 both = { tool = "inspect_audio_plugin", args = { plugin = "au-0/AngleEQ.component" } }
 
 [[command]]
 name = "get-plugin-clip"
 domain = "audio_processing"
 disposition = "Available"
-note = "Read the editable recipe and immutable patch reference for a rendered project asset."
+note = "Read the editable recipe and patch reference by project asset ID. Agent Edit can also read assets staged by Apply in the same turn."
 both = { tool = "get_plugin_clip", args = { asset = "asset" } }
 
 [[command]]
@@ -998,7 +998,7 @@ both = { tool = "get_project_asset_metadata", args = { asset_id = "asset" } }
 [[provider_only]]
 name = "get_project_asset_analysis"
 domain = "analysis"
-note = "Read the indexed source by exact project asset ID, including staged imports."
+note = "Read measurements by project asset ID from the applied render itself or the indexed source of a library import."
 both = { tool = "get_project_asset_analysis", args = { asset_id = "asset" } }
 
 [[provider_only]]

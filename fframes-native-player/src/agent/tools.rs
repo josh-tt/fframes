@@ -96,7 +96,7 @@ impl Draft {
             json!({}),
             json!([]),
         ));
-        v.push(tool("get_project_asset_analysis","Read cached signal measurements for the exact project asset's indexed library source. Returns whole-file families and pitch confidence/coverage when available; supply slice for one zero-based hit. Null pitch means no reliable estimate.",json!({"asset_id":string,"slice":{"type":"integer","minimum":0}}),json!(["asset_id"])));
+        v.push(tool("get_project_asset_analysis","Read cached signal measurements by exact project asset ID. Applied renders use their own background analysis; library imports use their indexed source. Check audio_file_analysis_status. Returns whole-file families and pitch confidence/coverage when available; supply slice for one zero-based hit. Null pitch means no reliable estimate.",json!({"asset_id":string,"slice":{"type":"integer","minimum":0}}),json!(["asset_id"])));
         v.push(tool("get_project_asset_metadata","Read embedded file metadata and technical properties for the exact project asset's indexed library source. Separate from measured audio analysis.",json!({"asset_id":string}),json!(["asset_id"])));
         v.push(tool(
             "get_library_analysis_capabilities",

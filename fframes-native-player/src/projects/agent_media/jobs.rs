@@ -41,17 +41,18 @@ impl MediaDraft {
             }
         }
         let v = w.start_processing(q)?;
-        w.processing.agent_access = true;
+        w.processing.grant_for_turn(&self.preview_lifetime);
         Ok(v)
     }
     pub fn render_plugin(&self, q: crate::projects::processing::plugins::Render) -> Result<Value> {
         let mut w = self.bound_workspace()?;
         let v = w.render_plugin(q)?;
-        w.processing.agent_access = true;
+        w.processing.grant_for_turn(&self.preview_lifetime);
         Ok(v)
     }
     pub fn plugin_clip(&self, asset: &str) -> Result<Value> {
-        self.bound_workspace()?.plugin_clip(asset)
+        let _workspace = self.bound_workspace()?;
+        self.doc.plugin_clip(asset)
     }
     pub fn has_audio_job(&self, id: &str) -> bool {
         self.bound_workspace()

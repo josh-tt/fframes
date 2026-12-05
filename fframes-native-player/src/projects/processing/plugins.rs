@@ -130,11 +130,13 @@ pub(crate) fn inspect(plugin: &str) -> Result<Value> {
         .remove(plugin)
         .ok_or("Unknown installed plug-in")?;
     let dir = tempfile::tempdir().map_err(err)?;
-    helper(
+    let mut details = helper(
         dir.path(),
         json!({"version":1,"operation":"inspect","path":path}),
         &AtomicBool::new(false),
-    )
+    )?;
+    details["plugin_key"] = json!(plugin);
+    Ok(details)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,17 +152,22 @@ pub(crate) struct Render {
     pub from_job: Option<String>,
     pub from_asset: Option<String>,
 }
-impl Workspace {
+impl super::super::document::Document {
     pub(crate) fn plugin_clip(&self, asset: &str) -> Result<Value> {
-        self.song()?
-            .doc
-            .assets
+        self.assets
             .iter()
             .find(|a| a.id == asset)
-            .and_then(|a| a.processing.as_ref())
+            .ok_or("Unknown project asset ID. Use the asset ID returned by Apply.")?
+            .processing
+            .as_ref()
             .filter(|p| p["recipe"].is_object())
             .cloned()
             .ok_or("Asset has no editable plug-in recipe".into())
+    }
+}
+impl Workspace {
+    pub(crate) fn plugin_clip(&self, asset: &str) -> Result<Value> {
+        self.song()?.doc.plugin_clip(asset)
     }
     pub(crate) fn render_plugin(&mut self, r: Render) -> Result<Value> {
         if self.processing.busy() {
@@ -218,7 +225,7 @@ impl Workspace {
         set!(automation);
         let path = installed()
             .remove(q["plugin"].as_str().ok_or("Choose an installed plug-in")?)
-            .ok_or("Plug-in is not installed")?;
+            .ok_or("Unknown plug-in key. Use the exact key from list_audio_plugins or plugin_key from inspect_audio_plugin.")?;
         let source = match q["kind"].as_str() {
             Some("effect") => {
                 let i: Input = serde_json::from_value(q["input"].clone()).map_err(err)?;
