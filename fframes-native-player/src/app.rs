@@ -273,6 +273,15 @@ impl<'s, 'media> App<'s, 'media> {
             .workspace
             .as_ref()
             .and_then(|w| w.lock().unwrap().restored_region_selection.take());
+        let track = app
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .and_then(|w| w.lock().unwrap().restored_track_selection.take());
+        if let Some(id) = track {
+            let _ = app.select_track_by_id_with_regions(&id);
+        }
         if let Some(ids) = selection {
             app.config.studio.set_region_selection(ids);
         }

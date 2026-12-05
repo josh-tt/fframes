@@ -1,4 +1,5 @@
 //! Per-project conversation. Only the window thread can commit an agent draft.
+mod arrangement;
 mod citations;
 pub mod provider;
 pub(crate) mod region_search;
@@ -24,6 +25,10 @@ pub use tools::Draft;
 pub struct References {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub libraries: BTreeMap<String, crate::projects::library::Source>,
+    #[serde(default)]
+    pub playhead_seconds: Option<f64>,
+    #[serde(default)]
+    pub snap: fframes::SnapDivision,
     pub selected: BTreeSet<String>,
     pub tracks: BTreeMap<String, String>,
     pub cycle: Option<Value>,
@@ -350,6 +355,9 @@ impl Chat {
             workspace,
             t.refs.libraries.values().cloned().collect(),
         )?);
+        draft.playhead_seconds = t.refs.playhead_seconds;
+        draft.snap = t.refs.snap;
+        draft.cycle_enabled = t.refs.cycle.as_ref().is_some_and(|c| c["enabled"] == true);
         draft.selected = t.refs.selected.clone();
         draft.cycle = t
             .refs

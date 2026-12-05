@@ -116,7 +116,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `add-audio-tracks` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
 | `add-audio-track` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
 | `rename-track` | — | `rename_track` | Available | Rename by stable track ID. |
-| `set-track-state` | — | — | Missing | Expose explicit track mute, solo and lock setters with existing lock and playback semantics. |
+| `set-track-state` | — | `set_track_state` | Available | Set explicit mute, solo and lock flags together. |
 
 ## Regions
 
@@ -129,19 +129,19 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `adjust-region-gain` | — | `adjust_region_gain` | Available | Relative dB on stable IDs, preserving differences. |
 | `set-region-mute` | — | `set_region_property` (`muted`) | Available | Plan reads the mute flag with list_regions. Edit sets it on explicit IDs in the draft. Committing the turn creates one undo step. Track mute is independent. |
 | `set-region-reverse` | — | `set_region_property` (`reverse`) | Available | Absolute value on draft region IDs. |
-| `set-region-voice` | — | — | Missing | Add the native value domains to the draft region setter. |
-| `set-region-ducking` | — | — | Missing | Add the native value domains to the draft region setter. |
-| `set-region-fade-curve` | — | — | Missing | Add the native value domains to the draft region setter. |
+| `set-region-voice` | — | `set_region_property` (`voice`) | Available | Apply an explicit native inspector value to unlocked regions. |
+| `set-region-ducking` | — | `set_region_property` (`ducking`) | Available | Apply an explicit native inspector value to unlocked regions. |
+| `set-region-fade-curve` | — | `set_region_property` (`fade_curve`) | Available | Apply an explicit native inspector value to unlocked regions. |
 | `copy-cycle-range` | — | `copy_cycle_range` | Available | Clip to captured Cycle bounds using a private draft clipboard. |
 | `select-regions-in-cycle` | — | `select_regions_in_cycle` | Available | Stage selection of whole overlapping regions. |
 | `copy-selected-regions` | — | `copy_selected_regions` | Available | Copies whole regions from captured selection or explicit IDs. |
-| `paste-at-playhead` | — | `paste_time_range` | Partial | Agent supplies destination seconds or bar. There is no implicit live-playhead target. |
-| `select-track-regions` | — | — | Missing | Add explicit track/ID selection with the same Cycle rules where applicable. |
-| `select-regions` | — | — | Missing | Add explicit track/ID selection with the same Cycle rules where applicable. |
-| `move-regions` | — | `set_region_property` (`start`) | Partial | Individual start edits only. Group-relative moves and moving between tracks are missing. |
+| `paste-at-playhead` | — | `paste_at_playhead` | Partial | Uses the private turn clipboard and the position captured at Send. Never reads the system clipboard or moves the playhead. |
+| `select-track-regions` | — | `select_track_regions` | Available | Activate a track and select all regions that overlap the enabled Cycle, or all on the track when disabled. |
+| `select-regions` | — | `select_regions` | Available | Select exact stable IDs or clear selection with an empty array. No song undo. |
+| `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. |
 | `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. |
 | `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
-| `set-region-property` | — | `set_region_property` | Partial | Gain, pan, rate, start, duration, offset, fades, mute and reverse. The full inspector/effects surface is missing. |
+| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including effect edits. Source changes use the project sample key. The picker itself remains in the UI. |
 | `set-region-gain` | — | `set_region_property` (`gain_db`) | Available | Absolute value on draft region IDs. |
 
 ## Sections
@@ -149,8 +149,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `create-arrangement-section` | — | `create_arrangement_section` | Available | Create a named musical boundary in the draft. |
-| `rename-section` | — | — | Missing | Support named musical boundaries in the draft with existing validation. |
-| `move-section-boundary` | — | — | Missing | Support named musical boundaries in the draft with existing validation. |
+| `rename-section` | — | `rename_arrangement_section` | Available | Rename a musical section by stable ID. |
+| `move-section-boundary` | — | `move_section_boundary` | Available | Move a shared musical section boundary without crossing its neighbors. |
 
 ## Transport
 
@@ -179,9 +179,9 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `set-grid` | — | — | Missing | Stage project grid changes. Preserve the native timing and undo semantics. |
-| `set-tempo` | — | — | Missing | Stage project grid changes. Preserve the native timing and undo semantics. |
-| `set-meter` | — | — | Missing | Stage project grid changes. Preserve the native timing and undo semantics. |
+| `set-grid` | — | `set_musical_grid` | Available | Change the specified grid fields without retiming placements. |
+| `set-tempo` | — | `set_musical_grid` | Available | Change the specified grid fields without retiming placements. |
+| `set-meter` | — | `set_musical_grid` | Available | Change the specified grid fields without retiming placements. |
 
 ## Workspace
 
@@ -243,3 +243,4 @@ Each command belongs to one domain according to what it controls. Domain does no
 | regions | — | `copy_time_range` | Capture an explicit seconds or musical range across tracks without moving Cycle. |
 | analysis | `get_project_asset_metadata` | `get_project_asset_metadata` | Read the indexed source by exact project asset ID, including staged imports. |
 | analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read the indexed source by exact project asset ID, including staged imports. |
+| regions | — | `paste_time_range` | Paste the turn clipboard at explicit seconds or a bar without moving the playhead. |

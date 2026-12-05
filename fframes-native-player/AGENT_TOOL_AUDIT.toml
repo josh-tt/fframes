@@ -572,20 +572,23 @@ edit = { tool = "set_region_property", args = { regions = ["hit"], property = "r
 [[command]]
 name = "set-region-voice"
 domain = "regions"
-disposition = "Missing"
-note = "Add the native value domains to the draft region setter."
+disposition = "Available"
+note = "Apply an explicit native inspector value to unlocked regions."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "voice", value = true } }
 
 [[command]]
 name = "set-region-ducking"
 domain = "regions"
-disposition = "Missing"
-note = "Add the native value domains to the draft region setter."
+disposition = "Available"
+note = "Apply an explicit native inspector value to unlocked regions."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "ducking", value = true } }
 
 [[command]]
 name = "set-region-fade-curve"
 domain = "regions"
-disposition = "Missing"
-note = "Add the native value domains to the draft region setter."
+disposition = "Available"
+note = "Apply an explicit native inspector value to unlocked regions."
+edit = { tool = "set_region_property", args = { regions = ["hit"], property = "fade_curve", value = "equal_power" } }
 
 [[command]]
 name = "navigate"
@@ -610,14 +613,16 @@ edit = { tool = "rename_track", args = { track_id = "track", name = "Kick" } }
 [[command]]
 name = "rename-section"
 domain = "sections"
-disposition = "Missing"
-note = "Support named musical boundaries in the draft with existing validation."
+disposition = "Available"
+note = "Rename a musical section by stable ID."
+edit = { tool = "rename_arrangement_section", args = { section_id = "drop", name = "First drop" } }
 
 [[command]]
 name = "move-section-boundary"
 domain = "sections"
-disposition = "Missing"
-note = "Support named musical boundaries in the draft with existing validation."
+disposition = "Available"
+note = "Move a shared musical section boundary without crossing its neighbors."
+edit = { tool = "move_section_boundary", args = { section_id = "drop", seconds = 4.0 } }
 
 [[command]]
 name = "set-cycle-scene"
@@ -628,20 +633,23 @@ note = "Marks a video scene and seeks. Make both consequences explicit."
 [[command]]
 name = "set-grid"
 domain = "timing"
-disposition = "Missing"
-note = "Stage project grid changes. Preserve the native timing and undo semantics."
+disposition = "Available"
+note = "Change the specified grid fields without retiming placements."
+edit = { tool = "set_musical_grid", args = { bpm = 172, numerator = 4, denominator = 4 } }
 
 [[command]]
 name = "set-tempo"
 domain = "timing"
-disposition = "Missing"
-note = "Stage project grid changes. Preserve the native timing and undo semantics."
+disposition = "Available"
+note = "Change the specified grid fields without retiming placements."
+edit = { tool = "set_musical_grid", args = { bpm = 172 } }
 
 [[command]]
 name = "set-meter"
 domain = "timing"
-disposition = "Missing"
-note = "Stage project grid changes. Preserve the native timing and undo semantics."
+disposition = "Available"
+note = "Change the specified grid fields without retiming placements."
+edit = { tool = "set_musical_grid", args = { numerator = 7, denominator = 8 } }
 
 [[command]]
 name = "set-ruler"
@@ -710,8 +718,8 @@ edit = { tool = "copy_selected_regions", args = { regions = ["hit"] } }
 name = "paste-at-playhead"
 domain = "regions"
 disposition = "Partial"
-note = "Agent supplies destination seconds or bar. There is no implicit live-playhead target."
-edit = { tool = "paste_time_range", args = { destination_seconds = 4.0 } }
+note = "Uses the private turn clipboard and the position captured at Send. Never reads the system clipboard or moves the playhead."
+edit = { tool = "paste_at_playhead", args = {  } }
 
 [[command]]
 name = "set-cycle-to-selection"
@@ -782,21 +790,23 @@ note = "Transport changes are immediate. Offer deliberately outside draft commit
 [[command]]
 name = "select-track-regions"
 domain = "regions"
-disposition = "Missing"
-note = "Add explicit track/ID selection with the same Cycle rules where applicable."
+disposition = "Available"
+note = "Activate a track and select all regions that overlap the enabled Cycle, or all on the track when disabled."
+edit = { tool = "select_track_regions", args = { track_id = "track" } }
 
 [[command]]
 name = "select-regions"
 domain = "regions"
-disposition = "Missing"
-note = "Add explicit track/ID selection with the same Cycle rules where applicable."
+disposition = "Available"
+note = "Select exact stable IDs or clear selection with an empty array. No song undo."
+edit = { tool = "select_regions", args = { regions = ["hit"] } }
 
 [[command]]
 name = "move-regions"
 domain = "regions"
-disposition = "Partial"
-note = "Individual start edits only. Group-relative moves and moving between tracks are missing."
-edit = { tool = "set_region_property", args = { regions = ["hit"], property = "start", value = 2.0 } }
+disposition = "Available"
+note = "Move a group by selected anchor and signed row offset with native bounds, locks and optional snap."
+edit = { tool = "move_regions", args = { regions = ["hit", "h3"], anchor = "hit", seconds = 1.5, track_shift = 1 } }
 
 [[command]]
 name = "list-regions"
@@ -815,9 +825,9 @@ both = { tool = "get_region_properties", args = { regions = ["hit"] } }
 [[command]]
 name = "set-region-property"
 domain = "regions"
-disposition = "Partial"
-note = "Gain, pan, rate, start, duration, offset, fades, mute and reverse. The full inspector/effects surface is missing."
-edit = { tool = "set_region_property", args = { regions = ["hit"], property = "pan", value = 0.5 } }
+disposition = "Available"
+note = "Apply a current inspector row and label, including effect edits. Source changes use the project sample key. The picker itself remains in the UI."
+edit = { tool = "apply_region_inspector_row", args = { regions = ["hit"], index = 1, label = "Sample key", value = "Kick.wav" } }
 
 [[command]]
 name = "set-region-gain"
@@ -919,8 +929,9 @@ note = "Keep workspace presentation under user control. Use explicit reveal for 
 [[command]]
 name = "set-track-state"
 domain = "tracks"
-disposition = "Missing"
-note = "Expose explicit track mute, solo and lock setters with existing lock and playback semantics."
+disposition = "Available"
+note = "Set explicit mute, solo and lock flags together."
+edit = { tool = "set_track_state", args = { track_id = "track", muted = true } }
 
 [[provider_only]]
 name = "copy_time_range"
@@ -939,3 +950,9 @@ name = "get_project_asset_analysis"
 domain = "analysis"
 note = "Read the indexed source by exact project asset ID, including staged imports."
 both = { tool = "get_project_asset_analysis", args = { asset_id = "asset" } }
+
+[[provider_only]]
+name = "paste_time_range"
+domain = "regions"
+note = "Paste the turn clipboard at explicit seconds or a bar without moving the playhead."
+edit = { tool = "paste_time_range", args = { destination_seconds = 4.0 } }

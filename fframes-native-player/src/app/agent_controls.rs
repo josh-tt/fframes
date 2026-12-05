@@ -94,6 +94,8 @@ impl App<'_, '_> {
         }
         self.init_chat()?;
         let studio = &self.config.studio;
+        let playhead_seconds = self.transport_seconds();
+        let snap = self.effective_snap();
         let cycle = studio.cycle_range.as_ref().map(
             |r| json!({"start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled}),
         );
@@ -243,6 +245,8 @@ impl App<'_, '_> {
                     cycle,
                     None,
                 )?;
+                refs.playhead_seconds = Some(playhead_seconds);
+                refs.snap = snap;
                 refs.capture_libraries(&text, studio.workspace.as_ref().unwrap(), None)?;
                 chat.enqueue(text, provider, model, plan, refs)?;
             }
@@ -306,6 +310,8 @@ impl App<'_, '_> {
                     cycle,
                     Some((&t.text, &t.refs)),
                 )?;
+                t.refs.playhead_seconds = prior.playhead_seconds;
+                t.refs.snap = prior.snap;
                 t.refs.capture_libraries(
                     &text,
                     studio.workspace.as_ref().unwrap(),
@@ -387,7 +393,13 @@ impl App<'_, '_> {
                         }
                     }
                     let changes = draft.changes(&self.config.studio.arrangement)?;
-                    if !changes.is_empty() || draft.structural_edit {
+                    if draft.media_edit
+                        || ((draft.structural_edit
+                            || draft.metadata_changed
+                            || !changes.is_empty())
+                            && crate::agent::fingerprint(&draft.base)
+                                != crate::agent::fingerprint(&draft.song))
+                    {
                         if draft.structural_edit {
                             let mut workspace = self
                                 .config
@@ -406,6 +418,7 @@ impl App<'_, '_> {
                                 workspace.save_structural_edit(&draft.song, draft.duration)?;
                             }
                             if draft.selection_changed {
+                                workspace.restored_track_selection = draft.selected_track.clone();
                                 workspace.restored_region_selection = Some(draft.selected.clone());
                             }
                             self.remember_transport(&mut workspace);
@@ -428,6 +441,9 @@ impl App<'_, '_> {
                         chat.history.turns[i].region_changes = groups;
                     }
                     if draft.selection_changed && !draft.structural_edit {
+                        if let Some(id) = &draft.selected_track {
+                            self.select_track_by_id_with_regions(id)?;
+                        }
                         let s = &mut self.config.studio;
                         s.selected_section = None;
                         s.set_region_selection(draft.selected.clone());

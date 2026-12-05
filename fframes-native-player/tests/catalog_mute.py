@@ -21,7 +21,7 @@ def run(exe, root):
     (song/"Samples").mkdir(parents=True)
     with wave.open(str(song/"Samples/kick.wav"),"wb") as wav:
         wav.setparams((1,2,8000,0,"NONE","not compressed"))
-        wav.writeframes(b"\x10\x00"*1000)
+        wav.writeframes((b"\x00\x20"*10+b"\x00\xe0"*10)*50)
     project = song/"Project.json"
     project.write_text(json.dumps({
         "version":1,"id":"mute-test","title":"Mute catalog test","duration_seconds":2,"master_gain_db":0,
@@ -29,7 +29,7 @@ def run(exe, root):
                   {"id":"offline","name":"Missing.wav","path":"Samples/missing.wav"}],
         "arrangement":{"tracks":[{"id":"track","name":"Kick","regions":[
             {"id":rid,"start":start,"duration":0.125,"sample":"asset"} for rid,start in [("hit",0),("untouched",1),("h3",0.25),("h4",0.5),("h5",0.75),("h6",1.25)]
-        ]}]}
+        ]},{"id":"dest","name":"Destination","regions":[]}]}
     }), encoding="utf-8")
     pack = root/"Pack"
     (pack/"Approved").mkdir(parents=True)
@@ -143,6 +143,74 @@ def run(exe, root):
         restored=json.loads(project.read_bytes())["arrangement"]["tracks"][0]["regions"]
         assert {r["id"]:r.get("mix",{}).get("muted",False) for r in restored} == dict.fromkeys(ids,False)
         print("Plan and Edit read the same six-hit edit, UI state, and scoped library records. Read-only turns left the song untouched. Edit muted one kick and one undo restored all six.")
+
+        # A second pass on a copy of the restored arrangement. Make the deliberately
+        # offline fixture asset available so the ordinary export command can render.
+        shutil.copy(song/"Samples/kick.wav", song/"Samples/missing.wav")
+        initial=json.loads(project.read_bytes())["arrangement"]
+        def pcm(label):
+            import subprocess as sp
+            out=root/(label+".wav")
+            sp.run([exe,"export",str(project),"audio","render","-o",str(out)],check=True,env=env,stdout=sp.DEVNULL)
+            # The renderer can write float or extensible WAV. Decode consistently.
+            return sp.check_output(["ffmpeg","-v","error","-i",str(out),"-ac","1","-ar","8000","-f","s16le","-"])
+        def peak(data, seconds):
+            import struct
+            i=int(seconds*8000)*2
+            return max(abs(v[0]) for v in struct.iter_unpack("<h",data[i:i+320]))
+        def playback(audible,silent):
+            if os.environ.get("FFRAMES_TEST_AUDIO_DEVICE")!="1":
+                return
+            call("set-mix-visualizer","true","--style","strings")
+            call("seek","0")
+            call("set-playing","true")
+            peak_seen=0
+            for _ in range(40):
+                levels=call("get-session-state")["mix_visualizer"]["track_peaks"]
+                peak_seen=max(peak_seen,levels.get(audible,0))
+                assert levels.get(silent,0)==0,levels
+                if peak_seen>.01: break
+                time.sleep(.04)
+            call("set-playing","false")
+            assert peak_seen>.01,(audible,peak_seen)
+        playback("track","dest")
+        original=pcm("before")
+        assert peak(original,.52)>100 and peak(original,1.52)<10
+        call("send-agent-message","--plan","Move the two kicks and mute the source track.")
+        group_plan=until(completed)
+        call("implement-agent-plan",group_plan["id"])
+        def group_staged():
+            if (root/"group-staged").exists(): return True
+            completed()
+        until(group_staged)
+        assert json.loads(project.read_bytes())["arrangement"]==initial
+        assert not call("get-session-state")["can_undo"]
+        (root/"group-finish").touch()
+        grouped=until(completed)
+        assert grouped["region_changes"]=={"hit":"Moved","h3":"Moved"}
+        assert call("get-agent-chat")["undo"]==grouped["id"]
+        positions=call("list-regions","--track-id","dest")["regions"]
+        assert {r["id"]:r["start"] for r in positions}=={"hit":1.5,"h3":1.75}
+        assert call("get-session-state")["tracks"][0]["state"]["muted"]
+        playback("dest","track")
+        moved=pcm("moved")
+        assert peak(moved,.52)<10 and peak(moved,1.52)>100 and peak(moved,1.77)>100
+        call("send-agent-message","Select the destination track")
+        until(completed)
+        st=call("get-session-state")
+        assert st["active_track_id"]=="dest" and set(st["selected_region_ids"])=={"hit","h3"}
+        assert call("get-agent-chat")["undo"]==grouped["id"]
+        call("undo-agent-turn",grouped["id"])
+        session_id=None
+        session_id=until(restored_session)
+        assert json.loads(project.read_bytes())["arrangement"]==initial
+        playback("track","dest")
+        assert not call("get-session-state")["can_undo"] and pcm("undo")==original
+        call("redo")
+        session_id=None
+        session_id=until(restored_session)
+        assert pcm("redo")==moved
+        print("Group move and track mute remained private until commit. One undo restored the arrangement and identical PCM. Redo reproduced the edited mix.")
     finally:
         if os.name=="nt" and player.poll() is None:
             subprocess.run(["taskkill","/PID",str(player.pid),"/T","/F"],check=False)

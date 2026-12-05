@@ -1,0 +1,270 @@
+//! Edits to the private turn draft. Only the window thread publishes it.
+use super::Draft;
+use crate::{
+    edit_history::ArrangementEdit,
+    region_inspector::{self, Property},
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+pub(super) fn schemas() -> Vec<Value> {
+    let tool = |name: &str, description: &str, properties: Value, required: Value| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}});
+    let id = json!({"type":"string","minLength":1});
+    let ids = json!({"type":"array","items":id,"uniqueItems":true});
+    let flag = json!({"type":"boolean"});
+    vec![
+        tool(
+            "set_track_state",
+            "Set explicit mute, solo or lock flags on one arrangement track. Omitted flags are unchanged.",
+            json!({"track_id":id,"muted":flag,"solo":flag,"locked":flag}),
+            json!(["track_id"]),
+        ),
+        tool(
+            "set_musical_grid",
+            "Set tempo, meter, or both. Supply bpm or both meter fields. Placements stay at their times in seconds.",
+            json!({"bpm":{"type":"number","minimum":1,"maximum":999},"numerator":{"type":"integer","minimum":1,"maximum":64},"denominator":{"enum":[1,2,4,8,16,32]}}),
+            json!([]),
+        ),
+        tool(
+            "rename_arrangement_section",
+            "Rename a musical arrangement section by ID.",
+            json!({"section_id":id,"name":id}),
+            json!(["section_id", "name"]),
+        ),
+        tool(
+            "move_section_boundary",
+            "Move the start of a musical section and the end of its preceding section, in seconds.",
+            json!({"section_id":id,"seconds":{"type":"number","minimum":0}}),
+            json!(["section_id", "seconds"]),
+        ),
+        tool(
+            "move_regions",
+            "Move explicit regions together. Supply the ID of one of them as anchor, its destination in seconds, and an optional signed track offset. Timing and row shifts clamp as in Arrange. Optional snap uses the division captured at Send.",
+            json!({"regions":ids,"anchor":id,"seconds":{"type":"number"},"track_shift":{"type":"integer"},"snap":flag}),
+            json!(["regions", "anchor", "seconds"]),
+        ),
+        tool(
+            "paste_at_playhead",
+            "Paste the private turn clipboard on its original tracks at the position captured at Send.",
+            json!({}),
+            json!([]),
+        ),
+        tool(
+            "select_track_regions",
+            "Activate a track and select its regions. An enabled Cycle at Send restricts selection to overlapping regions.",
+            json!({"track_id":id}),
+            json!(["track_id"]),
+        ),
+        tool(
+            "select_regions",
+            "Replace Arrange selection with exact region IDs. An empty array clears the selection. Selection alone adds no undo.",
+            json!({"regions":ids}),
+            json!(["regions"]),
+        ),
+        tool(
+            "apply_region_inspector_row",
+            "Apply a native inspector action including effect parameters, addition, order and removal. Use the index and label returned by get_region_properties for these exact IDs. For source replacement use the Sample key row with a registered project sample name.",
+            json!({"regions":ids,"index":{"type":"integer","minimum":0},"label":id,"value":{"type":"string"}}),
+            json!(["regions", "index", "label"]),
+        ),
+    ]
+}
+
+impl Draft {
+    pub(super) fn arrangement_edit(
+        &mut self,
+        name: &str,
+        a: &Value,
+        ids: &BTreeSet<String>,
+    ) -> Result<Option<Value>, String> {
+        let text = |k: &str| a[k].as_str().ok_or_else(|| format!("Expected {k}"));
+        let number = |k: &str| {
+            a[k].as_f64()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("Expected finite {k}"))
+        };
+        let flag = |k: &str| {
+            a.get(k)
+                .map(|v| v.as_bool().ok_or_else(|| format!("Expected boolean {k}")))
+                .transpose()
+        };
+        let result = match name {
+            "set_track_state" => {
+                let id = text("track_id")?;
+                let (m, s, l) = (flag("muted")?, flag("solo")?, flag("locked")?);
+                if (m, s, l) == (None, None, None) {
+                    return Err("Specify muted, solo, or locked".into());
+                }
+                let track = self
+                    .song
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or("Unknown track")?;
+                let old = track.state;
+                track.state = fframes::SampleTrackState {
+                    muted: m.unwrap_or(old.muted),
+                    solo: s.unwrap_or(old.solo),
+                    locked: l.unwrap_or(old.locked),
+                };
+                self.metadata_changed |= old != track.state;
+                json!({"track_id":id,"state":track.state,"changed":old!=track.state})
+            }
+            "set_musical_grid" => {
+                let mut g = self.song.music.unwrap_or_default();
+                if let Some(b) = a.get("bpm") {
+                    g.bpm = b.as_f64().ok_or("Expected BPM")?
+                }
+                match (a.get("numerator"), a.get("denominator")) {
+                    (Some(n), Some(d)) => {
+                        g.numerator =
+                            serde_json::from_value(n.clone()).map_err(|_| "Invalid numerator")?;
+                        g.denominator =
+                            serde_json::from_value(d.clone()).map_err(|_| "Invalid denominator")?;
+                    }
+                    (None, None) if a.get("bpm").is_some() => (),
+                    _ => return Err("Specify tempo or both meter fields".into()),
+                }
+                g.validate()?;
+                self.metadata_changed |= self.song.music != Some(g);
+                self.song.music = Some(g);
+                json!(g)
+            }
+            "rename_arrangement_section" | "move_section_boundary" => {
+                let id = text("section_id")?;
+                let (kind, value) = if name == "rename_arrangement_section" {
+                    ("section", text("name")?.to_owned())
+                } else {
+                    ("boundary", number("seconds")?.to_string())
+                };
+                let mut next = self.song.clone();
+                let old = ArrangementEdit::apply_metadata(&mut next, kind, id, &value)?;
+                next.validate()?;
+                if next
+                    .sections
+                    .last()
+                    .is_some_and(|s| s.start >= self.duration)
+                {
+                    return Err("Boundary outside song".into());
+                }
+                self.metadata_changed |= old != value;
+                self.song = next;
+                json!({"sections":self.song.sections})
+            }
+            "select_track_regions" => {
+                let id = text("track_id")?;
+                let t = self
+                    .song
+                    .tracks
+                    .iter()
+                    .find(|t| t.id == id)
+                    .ok_or("Unknown track")?;
+                let cycle = self.cycle.as_ref().filter(|_| self.cycle_enabled);
+                self.selected = t
+                    .regions
+                    .iter()
+                    .filter(|r| {
+                        cycle.is_none_or(|c| r.start < c.end && r.start + r.duration > c.start)
+                    })
+                    .map(|r| r.id.clone())
+                    .collect();
+                self.selected_track = Some(id.into());
+                self.selection_changed = true;
+                json!({"track_id":id,"selected_region_ids":self.selected})
+            }
+            "select_regions" | "move_regions" | "apply_region_inspector_row" => {
+                let regions: Vec<_> = self
+                    .song
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.regions)
+                    .filter(|r| ids.contains(&r.id))
+                    .collect();
+                if !a["regions"].is_array() || ids.len() != regions.len() {
+                    return Err("Expected known region IDs".into());
+                }
+                if name == "select_regions" {
+                    self.selected = ids.clone();
+                    self.selection_changed = true;
+                    json!({"selected_region_ids":ids})
+                } else if name == "move_regions" {
+                    let anchor = text("anchor")?;
+                    let from = regions
+                        .iter()
+                        .find(|r| r.id == anchor)
+                        .ok_or("Anchor must belong to group")?
+                        .start;
+                    let mut target = number("seconds")?;
+                    if flag("snap")?.unwrap_or(false)
+                        && from != target
+                        && let Some(grid) = self.song.music
+                    {
+                        target = grid.snap(target, self.snap);
+                    }
+                    let shift: isize =
+                        serde_json::from_value(a.get("track_shift").cloned().unwrap_or(json!(0)))
+                            .map_err(|_| "Invalid track_shift")?;
+                    let shift = self.song.track_shift(ids, shift);
+                    if self.song.selection_locked(ids, shift) {
+                        return Err("Move includes a locked track".into());
+                    }
+                    let moves =
+                        self.song
+                            .move_selected_across(ids, target - from, self.duration, shift);
+                    self.affected.extend(moves.iter().map(|p| p.id.clone()));
+                    json!({"positions":moves})
+                } else {
+                    if ids.is_empty() || self.song.selection_locked(ids, 0) {
+                        return Err("Select unlocked regions".into());
+                    }
+                    let sources: Vec<_> = self
+                        .media
+                        .as_ref()
+                        .map(|m| m.asset_names().into_values().map(str::to_owned).collect())
+                        .unwrap_or_default();
+                    let rows = region_inspector::rows(&regions, &sources, false);
+                    let i: usize = serde_json::from_value(a["index"].clone())
+                        .map_err(|_| "Expected row index")?;
+                    let label = text("label")?;
+                    let row = rows
+                        .get(i)
+                        .filter(|r| r.label == label)
+                        .ok_or("Inspector row changed; read properties again")?;
+                    let p = row.property.ok_or("Inspector heading")?;
+                    let value = a
+                        .get("value")
+                        .map(|v| v.as_str().ok_or("Expected text value"))
+                        .transpose()?
+                        .unwrap_or("");
+                    if p == Property::ChooseSource {
+                        return Err("Use the Sample key row to choose a project sample".into());
+                    }
+                    if p == Property::Source
+                        && !self
+                            .media
+                            .as_ref()
+                            .ok_or("Open a project")?
+                            .source_available(value)?
+                    {
+                        return Err("Unknown or unavailable project sample".into());
+                    }
+                    let mut next = self.song.clone();
+                    for r in next
+                        .tracks
+                        .iter_mut()
+                        .flat_map(|t| &mut t.regions)
+                        .filter(|r| ids.contains(&r.id))
+                    {
+                        p.apply(r, value, &row.value, self.duration)?;
+                    }
+                    next.validate()?;
+                    self.song = next;
+                    self.affected.extend(ids.iter().cloned());
+                    json!({"region_ids":ids})
+                }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(result))
+    }
+}

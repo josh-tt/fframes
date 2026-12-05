@@ -19,7 +19,7 @@ impl Default for MusicalGrid {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SnapDivision {
     #[default]
     Off,

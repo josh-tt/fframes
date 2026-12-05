@@ -35,6 +35,29 @@ async function main() {
     assert(r.captured_at_unix_ms > 0);
     return r.value;
   };
+  if (input.request.includes("Move the two kicks")) {
+    const move={regions:["hit","h3"],anchor:"hit",seconds:1.5,track_shift:1};
+    if(mode==="plan") {
+      for(const [name,args] of [["move_regions",move],["set_track_state",{track_id:"track",muted:true}]]){
+        assert(!tools.some(t=>t.name===name));assert((await call(name,args)).isError);
+      }
+    } else {
+      await get("move_regions",move);
+      await get("set_track_state",{track_id:"track",muted:true});
+      const rows=await get("list_regions",{track:"dest"});
+      assert.deepEqual(rows.map(r=>[r.region.id,r.region.start]),[["hit",1.5],["h3",1.75]]);
+      assert.equal((await get("get_song")).tracks[0].state.muted,true);
+      fs.writeFileSync(path.join(root,"group-staged"),"");
+      for(let n=0; !fs.existsSync(path.join(root,"group-finish")); n++){
+        assert(n<600);await wait(50);
+      }
+    }
+    console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Move the two kicks and mute the source track."}}));return;
+  }
+  if(input.request.startsWith("Select the destination")){
+    await get("select_track_regions",{track_id:"dest"});
+    console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Selected destination."}}));return;
+  }
   assert.equal((await get("get_song")).project.id, "mute-test");
   const assets = await get("list_project_assets");
   assert.equal(assets.length, 2);

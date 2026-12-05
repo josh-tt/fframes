@@ -47,6 +47,7 @@ struct Revision {
 }
 #[derive(Debug)]
 pub struct Workspace {
+    pub(crate) restored_track_selection: Option<String>,
     pub(crate) restored_region_selection: Option<std::collections::BTreeSet<String>>,
     pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub(crate) resume_transport: Option<(f64, bool, Option<std::ops::Range<f64>>, bool)>,
@@ -186,6 +187,7 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            restored_track_selection: None,
             restored_region_selection: None,
             time_range_clipboard: None,
             resume_transport: None,
@@ -280,6 +282,7 @@ impl Workspace {
         self.matches = Default::default();
         self.detail = Default::default();
         self.processing = Default::default();
+        self.restored_track_selection = None;
         self.restored_region_selection = None;
         self.time_range_clipboard = None;
         self.resume_transport = None;

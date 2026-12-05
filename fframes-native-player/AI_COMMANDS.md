@@ -299,3 +299,5 @@ Future inline references should identify a library or folder, a region by stable
 `session search-regions-by-sample-name QUERY` searches sample display names in the arrangement (case-insensitive substring). It returns total, region mute counts and groups keyed by asset ID. Add `--asset-id ID --offset N` for ten placements in start-time order. Each includes a stable region ID for `reveal-region ID --locate`.
 
 Plan and Edit expose the same query as `search_regions_by_sample_name`. A displayed query is saved with the turn and rerun against the open arrangement in chat. Pass `show_in_chat=false` for intermediate lookups. Searching leaves selection, playback and undo unchanged.
+
+Agent Edit stages group moves, track flags, musical grid, arrangement section edits and region inspector actions in one undoable turn. Track selection uses the Cycle captured at Send. Selection alone adds no song undo. Paste at Playhead uses the captured position and the private turn clipboard. Plan can inspect these operations but cannot perform them.

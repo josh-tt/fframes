@@ -419,3 +419,134 @@ fn command_catalog_covers_the_compiled_native_commands() {
         "Update AGENT_TOOL_AUDIT.toml when native commands change"
     );
 }
+
+#[test]
+fn batch_two_edits_use_native_values_and_captured_transport() {
+    let mut d = Draft::new(song(), 8., false);
+    let call = |d: &mut Draft, n, a| d.call(n, &a).unwrap();
+    call(&mut d, "set_musical_grid", json!({"bpm":172.5}));
+    call(
+        &mut d,
+        "set_musical_grid",
+        json!({"numerator":7,"denominator":8}),
+    );
+    assert_eq!(
+        d.song.music.unwrap(),
+        fframes::MusicalGrid {
+            bpm: 172.5,
+            numerator: 7,
+            denominator: 8
+        }
+    );
+    let section = call(
+        &mut d,
+        "create_arrangement_section",
+        json!({"name":"A","start_seconds":2.0}),
+    )["section_id"]
+        .clone();
+    call(
+        &mut d,
+        "rename_arrangement_section",
+        json!({"section_id":section,"name":"B"}),
+    );
+    call(
+        &mut d,
+        "move_section_boundary",
+        json!({"section_id":section,"seconds":3.0}),
+    );
+    assert_eq!(
+        (&*d.song.sections[1].name, d.song.sections[1].start),
+        ("B", 3.)
+    );
+    for (prop, v) in [
+        ("voice", json!(true)),
+        ("ducking", json!(true)),
+        ("fade_curve", json!("linear")),
+    ] {
+        call(
+            &mut d,
+            "set_region_property",
+            json!({"regions":["s"],"property":prop,"value":v}),
+        );
+    }
+    for (label, v) in [
+        ("Depth dB", "-6"),
+        ("High-pass", ""),
+        ("Frequency Hz", "120"),
+    ] {
+        let rows = call(&mut d, "get_region_properties", json!({"regions":["s"]}));
+        let i = rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["label"] == label)
+            .unwrap()["index"]
+            .clone();
+        call(
+            &mut d,
+            "apply_region_inspector_row",
+            json!({"regions":["s"],"label":label,"index":i,"value":v}),
+        );
+    }
+    let mix = &d.song.tracks[0].regions[0].mix;
+    assert!(
+        mix.voice
+            && mix.fade_curve == fframes::FadeCurve::Linear
+            && mix.duck.unwrap().depth_db == -6.
+    );
+    assert!(matches!(
+        mix.effects[0],
+        fframes::Effect::Highpass { hz: 120., .. }
+    ));
+    d.cycle = Some(1.1..2.);
+    d.cycle_enabled = true;
+    call(&mut d, "select_track_regions", json!({"track_id":"d"}));
+    assert!(d.selected.contains("s"));
+    call(&mut d, "select_track_regions", json!({"track_id":"k"}));
+    assert!(d.selected.is_empty());
+    d.cycle_enabled = false;
+    call(&mut d, "select_track_regions", json!({"track_id":"k"}));
+    assert!(d.selected.contains("k1"));
+    call(&mut d, "copy_selected_regions", json!({}));
+    d.playhead_seconds = Some(2.75);
+    call(&mut d, "paste_at_playhead", json!({}));
+    assert_eq!(d.song.tracks[1].regions.last().unwrap().start, 2.75);
+    call(&mut d, "select_regions", json!({"regions":[]}));
+    assert!(d.selected.is_empty());
+    let old = d.song.sections[1].start;
+    assert!(
+        d.call(
+            "move_section_boundary",
+            &json!({"section_id":section,"seconds":8})
+        )
+        .is_err()
+    );
+    assert_eq!(d.song.sections[1].start, old);
+}
+
+#[test]
+fn batch_two_group_move_checks_both_tracks_and_stale_ids() {
+    for locked in [0, 1] {
+        let mut s = song();
+        s.tracks[locked].state.locked = true;
+        let mut draft = Draft::new(s.clone(), 8., false);
+        assert!(
+            draft
+                .call(
+                    "move_regions",
+                    &json!({"regions":["s"],"anchor":"s","seconds":3,"track_shift":1})
+                )
+                .is_err()
+        );
+        assert_eq!(fingerprint(&s), fingerprint(&draft.song));
+    }
+    let mut draft = Draft::new(song(), 8., false);
+    assert!(
+        draft
+            .call(
+                "move_regions",
+                &json!({"regions":["s","missing"],"anchor":"s","seconds":2})
+            )
+            .is_err()
+    );
+}

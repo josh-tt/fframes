@@ -12,6 +12,11 @@ pub struct Draft {
     clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub selected: BTreeSet<String>,
     pub cycle: Option<std::ops::Range<f64>>,
+    pub selected_track: Option<String>,
+    pub(super) snap: fframes::SnapDivision,
+    pub(super) playhead_seconds: Option<f64>,
+    pub(super) cycle_enabled: bool,
+    pub(crate) metadata_changed: bool,
     pub selection_changed: bool,
     pub base: SampleArrangement,
     pub song: SampleArrangement,
@@ -34,6 +39,11 @@ impl Draft {
             clipboard: None,
             selected: Default::default(),
             cycle: None,
+            selected_track: None,
+            snap: Default::default(),
+            playhead_seconds: None,
+            cycle_enabled: false,
+            metadata_changed: false,
             selection_changed: false,
             base: song.clone(),
             song,
@@ -117,6 +127,7 @@ impl Draft {
         v.push(tool("list_lanes","Read packed display lanes and clips. Filter by one-based lane, point at, or half-open start/end in seconds.",json!({"lane":{"type":"integer","minimum":1},"at":{"type":"number","minimum":0},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0}}),json!([])));
         v.push(tool("list_agent_turn_regions","Read exact changed region IDs and groups from a completed turn, including deleted IDs. Defaults to the most recent completed edit with changed regions.",json!({"turn_id":string}),json!([])));
         if !read_only {
+            v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
             v.push(tool("set_track_library_pool","Only for an explicit request to change a standing track assignment. Supply folders to replace the pool (empty clears it), OR inherit_song=true. Not needed to search, import, place a beat, or use a mention. Assignment applies after this turn commits.",json!({"track_id":string,"folders":{"type":"array","items":source},"inherit_song":{"type":"boolean"}}),json!(["track_id"])));
@@ -141,7 +152,7 @@ impl Draft {
                 json!({"regions":ids,"db":{"type":"number"}}),
                 json!(["regions", "db"]),
             ));
-            v.push(tool("set_region_property","Set an absolute property on existing regions by ID; preserves region count",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","start","duration","offset","fade_in","fade_out","muted","reverse"]},"value":{"type":["number","boolean"]}}),json!(["regions","property","value"])));
+            v.push(tool("set_region_property","Set an absolute region property by stable ID. Voice and ducking accept booleans. Fade curves are linear, equal_power, s_curve or exponential.",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","start","duration","offset","fade_in","fade_out","muted","reverse","voice","ducking","fade_curve"]},"value":{"type":["number","boolean","string"]}}),json!(["regions","property","value"])));
         }
         v
     }
@@ -190,7 +201,7 @@ impl Draft {
         }
         if name == "get_song" {
             return Ok(
-                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
+                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
         }
         if matches!(
@@ -260,6 +271,9 @@ impl Draft {
         result
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
+        if let Some(result) = self.arrangement_edit(name, a, ids)? {
+            return Ok(result);
+        }
         match name {
             "import_library_sample" => {
                 let m = self.media.as_mut().ok_or("Open a project")?;
@@ -399,7 +413,10 @@ impl Draft {
             }
             _ => (),
         }
-        if matches!(name, "copy_time_range" | "paste_time_range") {
+        if matches!(
+            name,
+            "copy_time_range" | "paste_time_range" | "paste_at_playhead"
+        ) {
             let pos = |bar: &str, sec: &str, inclusive_end: bool| -> Result<f64, String> {
                 match (a.get(bar), a.get(sec)) {
                     (Some(v), None) => {
@@ -427,7 +444,12 @@ impl Draft {
                 self.clipboard = Some(c);
                 return Ok(json!({"copied_regions":count}));
             }
-            let at = pos("destination_bar", "destination_seconds", false)?;
+            let at = if name == "paste_at_playhead" {
+                self.playhead_seconds
+                    .ok_or("No playhead captured for this message")?
+            } else {
+                pos("destination_bar", "destination_seconds", false)?
+            };
             let (ids, end) = self
                 .clipboard
                 .as_ref()
@@ -492,6 +514,9 @@ impl Draft {
                         r.mix.reverse = a["value"].as_bool().ok_or("Expected boolean")?;
                         continue;
                     }
+                    Some("voice") => Property::Voice,
+                    Some("ducking") => Property::Duck,
+                    Some("fade_curve") => Property::Curve,
                     Some("pan") => Property::Pan,
                     Some("rate") => Property::Rate,
                     Some("start") => Property::Start,
@@ -501,7 +526,14 @@ impl Draft {
                     Some("fade_out") => Property::FadeOut,
                     _ => return Err("Unknown property".into()),
                 };
-                p.apply(r, &a["value"].to_string(), "", self.duration)?;
+                let input = a["value"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| a["value"].to_string());
+                if input.is_empty() {
+                    return Err("Specify an explicit value".into());
+                }
+                p.apply(r, &input, "", self.duration)?;
             }
         } else {
             return Err("Unsupported tool".into());
@@ -583,7 +615,11 @@ impl Draft {
         if self.failed {
             return Err("Discarded draft after a rejected edit".into());
         }
-        if self.affected.is_empty() && !self.structural_edit && !self.selection_changed {
+        if self.affected.is_empty()
+            && !self.structural_edit
+            && !self.metadata_changed
+            && !self.selection_changed
+        {
             return Ok(vec![]);
         }
         if serde_json::to_vec(live).unwrap() != serde_json::to_vec(&self.base).unwrap() {

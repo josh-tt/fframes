@@ -65,6 +65,14 @@ impl MediaDraft {
             .map(|a| (a.id.as_str(), a.name.as_str()))
             .collect()
     }
+    pub fn source_available(&self, name: &str) -> Result<bool> {
+        let w = self.bound_workspace()?;
+        Ok(self
+            .staged
+            .iter()
+            .any(|(_, a, data)| a.name == name && matches!(data, AudioData::Preloaded(_)))
+            || matches!(w.song()?.media.get(name), Some(AudioData::Preloaded(_))))
+    }
     pub fn project_identity(&self) -> Value {
         json!({"id":self.doc.id,"title":self.doc.title})
     }
