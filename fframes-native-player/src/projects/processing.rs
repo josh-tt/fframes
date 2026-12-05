@@ -650,7 +650,51 @@ impl Workspace {
         let product = self.processing.product.as_ref().ok_or("No ready output")?;
         let current = self.song()?;
         let mut doc = current.doc.clone();
-        let before = self.revision()?;
+        let (new_asset, result) =
+            product.prepare_apply(key, action, &mut doc, |name| {
+                match current.media.get(name)? {
+                    fframes::AudioData::Preloaded(p) => Some(p.duration_in_seconds() as f64),
+                    _ => None,
+                }
+            })?;
+        let mut before = self.revision()?;
+        if new_asset.is_some() {
+            before.assets = Some(current.doc.assets.clone());
+        }
+        let song = self.current.as_mut().unwrap();
+        if let Some((a, path)) = new_asset {
+            let root = song.path.parent().unwrap();
+            let samples = root.join("Samples");
+            if samples.canonicalize().map_err(|e| e.to_string())? != samples {
+                return Err("Invalid project Samples folder".into());
+            }
+            let data = super::document::decode(&path)?;
+            let dest = root.join(&a.path);
+            super::document::copy_new(&path, &dest)?;
+            if let Err(e) = song.save(doc) {
+                let _ = std::fs::remove_file(dest);
+                return Err(e);
+            }
+            song.media.insert(a.name, data);
+        } else {
+            song.save(doc)?
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        self.reload = true;
+        Ok(result)
+    }
+}
+
+impl Product {
+    pub(super) fn prepare_apply(
+        &self,
+        key: &str,
+        action: Apply,
+        doc: &mut super::document::Document,
+        asset_duration: impl Fn(&str) -> Option<f64>,
+    ) -> Result<(Option<(super::document::Asset, PathBuf)>, Value)> {
+        let product = self;
         let mut additions = vec![];
         let mut new_asset = None;
         let output = match &action {
@@ -738,15 +782,13 @@ impl Workspace {
                         .iter()
                         .find(|a| &a.id == asset)
                         .ok_or("Unknown groove playback asset")?;
-                    let Some(fframes::AudioData::Preloaded(pcm)) = current.media.get(&a.name)
-                    else {
-                        return Err("Groove playback sample is offline".into());
-                    };
+                    let length =
+                        asset_duration(&a.name).ok_or("Groove playback sample is offline")?;
                     for h in hits {
                         place(
                             asset,
                             start + h.time,
-                            pcm.samples.len() as f64 / pcm.sample_rate as f64,
+                            length,
                             20. * h.strength.max(0.001).log10(),
                         )
                     }
@@ -756,33 +798,12 @@ impl Workspace {
             }
         }
         doc.validate()?;
-        let song = self.current.as_mut().unwrap();
-        if let Some((a, path)) = new_asset {
-            let root = song.path.parent().unwrap();
-            let samples = root.join("Samples");
-            if samples.canonicalize().map_err(|e| e.to_string())? != samples {
-                return Err("Invalid project Samples folder".into());
-            }
-            let data = super::document::decode(&path)?;
-            let dest = root.join(&a.path);
-            super::document::copy_new(&path, &dest)?;
-            if let Err(e) = song.save(doc) {
-                let _ = std::fs::remove_file(dest);
-                return Err(e);
-            }
-            song.media.insert(a.name, data);
-        } else {
-            song.save(doc)?
-        }
-        if !additions.is_empty() {
-            self.undo.push(before);
-            self.redo.clear();
-        }
-        self.reload = true;
-        Ok(json!({"asset":asset,"regions":additions,"job":key}))
+        Ok((
+            new_asset,
+            json!({"asset":asset,"regions":additions,"job":key}),
+        ))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

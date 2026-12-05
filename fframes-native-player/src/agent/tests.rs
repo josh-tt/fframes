@@ -85,6 +85,8 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "get_library_matches",
             "cancel_library_matches",
             "inspect_library_sample_detail",
+            "get_audio_processing",
+            "get_corpus_job",
         ]
     );
     assert!(d.call("adjust_region_gain", &a).is_err());

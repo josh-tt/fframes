@@ -1,0 +1,110 @@
+//! Background processing shares native workers; only Apply stages a song change.
+use super::Draft;
+use serde_json::{Value, json};
+pub(super) fn schemas(plan: bool) -> Vec<Value> {
+    let tool = |name: &str, description: &str, properties: Value, required: Value| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}});
+    let s = json!({"type":"string"});
+    let ix = json!({"type":"integer","minimum":0});
+    let n = json!({"type":"number"});
+    let strings = json!({"type":"array","items":s});
+    let id = json!({"id":s});
+    let need = json!(["id"]);
+    let mut v = vec![
+        tool(
+            "get_audio_processing",
+            "Read an Agent audio job in this open project by ID. Ready outputs can be auditioned in Sample Editor.",
+            id.clone(),
+            need.clone(),
+        ),
+        tool(
+            "get_corpus_job",
+            "Read an Agent corpus job in this open project. A completed fit returns a dataset handle.",
+            id.clone(),
+            need.clone(),
+        ),
+    ];
+    if plan {
+        return v;
+    }
+    let input = json!({"type":"object","description":"Choose one library ID/path, committed project asset ID, or committed region ID. Optional bounds are in seconds.","properties":{"library":s,"asset":s,"region":s,"slice":ix,"start":n,"end":n},"additionalProperties":false});
+    v.extend([
+        tool("run_audio_processing","Start a temporary Sample Editor job. Poll its ID. Outputs are zero-based. No song edit until apply_audio_processing.",json!({"track_id":s,"request":{"type":"object","properties":{"method":{"enum":["hpss","sines","transients","nmf","nmf_cross","audio_transport","nmf_filter","nmf_morph"]},"input":input,"other":input,"components":ix,"iterations":ix,"seed":ix,"interpolation":n,"event_threshold":n,"min_gap_seconds":n,"gains_db":{"type":"array","items":n}},"required":["method","input"],"additionalProperties":false}}),json!(["request"])),
+        tool("cancel_audio_processing","Cancel an unfinished audio job by ID.",id.clone(),need.clone()),
+        tool("audition_audio_processing","On request, play a ready output on the audition bus. Omit output to stop. Leaves the song and playhead alone.",json!({"id":s,"output":ix}),need.clone()),
+        tool("apply_audio_processing","On request stage a ready output for import, placement at start seconds, or replacement by region ID. Groove places activation hits using a project asset.",json!({"id":s,"request":{"type":"object","properties":{"action":{"enum":["import","place","replace","groove"]},"output":ix,"region":s,"track":s,"asset":s,"component":ix,"start":n},"required":["action"],"additionalProperties":false}}),json!(["id","request"])),
+        tool("run_corpus_operation","Start a library dataset or model job. Fit uses fully approved library ID/folder scopes and ordered feature names. Poll for the dataset handle before using it in another operation. Rows and columns are zero-based. No song edits.",json!({"track_id":s,"request":{"type":"object","properties":{"operation":{"enum":["fit","describe","rows","neighbors","filter","stats","buffer","fit_model","predict","model_rows"]},"name":s,"scopes":strings,"features":strings,"hits":{"type":"boolean"},"dataset":s,"offset":ix,"row":ix,"k":ix,"exact":{"type":"boolean"},"contains":s,"radius":n,"column":ix,"comparison":s,"value":n,"standardized":{"type":"boolean"},"flatten":s,"model_id":s,"vector":{"type":"array","items":n},"model":{"type":"object","properties":{"kind":{"enum":["kmeans","pca","classify","regress"]},"clusters":ix,"dimensions":ix,"labels":{"type":"object","additionalProperties":s},"values":{"type":"object","additionalProperties":n},"k":ix},"required":["kind"],"additionalProperties":false}},"required":["operation"],"additionalProperties":false}}),json!(["request"])),
+        tool("cancel_corpus_job","Request cancellation of an unfinished corpus operation.",id,need)
+    ]);
+    v
+}
+impl Draft {
+    pub(super) fn job_tool(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if !matches!(
+            name,
+            "get_audio_processing"
+                | "get_corpus_job"
+                | "run_audio_processing"
+                | "cancel_audio_processing"
+                | "audition_audio_processing"
+                | "apply_audio_processing"
+                | "run_corpus_operation"
+                | "cancel_corpus_job"
+        ) {
+            return Ok(None);
+        }
+        if self.plan && !matches!(name, "get_audio_processing" | "get_corpus_job") {
+            return Err("Plan is read-only".into());
+        }
+        let m = self.media.as_mut().ok_or("Open a project")?;
+        let id = || a["id"].as_str().ok_or("Missing job ID");
+        let track = a
+            .get("track_id")
+            .map(|v| {
+                v.as_str()
+                    .filter(|id| self.song.tracks.iter().any(|t| t.id == *id))
+                    .ok_or("Unknown track")
+            })
+            .transpose()?;
+        Ok(Some(match name {
+            "get_audio_processing" | "cancel_audio_processing" => {
+                m.audio_status(id()?, name.starts_with("cancel"))?
+            }
+            "get_corpus_job" | "cancel_corpus_job" => {
+                m.corpus_status(id()?, name.starts_with("cancel"))?
+            }
+            "run_audio_processing" => m.start_audio_job(
+                serde_json::from_value(a["request"].clone()).map_err(|e| e.to_string())?,
+                track,
+            )?,
+            "run_corpus_operation" => m.start_corpus_job(
+                serde_json::from_value(a["request"].clone()).map_err(|e| e.to_string())?,
+                track,
+            )?,
+            "audition_audio_processing" => m.preview_output(
+                id()?,
+                a.get("output")
+                    .map(|v| serde_json::from_value(v.clone()))
+                    .transpose()
+                    .map_err(|e| e.to_string())?,
+            )?,
+            _ => {
+                let v = m.apply_output(
+                    &mut self.song,
+                    &mut self.duration,
+                    id()?,
+                    serde_json::from_value(a["request"].clone()).map_err(|e| e.to_string())?,
+                )?;
+                self.media_edit = true;
+                self.structural_edit = true;
+                self.affected.extend(
+                    v["regions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r.as_str().map(str::to_owned)),
+                );
+                v
+            }
+        }))
+    }
+}

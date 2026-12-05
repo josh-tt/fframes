@@ -265,6 +265,74 @@ def run(exe, root):
         assert any("No alternative" in a for a in call("get-agent-chat")["history"]["turns"][-1]["activity"])
         assert doc()==before_failure
         print("Ranked follow-up used the exact second cited source. A track exclusion and repeated-hit Roll shared one undo. Redo restored identical IDs and PCM.")
+
+        # Work on a separate, reopened copy. Delay the corpus worker with a SQLite
+        # lock so the cancellation is deterministic even on very fast machines.
+        import sqlite3
+        original_project=project
+        original_bytes=project.read_bytes()
+        copied=root/"Processing copy"
+        shutil.copytree(song,copied)
+        project=copied/"Project.json"
+        copied_doc=doc()
+        copied_doc["id"]="processing-copy"
+        copied_doc["assets"].append({"id":"long","name":"Long.wav","path":"Samples/long.wav"})
+        with wave.open(str(copied/"Samples/long.wav"),"wb") as wav:
+            wav.setparams((1,2,8000,0,"NONE","not compressed"))
+            wav.writeframes((b"\x00\x20"*10+b"\x00\xe0"*10)*4000)
+        project.write_text(json.dumps(copied_doc))
+        call("open-project",str(project))
+        session_id=None
+        session_id=until(restored_session)
+        before=doc()
+        before_media=set((copied/"Samples").iterdir())
+        history=view()
+        db=sqlite3.connect(root/"Prefs/flucoma-corpus-v1.sqlite")
+        try:
+            db.execute("BEGIN EXCLUSIVE")
+            call("send-agent-message","Exercise sample and corpus workers")
+            def ready_to_unlock():
+                if (root/"unlock-corpus").exists(): return True
+                completed()
+            until(ready_to_unlock)
+        finally:
+            db.rollback()
+            db.close()
+        until(completed)
+        turn("Inspect the finished jobs",True)
+        call("set-media-tab","editor")
+        editor=call("get-project")["library_browser"]
+        assert editor["processing_state"]["result"]["outputs"]==["attack","body"]
+        assert editor["processing_input"]==editor["processing_state"]["input"]
+        turn("Preview attack and body")
+        assert view()["playhead_seconds"]==history["playhead_seconds"]
+        assert not view()["can_undo"] and doc()==before and set((copied/"Samples").iterdir())==before_media
+        applied=turn("Apply the body to the kick")
+        after=doc()
+        assert applied["affected"]==["hit"] and len(after["assets"])==len(before["assets"])+1
+        output=after["assets"][-1]
+        assert output["processing"]["output"]==1
+        rendered=(copied/output["path"]).read_bytes()
+        assert len(rendered)>44
+        call("undo-agent-turn",applied["id"])
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==before and not view()["can_undo"]
+        call("redo")
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==after and (copied/output["path"]).read_bytes()==rendered
+        call("open-project",str(project))
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==after and (copied/output["path"]).read_bytes()==rendered
+        project=original_project
+        call("open-project",str(project))
+        session_id=None
+        session_id=until(restored_session)
+        turn("Check foreign job IDs",True)
+        assert project.read_bytes()==original_bytes
+        print("Processing and corpus cancellation, failure and completion verified. Preview left the copy untouched. Apply, single undo, redo, reopen and foreign job checks passed.")
     finally:
         if os.name=="nt" and player.poll() is None:
             subprocess.run(["taskkill","/PID",str(player.pid),"/T","/F"],check=False)

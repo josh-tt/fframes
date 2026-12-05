@@ -233,6 +233,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-viewport [--scroll PX] [--search-focus BOOL]` | Scroll the Libraries tab or focus its search field. Read back through get-project.media_pane. |
 | `set-library-browser BOOL [--track ID] [--query TEXT]` | Open or close Libraries, choose a pool target, and search beneath the current location. Browsing and search are independent of pool assignments. |
 
+In chat, Edit can start these jobs. Open Sample Editor to audition the numbered outputs, or ask Edit to play one and stop it. Applying a specific output stages it with the turn's other edits for one Undo. Plan and Edit can inspect Agent job IDs from this open project across turns. A new job of the same kind supersedes the previous result. Corpus fits require fully approved folders. Chat can query or model datasets it fitted during this project session. The global dataset manager stays in Libraries.
+
 ## Capabilities behind the inspector
 
 Read `get-region-properties` after selecting regions. Use the returned **zero-based** row index, exact label, and an explicit value where supported. Duplicate labels occur across effect slots. Re-read rows after adding, removing, reordering or opening the source chooser. A heading has `actionable: false`. A displayed value of `Mixed` means the selected regions differ.

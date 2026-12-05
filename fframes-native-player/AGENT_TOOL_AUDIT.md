@@ -100,14 +100,14 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `run-audio-processing` | — | — | Missing | Add explicit background jobs with bounded inputs, provenance and ownership. Starting work consumes resources. |
-| `get-audio-processing` | — | — | Missing | Expose progress and results scoped to the requesting job. |
-| `cancel-audio-processing` | — | — | Missing | Allow cancellation by owned job ID. |
-| `audition-audio-processing` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
-| `apply-audio-processing` | — | — | Missing | Stage import or replacement of a completed result in the editing turn. |
-| `run-corpus-operation` | — | — | Missing | Add explicit background jobs with bounded inputs, provenance and ownership. Starting work consumes resources. |
-| `get-corpus-job` | — | — | Missing | Expose progress and results scoped to the requesting job. |
-| `cancel-corpus-job` | — | — | Missing | Allow cancellation by owned job ID. |
+| `run-audio-processing` | — | `run_audio_processing` | Available | Start a temporary Sample Editor job from committed project media, a region, or an approved library sample. |
+| `get-audio-processing` | `get_audio_processing` | `get_audio_processing` | Available | Inspect an Agent-started job in the open project. |
+| `cancel-audio-processing` | — | `cancel_audio_processing` | Available | Cancel an unfinished Agent audio job. |
+| `audition-audio-processing` | — | `audition_audio_processing` | Available | Play a ready output on request. Omit output to stop the preview. |
+| `apply-audio-processing` | — | `apply_audio_processing` | Available | Explicitly stage import, placement, replacement or groove in the turn undo step. |
+| `run-corpus-operation` | — | `run_corpus_operation` | Partial | Fit approved folders and query or model datasets fitted in this project session. Global listing and deletion stay in Libraries. |
+| `get-corpus-job` | `get_corpus_job` | `get_corpus_job` | Available | Read an Agent corpus job and its result by ID in the open project. |
+| `cancel-corpus-job` | — | `cancel_corpus_job` | Available | Cancel an unfinished Agent corpus job. |
 
 ## Tracks
 

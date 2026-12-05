@@ -51,6 +51,7 @@ pub struct Workspace {
     pub(crate) restored_region_selection: Option<std::collections::BTreeSet<String>>,
     pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub(crate) resume_transport: Option<(f64, bool, Option<std::ops::Range<f64>>, bool)>,
+    agent_jobs: agent_media::jobs::Access,
     pub(crate) processing: processing::Jobs,
     pub(crate) corpus: corpus::Jobs,
     pub(crate) detail: inspection::detail::Jobs,
@@ -191,6 +192,7 @@ impl Workspace {
             restored_region_selection: None,
             time_range_clipboard: None,
             resume_transport: None,
+            agent_jobs: Default::default(),
             processing: Default::default(),
             corpus: Default::default(),
             detail: Default::default(),
@@ -282,6 +284,8 @@ impl Workspace {
         self.matches = Default::default();
         self.detail = Default::default();
         self.processing = Default::default();
+        self.corpus = Default::default();
+        self.agent_jobs = Default::default();
         self.restored_track_selection = None;
         self.restored_region_selection = None;
         self.time_range_clipboard = None;

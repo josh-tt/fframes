@@ -127,6 +127,7 @@ impl Draft {
         v.push(tool("list_lanes","Read packed display lanes and clips. Filter by one-based lane, point at, or half-open start/end in seconds.",json!({"lane":{"type":"integer","minimum":1},"at":{"type":"number","minimum":0},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0}}),json!([])));
         v.push(tool("list_agent_turn_regions","Read exact changed region IDs and groups from a completed turn, including deleted IDs. Defaults to the most recent completed edit with changed regions.",json!({"turn_id":string}),json!([])));
         v.extend(super::library_tools::schemas(read_only));
+        v.extend(super::job_tools::schemas(read_only));
         if !read_only {
             v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
@@ -173,6 +174,11 @@ impl Draft {
                 .any(|lane| t.as_str() == Some(lane.id.as_str()))
         {
             return Err("Unknown track".into());
+        }
+        if name != "apply_audio_processing"
+            && let Some(result) = self.job_tool(name, a)?
+        {
+            return Ok(result);
         }
         if let Some(result) = self.library_read(name, a)? {
             return Ok(result);
@@ -291,6 +297,11 @@ impl Draft {
         result
     }
     fn edit(&mut self, name: &str, a: &Value, ids: &BTreeSet<String>) -> Result<Value, String> {
+        if name == "apply_audio_processing"
+            && let Some(result) = self.job_tool(name, a)?
+        {
+            return Ok(result);
+        }
         if let Some(result) = self.library_write(name, a)? {
             return Ok(result);
         }

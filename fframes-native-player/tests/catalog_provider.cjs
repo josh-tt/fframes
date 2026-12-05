@@ -40,6 +40,51 @@ async function main() {
   const source={library:pack,path:"Private/private.wav"};
   const approved={library:pack,path:"Approved"};
   const say=text=>console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));
+  const jobFile=path.join(root,"job-ids.json");
+  async function finished(name,id,status) {
+    for(let i=0;i<500;i++){const v=await get(name,{id});if(v.status===status)return v;
+      assert(["running","cancelling"].includes(v.status),JSON.stringify(v));await wait(30);}
+    throw Error("Job timed out");
+  }
+  if(input.request==="Exercise sample and corpus workers") {
+    const audio=request=>get("run_audio_processing",{request});
+    const corpus=request=>get("run_corpus_operation",{request});
+    const q={operation:"fit",name:"Kick test",scopes:[pack+"/Approved"],features:["duration_seconds"]};
+    const slow=await audio({method:"nmf",iterations:100,input:{asset:"long"}});
+    await get("cancel_audio_processing",{id:slow.id});await finished("get_audio_processing",slow.id,"cancelled");
+    const invalid=await audio({method:"audio_transport",input:{asset:"long",end:1},other:{asset:"asset"}});
+    assert.match((await finished("get_audio_processing",invalid.id,"failed")).error,/second sound/);
+    const a=await audio({method:"transients",input:{asset:"asset"}});
+    assert.deepEqual((await finished("get_audio_processing",a.id,"ready")).result.outputs,["attack","body"]);
+    const aborted=await corpus(q);
+    await get("cancel_corpus_job",{id:aborted.id});fs.writeFileSync(path.join(root,"unlock-corpus"),"");
+    await finished("get_corpus_job",aborted.id,"cancelled");
+    const bad=await corpus({...q,features:["unknown_feature"]});await finished("get_corpus_job",bad.id,"failed");
+    const fit=await corpus(q);const f=(await finished("get_corpus_job",fit.id,"complete")).result;
+    assert.equal(f.rows,2);
+    const rows=await corpus({operation:"rows",dataset:f.dataset});
+    assert.equal((await finished("get_corpus_job",rows.id,"complete")).result.rows.length,2);
+    fs.writeFileSync(jobFile,JSON.stringify({audio:a.id,corpus:rows.id}));say("Ready to audition.");return;
+  }
+  if(input.request==="Inspect the finished jobs" || input.request==="Check foreign job IDs") {
+    const jobs=JSON.parse(fs.readFileSync(jobFile));const foreign=input.request.includes("foreign");
+    for(const [name,id] of [["get_audio_processing",jobs.audio],["get_corpus_job",jobs.corpus]]) {
+      if(foreign)assert((await call(name,{id})).isError);else assert((await get(name,{id})).result);
+    }
+    assert(!tools.some(t=>t.name==="apply_audio_processing"));say("Checked.");return;
+  }
+  if(input.request==="Preview attack and body") {
+    const {audio:id}=JSON.parse(fs.readFileSync(jobFile));
+    for(const output of [0,1,null]) {
+      const r=await call("audition_audio_processing",output===null?{id}:{id,output});
+      if(r.isError && process.platform==="win32" && /Audio unavailable/.test(r.content[0].text))break;
+      assert(!r.isError,r.content[0].text);assert.equal(JSON.parse(r.content[0].text).last_audition_output,output);
+    }say("Previewed.");return;
+  }
+  if(input.request==="Apply the body to the kick") {
+    const {audio:id}=JSON.parse(fs.readFileSync(jobFile));const r=await get("apply_audio_processing",{id,request:{action:"replace",output:1,region:"hit"}});
+    assert.deepEqual(r.regions,["hit"]);say("Applied body.");return;
+  }
   if(input.request==="Assign the pack to the song"){
     await get("set_library_pool",{folders:[{library:pack,path:""}]});
     assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");say("Assigned.");return;

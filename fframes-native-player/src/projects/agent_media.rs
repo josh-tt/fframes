@@ -1,4 +1,5 @@
 //! Project-owned imports remain temporary until the complete chat edit commits.
+pub(super) mod jobs;
 mod library_operations;
 use super::{
     Shared, Workspace,
