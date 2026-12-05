@@ -514,6 +514,10 @@ function App() {
                       <Reply turn={t} running={t.status === "running"} text={t.answer} />
                     ))}
 
+                  {t.audio_previews?.map((id,i)=>s.audio_previews?.[id] && <div key={id} className="flex items-center gap-2 text-sm">
+                    <span className="text-muted-foreground">{s.audio_previews[id]}{t.audio_previews.length>1 && ` · Take ${i+1}`}</span>
+                    <Button variant="outline" size="xs" onClick={()=>send("show_audio_processing_result",{id})}>Show in Sample Editor</Button>
+                  </div>)}
                   {t.region_search && t.status==="complete" && <RegionSearch query={t.region_search}/>}
                   {t.region_list_from && <ReferencedRegions source={turns.find(v=>v.id===t.region_list_from)} undo={s.undo}/>}
                   {t.affected.length > 0 && <ChangedRegions turn={t} undo={s.undo}/>}

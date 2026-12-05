@@ -49,7 +49,11 @@ impl App<'_, '_> {
     }
     fn agent_state(&self) -> Value {
         let studio = &self.config.studio;
-        json!({"webview_ready":self.agent.ready,"history":self.agent.chat.as_ref().map(|c|&c.history),"error":self.agent.error,"undo":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().agent_undo().map(str::to_owned)),"tracks":studio.arrangement.tracks.iter().enumerate().map(|(i,t)|format!("A{} {}",i+1,t.name)).collect::<Vec<_>>()})
+        let previews = studio
+            .workspace
+            .as_ref()
+            .map(|w| w.lock().unwrap().processing.preview_labels());
+        json!({"audio_previews":previews,"webview_ready":self.agent.ready,"history":self.agent.chat.as_ref().map(|c|&c.history),"error":self.agent.error,"undo":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().agent_undo().map(str::to_owned)),"tracks":studio.arrangement.tracks.iter().enumerate().map(|(i,t)|format!("A{} {}",i+1,t.name)).collect::<Vec<_>>()})
     }
     pub(super) fn agent_command(&mut self, cmd: SessionCommand) -> Reply {
         use SessionCommand::*;
@@ -384,6 +388,7 @@ impl App<'_, '_> {
                     }
                     let mut draft = run.draft.lock().unwrap();
                     let turn = &mut chat.history.turns[i];
+                    turn.audio_previews = draft.audio_previews.clone();
                     turn.region_search = draft.region_search.clone();
                     for part in turn.answer.split("{{ref:").skip(1) {
                         if let Some((token, _)) = part.split_once("}}")
@@ -662,7 +667,9 @@ impl App<'_, '_> {
                     );
                     let result = if matches!(
                         c,
-                        SessionCommand::Seek { .. } | SessionCommand::RevealRegion { .. }
+                        SessionCommand::Seek { .. }
+                            | SessionCommand::RevealRegion { .. }
+                            | SessionCommand::ShowAudioProcessingResult { .. }
                     ) {
                         self.session_command(c)
                     } else {

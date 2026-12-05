@@ -3,11 +3,10 @@ use super::*;
 use crate::projects::{
     corpus::Operation,
     library::{included, under},
-    processing::{Apply, Request},
+    processing::Request,
 };
 #[derive(Debug, Default)]
 pub(in crate::projects) struct Access {
-    audio: Option<String>,
     corpus: Option<(String, Vec<Source>)>,
     datasets: BTreeMap<String, Vec<Source>>,
 }
@@ -17,7 +16,7 @@ impl Workspace {
         q: crate::projects::processing::plugins::Render,
     ) -> Result<Value> {
         let v = self.render_plugin(q)?;
-        self.agent_jobs.audio = v["id"].as_str().map(str::to_owned);
+        self.processing.agent_access = true;
         let b = if self.media_tab() == "editor" {
             self.browser.as_mut().unwrap()
         } else {
@@ -41,36 +40,28 @@ impl MediaDraft {
                 self.check_scope(track, &Source::parse(l)?)?;
             }
         }
-        let label = w.editor_source_label(&q.input)?;
-        let other = q.other.as_ref().map(|i| json!(i)).unwrap_or_default();
         let v = w.start_processing(q)?;
-        w.agent_jobs.audio = v["id"].as_str().map(str::to_owned);
-        let b = if w.media_tab() == "editor" {
-            w.browser.as_mut().unwrap()
-        } else {
-            w.saved_editor.get_or_insert_with(Default::default)
-        };
-        b.processing_open = true;
-        b.inspection = Value::Null;
-        b.processing_input = v["input"].clone();
-        b.processing_other = other;
-        b.source_label = label;
-        b.processing_state = v.clone();
-        b.scroll = 0.;
+        w.processing.agent_access = true;
         Ok(v)
     }
     pub fn render_plugin(&self, q: crate::projects::processing::plugins::Render) -> Result<Value> {
         let mut w = self.bound_workspace()?;
-        w.start_plugin_preview(q)
+        let v = w.render_plugin(q)?;
+        w.processing.agent_access = true;
+        Ok(v)
     }
     pub fn plugin_clip(&self, asset: &str) -> Result<Value> {
         self.bound_workspace()?.plugin_clip(asset)
     }
+    pub fn has_audio_job(&self, id: &str) -> bool {
+        self.bound_workspace()
+            .is_ok_and(|w| w.processing.granted(id))
+    }
     fn check_audio(w: &Workspace, id: &str) -> Result<()> {
-        if w.agent_jobs.audio.as_deref() != Some(id) {
+        if !w.processing.granted(id) {
             return Err("Unknown Agent audio job in this project".into());
         }
-        w.processing.verify(id)
+        Ok(())
     }
     pub fn audio_status(&self, id: &str, cancel: bool) -> Result<Value> {
         let w = self.bound_workspace()?;
@@ -78,14 +69,12 @@ impl MediaDraft {
         if cancel {
             w.processing.cancel(id)?;
         }
-        Ok(w.processing.info())
+        w.processing.status(id)
     }
     pub fn preview_output(&self, id: &str, output: Option<usize>) -> Result<Value> {
         let prefs = {
             let w = self.bound_workspace()?;
-            if w.processing.info()["previous_preview_id"] != id {
-                Self::check_audio(&w, id)?;
-            }
+            Self::check_audio(&w, id)?;
             w.prefs.clone()
         };
         crate::session::request_bound(
@@ -104,7 +93,7 @@ impl MediaDraft {
         song: &mut SampleArrangement,
         duration: &mut f64,
         id: &str,
-        a: Apply,
+        a: Value,
     ) -> Result<Value> {
         let mut doc = self.doc.clone();
         doc.arrangement = doc.translate(song, true)?;
@@ -112,7 +101,8 @@ impl MediaDraft {
         let (pending, patch, v) = {
             let w = self.bound_workspace()?;
             Self::check_audio(&w, id)?;
-            let p = w.processing.product.as_ref().ok_or("No ready output")?;
+            let p = w.processing.output(id)?;
+            let a = p.parse_apply(a)?;
             let (new, v) = p.prepare_apply(id, a, &mut doc, |name| {
                 let data = self
                     .staged

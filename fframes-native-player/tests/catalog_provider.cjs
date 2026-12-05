@@ -68,11 +68,17 @@ async function main() {
     notes[2]={...notes[2],pitch:72};
     const b=await render({from_job:a.id,notes});
     assert.deepEqual(b.result.recipe.notes,notes);assert.equal(a.result.recipe.clip_id,b.result.recipe.clip_id);
-    fs.writeFileSync(path.join(root,"take.json"),JSON.stringify(b));say("Preview ready.");return;
+    fs.writeFileSync(path.join(root,"take.json"),JSON.stringify({...b,earlier:a.id}));say("Preview ready.");return;
   }
   if(input.request==="Apply revised synth"){
     const b=JSON.parse(fs.readFileSync(path.join(root,"take.json")));
-    await get("apply_audio_processing",{id:b.id,request:{action:"place",output:0,track:"dest",start:0}});
+    const place={action:"place",track:"dest",start:0};
+    assert.equal((await get("get_audio_processing",{id:b.earlier})).result.recipe.notes[2].pitch,60);
+    assert((await call("apply_audio_processing",{id:"not-a-job",request:place})).isError);
+    assert((await call("apply_audio_processing",{id:b.earlier,request:{...place,output:99}})).isError);
+    await get("apply_audio_processing",{id:b.earlier,request:place});
+    await get("apply_audio_processing",{id:b.id,request:{...place,start:1}});
+
     say("Applied.");return;
   }
   if(input.request==="Exercise sample and corpus workers") {

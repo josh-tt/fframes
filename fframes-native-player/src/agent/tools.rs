@@ -23,8 +23,10 @@ pub struct Draft {
     pub affected: BTreeSet<String>,
     pub plan: bool,
     pub region_search: Option<String>,
+    pub audio_previews: Vec<String>,
     pub duration: f64,
     pub failed: bool,
+    rejected_applies: std::collections::BTreeMap<(String, String), String>,
     rejected_sections: std::collections::BTreeMap<String, String>,
     pub structural_edit: bool,
 }
@@ -51,7 +53,9 @@ impl Draft {
             duration,
             plan,
             region_search: None,
+            audio_previews: Vec::new(),
             failed: false,
+            rejected_applies: Default::default(),
             rejected_sections: Default::default(),
             structural_edit: false,
         }
@@ -178,6 +182,11 @@ impl Draft {
         if name != "apply_audio_processing"
             && let Some(result) = self.job_tool(name, a)?
         {
+            if matches!(name, "run_audio_processing" | "render_audio_plugin")
+                && let Some(id) = result["id"].as_str()
+            {
+                self.audio_previews.push(id.to_owned());
+            }
             return Ok(result);
         }
         if let Some(result) = self.library_read(name, a)? {
@@ -289,6 +298,26 @@ impl Draft {
                 }
                 Err(reason) => {
                     self.rejected_sections.insert(section, reason.clone());
+                }
+            }
+        } else if name == "apply_audio_processing" {
+            // Apply validates and stages privately before changing the draft.
+            // Resolve only a retry for this destination, never unrelated edits.
+            let q = &a["request"];
+            let target =
+                json!([q["action"], q["track"], q["region"], q["start"], q["asset"]]).to_string();
+            let job = a["id"].as_str().unwrap_or_default().to_owned();
+            match &result {
+                Ok(_) => {
+                    self.rejected_applies.remove(&(job, target.clone()));
+                    self.rejected_applies.remove(&(String::new(), target));
+                }
+                Err(reason) => {
+                    let known = self.media.as_ref().is_some_and(|m| m.has_audio_job(&job));
+                    self.rejected_applies.insert(
+                        (if known { job } else { String::new() }, target),
+                        reason.clone(),
+                    );
                 }
             }
         } else if result.is_err() {
@@ -623,6 +652,11 @@ impl Draft {
         if let Some((name, reason)) = self.rejected_sections.iter().next() {
             return Err(format!(
                 "Could not create arrangement section ‘{name}’. {reason}. Draft discarded."
+            ));
+        }
+        if let Some(reason) = self.rejected_applies.values().next() {
+            return Err(format!(
+                "An audio Apply was not completed: {reason}. Draft discarded."
             ));
         }
         if self.failed {

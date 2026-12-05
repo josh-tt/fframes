@@ -185,6 +185,10 @@ pub enum SessionCommand {
         id: String,
         request: String,
     },
+    /// Reveal this exact temporary audio result without playing or applying it.
+    ShowAudioProcessingResult {
+        id: String,
+    },
     SetAudioProcessingBrowser {
         #[arg(action=clap::ArgAction::Set)]
         open: bool,

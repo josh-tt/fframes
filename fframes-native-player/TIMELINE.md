@@ -291,3 +291,5 @@ Ask the Agent to show regions using a sample name. The region search groups curr
 Agent Edit stages group moves, track flags, musical grid, arrangement section edits and region inspector actions in one undoable turn. Track selection uses the Cycle captured at Send. Selection alone adds no song undo. Paste at Playhead uses the captured position and the private turn clipboard. Plan can inspect these operations but cannot perform them.
 
 Agent library matches retain ranked source identities in chat. Explicit song and track pool edits and Roll use the same inheritance, folder exclusions and replacement rules as the Libraries panel and track dice. One undo reverses a committed turn, including its staged imports.
+
+Chat previews leave the current panel alone. **Show in Sample Editor** invokes `show-audio-processing-result JOB`. Read `get-project` → `library_browser.processing_state.id` to verify which result is displayed. Opening a take does not start audition or move the playhead.

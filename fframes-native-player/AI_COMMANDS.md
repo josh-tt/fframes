@@ -205,13 +205,14 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
+| `show-audio-processing-result JOB` | Open this retained preview in Sample Editor without starting audio, applying it, or moving the playhead. |
 | `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Open Sample Editor with a library, project asset or region input, or return to the source browser. Read the active tab and retained sample_editor input through get-project. |
 | `list-audio-plugins [QUERY]` | Discover installed plug-in candidates in standard AU and VST3 folders. |
 | `inspect-audio-plugin PLUGIN` | Read plug-in identity, type, latency and normalized parameter keys. |
 | `get-plugin-clip ASSET` | Read the editable recipe and immutable patch reference for a rendered project asset. |
 | `render-audio-plugin JSON` | Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing JSON` | Start an offline [audio processing job](AUDIO_PROCESSING.md). Returns a job ID. |
-| `get-audio-processing [ID]` | Read progress, errors, channel handling, source bounds, output indices and NMF events. |
+| `get-audio-processing [ID]` | Read progress or a retained result by its original job ID, including output indices and source bounds. |
 | `cancel-audio-processing ID` | Cancel the pending job and discard its temporary outputs. |
 | `audition-audio-processing ID [OUTPUT]` | Audition one temporary output. Omit OUTPUT to stop. |
 | `apply-audio-processing ID JSON` | Explicitly import, place, replace or create groove regions. Arrangement writes check locks and create one undo step. |
@@ -309,3 +310,5 @@ Plan and Edit expose the same query as `search_regions_by_sample_name`. A displa
 Agent Edit stages group moves, track flags, musical grid, arrangement section edits and region inspector actions in one undoable turn. Track selection uses the Cycle captured at Send. Selection alone adds no song undo. Paste at Playhead uses the captured position and the private turn clipboard. Plan can inspect these operations but cannot perform them.
 
 Both Agent modes can start, poll and cancel ranked searches and inspect one source range or curve page without opening the drawer. For a library kick’s decay, use `inspect_library_sample_detail` with `request.channel` set to `pitch`, `confidence`, or `envelope` over the same source-time interval. The schema lists every supported channel. Match jobs belong to the turn. Cited results retain source identity in conversation history for follow-ups. Edit can explicitly change song or track pool rules, restore inheritance, set the Roll source and roll a whole track or specified regions. Edits in one successful turn share one undo and replay the saved replacements on redo.
+
+Chat previews leave the current panel alone. **Show in Sample Editor** invokes `show-audio-processing-result JOB`. Read `get-project` → `library_browser.processing_state.id` to verify which result is displayed. Opening a take does not start audition or move the playhead.

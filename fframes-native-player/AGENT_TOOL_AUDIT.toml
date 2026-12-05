@@ -184,7 +184,7 @@ edit = { tool = "run_audio_processing", args = { request = { method = "transient
 name = "get-audio-processing"
 domain = "audio_processing"
 disposition = "Available"
-note = "Inspect an Agent-started job in the open project."
+note = "Inspect the current or a retained Agent-accessible audio job by ID in the open project."
 both = { tool = "get_audio_processing", args = { id = "job" } }
 
 [[command]]
@@ -198,15 +198,21 @@ edit = { tool = "cancel_audio_processing", args = { id = "job" } }
 name = "audition-audio-processing"
 domain = "audio_processing"
 disposition = "Available"
-note = "Play a ready output on request. Omit output to stop the preview."
+note = "Play a ready output from a retained, authorized job. Omit output to stop the preview."
 edit = { tool = "audition_audio_processing", args = { id = "job", output = 0 } }
 
 [[command]]
 name = "apply-audio-processing"
 domain = "audio_processing"
 disposition = "Available"
-note = "Explicitly stage import, placement, replacement or groove in the turn undo step."
+note = "Stage a ready take by job ID in the turn undo step. Single-output takes default to output zero. Multi-output jobs require an index."
 edit = { tool = "apply_audio_processing", args = { id = "job", request = { action = "replace", output = 0, region = "hit" } } }
+
+[[command]]
+name = "show-audio-processing-result"
+domain = "workspace"
+disposition = "Keep out"
+note = "User-initiated navigation to a particular temporary result. Chat renders leave the editor alone."
 
 [[command]]
 name = "set-audio-processing-browser"

@@ -298,9 +298,9 @@ def run(exe, root):
         finally:
             db.rollback()
             db.close()
-        until(completed)
+        previews=until(completed)["audio_previews"]
         turn("Inspect the finished jobs",True)
-        call("set-media-tab","editor")
+        call("show-audio-processing-result",previews[-1])
         editor=call("get-project")["library_browser"]
         assert editor["processing_state"]["result"]["outputs"]==["attack","body"]
         assert editor["processing_input"]==editor["processing_state"]["input"]
@@ -333,10 +333,25 @@ def run(exe, root):
             (root/"plugins.json").write_text(json.dumps(dict(effect=candidate(eq),instrument=candidate(synth))))
             assert not call("inspect-audio-plugin",candidate(eq))["instrument"]
             assert call("inspect-audio-plugin",candidate(synth))["instrument"]
-            turn("Preview offline plug-ins")
-            assert doc()==after
-            call("set-media-tab","editor")
-            ready=call("get-project")["library_browser"]["processing_state"]
+            call("set-audio-processing-browser","true","--input",json.dumps({"asset":"asset"}))
+            def editor():
+                b=call("get-project")["library_browser"]
+                return {k:b[k] for k in ("scroll","processing_open","processing_input","processing_state","plugin_candidates","plugin_draft","plugin_info")}
+            before_editor=editor()
+            call("set-cycle-range","0","1","--enabled","true")
+            call("set-playing","true")
+            previews=turn("Preview offline plug-ins")["audio_previews"]
+            assert view()["playing"] and doc()==after and editor()==before_editor
+            assert len(previews)==3 and len(set(previews))==3
+            call("set-media-tab","project")
+            earlier=call("show-audio-processing-result",previews[1])
+            assert earlier["processing_state"]["id"]==previews[1]
+            assert earlier["processing_state"]["result"]["recipe"]["notes"][-1]["pitch"]==60
+            assert call("audition-audio-processing",previews[1],"0")["last_audition_output"]==0
+            call("audition-audio-processing",previews[1])
+            ready=call("show-audio-processing-result",previews[2])["processing_state"]
+            assert view()["playing"] and doc()==after
+            call("set-playing","false")
             assert [n["pitch"] for n in ready["result"]["recipe"]["notes"]]==[50,57,72]
             applied=turn("Apply revised synth")
             rendered_doc=doc()
@@ -344,7 +359,10 @@ def run(exe, root):
             clip=call("get-plugin-clip",a["id"])
             audio=(copied/a["path"]).read_bytes()
             patch=(copied/clip["patch"]).read_bytes()
-            assert len(audio)>100000 and len(patch)>0 and len(applied["affected"])==1
+            earlier=rendered_doc["assets"][-2]
+            assert earlier["processing"]["recipe"]["notes"][2]["pitch"]==60 and clip["recipe"]["notes"][2]["pitch"]==72
+            assert earlier["id"]!=a["id"] and len(rendered_doc["assets"])==len(after["assets"])+2
+            assert len(audio)>100000 and len(patch)>0 and len(applied["affected"])==2
             call("undo-agent-turn",applied["id"])
             session_id=None
             session_id=until(restored_session)

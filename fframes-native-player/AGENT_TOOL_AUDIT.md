@@ -106,10 +106,10 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-plugin-clip` | `get_plugin_clip` | `get_plugin_clip` | Available | Read the editable recipe and immutable patch reference for a rendered project asset. |
 | `render-audio-plugin` | — | `render_audio_plugin` | Available | Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing` | — | `run_audio_processing` | Available | Start a temporary Sample Editor job from committed project media, a region, or an approved library sample. |
-| `get-audio-processing` | `get_audio_processing` | `get_audio_processing` | Available | Inspect an Agent-started job in the open project. |
+| `get-audio-processing` | `get_audio_processing` | `get_audio_processing` | Available | Inspect the current or a retained Agent-accessible audio job by ID in the open project. |
 | `cancel-audio-processing` | — | `cancel_audio_processing` | Available | Cancel an unfinished Agent audio job. |
-| `audition-audio-processing` | — | `audition_audio_processing` | Available | Play a ready output on request. Omit output to stop the preview. |
-| `apply-audio-processing` | — | `apply_audio_processing` | Available | Explicitly stage import, placement, replacement or groove in the turn undo step. |
+| `audition-audio-processing` | — | `audition_audio_processing` | Available | Play a ready output from a retained, authorized job. Omit output to stop the preview. |
+| `apply-audio-processing` | — | `apply_audio_processing` | Available | Stage a ready take by job ID in the turn undo step. Single-output takes default to output zero. Multi-output jobs require an index. |
 
 ## Corpus
 
@@ -198,6 +198,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `set-roll-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
+| `show-audio-processing-result` | — | — | Keep out | User-initiated navigation to a particular temporary result. Chat renders leave the editor alone. |
 | `set-audio-processing-browser` | — | — | Keep out | Opening or closing a panel is host UI. Expose its underlying jobs separately. |
 | `set-corpus-browser` | — | — | Keep out | Opening or closing a panel is host UI. Expose its underlying jobs separately. |
 | `set-library-match-search` | — | — | Keep out | Use the search operation and result IDs without changing the visible results list. |

@@ -17,7 +17,7 @@ All eight use clients from the pinned FluCoMa C++ core. The app handles decoding
 
 ## Live requests
 
-Submit one JSON string to `run-audio-processing`. Read `get-audio-processing JOB` until ready, failed or cancelled. Audition with `audition-audio-processing JOB OUTPUT` or omit the output to stop. `cancel-audio-processing JOB` discards the pending result. Progress reports completed stages and channels. An in-flight upstream client call can finish before the worker stops. A newer accepted job or a project switch discards the previous temporary files.
+Submit one JSON string to `run-audio-processing`. Read `get-audio-processing JOB` until ready, failed or cancelled. Audition with `audition-audio-processing JOB OUTPUT` or omit the output to stop. `cancel-audio-processing JOB` discards the pending result. Progress reports completed stages and channels. An in-flight upstream client call can finish before the worker stops. Temporary outputs expire when evicted from the recent jobs or when the project closes.
 
 ```json
 {"method":"nmf","input":{"library":"LIBRARY_ID/break.wav"},"other":{"library":"LIBRARY_ID/snare.wav"},"components":3,"iterations":30,"seed":0,"gains_db":[-6,0,0]}
@@ -61,3 +61,7 @@ Pass `from_job` or `from_asset` to revise an existing recipe. Omitted fields ret
 This pass is offline. There is no piano roll, live insert, track automation, or plug-in vendor window. Parameter automation currently supports steps only.
 
 The opt-in native test `offline_plugins_from_sample_editor_controls` drives the picker, note and parameter editors, Render, Listen and Stop using AngleEQ and Absynth 6. Set `FFRAMES_PLUGIN_TEST_PROJECT` to a project containing a short audio sample. The test uses Save As to work on a temporary copy and needs an audio device. The Windows integration uses CHOWTapeModel and Magical 8bit Plug in the same render and Agent workflow.
+
+Render one take at a time. The current job and the eight most recent previous successful jobs can be inspected, auditioned and applied by their original IDs while this project remains open. Apply can omit the output index for a single-output take. A rejected Apply leaves the draft untouched and can be corrected at the same destination. An unresolved rejection still prevents committing a partial arrangement.
+
+Chat renders run in the background. Choose **Show in Sample Editor** beside a take in the reply to inspect that exact job, then **Listen** to audition it. Opening a result neither starts its audio nor changes the arrangement or transport.

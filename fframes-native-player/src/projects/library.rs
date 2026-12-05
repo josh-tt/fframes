@@ -413,6 +413,7 @@ impl Workspace {
         let processed = self.processing.poll();
         if let Some(b) = self.browser.as_mut()
             && (processed || self.processing.busy())
+            && b.processing_state["id"] == self.processing.state["id"]
         {
             b.processing_state = self.processing.info();
         }
@@ -937,7 +938,9 @@ impl Workspace {
             let mut b = self.saved_editor.take().unwrap_or_default();
             b.editor = true;
             b.processing_open = b.inspection.is_null() || b.processing_open;
-            b.processing_state = self.processing.info();
+            if let Some(id) = b.processing_state["id"].as_str() {
+                b.processing_state = self.processing.status(id).unwrap_or_default();
+            }
             self.browser = Some(b);
         }
         Ok(())

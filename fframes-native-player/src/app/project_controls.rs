@@ -491,6 +491,31 @@ impl App<'_, '_> {
                     return Ok(json!({"audition":w.match_audition}));
                 }
             }
+            ShowAudioProcessingResult { id } => {
+                let state = w.processing.status(&id)?;
+                if !matches!(state["status"].as_str(), Some("ready" | "running")) {
+                    return Err("This preview is no longer available".into());
+                }
+                w.select_editor()?;
+                let b = w.browser.as_mut().unwrap();
+                b.processing_open = true;
+                b.processing_input = state["input"].clone();
+                b.processing_other = serde_json::Value::Null;
+                b.plugin_info = serde_json::Value::Null;
+                b.plugin_draft = serde_json::Value::Null;
+                b.plugin_candidates = None;
+                b.inspection = serde_json::Value::Null;
+                b.source_label = state["result"]["plugin"]["name"]
+                    .as_str()
+                    .or(state["method"].as_str())
+                    .unwrap_or("Audio preview")
+                    .to_owned();
+                b.processing_state = state;
+                b.scroll = 0.;
+                self.config.studio.state.media_open = true;
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
+            }
             SetAudioProcessingBrowser { open, input, other } => {
                 let parse = |s: &str| {
                     serde_json::from_str::<crate::projects::processing::Input>(s)
@@ -508,10 +533,8 @@ impl App<'_, '_> {
                 }
                 let label = a.as_ref().map(|i| w.editor_source_label(i)).transpose()?;
                 w.select_editor()?;
-                let state = w.processing.info();
                 let b = w.browser.as_mut().unwrap();
                 b.processing_open = open;
-                b.processing_state = state;
                 if let Some(i) = a {
                     b.source_label = label.unwrap_or_default();
                     if b.inspection["source"] != json!(i.library)
@@ -559,7 +582,7 @@ impl App<'_, '_> {
             }
             GetAudioProcessing { id } => {
                 if let Some(i) = id {
-                    w.processing.verify(&i)?
+                    return w.processing.status(&i);
                 }
                 return Ok(w.processing.info());
             }
@@ -585,14 +608,14 @@ impl App<'_, '_> {
                     } else {
                         player.audition(None)
                     }
-                    w.processing.state["last_audition_output"] = json!(output);
                     self.needs_redraw = true;
-                    return Ok(w.processing.info());
+                    return w.processing.record_audition(&id, output);
                 }
             }
             ApplyAudioProcessing { id, request } => {
                 let action = serde_json::from_str(&request)
                     .map_err(|e| format!("Invalid apply action: {e}"))?;
+                let action = w.processing.output(&id)?.parse_apply(action)?;
                 let v = w.apply_audio(&id, action)?;
                 self.needs_redraw = true;
                 return Ok(v);
@@ -1297,10 +1320,10 @@ impl App<'_, '_> {
             ProcessAction(act, i) => {
                 let w = host.lock().unwrap();
                 let Some(b) = &w.browser else { return };
-                let id = w.processing.state["id"].as_str().unwrap_or("").to_string();
+                let id = b.processing_state["id"].as_str().unwrap_or("").to_string();
                 match act {
                     "previous" => Some(C::AuditionAudioProcessing {
-                        id: w.processing.info()["previous_preview_id"]
+                        id: b.processing_state["previous_preview_id"]
                             .as_str()
                             .unwrap_or("")
                             .to_owned(),

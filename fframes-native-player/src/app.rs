@@ -3332,6 +3332,8 @@ mod tests {
         let path = copy.path.clone();
         let mut workspace = Workspace::new(temp.path().join("prefs")).unwrap();
         workspace.open(copy).unwrap();
+        // This fixture drives controls directly, without the project-open event loop.
+        workspace.reload = false;
         workspace.select_editor().unwrap();
         let shared = std::sync::Arc::new(std::sync::Mutex::new(workspace));
         let audio = crate::audio::AudioOutput::new().unwrap();
@@ -3388,6 +3390,63 @@ mod tests {
             assert!(audio.audition_active());
             app.project_menu_action(ProcessAction("stop", 0));
             assert!(!audio.audition_active());
+            if is_synth {
+                let media =
+                    crate::projects::agent_media::MediaDraft::new(shared.clone(), vec![]).unwrap();
+                let before = {
+                    let mut w = shared.lock().unwrap();
+                    let b = w.browser.as_mut().unwrap();
+                    b.scroll = 139.;
+                    b.plugin_draft = serde_json::json!({"notes":[],"tail_seconds":2});
+                    serde_json::to_value(b).unwrap()
+                };
+                let result = media
+                    .render_plugin(
+                        serde_json::from_value(serde_json::json!({
+                            "from_job":job["id"],"tail_seconds":0.75
+                        }))
+                        .unwrap(),
+                    )
+                    .unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+                loop {
+                    let mut w = shared.lock().unwrap();
+                    w.finish_scans();
+                    assert_eq!(
+                        serde_json::to_value(w.browser.as_ref().unwrap()).unwrap(),
+                        before
+                    );
+                    if !w.processing.busy() {
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                    drop(w);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                // The editor was displaying the older take while chat rendered the revision.
+                app.project_menu_action(ProcessAction("play", 0));
+                let old_id = job["id"].as_str().unwrap();
+                assert_eq!(
+                    shared.lock().unwrap().processing.status(old_id).unwrap()["last_audition_output"],
+                    0
+                );
+                app.project_menu_action(ProcessAction("stop", 0));
+                let id = result["id"].as_str().unwrap().to_owned();
+                // Finish the inline text edit before explicitly switching previews.
+                app.config.studio.metadata_input = None;
+                app.session_command(crate::session::SessionCommand::ShowAudioProcessingResult {
+                    id: id.clone(),
+                })
+                .unwrap();
+                assert!(!audio.audition_active());
+                app.project_menu_action(ProcessAction("play", 0));
+                assert!(audio.audition_active());
+                assert_eq!(
+                    shared.lock().unwrap().processing.status(&id).unwrap()["last_audition_output"],
+                    0
+                );
+                app.project_menu_action(ProcessAction("stop", 0));
+            }
             assert_eq!(std::fs::read(&path).unwrap(), baseline);
         }
     }

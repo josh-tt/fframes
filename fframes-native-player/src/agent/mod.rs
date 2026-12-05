@@ -93,6 +93,8 @@ pub struct Turn {
     pub region_list_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region_search: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_previews: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub citations: BTreeMap<String, Citation>,
     #[serde(default)]
@@ -260,6 +262,7 @@ impl Chat {
         self.history.turns.push(Turn {
             region_list_from: None,
             region_search: None,
+            audio_previews: Vec::new(),
             citations: Default::default(),
             region_changes: Default::default(),
             started_at_ms: None,

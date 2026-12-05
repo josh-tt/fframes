@@ -537,7 +537,10 @@ fn execute(
 pub struct Jobs {
     pub state: Value,
     pub product: Option<Product>,
-    previous: Option<(String, Product)>,
+    // Keep project-local handles alive across consecutive renders; dropping entries
+    // also releases their temporary WAVs. Opening another project drops the cache.
+    ready: std::collections::VecDeque<(Value, Product, bool)>,
+    pub(crate) agent_access: bool,
     rx: Option<mpsc::Receiver<Result<Product>>>,
     stop: Arc<AtomicBool>,
     progress: Arc<AtomicUsize>,
@@ -555,10 +558,10 @@ impl Jobs {
         if self.state["id"] == key {
             self.product.as_ref()
         } else {
-            self.previous
-                .as_ref()
-                .filter(|(k, _)| k == key)
-                .map(|(_, p)| p)
+            self.ready
+                .iter()
+                .find(|(s, _, _)| s["id"] == key)
+                .map(|(_, p, _)| p)
         }
         .ok_or("Preview is unavailable".into())
     }
@@ -582,11 +585,12 @@ impl Jobs {
             })
             .map_err(|e| e.to_string())?;
         if let Some(old) = self.product.take() {
-            self.previous = Some((
-                self.state["id"].as_str().unwrap_or_default().to_owned(),
-                old,
-            ));
+            if self.ready.len() == 8 {
+                self.ready.pop_front();
+            }
+            self.ready.push_back((self.info(), old, self.agent_access));
         }
+        self.agent_access = false;
         self.rx = Some(rx);
         self.stop = stop;
         self.progress = prog;
@@ -596,11 +600,11 @@ impl Jobs {
     pub fn info(&self) -> Value {
         let mut v = self.state.clone();
         if !v.is_null() {
-            if let Some((id, old)) = &self.previous
+            if let Some((state, old, _)) = self.ready.back()
                 && old.meta["recipe"].is_object()
                 && v["method"] == "plugin"
             {
-                v["previous_preview_id"] = json!(id);
+                v["previous_preview_id"] = state["id"].clone();
             }
             v["progress_percent"] = json!(self.progress.load(Ordering::Relaxed));
             if self.busy() && self.stop.load(Ordering::Relaxed) {
@@ -608,6 +612,54 @@ impl Jobs {
             }
         }
         v
+    }
+    pub(crate) fn preview_labels(&self) -> std::collections::BTreeMap<String, String> {
+        self.ready
+            .iter()
+            .map(|(s, _, _)| s)
+            .chain(std::iter::once(&self.state))
+            .filter(|s| matches!(s["status"].as_str(), Some("ready" | "running")))
+            .filter_map(|s| {
+                Some((
+                    s["id"].as_str()?.to_owned(),
+                    s["result"]["plugin"]["name"]
+                        .as_str()
+                        .or(s["method"].as_str())?
+                        .to_owned(),
+                ))
+            })
+            .collect()
+    }
+    pub(crate) fn granted(&self, key: &str) -> bool {
+        (self.state["id"] == key && self.agent_access)
+            || self
+                .ready
+                .iter()
+                .any(|(s, _, grant)| s["id"] == key && *grant)
+    }
+    pub(crate) fn status(&self, key: &str) -> Result<Value> {
+        if self.state["id"] == key {
+            return Ok(self.info());
+        }
+        self.ready
+            .iter()
+            .find(|(s, _, _)| s["id"] == key)
+            .map(|(s, _, _)| s.clone())
+            .ok_or("Unknown or expired audio job in this project".into())
+    }
+    #[cfg(feature = "audio")]
+    pub(crate) fn record_audition(&mut self, key: &str, output: Option<usize>) -> Result<Value> {
+        if self.state["id"] == key {
+            self.state["last_audition_output"] = json!(output);
+            return Ok(self.info());
+        }
+        let (s, _, _) = self
+            .ready
+            .iter_mut()
+            .find(|(s, _, _)| s["id"] == key)
+            .ok_or("Unknown preview")?;
+        s["last_audition_output"] = json!(output);
+        Ok(s.clone())
     }
     pub fn verify(&self, key: &str) -> Result<()> {
         if self.state["id"] != key {
@@ -679,8 +731,7 @@ pub enum Apply {
 }
 impl Workspace {
     pub fn apply_audio(&mut self, key: &str, action: Apply) -> Result<Value> {
-        self.processing.verify(key)?;
-        let product = self.processing.product.as_ref().ok_or("No ready output")?;
+        let product = self.processing.output(key)?;
         let current = self.song()?;
         let mut doc = current.doc.clone();
         let (new_asset, result) =
@@ -733,6 +784,20 @@ impl Workspace {
 }
 
 impl Product {
+    pub(crate) fn parse_apply(&self, mut v: Value) -> Result<Apply> {
+        if matches!(v["action"].as_str(), Some("place" | "replace" | "import"))
+            && v.get("output").is_none()
+        {
+            if self.names.len() != 1 {
+                return Err(format!(
+                    "Choose an output index (0 through {})",
+                    self.names.len().saturating_sub(1)
+                ));
+            }
+            v["output"] = json!(0);
+        }
+        serde_json::from_value(v).map_err(|e| e.to_string())
+    }
     pub(super) fn prepare_apply(
         &self,
         key: &str,

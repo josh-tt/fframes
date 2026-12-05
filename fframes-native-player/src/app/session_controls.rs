@@ -140,6 +140,7 @@ impl App<'_, '_> {
             | GetLibraryPool { .. }
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
+            | ShowAudioProcessingResult { .. }
             | SetAudioProcessingBrowser { .. }
             | ListAudioPlugins { .. }
             | InspectAudioPlugin { .. }

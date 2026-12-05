@@ -481,3 +481,18 @@ test("reply and code copy buttons paste their exact text without the async clipb
     await expect(input).toHaveValue(expected);
   }
 });
+
+test("each Show in Sample Editor button opens its own retained render without auditioning", async ({page})=>{
+  await page.addInitScript(()=>{
+    window.calls=[];
+    window.ipc={postMessage:raw=>window.calls.push(JSON.parse(raw))};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  await page.evaluate(()=>window.agentState({audio_previews:{a:"Absynth 6",b:"Absynth 6"},history:{turns:[{id:"turn",status:"complete",provider:"codex",text:"Render",answer:"Ready",audio_previews:["a","b","expired"],activity:[],affected:[],refs:{}}]}}));
+  const buttons=page.getByRole("button",{name:"Show in Sample Editor"});
+  await expect(buttons).toHaveCount(2);
+  await buttons.nth(0).click();
+  await buttons.nth(1).click();
+  expect(await page.evaluate(()=>window.calls.filter(x=>x.command!=="get_agent_chat"))).toEqual([
+    {command:"show_audio_processing_result",id:"a"},{command:"show_audio_processing_result",id:"b"}]);
+});

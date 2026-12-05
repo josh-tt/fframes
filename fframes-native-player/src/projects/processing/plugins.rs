@@ -164,7 +164,10 @@ impl Workspace {
     }
     pub(crate) fn render_plugin(&mut self, r: Render) -> Result<Value> {
         if self.processing.busy() {
-            return Err("An audio job is running".into());
+            return Err(format!(
+                "Audio job {} is still running. Poll it before starting another render; completed takes remain available by ID.",
+                self.processing.state["id"]
+            ));
         }
         let mut patch = None;
         let mut previous = Value::Null;
