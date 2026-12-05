@@ -3318,6 +3318,80 @@ fn string_press_control(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "audio")]
+    #[test]
+    #[ignore = "requires installed plug-ins and a working audio output"]
+    fn offline_plugins_from_sample_editor_controls() {
+        use crate::projects::{MenuAction::ProcessAction, Workspace, document};
+        let fixture = std::env::var("FFRAMES_PLUGIN_TEST_PROJECT").unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let original = document::Loaded::open(std::path::Path::new(&fixture)).unwrap();
+        let copy = document::save_as(&original, &temp.path().join("Copy")).unwrap();
+        let source = copy.doc.assets[0].id.clone();
+        let baseline = std::fs::read(&copy.path).unwrap();
+        let path = copy.path.clone();
+        let mut workspace = Workspace::new(temp.path().join("prefs")).unwrap();
+        workspace.open(copy).unwrap();
+        workspace.select_editor().unwrap();
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(workspace));
+        let audio = crate::audio::AudioOutput::new().unwrap();
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.audition_output = Some(&audio);
+        app.config.studio.workspace = Some(shared.clone());
+        for (name, is_synth) in [("AngleEQ.component", false), ("Absynth 6.component", true)] {
+            shared
+                .lock()
+                .unwrap()
+                .browser
+                .as_mut()
+                .unwrap()
+                .processing_input = if is_synth {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!({"asset":source})
+            };
+            app.project_menu_action(ProcessAction("plugins", 0));
+            app.edit_metadata("plugin_search", "", name).unwrap();
+            let index = shared
+                .lock()
+                .unwrap()
+                .browser
+                .as_ref()
+                .unwrap()
+                .plugin_candidates
+                .as_ref()
+                .unwrap()
+                .iter()
+                .position(|p| p.ends_with(&format!("/{name}")))
+                .unwrap();
+            app.project_menu_action(ProcessAction("plugin_pick", index));
+            if is_synth {
+                app.project_menu_action(ProcessAction("plugin_note", 0));
+                app.edit_metadata("plugin_note", "0", "72 0 1 96 1")
+                    .unwrap();
+            } else {
+                app.edit_metadata("plugin_param", "high", "0.8").unwrap();
+            }
+            app.project_menu_action(ProcessAction("plugin_render", 0));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+            while !shared.lock().unwrap().processing.poll() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let job = shared.lock().unwrap().processing.info();
+            assert_eq!(job["status"], "ready", "{job}");
+            if is_synth {
+                assert_eq!(job["result"]["recipe"]["notes"][0]["pitch"], 72);
+            }
+            app.project_menu_action(ProcessAction("play", 0));
+            assert!(audio.audition_active());
+            app.project_menu_action(ProcessAction("stop", 0));
+            assert!(!audio.audition_active());
+            assert_eq!(std::fs::read(&path).unwrap(), baseline);
+        }
+    }
+
     #[test]
     fn modified_string_click_uses_existing_track_button() {
         use crate::controls::TrackButton;

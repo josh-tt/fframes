@@ -377,6 +377,33 @@ impl StudioLayout {
                 ProcessAction("plugins", 0),
                 "Choose offline plug-in…".into(),
             );
+            if let Some(outputs) = state["result"]["outputs"].as_array() {
+                row(ProcessAction("stop", 0), "Stop audition".into());
+                for (i, name) in outputs.iter().enumerate() {
+                    let name = name.as_str().unwrap_or("");
+                    row(ProcessAction("play", i), format!("Listen · {name}"));
+                    row(
+                        ProcessAction("import", i),
+                        format!("Add to Project Media · {name}"),
+                    );
+                    row(
+                        ProcessAction("place", i),
+                        format!("Place at playhead · {name}"),
+                    );
+                    if m.selection.len() == 1 {
+                        row(
+                            ProcessAction("replace", i),
+                            format!("Replace selected region · {name}"),
+                        );
+                        if state["result"]["events"].get(i).is_some() {
+                            row(
+                                ProcessAction("groove", i),
+                                format!("Play groove with selected sample · {name}"),
+                            );
+                        }
+                    }
+                }
+            }
             if b.processing_input["asset"].is_string() {
                 row(
                     ProcessAction("plugin_saved", 0),
@@ -469,33 +496,6 @@ impl StudioLayout {
                     ("custom", "Custom processing request…"),
                 ] {
                     row(ProcessAction(key, 0), label.into());
-                }
-            }
-            if let Some(outputs) = state["result"]["outputs"].as_array() {
-                row(ProcessAction("stop", 0), "Stop audition".into());
-                for (i, name) in outputs.iter().enumerate() {
-                    let name = name.as_str().unwrap_or("");
-                    row(ProcessAction("play", i), format!("Listen · {name}"));
-                    row(
-                        ProcessAction("import", i),
-                        format!("Add to Project Media · {name}"),
-                    );
-                    row(
-                        ProcessAction("place", i),
-                        format!("Place at playhead · {name}"),
-                    );
-                    if m.selection.len() == 1 {
-                        row(
-                            ProcessAction("replace", i),
-                            format!("Replace selected region · {name}"),
-                        );
-                        if state["result"]["events"].get(i).is_some() {
-                            row(
-                                ProcessAction("groove", i),
-                                format!("Play groove with selected sample · {name}"),
-                            );
-                        }
-                    }
                 }
             }
             return out;
