@@ -3395,6 +3395,10 @@ impl StudioLayout {
                 .set_stroke_width(2.);
             canvas.draw_rrect(RRect::new_rect_xy(r.with_inset((1., 1.)), 7., 7.), &p);
         }
+        ui.fill(
+            Rect::from_xywh(0., self.transport.bottom - 1., self.transport.width(), 1.),
+            LINE,
+        );
         if let Some((r, label)) = focus_tip.or(tip) {
             let w = font.measure_str(label, None).0 + 16.;
             let x = (r.center_x() - w / 2.).clamp(2., (self.timeline.right - w - 2.).max(2.));
@@ -3402,10 +3406,6 @@ impl StudioLayout {
             ui.round(t, TEXT, 8.);
             ui.text(label, x + 8., t.top + 15., 12., SURFACE, false);
         }
-        ui.fill(
-            Rect::from_xywh(0., self.transport.bottom - 1., self.transport.width(), 1.),
-            LINE,
-        );
     }
 
     fn draw_cached_timeline(
@@ -5081,6 +5081,47 @@ mod tests {
         assert_eq!(studio.adjacent_scene(at(51.), false), Some(at(50.)));
         assert_eq!(studio.adjacent_scene(at(50.), true), None);
         assert_eq!(studio.adjacent_scene(0., false), None);
+    }
+
+    #[test]
+    fn transport_divider_stays_behind_agent_tooltip() {
+        let controls = Controls::new();
+        let model = studio();
+        let layout = StudioLayout::new(1200., 720., 4, 1.6).unwrap();
+        let now = Instant::now();
+        let state = ControlsState {
+            toolbar_focus: Some(Control::AgentPane),
+            frame: 0,
+            duration_in_frames: 100,
+            fps: 30,
+            fullscreen: false,
+            motion: crate::motion::Motion::new(
+                crate::motion::Intent {
+                    studio: true,
+                    dock: false,
+                    playing: false,
+                    cycle_enabled: false,
+                    hovered: None,
+                    pressed: None,
+                },
+                crate::motion::Timing::DEFAULT,
+                now,
+            )
+            .sample(now),
+        };
+        let mut surface = surfaces::raster_n32_premul((1200, 720)).unwrap();
+        let ui = Ink::new(surface.canvas(), &controls);
+        layout.draw_transport(&ui, &controls, &state, &model);
+        let rect = layout
+            .panel_buttons(&model)
+            .find(|(c, _, _)| *c == Control::AgentPane)
+            .unwrap()
+            .2;
+        let x = rect.center_x() as i32;
+        let y = layout.transport.bottom as i32 - 1;
+        let pixels = surface.peek_pixels().unwrap();
+        assert_eq!(pixels.get_color((x, y)), TEXT);
+        assert_eq!(pixels.get_color((x + 50, y)), LINE);
     }
 
     #[test]
