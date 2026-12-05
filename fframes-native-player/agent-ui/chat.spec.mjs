@@ -376,12 +376,12 @@ test("changed regions disclose ten at a time and locate the selected hit", async
   await page.evaluate(()=>window.agentState({history:{turns:[{id:"k",status:"complete",provider:"codex",text:"edit kicks",answer:"Done",affected:window.rows.map(r=>r.id),activity:[],refs:{selected:[],tracks:{}}}]}}));
   const trigger=page.getByRole("button",{name:"Changed 23 regions"});
   await expect(trigger).toHaveAttribute("aria-expanded","false");await trigger.press("Enter");
-  const hits=page.getByRole("button",{name:/Kick 2 · Kick.wav/});
+  const hits=page.getByRole("link",{name:/Kick 2 · Kick.wav/});
   await expect(hits).toHaveCount(10);await expect(page.getByText("Added · 3")).toBeVisible();
   await expect(page.getByText("Muted · 20")).toBeVisible();await hits.first().press("Enter");
   expect(await page.evaluate(()=>window.calls.filter(c=>c.command==="reveal_region"))).toEqual([{command:"reveal_region",id:"kick0",locate:true}]);
   await page.getByRole("button",{name:"Show 10 more"}).click();await expect(hits).toHaveCount(20);
-  await page.getByRole("button",{name:"Show 3 more"}).click();await expect(page.getByRole("button",{name:"Region unavailable"})).toBeDisabled();
+  await page.getByRole("button",{name:"Show 3 more"}).click();await expect(page.getByText("Region unavailable")).toBeVisible();
   await trigger.click();await trigger.click();await expect(hits).toHaveCount(10);
 });
 
@@ -401,7 +401,7 @@ test("Targets only lists captured inputs, independently of changed regions",asyn
 });
 
 test("region-list reply expands original edit in Plan without an Implement action",async({page})=>{
-  await page.addInitScript(()=>{window.calls=[];window.ipc={postMessage:s=>{const c=JSON.parse(s);window.calls.push(c);if(c.command==="list_agent_turn_regions")queueMicrotask(()=>window.dispatchEvent(new CustomEvent("turn-regions",{detail:[c.turn,{rows:[{id:"kick",track:"Kick 2",sample:"Sine Kick.wav",available:true,group:"Added",start_seconds:284.564}]}]})))}}});
+  await page.addInitScript(()=>{window.calls=[];window.ipc={postMessage:s=>{const c=JSON.parse(s);window.calls.push(c);if(c.command==="list_agent_turn_regions")queueMicrotask(()=>window.dispatchEvent(new CustomEvent("turn-regions",{detail:[c.turn,{rows:[{id:"kick",track:"Kick 2",sample:"Sine Kick.wav",available:true,group:"Changed",start_seconds:284.564}]}]})))}}});
   await page.goto(pathToFileURL(resolve("bundle.html")).href);await page.waitForFunction(()=>typeof window.agentState==="function");
   await page.evaluate(()=>{const base={status:"complete",refs:{},activity:[],provider:"codex"};
     window.agentState({history:{turns:[{...base,id:"edit",text:"add kick",answer:"Added",affected:["kick"]},{...base,id:"show",text:"show the changed regions",plan:true,region_list_from:"edit",affected:[],answer:"Showing one region."}]}})});
@@ -409,6 +409,9 @@ test("region-list reply expands original edit in Plan without an Implement actio
   await expect(replies.first().getByRole("button",{name:"Changed 1 region"})).toHaveAttribute("aria-expanded","false");
   await expect(replies.last().getByRole("button",{name:"Changed 1 region"})).toHaveAttribute("aria-expanded","true");
   await expect(replies.last().getByRole("button",{name:"Implement"})).toHaveCount(0);
-  await replies.last().getByRole("button",{name:/Sine Kick.wav/}).click();
+  await expect(replies.last().getByText("Changed · 1")).toHaveCount(0);
+  const row=replies.last().getByRole("link",{name:/Sine Kick.wav/});
+  await expect(row.locator(':scope > [data-slot="trace-line"] > [data-slot="trace-title"] + [data-slot="trace-icon"] svg')).toHaveCount(1);
+  await row.click();
   expect(await page.evaluate(()=>window.calls.filter(c=>c.command==="list_agent_turn_regions"||c.command==="reveal_region"))).toEqual([{command:"list_agent_turn_regions",turn:"edit"},{command:"reveal_region",id:"kick",locate:true}]);
 });

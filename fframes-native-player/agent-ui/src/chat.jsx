@@ -12,6 +12,8 @@ import {
   ListTodo,
   Activity,
   Crosshair,
+  GlobeIcon,
+  ArrowUpRightIcon,
   Copy,
   Check,
 } from "lucide-react";
@@ -125,26 +127,27 @@ function ChangedRegions({turn, undo, defaultOpen=false}) {
   }
   let remaining=limit;
   return <Trace><TraceCollapsible open={open} onOpenChange={next=>{setOpen(next);setLimit(10);setResult(null)}}>
-    <TraceCollapsibleTrigger><TraceLine><TraceTitle>Changed {turn.affected.length} {turn.affected.length===1?"region":"regions"}</TraceTitle></TraceLine></TraceCollapsibleTrigger>
+    <TraceCollapsibleTrigger><TraceLine><TraceIcon><GlobeIcon/></TraceIcon><TraceTitle>Changed {turn.affected.length} {turn.affected.length===1?"region":"regions"}</TraceTitle></TraceLine></TraceCollapsibleTrigger>
     <TraceCollapsibleContent><Trace>
       {!result && <span>Loading regions…</span>}
       {result?.error && <span role="alert">{result.error}</span>}
       {[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([group,items])=>{
         const visible=items.sort((a,b)=>(a.start_seconds??Infinity)-(b.start_seconds??Infinity)).slice(0,remaining);
         remaining-=visible.length;
-        return visible.length>0 && <div key={group}>
-          <div className="text-xs font-medium text-muted-foreground">{group} · {items.length}</div>
+        return visible.length>0 && <React.Fragment key={group}>
+          {(groups.size>1 || group!=="Changed") && <TraceLine><TraceTitle>{group} · {items.length}</TraceTitle></TraceLine>}
           {visible.map(r=>{
             const ms=Math.round((r.start_seconds||0)*1000);
             const time=Math.floor(ms/60000)+":"+String(Math.floor(ms/1000)%60).padStart(2,"0")+"."+String(ms%1000).padStart(3,"0");
-            return <button key={r.id} type="button" disabled={!r.available}
-              className="block w-full min-w-0 rounded-sm text-left hover:bg-muted focus-visible:outline-ring disabled:opacity-50"
-              onClick={()=>send("reveal_region",{id:r.id,locate:true})}>
-              <TraceLine><TraceTitle className="min-w-0 truncate" title={r.available?r.track+" · "+r.sample:undefined}>{r.available?r.track+" · "+r.sample:"Region unavailable"}</TraceTitle>
-              {r.available && <span className="ml-auto shrink-0 text-xs tabular-nums">{time}</span>}</TraceLine>
-            </button>
+            if (!r.available) return <TraceLine key={r.id}><TraceTitle>Region unavailable</TraceTitle></TraceLine>;
+            const title=time+" · "+r.track+" · "+r.sample;
+            return <a key={r.id} href={"#region-"+encodeURIComponent(r.id)} title={title}
+              onClick={e=>{e.preventDefault();send("reveal_region",{id:r.id,locate:true})}}>
+              <TraceLine><TraceTitle>{title}<span className="sr-only"> (go to region)</span></TraceTitle>
+                <TraceIcon><ArrowUpRightIcon/></TraceIcon></TraceLine>
+            </a>
           })}
-        </div>
+        </React.Fragment>
       })}
       {limit<rows.length && <Button size="xs" variant="ghost" className="self-start" onClick={()=>setLimit(n=>n+10)}>Show {Math.min(10,rows.length-limit)} more</Button>}
     </Trace></TraceCollapsibleContent>
@@ -449,10 +452,10 @@ function App() {
               <Message>
                 <MessageContent className="gap-3">
                   <TurnTargets refs={t.refs}/>
-                  <small className="text-xs text-muted-foreground">
-                    {t.region_list_from ? "Arrange" : t.provider === "codex" ? "Codex" : "Claude"}
+                  {!t.region_list_from && <small className="text-xs text-muted-foreground">
+                    {t.provider === "codex" ? "Codex" : "Claude"}
                     {t.plan && !t.region_list_from ? " · Plan" : ""}{t.status !== "complete" && t.status !== "running" ? " · " + t.status : ""}
-                  </small>
+                  </small>}
                   {t.status === "failed" && (
                     <div role="alert">Turn failed. {t.activity.at(-1)}</div>
                   )}

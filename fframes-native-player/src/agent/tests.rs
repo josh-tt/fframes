@@ -339,6 +339,7 @@ fn region_list_followup_reuses_last_edit_only_for_a_standalone_request() {
     edit.affected = (0..6).map(|i| i.to_string()).collect();
     for text in [
         "show me the six changed regions",
+        "show me the sixchangedregions",
         "List the 6 changed regions.",
         "Could you show me the regions you changed?",
     ] {

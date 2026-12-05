@@ -110,43 +110,44 @@ fn region_list_source<'a>(message: &str, history: &'a [Turn]) -> Option<&'a Turn
         .trim()
         .trim_end_matches(['.', '?', '!'])
         .to_ascii_lowercase();
-    let words: Vec<_> = normalized.split_whitespace().collect();
-    let mut w = words.as_slice();
-    w = w.strip_prefix(&["please"]).unwrap_or(w);
+    // This small display grammar accepts the same words with missing spaces.
+    // Match the entire request so instructions after it still reach the provider.
+    let compact: String = normalized.split_whitespace().collect();
+    let mut w = compact.as_str();
+    w = w.strip_prefix("please").unwrap_or(w);
     w = w
-        .strip_prefix(&["can", "you"])
-        .or_else(|| w.strip_prefix(&["could", "you"]))
+        .strip_prefix("canyou")
+        .or_else(|| w.strip_prefix("couldyou"))
         .unwrap_or(w);
+    w = w.strip_prefix("show").or_else(|| w.strip_prefix("list"))?;
+    w = w.strip_prefix("me").unwrap_or(w);
     w = w
-        .strip_prefix(&["show"])
-        .or_else(|| w.strip_prefix(&["list"]))?;
-    w = w.strip_prefix(&["me"]).unwrap_or(w);
-    if matches!(w.first(), Some(&"the" | &"those" | &"these")) {
-        w = &w[1..];
-    }
-    w = w.strip_suffix(&["please"]).unwrap_or(w);
+        .strip_prefix("those")
+        .or_else(|| w.strip_prefix("these"))
+        .or_else(|| w.strip_prefix("the"))
+        .unwrap_or(w);
+    w = w.strip_suffix("please").unwrap_or(w);
     let count = w
-        .strip_suffix(&["changed", "regions"])
-        .or_else(|| w.strip_suffix(&["changed", "region"]))
-        .or_else(|| w.strip_suffix(&["regions", "you", "changed"]))?;
+        .strip_suffix("changedregions")
+        .or_else(|| w.strip_suffix("changedregion"))
+        .or_else(|| w.strip_suffix("regionsyouchanged"))?;
     let source = history
         .iter()
         .rev()
         .find(|t| t.status == "complete" && !t.affected.is_empty())?;
     match count {
-        [] => Some(source),
-        [word] => {
+        "" => Some(source),
+        word => {
             let n = word.parse::<usize>().ok().or_else(|| {
                 [
                     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
                     "ten", "eleven", "twelve",
                 ]
                 .iter()
-                .position(|s| s == word)
+                .position(|s| *s == word)
             })?;
             (n == source.affected.len()).then_some(source)
         }
-        _ => None,
     }
 }
 
