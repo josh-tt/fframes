@@ -158,10 +158,15 @@ test("stored plan, activity and undo retain their native actions", async ({
 
 test("narrow sidebar keeps short bubbles on one line and renders fenced code", async ({
   page,
-  context,
+  context, browserName,
 }) => {
   await page.setViewportSize({ width: 361, height: 620 });
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  if(browserName==="webkit") {
+    // Playwright WebKit cannot grant desktop clipboard permissions.
+    await page.addInitScript(()=>{let contents="";Object.defineProperty(navigator,"clipboard",{value:{
+      writeText:async value=>{contents=value},readText:async()=>contents
+    }});});
+  } else await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.addInitScript(() => {
     window.ipc = {
       postMessage: () =>
@@ -322,17 +327,21 @@ test("sample chips resolve tool identity, pin details and never audition on open
     window.calls=[];
     window.ipc={postMessage(raw){
       const c=JSON.parse(raw);window.calls.push(c);
-      if(c.action==="details") queueMicrotask(()=>window.dispatchEvent(new CustomEvent("citation-detail",{detail:[[c.turn,c.token],{library_name:"Pack Two",path:"Hits/Kick.wav",can_audition:true,library_available:true,project_path:"Samples/Kick.wav",duration_seconds:.125}]})));
+      if(c.action==="details") queueMicrotask(()=>window.dispatchEvent(new CustomEvent("citation-detail",{detail:[[c.turn,c.token],{library_name:"Pack Two",path:"Very long sample library folder name for tooltip coverage/Kick.wav",metadata:{audio_file_properties:{sample_rate_hz:44100,channels:2}},can_audition:true,library_available:true,project_path:"Samples/Kick.wav",duration_seconds:.125}]})));
     }};
   });
   await page.goto(pathToFileURL(resolve("bundle.html")).href);
   await page.waitForFunction(()=>typeof window.agentState==="function");
-  const a="1".repeat(32),b="2".repeat(32);
-  await page.evaluate(([a,b])=>window.agentState({history:{turns:[{id:"t",status:"complete",provider:"codex",text:"Compare kicks",answer:"Use {{ref:"+a+"}} or `{{ref:"+b+"}}`. Unknown.wav is plain text.",activity:[],affected:[],citations:{[a]:{label:"Kick.wav"},[b]:{label:"Kick.wav"}},refs:{selected:[],tracks:{}}}]}}),[a,b]);
+  const a="1".repeat(32),b="t9s2";
+  await page.evaluate(([a,b])=>window.agentState({history:{turns:[{id:"t",status:"complete",provider:"codex",text:"Compare kicks",answer:"Use {{ref:"+a+"}} or `{{ref:"+b+"}}`. Unknown.wav is plain text. {{ref:16be12b07604a13b1e9c70ba10f20}}",activity:[],affected:[],citations:{[a]:{label:"Kick.wav"},[b]:{label:"Kick.wav"}},refs:{selected:[],tracks:{}}}]}}),[a,b]);
   const chips=page.getByRole("button",{name:"Kick.wav",exact:true});await expect(chips).toHaveCount(2);
-  await chips.nth(1).hover();await expect(page.getByText("Pack Two / Hits/Kick.wav")).toBeVisible();
+  await chips.nth(1).hover();await expect(page.getByText("Pack Two / Very long sample library folder name for tooltip coverage")).toBeVisible();
   await chips.nth(1).click();await page.mouse.move(0,0);
-  await expect(page.getByText("0.125 s")).toBeVisible();
+  await expect(page.getByText("0.125 s · 44.1 kHz · Stereo")).toBeVisible();
+  await expect(page.getByText("Sample unavailable")).toBeVisible();
+  const path=page.getByText("Pack Two / Very long sample library folder name for tooltip coverage",{exact:true});
+  expect(await path.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+  await path.hover();await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText("Pack Two / Very long sample library folder name for tooltip coverage");
   expect(await page.evaluate(()=>window.calls.filter(x=>x.action&&x.action!=="details"))).toHaveLength(0);
   await page.getByRole("button",{name:"Audition sample"}).click();
   await page.getByRole("button",{name:"Used in Project"}).click();

@@ -259,6 +259,7 @@ impl Chat {
             );
         }
         let mut draft = Draft::new(song.clone(), duration, t.plan);
+        draft.citation_turn = i + 1;
         for previous in self.history.turns[..i]
             .iter()
             .rev()

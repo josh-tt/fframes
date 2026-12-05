@@ -293,6 +293,7 @@ fn tool_citations_keep_duplicate_names_and_asset_origins_distinct() {
     let k = token(&r["results"][0]);
     let j = token(&r["results"][1]);
     assert_ne!(k, j);
+    assert_eq!((&*k, &*j), ("t1s1", "t1s2"));
     assert_eq!(d.citations[&k].label, d.citations[&j].label);
     assert_eq!(d.citations[&j].source.as_ref().unwrap().library, "b");
     let mut asset = json!({"asset_id":"asset-b","name":"Kit Kick","origin":{"library":"b","path":"Kits/Kick.wav"}});

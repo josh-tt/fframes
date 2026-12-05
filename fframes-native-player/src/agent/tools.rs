@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub struct Draft {
+    pub(super) citation_turn: usize,
     pub citations: std::collections::BTreeMap<String, super::Citation>,
     pub(crate) media: Option<crate::projects::agent_media::MediaDraft>,
     pub(crate) media_edit: bool,
@@ -23,6 +24,7 @@ pub struct Draft {
 impl Draft {
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
         Self {
+            citation_turn: 1,
             citations: Default::default(),
             media: None,
             media_edit: false,

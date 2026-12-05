@@ -144,7 +144,7 @@ const replyComponents = {
   ...positionComponents,
   code({node,children,...props}) {
     const Code=defaultComponents.code;
-    if(typeof children==="string" && /^\{\{ref:[0-9a-f]{32}\}\}$/.test(children)) return <CitationText text={children} fallback={v=>v}/>;
+    if(typeof children==="string" && /^\{\{ref:[A-Za-z0-9_-]+\}\}$/.test(children)) return <CitationText text={children} fallback={v=>v}/>;
     return <Code node={node} {...props}>{children}</Code>;
   },
   pre({ node }) {

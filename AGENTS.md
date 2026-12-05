@@ -25,6 +25,8 @@ Before calling a control complete, exercise it in the UI and through the live se
 
 During pre-release development, replace renamed live commands and arguments outright. Update callers, help, tests, and documentation together. Do not add compatibility aliases unless the user requests them.
 
+For Agent sidebar UI, consult the official shadcn Base demo before implementing a pattern. Reuse the shared Rhea components in `ui-lab` and add custom interactions only where the editor needs them.
+
 ## Native preview input across platforms
 
 Keep transport, arrangement and view actions independent of their input bindings. When adding a shortcut or pointer gesture, check existing bindings for conflicts in the relevant context. Use Command on macOS and Ctrl on Windows/Linux for primary shortcuts, and label Option as Alt on Windows/Linux. Keep actions accessible with a mouse or keyboard when a gesture depends on trackpad support. Document the platform bindings in the native timeline guide and distinguish source-level support from testing on a device.

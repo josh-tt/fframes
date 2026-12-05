@@ -7,3 +7,9 @@ The [Base AI Elements recipes](https://ui.shadcn.com/docs/ai-elements/base/promp
 Rust still owns persisted turns, reference resolution, provider invocation, queue operations and undo. Streamdown renders replies with the existing restrictions on links and external resources. Fenced code uses the registry Code Block with numbered lines and copy. No AI SDK transport or hosted UI is required.
 
 Run npm ci, npm run build and npm test here after frontend edits. Commit bundle.html for offline native builds.
+
+For sidebar UI changes, check the official shadcn Base demo and its source first.
+Use the shared Rhea registry components and follow the demo layout. Sample cards
+follow the [inline citation demo](https://ui.shadcn.com/docs/ai-elements/base/inline-citation)
+and [tooltip demo](https://ui.shadcn.com/docs/components/base/tooltip), with
+click-to-pin and explicit audio actions specific to the editor.

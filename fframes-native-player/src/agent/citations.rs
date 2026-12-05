@@ -26,7 +26,15 @@ impl Draft {
             if source.is_none() && asset_id.is_none() {
                 return;
             }
-            let token = crate::projects::document::id();
+            // Short references are easy to reproduce. The lookup still binds the full source identity.
+            let mut sequence = d.citations.len() + 1;
+            let token = loop {
+                let key = format!("t{}s{}", d.citation_turn, sequence);
+                if !d.citations.contains_key(&key) {
+                    break key;
+                }
+                sequence += 1;
+            };
             d.citations.insert(
                 token.clone(),
                 Citation {
