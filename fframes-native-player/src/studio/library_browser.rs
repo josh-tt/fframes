@@ -71,7 +71,9 @@ impl StudioLayout {
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
         let height = if b.processing_open {
-            (22 + b.plugin_candidates.as_ref().map_or(0, Vec::len)
+            (22 + b.missing_take_plugins.len()
+                + usize::from(!b.missing_take_plugins.is_empty()) * 2
+                + b.plugin_candidates.as_ref().map_or(0, Vec::len)
                 + b.plugin_info["parameters"]
                     .as_object()
                     .map_or(0, |p| p.len())
@@ -350,6 +352,13 @@ impl StudioLayout {
                 }
                 y += 27.;
             };
+            if !b.missing_take_plugins.is_empty() {
+                row(PluginNotice, "Missing plug-ins for re-rendering".into());
+                for name in &b.missing_take_plugins {
+                    row(PluginNotice, name.clone());
+                }
+                row(PluginNotice, "This take can still play.".into());
+            }
             if state["previous_preview_id"].is_string() {
                 row(
                     ProcessAction("previous", 0),
@@ -1207,6 +1216,9 @@ impl StudioLayout {
                 );
             }
             match a {
+                PluginNotice => {
+                    ui.clipped_text(&label, r, r.center_y() + 4., 12., TEXT, false);
+                }
                 InspectGraph => {
                     ui.round(r, LINE, 3.);
                     let v = &b.inspection;

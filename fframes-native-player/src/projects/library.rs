@@ -833,6 +833,7 @@ pub struct Browser {
     pub source_label: String,
     pub processing_open: bool,
     pub processing_input: Value,
+    pub missing_take_plugins: Vec<String>,
     pub processing_other: Value,
     pub processing_state: Value,
     pub plugin_adding_effect: bool,

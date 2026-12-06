@@ -27,6 +27,7 @@ impl Workspace {
         b.plugin_candidates = None;
         b.processing_open = true;
         b.processing_state = v.clone();
+        b.missing_take_plugins.clear();
         b.processing_input = v["input"].clone();
         b.scroll = 0.;
         Ok(v)

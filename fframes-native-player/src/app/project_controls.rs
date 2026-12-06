@@ -499,6 +499,7 @@ impl App<'_, '_> {
                 w.select_editor()?;
                 let b = w.browser.as_mut().unwrap();
                 b.processing_open = true;
+                b.missing_take_plugins.clear();
                 b.processing_input = state["input"].clone();
                 b.processing_other = serde_json::Value::Null;
                 b.plugin_info = serde_json::Value::Null;
@@ -531,12 +532,18 @@ impl App<'_, '_> {
                     self.needs_redraw = true;
                     return Ok(self.library_browser_info(&w));
                 }
-                let label = a.as_ref().map(|i| w.editor_source_label(i)).transpose()?;
+                let source = a
+                    .as_ref()
+                    .map(|i| {
+                        w.editor_source_label(i)
+                            .map(|label| (label, w.missing_take_plugins(i)))
+                    })
+                    .transpose()?;
                 w.select_editor()?;
                 let b = w.browser.as_mut().unwrap();
                 b.processing_open = open;
                 if let Some(i) = a {
-                    b.source_label = label.unwrap_or_default();
+                    (b.source_label, b.missing_take_plugins) = source.unwrap();
                     if b.inspection["source"] != json!(i.library)
                         || b.inspection["start"] != json!(i.start)
                         || b.inspection["end"] != json!(i.end)
@@ -1777,7 +1784,7 @@ impl App<'_, '_> {
                 })
             }
             MatchBack => Some(C::SetLibraryMatchSearch { query: None }),
-            MatchLabel => None,
+            MatchLabel | PluginNotice => None,
             MatchPreset(_)
             | MatchToggle(_)
             | MatchPlay(_)

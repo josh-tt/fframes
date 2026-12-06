@@ -72,6 +72,68 @@ fn installed() -> BTreeMap<String, PathBuf> {
     out.insert("builtin/Reverb".into(), PathBuf::from("builtin/Reverb"));
     out
 }
+fn missing_stages(recipe: &Value, available: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut missing = Vec::new();
+    let mut check = |role: &str, stage: &Value| {
+        if let Some(key) = stage["plugin"].as_str()
+            && !available(key)
+        {
+            let file = key.rsplit('/').next().unwrap_or(key);
+            let label = if let Some(name) = file.strip_suffix(".component") {
+                format!("{name} (AU)")
+            } else if let Some(name) = file.strip_suffix(".vst3") {
+                format!("{name} (VST3)")
+            } else {
+                file.to_owned()
+            };
+            missing.push(format!("{role} · {label}"));
+        }
+    };
+    check(
+        if recipe["kind"] == "instrument" {
+            "Instrument"
+        } else {
+            "Source effect"
+        },
+        recipe,
+    );
+    for (index, stage) in recipe["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        check(&format!("Effect {}", index + 1), stage);
+    }
+    missing
+}
+
+impl Workspace {
+    pub(crate) fn missing_take_plugins(&self, input: &Input) -> Vec<String> {
+        let Some(doc) = self.song().ok().map(|s| &s.doc) else {
+            return vec![];
+        };
+        let asset = input.asset.as_ref().or_else(|| {
+            let region = input.region.as_ref()?;
+            doc.arrangement
+                .tracks
+                .iter()
+                .flat_map(|t| &t.regions)
+                .find(|r| &r.id == region)
+                .map(|r| &r.sample)
+        });
+        let Some(recipe) = asset
+            .and_then(|id| doc.assets.iter().find(|a| &a.id == id))
+            .and_then(|a| a.processing.as_ref()?.get("recipe"))
+            .filter(|r| r["plugin"].is_string())
+        else {
+            return vec![];
+        };
+        let inventory = installed();
+        missing_stages(recipe, |key| inventory.contains_key(key))
+    }
+}
+
 pub(crate) fn list(query: &str) -> Value {
     let q = query.to_lowercase();
     json!(
@@ -381,5 +443,34 @@ mod naming_tests {
         for invalid in ["", ".wav", "../lead", "Sub/Lead", "CON", "hat\nnoise"] {
             assert!(take_name(invalid).is_err(), "{invalid}");
         }
+    }
+}
+
+#[cfg(test)]
+mod availability_tests {
+    use super::*;
+
+    #[test]
+    fn missing_stages_reports_exact_format_and_chain_position() {
+        let recipe = json!({"kind":"instrument","plugin":"au-0/Absynth 6.component","effects":[
+            {"plugin":"builtin/Reverb"},{"plugin":"vst3-1/AngleEQ.vst3"}
+        ]});
+        let inventory = [
+            "vst3-1/Absynth 6.vst3",
+            "builtin/Reverb",
+            "au-0/AngleEQ.component",
+        ];
+        assert_eq!(
+            missing_stages(&recipe, |key| inventory.contains(&key)),
+            ["Instrument · Absynth 6 (AU)", "Effect 2 · AngleEQ (VST3)"]
+        );
+        assert!(missing_stages(&recipe, |_| true).is_empty());
+        assert_eq!(
+            missing_stages(
+                &json!({"kind":"effect","plugin":"au-0/AngleEQ.component"}),
+                |_| false
+            ),
+            ["Source effect · AngleEQ (AU)"]
+        );
     }
 }

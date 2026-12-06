@@ -553,6 +553,7 @@ pub(crate) enum MenuAction {
     MatchResult(usize),
     MatchPlay(&'static str),
     MatchLabel,
+    PluginNotice,
     StopListen,
     InheritSongPool,
     ClearLibraryPool,

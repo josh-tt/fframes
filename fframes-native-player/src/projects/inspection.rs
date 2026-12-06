@@ -110,6 +110,7 @@ impl Workspace {
         }
         b.processing_open = false;
         b.source_label = format!("Libraries › {}", s.path);
+        b.missing_take_plugins.clear();
         b.processing_input = json!({"library":s.spec(),"start":start,"end":end});
         b.inspection = v;
         super::note::annotate(&mut b.inspection["families"]);
