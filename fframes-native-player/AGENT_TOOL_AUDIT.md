@@ -69,21 +69,25 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder discovery grants no permission to import. |
-| `register-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
+| `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder suggestions follow the Libraries media tree. Discovery grants no permission to import. |
+| `register-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `list-libraries` | `list_libraries` | `list_libraries` | Available | Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths. |
-| `relocate-library` | — | — | Keep out | The user chooses a local folder to associate with an existing library ID. Changes local catalog access across projects. |
-| `remove-library` | — | — | Keep out | Explicit machine-local catalog management. Does not remove media files or change song pool assignments. |
-| `refresh-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
+| `relocate-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
+| `remove-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
+| `refresh-library` | — | `refresh_library` | Available | Explicit Edit request starts the same registered-library rescan as the UI. Read progress with list_libraries. No pool or project edits. |
 | `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details. |
 | `navigate-library-folder` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
 | `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
-| `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Read standing song or effective track pool. |
-| `set-library-pool` | — | `set_library_pool` | Available | Explicitly replace or clear song or track rules, or restore track inheritance. |
+| `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
+| `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
 | `search-library` | `search_library_samples` | `search_library_samples` | Partial | Search the approved song/track pool or explicitly mentioned source. Scope is narrower than arbitrary native browsing. |
+| `detect-metadata-sources` | `detect_metadata_sources` | `detect_metadata_sources` | Available | Discover compatible catalogs for a registered library without attaching them. |
+| `preview-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
+| `attach-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
+| `request-library-action` | — | `request_library_action` | Available | Request a user-mediated machine-local action. Read the outcome in list-libraries. |
 
 ## Analysis
 

@@ -288,6 +288,7 @@ fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
             Some(w.clone()),
         )?;
         if !w.lock().unwrap().needs_reload() {
+            w.lock().unwrap().shutdown_analysis();
             break;
         }
     }

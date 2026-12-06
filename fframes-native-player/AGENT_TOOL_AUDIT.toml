@@ -47,7 +47,7 @@ note = "The host resolves issued citation tokens. Keep reveal and audition gestu
 name = "search-agent-library-folders"
 domain = "library"
 disposition = "Available"
-note = "Folder discovery grants no permission to import."
+note = "Folder suggestions follow the Libraries media tree. Discovery grants no permission to import."
 both = { tool = "list_library_folders", args = { query = "Drums/" } }
 
 [[command]]
@@ -108,8 +108,9 @@ both = { tool = "get_song", args = {} }
 [[command]]
 name = "register-library"
 domain = "library"
-disposition = "Keep out"
-note = "Changing the machine-local catalog or starting a rescan should be an explicit library-management action."
+disposition = "Partial"
+note = "Edit requests the native picker, review or confirmation. Only the user can complete the dialog."
+edit = { tool = "request_library_action", args = { action = "register" } }
 
 [[command]]
 name = "roll-regions"
@@ -315,20 +316,23 @@ both = { tool = "get_library_sample_analysis", args = { source = { library = "pa
 [[command]]
 name = "relocate-library"
 domain = "library"
-disposition = "Keep out"
-note = "The user chooses a local folder to associate with an existing library ID. Changes local catalog access across projects."
+disposition = "Partial"
+note = "Edit requests the native picker, review or confirmation. Only the user can complete the dialog."
+edit = { tool = "request_library_action", args = { action = "locate", library_id = "pack" } }
 
 [[command]]
 name = "remove-library"
 domain = "library"
-disposition = "Keep out"
-note = "Explicit machine-local catalog management. Does not remove media files or change song pool assignments."
+disposition = "Partial"
+note = "Edit requests the native picker, review or confirmation. Only the user can complete the dialog."
+edit = { tool = "request_library_action", args = { action = "remove", library_id = "pack" } }
 
 [[command]]
 name = "refresh-library"
 domain = "library"
-disposition = "Keep out"
-note = "Changing the machine-local catalog or starting a rescan should be an explicit library-management action."
+disposition = "Available"
+note = "Explicit Edit request starts the same registered-library rescan as the UI. Read progress with list_libraries. No pool or project edits."
+edit = { tool = "refresh_library", args = { library_id = "pack" } }
 
 [[command]]
 name = "get-library-browser"
@@ -398,14 +402,14 @@ edit = { tool = "set_track_roll_source", args = { track_id = "track", source = "
 name = "get-library-pool"
 domain = "library"
 disposition = "Available"
-note = "Read standing song or effective track pool."
+note = "Diagnose empty or inherited pools, local approval and unavailable or unknown sources."
 both = { tool = "get_library_pool", args = { track_id = "track" } }
 
 [[command]]
 name = "set-library-pool"
 domain = "library"
 disposition = "Available"
-note = "Explicitly replace or clear song or track rules, or restore track inheritance."
+note = "Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments."
 edit = { tool = "set_library_pool", args = { track_id = "track", inherit_song = true } }
 
 [[command]]
@@ -413,7 +417,7 @@ name = "search-library"
 domain = "library"
 disposition = "Partial"
 note = "Search the approved song/track pool or explicitly mentioned source. Scope is narrower than arbitrary native browsing."
-both = { tool = "search_library_samples", args = { query = "kick", limit = 10 } }
+both = { tool = "search_library_samples", args = { query = "tag:kick tag:distorted", limit = 10 } }
 
 [[command]]
 name = "import-library-sample"
@@ -1058,3 +1062,31 @@ name = "paste_time_range"
 domain = "regions"
 note = "Paste the turn clipboard at explicit seconds or a bar without moving the playhead."
 edit = { tool = "paste_time_range", args = { destination_seconds = 4.0 } }
+
+[[command]]
+name = "detect-metadata-sources"
+domain = "library"
+disposition = "Available"
+note = "Discover compatible catalogs for a registered library without attaching them."
+both = { tool = "detect_metadata_sources", args = { library_id = "pack" } }
+
+[[command]]
+name = "preview-metadata-source"
+domain = "library"
+disposition = "Partial"
+note = "Edit requests the native picker, review or confirmation. Only the user can complete the dialog."
+edit = { tool = "request_library_action", args = { action = "metadata", library_id = "pack", source = "csv" } }
+
+[[command]]
+name = "attach-metadata-source"
+domain = "library"
+disposition = "Partial"
+note = "Edit requests the native picker, review or confirmation. Only the user can complete the dialog."
+edit = { tool = "request_library_action", args = { action = "metadata", library_id = "pack", source = "csv" } }
+
+[[command]]
+name = "request-library-action"
+domain = "library"
+disposition = "Available"
+note = "Request a user-mediated machine-local action. Read the outcome in list-libraries."
+edit = { tool = "request_library_action", args = { action = "register" } }

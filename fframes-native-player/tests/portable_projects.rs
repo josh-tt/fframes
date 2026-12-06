@@ -728,6 +728,47 @@ fn filtered_pool_and_browser_agree_after_cache_reopen() {
 }
 
 #[test]
+fn imported_pool_diagnosis_and_track_repair_preserve_song() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let song = tmp.path().join("Song");
+    let first = document::new_project(&song).unwrap();
+    let path = first.path.clone();
+    let mut w = Workspace::new(tmp.path().join("original-prefs")).unwrap();
+    w.open(first).unwrap();
+    let pack = tmp.path().join("Pack");
+    fs::create_dir(&pack).unwrap();
+    wave(&pack.join("kick.wav"), 20);
+    let old = Source {
+        library: w.register_library(&pack).unwrap(),
+        path: String::new(),
+    };
+    w.set_pool(None, Some(vec![old])).unwrap();
+    let track = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    drop(w);
+    let mut w = Workspace::new(tmp.path().join("other-prefs")).unwrap();
+    w.open(Loaded::open(&path).unwrap()).unwrap();
+    let before = w.pool_info(None, None).unwrap();
+    assert_eq!(before["approved"], false);
+    assert_eq!(before["scopes"][0]["status"], "unknown_library");
+    assert_eq!(w.pool_info(Some(&track), None).unwrap()["inherited"], true);
+    let local = Source {
+        library: w.register_library(&pack).unwrap(),
+        path: String::new(),
+    };
+    w.set_pool(Some(&track), Some(vec![local])).unwrap();
+    let repaired = w.pool_info(Some(&track), None).unwrap();
+    assert_eq!(repaired["approved"], true);
+    assert_eq!(repaired["scopes"][0]["status"], "online");
+    assert_eq!(w.pool_info(None, None).unwrap(), before);
+    fs::rename(&pack, tmp.path().join("Offline")).unwrap();
+    assert_eq!(
+        w.pool_info(Some(&track), None).unwrap()["scopes"][0]["status"],
+        "library_offline"
+    );
+}
+
+#[test]
 fn pool_checkbox_allows_other_approved_folders_to_be_offline() {
     use fframes_native_player::projects::library::Source;
     let tmp = tempfile::tempdir().unwrap();

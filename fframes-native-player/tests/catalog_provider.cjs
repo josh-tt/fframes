@@ -48,6 +48,19 @@ async function main() {
       assert(["running","cancelling"].includes(v.status),JSON.stringify(v));await wait(30);}
     throw Error("Job timed out");
   }
+  if(input.request==="Refresh the registered pack") {
+    assert.equal(mode,"edit");
+    const pool=await get("get_library_pool",{track_id:"dest"});
+    assert.equal(pool.empty,true);assert.equal(pool.inherited,true);
+    const start=await get("refresh_library",{library_id:pack});
+    assert.equal(start.library_id,pack);
+    for(let i=0;i<150;i++){
+      const scan=(await get("list_libraries",{})).scans[pack];
+      if(scan?.state==="ready"){say("Refreshed the pack.");return;}
+      assert.notEqual(scan?.state,"failed");await wait(50);
+    }
+    throw Error("Refresh did not finish");
+  }
   if(input.request==="Delete the selected regions") {
     assert.equal(mode,"edit");
     assert.deepEqual((await get("delete_selected_regions",{})).removed_region_ids,["hit","untouched"]);
@@ -238,6 +251,8 @@ async function main() {
   assert.equal((await get("get_track_roll_source",{track_id:"track"})).roll_source,"assigned-pool");
   assert((await get("get_region_properties",{regions:["hit","untouched"]})).rows.some(r=>r.label==="Start s" && r.value==="Mixed"));
   assert((await get("get_library_analysis_capabilities")).families.pitch);
+  assert.deepEqual(await get("detect_metadata_sources",{library_id:expected.library}),[]);
+  assert.equal(tools.some(t=>t.name==="request_library_action"),mode==="edit");
   const libs=await get("list_libraries");
   assert.equal(libs.libraries.find(l=>l.id===expected.library).indexed_files,3);
   const found=await get("search_library_samples",{query:"kick"});

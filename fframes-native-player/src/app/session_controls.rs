@@ -174,9 +174,13 @@ impl App<'_, '_> {
             | AuditionLibrarySample { .. }
             | SetRollMenu { .. }
             | RollRegions { .. }
+            | DetectMetadataSources { .. }
+            | PreviewMetadataSource { .. }
+            | AttachMetadataSource { .. }
             | RefreshLibrary { .. }
             | RemoveLibrary { .. }
             | RelocateLibrary { .. }
+            | RequestLibraryAction { .. }
             | RegisterLibrary { .. }
             | SetTrackRollSource { .. }
             | SetLibraryPool { .. }

@@ -292,12 +292,14 @@
     "combination": "All named filters must match. Remaining text matches the path or embedded tags. Bare A4 also matches measured pitch.",
     "numeric_ranges": "Inclusive low..high, ..high, low.., or an exact number. Time defaults to seconds and supports s or ms on each bound.",
     "filters": {
+      "tag": "Repeat tag:WORD to require every word in embedded metadata, independent of filename. Results include the matching field and value. Plain multiword searches also try this alongside the usual phrase search.",
       "note": "Measured whole-file nearest note. A4 means this octave, A means any octave.",
       "hit-note": "Measured nearest note in a default onset slice. Results identify the first matching zero-based slice index per file.",
       "duration": "File duration in seconds or ms.",
       "attack": "Measured whole-file time to peak.",
       "tail": "Measured time from peak to last -20 dB crossing.",
-      "bpm": "Numeric publisher BPM tag.",
+      "bpm": "Numeric BPM from embedded metadata or attached sources. Conflicting values retain their provenance.",
+      "pack": "Published pack name from an attached source. Use underscores for spaces, e.g. pack:Drill_Yard.",
       "key": "Publisher musical key, e.g. F minor or Fmin.",
       "estimated-key": "Experimental whole-file tonal estimate, e.g. Fmin.",
       "density": "Detected default onsets per second over the whole file."

@@ -3470,6 +3470,11 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             #[cfg(any(target_os = "macos", windows))]
             PlayerEvent::NativeMenu(id) => {
                 #[cfg(target_os = "macos")]
+                if id.0 == "project-quit" {
+                    _event_loop.exit();
+                    return;
+                }
+                #[cfg(target_os = "macos")]
                 if matches!(id.0.as_str(), "edit-copy" | "edit-paste") {
                     let copy = id.0 == "edit-copy";
                     let app = objc2_app_kit::NSApplication::sharedApplication(
@@ -3709,7 +3714,15 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // AppKit can terminate the process after this notification (e.g. Dock Quit)
+        // without returning control to the Rust main function.
+        if let Some(host) = &self.config.studio.workspace {
+            host.lock().unwrap().shutdown_analysis();
+        }
+    }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.present_library_request();
         #[cfg(any(target_os = "macos", windows))]
         if let Some(i) = self.config.studio.roll_menu.take() {
             self.show_track_header_popup(i);

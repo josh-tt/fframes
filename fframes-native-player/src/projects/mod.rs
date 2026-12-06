@@ -10,6 +10,7 @@ mod key_estimate;
 pub mod library;
 mod library_filters;
 pub mod matching;
+pub(crate) mod metadata_sources;
 pub(crate) mod note;
 pub(crate) mod processing;
 mod render_analysis;
@@ -48,6 +49,20 @@ struct Revision {
     arrangement: SampleArrangement,
     duration: f64,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryAction {
+    Register,
+    Locate,
+    Remove,
+    Metadata,
+}
+#[derive(Debug)]
+pub(crate) struct LibraryDialog {
+    pub action: LibraryAction,
+    pub library: Option<String>,
+    pub source: Option<String>,
+}
 #[derive(Debug)]
 pub struct Workspace {
     /// First queued turn carried through a successful Agent edit reload, in memory only.
@@ -62,10 +77,13 @@ pub struct Workspace {
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
     pub matches: matching::Jobs,
+    enrichment: metadata_sources::Store,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
     render_analysis: Option<render_analysis::Cache>,
     pub pending: library::Pending,
+    pub(crate) library_dialog: Option<LibraryDialog>,
+    pub(crate) library_dialog_status: Value,
     pub scan_status: std::collections::BTreeMap<String, Value>,
     pub auditioning: Option<library::Source>,
     pub auditioning_default_slice: Option<usize>,
@@ -179,6 +197,13 @@ fn append_sample_regions(
         .collect())
 }
 impl Workspace {
+    pub fn shutdown_analysis(&mut self) {
+        self.analysis.shutdown();
+        self.metadata.shutdown();
+        if let Some(cache) = &mut self.render_analysis {
+            cache.shutdown();
+        }
+    }
     pub fn new(prefs: PathBuf) -> Result<Self> {
         Self::initialize(prefs, true)
     }
@@ -194,6 +219,11 @@ impl Workspace {
             Err(e) => return Err(e.to_string()),
         };
         let mut workspace = Self {
+            enrichment: if index_libraries {
+                metadata_sources::Store::load(&prefs)?
+            } else {
+                Default::default()
+            },
             restored_track_selection: None,
             restored_region_selection: None,
             time_range_clipboard: None,
@@ -221,6 +251,8 @@ impl Workspace {
             saved_editor: None,
             last_library_view: None,
             pending: Default::default(),
+            library_dialog: None,
+            library_dialog_status: Value::Null,
             scan_status: Default::default(),
             auditioning: None,
             auditioning_default_slice: None,
@@ -257,12 +289,14 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        self.browser.as_ref().is_some_and(|b| {
-            matches!(
-                b.match_search["status"].as_str(),
-                Some("queued" | "running")
-            )
-        }) || self.processing.busy()
+        self.library_dialog.is_some()
+            || self.browser.as_ref().is_some_and(|b| {
+                matches!(
+                    b.match_search["status"].as_str(),
+                    Some("queued" | "running")
+                )
+            })
+            || self.processing.busy()
             || self.corpus.busy()
             || self.detail.busy()
             || !self.pending.is_empty()
@@ -312,6 +346,8 @@ impl Workspace {
         self.browser = None;
         self.last_library_view = None;
         self.saved_editor = None;
+        self.library_dialog = None;
+        self.library_dialog_status = Value::Null;
         self.session = id();
         self.undo.clear();
         self.redo.clear();
@@ -520,6 +556,8 @@ pub(crate) enum MenuAction {
     LibraryRefresh,
     LibraryLocate,
     LibraryRemove,
+    LibraryMetadataSource,
+    LibraryPickMetadataSource(usize),
     SpliceFolder,
     OpenLibraryFolder(usize),
     SetFolderIncluded(usize),

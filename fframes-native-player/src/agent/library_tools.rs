@@ -14,6 +14,12 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     let rule = json!({"type":"object","properties":{"field":s,"direction":{"enum":["match","contrast","higher","lower","range"]},"weight":n,"required":b,"min":n,"max":n,"threshold":n},"required":["field","direction"],"additionalProperties":false});
     let mut v = vec![
         tool(
+            "detect_metadata_sources",
+            "Find compatible metadata catalogs for a registered library. Does not read audio, attach metadata or change the library.",
+            json!({"library_id":s}),
+            json!(["library_id"]),
+        ),
+        tool(
             "find_library_matches",
             "Rank library candidates using native measurements. Supply a source (library ID/path) or a project region ID. Scope defaults to song pool for a source or its track pool for a region. Library mentions constrain the search. Poll the returned job ID in this turn.",
             json!({"source":s,"region":s,"slice":ix,"source_hit":b,"hits":b,"track":s,"song_pool":b,"preset":{"enum":["similar","contrast","layer"]},"criteria":{"type":"array","items":rule},"k":{"type":"integer","minimum":1,"maximum":200},"radius":n,"slice_set":set,"use_metadata":b,"use_analysis":b,"use_names":b,"tag":s,"name":s}),
@@ -40,7 +46,9 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     ];
     if !read_only {
         v.extend([
-        tool("set_library_pool","For explicit pool assignment requests only. Replace the song pool or a specific track pool with folders (empty clears). Supply inherit_song=true instead of folders to restore track inheritance.",json!({"track_id":s,"folders":{"type":"array","items":src},"inherit_song":b}),json!([])),
+        tool("request_library_action","On explicit request, open a native library dialog. Register opens a folder picker. Locate and remove require library_id. Metadata requires library_id and source (csv opens a picker, or use a detected catalog). The user reviews metadata before attaching or confirms removal. Return awaiting_user as pending, never as completed. list_libraries reports the outcome; scan_requested means indexing is still separate. These are machine-wide actions.",json!({"action":{"enum":["register","locate","remove","metadata"]},"library_id":s,"source":{"enum":["csv","apple-content","logic-loops"]}}),json!(["action"])),
+        tool("refresh_library","Refresh one registered library by ID when requested. Starts a live background rescan on this machine. Check list_libraries for completion. Does not approve or repair a saved pool. Finish the refresh before making project edits in a later turn.",json!({"library_id":s}),json!(["library_id"])),
+        tool("set_library_pool","To repair a pool, diagnose with get_library_pool and identify registered folders with list_library_folders. If the user has not specified the replacement and target, explain the proposed change and ask first. For explicit pool assignment requests only. Replace the song pool or a specific track pool with folders (empty clears). Supply inherit_song=true instead of folders to restore track inheritance.",json!({"track_id":s,"folders":{"type":"array","items":src},"inherit_song":b}),json!([])),
         tool("set_pool_folder_included","Explicitly include or exclude a folder subtree on the song pool or a track. An effective change on an inherited track first copies the song rules.",json!({"track_id":s,"folder":src,"included":b}),json!(["folder","included"])),
         tool("set_track_roll_source","Choose the source for future Roll on a track. Does not roll its regions.",json!({"track_id":s,"source":{"enum":["assigned-pool","original-library-folder"]}}),json!(["track_id","source"])),
         tool("roll_regions","Replace the samples on one track. Supply entire_track=true or specific region IDs. Repeated hits using one asset share its replacement.",json!({"track_id":s,"entire_track":b,"regions":{"type":"array","minItems":1,"items":s}}),json!(["track_id"]))
@@ -50,6 +58,16 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
 }
 impl Draft {
     pub(super) fn library_read(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "detect_metadata_sources" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .detect_metadata_sources(
+                        a["library_id"].as_str().ok_or("Missing library ID")?,
+                    )?,
+            ));
+        }
         if !matches!(
             name,
             "find_library_matches"
@@ -78,6 +96,25 @@ impl Draft {
         }))
     }
     pub(super) fn library_write(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "request_library_action" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .request_library_action(
+                        serde_json::from_value(a["action"].clone())
+                            .map_err(|_| "Unknown library action")?,
+                        a["library_id"].as_str().map(str::to_owned),
+                        a["source"].as_str().map(str::to_owned),
+                    )?,
+            ));
+        }
+        if name == "refresh_library" {
+            let m = self.media.as_ref().ok_or("Open a project")?;
+            let id = a["library_id"].as_str().ok_or("Missing library ID")?;
+            let key = m.refresh_library(id)?;
+            return Ok(Some(json!({"library_id":key,"state":"scanning"})));
+        }
         if !matches!(
             name,
             "set_library_pool"

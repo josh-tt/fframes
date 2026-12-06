@@ -923,6 +923,7 @@ mod tests {
             root: p.into(),
             files,
             folders: vec![],
+            midi_folders: vec![],
             file_stamps: None,
         });
         let mut c = Arc::new(cat);

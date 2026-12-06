@@ -282,6 +282,32 @@ pub enum SessionCommand {
         #[serde(default)]
         summary_only: bool,
     },
+    /// Detect known metadata catalogs matching indexed library paths.
+    DetectMetadataSources {
+        library: String,
+    },
+    /// Preview catalog or CSV metadata without modifying the library.
+    PreviewMetadataSource {
+        library: String,
+        source: String,
+        #[arg(long)]
+        csv: Option<std::path::PathBuf>,
+        #[arg(long, default_value = "path")]
+        column: String,
+    },
+    /// Save the reviewed snapshot without rescanning audio.
+    AttachMetadataSource {
+        library: String,
+        preview_id: String,
+    },
+    /// Request the native folder picker, removal confirmation or metadata review. Read the outcome with list-libraries.
+    RequestLibraryAction {
+        action: crate::projects::LibraryAction,
+        #[arg(long)]
+        library: Option<String>,
+        #[arg(long)]
+        source: Option<String>,
+    },
     /// Rescan a registered root and refresh changed file metadata.
     RefreshLibrary {
         library: String,
@@ -359,7 +385,7 @@ pub enum SessionCommand {
         #[arg(long)]
         inherit: bool,
     },
-    /// Search paths, tags and cached measurements. Combine text with note:, hit-note:, duration:, attack:, tail:, bpm:, key:, estimated-key: and density:. See get-library-analysis-capabilities.library_search.
+    /// Search paths, tags and cached measurements. Combine text with repeatable tag: (embedded words, all required), note:, hit-note:, duration:, attack:, tail:, bpm:, key:, estimated-key: and density:. See get-library-analysis-capabilities.library_search.
     SearchLibrary {
         #[arg(long)]
         track: Option<String>,

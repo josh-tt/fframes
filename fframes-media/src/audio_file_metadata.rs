@@ -1,4 +1,6 @@
 //! Authored file tags and container properties. This reader does no signal analysis.
+mod apple;
+pub use apple::{AppleMetadata, AppleTag};
 use ffmpeg_sys_fframes::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,6 +15,8 @@ use std::{
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct AudioFileMetadata {
     pub tags: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple: Option<AppleMetadata>,
     pub broadcast_wave: BTreeMap<String, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +92,10 @@ fn wave_fields(path: &Path, meta: &mut AudioFileMetadata) -> std::io::Result<()>
                         m.tags.entry(key.into()).or_insert(v);
                     }
                 }
+            } else if &h[..4] == b"adLD" && !info && size <= apple::MAX_BYTES {
+                let mut bytes = vec![0; size as usize];
+                f.read_exact(&mut bytes)?;
+                apple::read_archive(&bytes, &mut m.apple);
             } else if &h[..4] == b"bext" && size >= 602 {
                 let mut v = [0; 348];
                 f.read_exact(&mut v)?;
@@ -143,7 +151,7 @@ pub fn read_audio_file_metadata(
         av_dict_set(
             &mut options,
             c"format_whitelist".as_ptr(),
-            c"wav,aiff,flac,mp3,aac,ogg,mov,mp4,m4a,3gp,3g2,mj2".as_ptr(),
+            c"wav,aiff,caf,flac,mp3,aac,ogg,mov,mp4,m4a,3gp,3g2,mj2".as_ptr(),
             0,
         );
         let opened = avformat_open_input(&mut ctx, name.as_ptr(), ptr::null_mut(), &mut options);
@@ -202,6 +210,9 @@ pub fn read_audio_file_metadata(
         }
         if props.container == "wav" {
             wave_fields(path, &mut meta).map_err(|e| e.to_string())?;
+        }
+        if props.container == "caf" {
+            apple::read_caf(path, &mut meta.apple).map_err(|e| e.to_string())?;
         }
         Ok((props, meta))
     }

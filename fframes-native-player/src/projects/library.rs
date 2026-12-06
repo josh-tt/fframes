@@ -6,7 +6,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -61,7 +61,7 @@ impl Assignment {
         }
         Some((inc, exc))
     }
-    fn folder_state(&self, s: &Source) -> &'static str {
+    pub(crate) fn folder_state(&self, s: &Source) -> &'static str {
         let on = included(&self.scopes, &self.exclusions, &s.library, &s.path);
         let opposite = if on { &self.exclusions } else { &self.scopes };
         if opposite
@@ -138,6 +138,9 @@ pub struct Library {
     pub files: Vec<String>,
     #[serde(default)]
     pub folders: Vec<String>,
+    // Directory hints only. MIDI is not an audio candidate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_stamps: Option<BTreeMap<String, super::file_metadata::FileStamp>>,
 }
@@ -157,7 +160,13 @@ pub(super) fn safe(path: &str) -> bool {
 pub(super) fn under(file: &str, dir: &str) -> bool {
     dir.is_empty() || file.strip_prefix(dir).is_some_and(|s| s.starts_with('/'))
 }
+fn browsable_dir(dir: &str) -> bool {
+    !dir.split('/')
+        .filter_map(|part| part.rsplit_once('.'))
+        .any(|(_, ext)| ext.eq_ignore_ascii_case("logicx") || ext.eq_ignore_ascii_case("patch"))
+}
 type Index = (
+    Vec<String>,
     Vec<String>,
     Vec<String>,
     BTreeMap<String, super::file_metadata::FileStamp>,
@@ -167,6 +176,7 @@ pub type Pending =
 fn scan(root: &Path) -> Result<Index> {
     let mut stamps = BTreeMap::new();
     let mut folders = vec![];
+    let mut midi_folders = BTreeSet::new();
     let mut pending = vec![root.to_owned()];
     let mut files = vec![];
     while let Some(dir) = pending.pop() {
@@ -185,6 +195,23 @@ fn scan(root: &Path) -> Result<Index> {
                         pending.push(p)
                     }
                 }
+            } else if ty.is_file()
+                && p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    ["mid", "midi", "smf"]
+                        .iter()
+                        .any(|ext| e.eq_ignore_ascii_case(ext))
+                })
+            {
+                if let Some(parent) = p
+                    .parent()
+                    .and_then(|p| p.strip_prefix(root).ok())
+                    .and_then(Path::to_str)
+                {
+                    let dir = parent.replace(std::path::MAIN_SEPARATOR, "/");
+                    if safe(&dir) {
+                        midi_folders.insert(dir);
+                    }
+                }
             } else if ty.is_file() && document::supported(&p) {
                 let Some(rel) = p.strip_prefix(root).unwrap().to_str() else {
                     continue;
@@ -201,7 +228,7 @@ fn scan(root: &Path) -> Result<Index> {
     }
     files.sort();
     folders.sort();
-    Ok((files, folders, stamps))
+    Ok((files, folders, midi_folders.into_iter().collect(), stamps))
 }
 impl Catalog {
     pub fn load(prefs: &Path) -> Result<Self> {
@@ -251,7 +278,7 @@ impl Workspace {
         &mut self,
         root: PathBuf,
         key: String,
-        (files, folders, stamps): Index,
+        (files, folders, midi_folders, stamps): Index,
     ) -> Result<()> {
         let mut c = (*self.catalog).clone();
         let l = Library {
@@ -264,6 +291,7 @@ impl Workspace {
             root,
             files,
             folders,
+            midi_folders,
             file_stamps: Some(stamps),
         };
         if let Some(old) = c.libraries.iter_mut().find(|l| l.id == key) {
@@ -304,6 +332,16 @@ impl Workspace {
             }
         }
         self.refresh_browser()
+    }
+    /// Refresh a registered folder in place. Never register a new library from a Refresh.
+    pub(crate) fn refresh_library(&mut self, key: &str) -> Result<String> {
+        let root = self.catalog.get(key)?.root.clone();
+        if !root.is_dir() {
+            return Err(
+                "Library folder is offline. Reconnect its drive or use Locate folder.".into(),
+            );
+        }
+        self.queue_scan(key.to_owned(), root)
     }
     pub fn start_scan(&mut self, path: &Path) -> Result<String> {
         let root = path.canonicalize().map_err(|e| format!("Cannot open {} ({e}). Check the folder location or reconnect its drive, then choose Refresh library.", path.display()))?;
@@ -359,7 +397,11 @@ impl Workspace {
     }
     pub fn library_sample_metadata(&self, s: &Source) -> Result<Value> {
         let l = self.indexed_sample(s)?;
-        Ok(self.metadata.detail(l, &s.path))
+        let mut v = self.metadata.detail(l, &s.path);
+        if let Some(fields) = self.enrichment.get(&l.id, &s.path) {
+            v["additional_metadata"] = json!(fields);
+        }
+        Ok(v)
     }
     pub fn library_sample_analysis(&self, s: &Source) -> Result<Value> {
         let l = self.indexed_sample(s)?;
@@ -499,6 +541,32 @@ impl Workspace {
         }
         tree
     }
+    /// Only the library browser and chat folder suggestions use the media tree.
+    /// Keep the full index for explicit references and existing pool assignments.
+    pub(crate) fn media_tree(&self) -> Vec<Source> {
+        let mut out = vec![];
+        for l in &self.catalog.libraries {
+            let mut dirs = BTreeSet::from([String::new()]);
+            let audio_dirs = l
+                .files
+                .iter()
+                .filter_map(|file| file.rsplit_once('/').map(|v| v.0));
+            for dir in audio_dirs.chain(l.midi_folders.iter().map(String::as_str)) {
+                if dirs.contains(dir) || !browsable_dir(dir) || !self.catalog.owns(l, dir) {
+                    continue;
+                }
+                let mut current = dir;
+                while !current.is_empty() && dirs.insert(current.to_owned()) {
+                    current = current.rsplit_once('/').map_or("", |v| v.0);
+                }
+            }
+            out.extend(dirs.into_iter().map(|path| Source {
+                library: l.id.clone(),
+                path,
+            }));
+        }
+        out
+    }
     pub fn folder_scope(&self, path: &Path) -> Result<Source> {
         let p = path.canonicalize().map_err(|e| e.to_string())?;
         let l = self
@@ -518,8 +586,45 @@ impl Workspace {
                 .replace(std::path::MAIN_SEPARATOR, "/"),
         })
     }
+    pub(crate) fn request_library_action(
+        &mut self,
+        action: super::LibraryAction,
+        library: Option<String>,
+        source: Option<String>,
+    ) -> Result<Value> {
+        use super::LibraryAction::*;
+        if self.library_dialog_status["state"] == "awaiting_user" {
+            return Err("A library dialog is already awaiting your choice".into());
+        }
+        if action == Register {
+            if library.is_some() {
+                return Err("Register uses the folder you choose".into());
+            }
+        } else {
+            self.catalog
+                .get(library.as_deref().ok_or("Choose a registered library")?)?;
+        }
+        if action == Metadata {
+            if !matches!(
+                source.as_deref(),
+                Some("csv" | "apple-content" | "logic-loops")
+            ) {
+                return Err("Choose csv or a detected metadata source".into());
+            }
+        } else if source.is_some() {
+            return Err("Source applies only to metadata".into());
+        }
+        self.library_dialog_status =
+            json!({"request_id":id(),"action":action,"library_id":library,"state":"awaiting_user"});
+        self.library_dialog = Some(super::LibraryDialog {
+            action,
+            library,
+            source,
+        });
+        Ok(self.library_dialog_status.clone())
+    }
     pub fn list_libraries(&self) -> Value {
-        json!({"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len(),"audio_file_metadata_progress":self.metadata.progress(&self.catalog,l),"audio_file_analysis_progress":self.analysis.progress(&self.catalog,l)})).collect::<Vec<_>>()})
+        json!({"last_library_action":self.library_dialog_status,"scans":self.scan_status,"libraries":self.catalog.libraries.iter().map(|l|json!({"id":l.id,"name":l.name,"root":l.root,"online":l.root.is_dir(),"indexed_files":l.files.len(),"audio_file_metadata_progress":self.metadata.progress(&self.catalog,l),"audio_file_analysis_progress":self.analysis.progress(&self.catalog,l)})).collect::<Vec<_>>()})
     }
     fn track_exists(&self, track: Option<&str>) -> Result<()> {
         let d = &self.song()?.doc;
@@ -638,7 +743,7 @@ impl Workspace {
             PoolEdit::Folder(folder, on) => {
                 if !cat.pool_rules(pools, track).2 {
                     return Err(
-                        "Approve the pool on this machine before editing its folders".into(),
+                        "The saved pool is not approved on this computer. Open a registered folder and choose it as the new pool before editing individual folders.".into(),
                     );
                 }
                 let a = track
@@ -703,7 +808,7 @@ impl Workspace {
         }
         Ok(true)
     }
-    pub(super) fn resolved<'a>(
+    pub(crate) fn resolved<'a>(
         &'a self,
         track: Option<&str>,
         overrides: Option<&'a [Source]>,
@@ -719,9 +824,17 @@ impl Workspace {
     }
     pub fn pool_info(&self, track: Option<&str>, overrides: Option<&[Source]>) -> Result<Value> {
         let (mode, scopes, approved) = self.resolved(track, overrides)?;
-        Ok(
-            json!({"mode":mode,"approved":approved,"track_id":track,"exclusions":if overrides.is_some(){&[][..]}else{self.effective_assignment(track)?.exclusions.as_slice()},"scopes":scopes.iter().map(|s|{let l=self.catalog.get(&s.library).ok();json!({"library":s.library,"path":s.path,"name":l.map(|l|&l.name),"online":l.is_some_and(|l|safe(&s.path)&&l.root.join(&s.path).is_dir())})}).collect::<Vec<_>>()}),
-        )
+        Ok(self.catalog.describe_pool(
+            mode,
+            track,
+            scopes,
+            if overrides.is_some() {
+                &[]
+            } else {
+                &self.effective_assignment(track)?.exclusions
+            },
+            approved,
+        ))
     }
     pub fn search_pool(
         &self,
@@ -792,11 +905,23 @@ impl Workspace {
                                 ready += 1
                             }
                         }
-                        let Some(hit) = q.evaluate(f, r, self.analysis.get(l, f)) else {
+                        let Some(hit) = q.evaluate_sources(
+                            f,
+                            r,
+                            self.analysis.get(l, f),
+                            self.enrichment.get(&l.id, f),
+                        ) else {
                             continue;
                         };
                         if total >= offset && results.len() < limit.min(200) {
                             let mut row = json!({"library":l.id,"path":f});
+                            if let Some(fields) = self.enrichment.get(&l.id, f) {
+                                row["additional_metadata"] = json!(fields);
+                            }
+                            let tags = q.matched_tags(r);
+                            if !tags.is_empty() {
+                                row["matched_tags"] = json!(tags);
+                            }
                             if let Some(i) = hit {
                                 row["first_matching_slice_index"] = json!(i);
                             }
@@ -1006,6 +1131,8 @@ pub struct Browser {
     pub selected: Option<Source>,
     pub pool_menu: bool,
     #[serde(skip)]
+    pub metadata_choices: Option<Value>,
+    #[serde(skip)]
     saved_positions: BTreeMap<String, (f32, Option<Source>, String)>,
     #[serde(skip)]
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -1211,7 +1338,7 @@ impl Workspace {
                     .filter(|r| r.stale_version.is_none())
                     .and_then(|r| r.nearest_midi_note)
             };
-            let Some(hit) = query.evaluate(
+            let Some(hit) = query.evaluate_sources(
                 &name,
                 record,
                 if is_dir {
@@ -1219,6 +1346,7 @@ impl Workspace {
                 } else {
                     self.analysis.get(l, &s.path)
                 },
+                self.enrichment.get(&l.id, &s.path),
             ) else {
                 return;
             };
@@ -1257,7 +1385,7 @@ impl Workspace {
                 folder_progress: progress,
             });
         };
-        for s in self.tree() {
+        for s in self.media_tree() {
             let l = self.catalog.get(&s.library)?;
             add(s, true, &l.name);
         }
@@ -1266,7 +1394,10 @@ impl Workspace {
                 continue;
             }
             for f in &l.files {
-                if self.catalog.owns(l, f) {
+                if self.catalog.owns(l, f)
+                    && f.rsplit_once('/')
+                        .is_none_or(|(parent, _)| browsable_dir(parent))
+                {
                     add(
                         Source {
                             library: l.id.clone(),
@@ -1346,6 +1477,26 @@ impl Catalog {
 }
 
 impl Catalog {
+    pub(super) fn describe_pool(
+        &self,
+        mode: &str,
+        track: Option<&str>,
+        scopes: &[Source],
+        exclusions: &[Source],
+        approved: bool,
+    ) -> Value {
+        let rows: Vec<_> = scopes.iter().map(|s| {
+            let l = self.get(&s.library).ok();
+            let state = match l {
+                None => "unknown_library",
+                Some(lib) if !lib.root.is_dir() => "library_offline",
+                Some(lib) if !safe(&s.path) || !self.owns(lib, &s.path) || !lib.root.join(&s.path).is_dir() => "folder_unavailable",
+                Some(_) => "online",
+            };
+            json!({"library":s.library,"path":s.path,"name":l.map(|l|&l.name),"online":state=="online","status":state})
+        }).collect();
+        json!({"mode":mode,"track_id":track,"approved":approved,"empty":rows.is_empty(),"inherited":mode=="song" && track.is_some(),"exclusions":exclusions,"scopes":rows})
+    }
     pub(super) fn pool_rules<'a>(
         &self,
         pools: &'a Pools,
@@ -1408,4 +1559,57 @@ pub(super) fn analysis_view(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod package_audio_tests {
+    use super::*;
+
+    #[test]
+    fn directory_hints_keep_midi_out_of_sample_candidates() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in [
+            "Patterns/Drums/Kick.MID",
+            "Patterns/Bass/line.midi",
+            "Settings/info.plist",
+            "Toy.patch/prelisten.caf",
+            "Song.logicx/Media/hit.wav",
+        ] {
+            let file = tmp.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, []).unwrap();
+        }
+        let (audio, _, midi, _) = scan(tmp.path()).unwrap();
+        assert_eq!(midi, ["Patterns/Bass", "Patterns/Drums"]);
+        assert_eq!(audio.len(), 2); // Existing pool assignments retain their underlying sources.
+        assert!(
+            audio
+                .iter()
+                .all(|p| !browsable_dir(p.rsplit_once('/').unwrap().0))
+        );
+        assert!(browsable_dir("Logic Pro Library.bundle/Apple Loops"));
+    }
+    #[test]
+    fn package_root_scans_and_decodes_stereo_caf() {
+        let temp = tempfile::tempdir().unwrap();
+        let package = temp.path().join("Test.bundle");
+        let dir = package.join("Contents/Resources");
+        fs::create_dir_all(&dir).unwrap();
+        let sound = dir.join("Tone.CAF");
+        fs::write(&sound, include_bytes!("../../tests/fixtures/tone.caf")).unwrap();
+        fs::write(dir.join("Info.plist"), b"").unwrap();
+        let (files, _, _, _) = scan(&package).unwrap();
+        assert_eq!(files, ["Contents/Resources/Tone.CAF"]);
+        let (properties, _) =
+            fframes::media::audio_file_metadata::read_audio_file_metadata(&sound).unwrap();
+        assert_eq!(properties.container, "caf");
+        assert_eq!((properties.sample_rate_hz, properties.channels), (48000, 2));
+        let fframes::AudioData::Preloaded(audio) = document::decode(&sound).unwrap() else {
+            panic!("expected decoded audio")
+        };
+        assert_eq!(audio.sample_rate, 48000);
+        assert_eq!(audio.samples.len(), 480);
+        assert!(audio.samples.iter().any(|x| x.abs() > 0.01));
+        assert_eq!(audio.right.as_ref().unwrap().len(), 480);
+    }
 }

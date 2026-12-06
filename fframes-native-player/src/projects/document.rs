@@ -61,12 +61,14 @@ pub fn project_path(p: &Path) -> PathBuf {
         p.to_owned()
     }
 }
+pub(crate) const AUDIO_EXTENSIONS: &[&str] = &[
+    "wav", "wave", "bwf", "aif", "aiff", "caf", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm",
+];
 pub(super) fn supported(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        [
-            "wav", "wave", "bwf", "aif", "aiff", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm",
-        ]
-        .contains(&e.to_ascii_lowercase().as_str())
+        AUDIO_EXTENSIONS
+            .iter()
+            .any(|ext| e.eq_ignore_ascii_case(ext))
     })
 }
 pub(super) fn decode(p: &Path) -> Result<AudioData<'static>> {

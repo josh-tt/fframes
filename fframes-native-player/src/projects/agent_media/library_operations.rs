@@ -24,7 +24,7 @@ impl MediaDraft {
     }
     pub(super) fn pool_view(&self, w: &Workspace, t: Option<&str>, mentions: bool) -> Value {
         let (mode, inc, exc, approved) = self.rules(t, mentions);
-        json!({"mode":mode,"track_id":t,"approved":approved,"exclusions":exc,"scopes":inc.iter().map(|s|{let l=w.catalog.get(&s.library).ok();json!({"library":s.library,"path":s.path,"name":l.map(|l|&l.name),"online":l.is_some_and(|l|l.root.join(&s.path).is_dir())})}).collect::<Vec<_>>()})
+        w.catalog.describe_pool(mode, t, inc, exc, approved)
     }
     pub(super) fn check_scope(&self, t: Option<&str>, s: &Source) -> Result<()> {
         let (_, inc, exc, ok) = self.rules(t, true);

@@ -7,8 +7,28 @@ use crate::projects::{
 impl Studio {
     pub(crate) fn library_pool_actions(&self, b: &Browser) -> Vec<(MenuAction, String)> {
         use MenuAction::*;
+        if let Some(sources) = &b.metadata_choices {
+            let mut items = sources
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(|(i, v)| {
+                    (
+                        LibraryPickMetadataSource(i),
+                        v["name"].as_str().unwrap_or("Catalog").to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            items.push((
+                LibraryPickMetadataSource(items.len()),
+                "Choose CSV file…".into(),
+            ));
+            return items;
+        }
         let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
         if b.location.is_some() {
+            actions.push((LibraryMetadataSource, "Add metadata source…".into()));
             actions.push((LibraryRefresh, "Refresh library".into()));
             if b.location.as_ref().is_some_and(|s| s.path.is_empty()) {
                 actions.push((LibraryLocate, "Locate folder…".into()));

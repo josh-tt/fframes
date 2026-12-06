@@ -17,7 +17,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const READER_VERSION: i32 = 1;
+pub(super) const READER_VERSION: i32 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStamp {
     bytes: u64,
@@ -85,6 +85,7 @@ impl Record {
                 .values()
                 .chain(m.broadcast_wave.values())
                 .any(|v| v.to_lowercase().contains(q))
+                || m.apple.as_ref().is_some_and(|a| a.matches(q))
         })
     }
     pub fn summary(&self) -> String {
@@ -125,19 +126,36 @@ pub(super) struct FileCache {
     pub(super) jobs_pending: usize,
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     active_folder: Option<(String, String)>,
-    jobs: mpsc::Sender<Job>,
+    jobs: Option<mpsc::Sender<Job>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
     updates: mpsc::Receiver<Update>,
     rows: BTreeMap<String, BTreeMap<String, (Option<FileStamp>, Record)>>,
     errors: BTreeMap<String, String>,
 }
+impl Drop for FileCache {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
 impl FileCache {
+    pub(super) fn shutdown(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+
     pub fn idle() -> Self {
         Self {
             analysis_reader: None,
             active_folder: None,
             jobs_pending: 0,
             running: Default::default(),
-            jobs: mpsc::channel().0,
+            jobs: None,
+            stop: Default::default(),
+            worker: None,
             updates: mpsc::channel().1,
             rows: Default::default(),
             errors: Default::default(),
@@ -161,7 +179,9 @@ impl FileCache {
         let (tx, updates) = mpsc::channel();
         let running = Arc::new(std::sync::Mutex::new(None));
         let current = running.clone();
-        std::thread::Builder::new()
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = stop.clone();
+        let worker = std::thread::Builder::new()
             .name(
                 if analysis {
                     "library-signal-analysis"
@@ -172,8 +192,12 @@ impl FileCache {
             )
             .spawn(move || {
                 for (catalog, key, retry) in rx {
-                    if let Err(e) = process(&conn, &catalog, &key, retry, &tx, analysis, &current)
-                        && tx.send(Update::Failure(key.clone(), e)).is_err()
+                    if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Err(e) = process(
+                        &conn, &catalog, &key, retry, &tx, analysis, &current, &stopping,
+                    ) && tx.send(Update::Failure(key.clone(), e)).is_err()
                     {
                         break;
                     }
@@ -196,7 +220,9 @@ impl FileCache {
             active_folder: None,
             jobs_pending: 0,
             running,
-            jobs,
+            jobs: Some(jobs),
+            stop,
+            worker: Some(worker),
             updates,
             rows: Default::default(),
             errors: Default::default(),
@@ -204,7 +230,11 @@ impl FileCache {
     }
     pub fn schedule(&mut self, c: Arc<Catalog>, key: String, retry: bool) {
         self.errors.remove(&key);
-        if self.jobs.send((c, key.clone(), retry)).is_ok() {
+        if self
+            .jobs
+            .as_ref()
+            .is_some_and(|jobs| jobs.send((c, key.clone(), retry)).is_ok())
+        {
             self.jobs_pending += 1
         } else {
             self.errors.insert(key, "Library worker unavailable".into());
@@ -348,6 +378,7 @@ fn process(
     tx: &mpsc::Sender<Update>,
     analysis: bool,
     running: &std::sync::Mutex<Option<(String, String)>>,
+    stopping: &std::sync::atomic::AtomicBool,
 ) -> Result<()> {
     let version = if analysis {
         super::file_analysis::VERSION
@@ -369,6 +400,9 @@ fn process(
         .filter(|p| l.files.binary_search(p).is_err() || !c.owns(l, p))
         .collect::<Vec<_>>();
     for p in obsolete {
+        if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         conn.execute(
             "DELETE FROM records WHERE library=? AND path=?",
             params![key, p],
@@ -378,6 +412,9 @@ fn process(
     let mut rows = vec![];
     let mut last = std::time::Instant::now();
     for p in l.files.iter().filter(|p| c.owns(l, p)) {
+        if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
         *running.lock().unwrap() = Some((key.into(), p.clone()));
         let stamp = stamps.get(p).copied();
         let sig = serde_json::to_string(&stamp).unwrap();

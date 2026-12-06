@@ -10,7 +10,9 @@ use std::{
 #[derive(Debug)]
 pub(super) struct Cache {
     reader: Connection,
-    jobs: mpsc::Sender<PathBuf>,
+    jobs: Option<mpsc::Sender<PathBuf>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 fn stamp(path: &Path) -> Result<String> {
@@ -21,7 +23,20 @@ fn stamp(path: &Path) -> Result<String> {
         .map_err(|e| e.to_string())
 }
 
+impl Drop for Cache {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
 impl Cache {
+    pub(super) fn shutdown(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+
     pub fn new(prefs: &Path) -> Result<Self> {
         let path = prefs.join("project-render-analysis.sqlite");
         let db = Connection::open(&path).map_err(|e| e.to_string())?;
@@ -29,20 +44,32 @@ impl Cache {
         let reader = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
         let (jobs, rx) = mpsc::channel::<PathBuf>();
-        std::thread::Builder::new()
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = stop.clone();
+        let worker = std::thread::Builder::new()
             .name("project-render-analysis".into())
             .spawn(move || {
                 for path in rx {
+                    if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
                     if let Err(e) = measure_if_needed(&db, &path) {
                         eprintln!("Project render analysis: {e}");
                     }
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { reader, jobs })
+        Ok(Self {
+            reader,
+            jobs: Some(jobs),
+            stop,
+            worker: Some(worker),
+        })
     }
     pub fn schedule(&self, path: PathBuf) {
-        let _ = self.jobs.send(path);
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(path);
+        }
     }
     pub fn detail(&self, path: &Path) -> Result<Value> {
         let mut v = json!({"analysis_source":"project_render","analysis_version":file_analysis::VERSION,

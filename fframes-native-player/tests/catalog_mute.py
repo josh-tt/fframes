@@ -40,6 +40,13 @@ def run(exe, root):
             v=(2500+i*2000).to_bytes(2,"little",signed=True)
             neg=(-2500-i*2000).to_bytes(2,"little",signed=True)
             wav.writeframes((v*10+neg*10)*50)
+        # A shared authored genre for the Agent's combined Tags, Filename and Character roll.
+        wav_path = pack / relative
+        data = bytearray(wav_path.read_bytes())
+        info = b"INFOIGNR" + (4).to_bytes(4, "little") + b"Dub\0"
+        data.extend(b"LIST" + len(info).to_bytes(4, "little") + info)
+        data[4:8] = (len(data) - 8).to_bytes(4, "little")
+        wav_path.write_bytes(data)
     # An existing six-hit edit as it is stored in a reopened project's chat.
     ids = ["hit","untouched","h3","h4","h5","h6"]
     turn = {"id":"kick-edit","provider":"codex","model":"","text":"Edit six kicks","answer":"Done",
@@ -249,6 +256,9 @@ def run(exe, root):
             return result
         def doc():
             return json.loads(project.read_bytes())
+        before_refresh = project.read_bytes()
+        turn("Refresh the registered pack")
+        assert project.read_bytes() == before_refresh
         turn("Assign the pack to the song")
         snapshot=doc()
         matched=turn("Find two matches",True)

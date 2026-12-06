@@ -135,6 +135,21 @@ impl MediaDraft {
             json!({"tab":w.media_tab(),"browser":w.browser.as_ref().map(|b|json!({"location":b.location,"breadcrumbs":b.breadcrumbs,"layout":b.layout,"assignment_target":if b.track.is_some(){"track"}else{"song"},"track_id":b.track,"query":b.query}))}),
         )
     }
+    pub fn detect_metadata_sources(&self, id: &str) -> Result<Value> {
+        self.bound_workspace()?.detect_metadata_sources(id)
+    }
+    pub fn request_library_action(
+        &self,
+        action: super::LibraryAction,
+        library: Option<String>,
+        source: Option<String>,
+    ) -> Result<Value> {
+        self.bound_workspace()?
+            .request_library_action(action, library, source)
+    }
+    pub fn refresh_library(&self, id: &str) -> Result<String> {
+        self.bound_workspace()?.refresh_library(id)
+    }
     pub fn library_status(&self) -> Result<Value> {
         let w = self.bound_workspace()?;
         let mut list = w.list_libraries();
@@ -438,7 +453,7 @@ impl Workspace {
     pub fn agent_folder_choices(&self, query: &str, limit: usize) -> Value {
         let q = query.to_lowercase();
         let mut rows = vec![];
-        for s in self.tree() {
+        for s in self.media_tree() {
             let Ok(l) = self.catalog.get(&s.library) else {
                 continue;
             };
@@ -516,6 +531,15 @@ mod tests {
         wave.extend(b"data");
         wave.extend(1600u32.to_le_bytes());
         wave.resize(1644, 0);
+        let tags = include_bytes!("../../../fframes-media/tests/fixtures/apple-tags.bplist");
+        wave.extend(b"adLD");
+        wave.extend((tags.len() as u32).to_le_bytes());
+        wave.extend(tags);
+        if tags.len() % 2 != 0 {
+            wave.push(0);
+        }
+        let size = (wave.len() - 8) as u32;
+        wave[4..8].copy_from_slice(&size.to_le_bytes());
         fs::write(drums.join("kick.wav"), wave).unwrap();
         let mut w = Workspace::new(root.join("prefs")).unwrap();
         w.open(document::new_project(&root.join("Song")).unwrap())
@@ -533,6 +557,19 @@ mod tests {
             }]),
         )
         .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            w.finish_scans();
+            if w.library_sample_metadata(&source).unwrap()["audio_file_metadata_status"] == "ready"
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "file metadata did not become ready"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let before = json!(w.song().unwrap().doc);
         let mut song = w.song().unwrap().doc.arrangement.clone();
         let mut duration = w.song().unwrap().doc.duration_seconds;
@@ -546,10 +583,21 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
+        let w_library = source.library.clone();
         assert_eq!(draft.import(source, None).unwrap()["asset_id"], id);
         for plan in [true, false] {
             let mut agent = crate::agent::Draft::new(song.clone(), duration, plan);
             agent.media = Some(draft);
+            let candidate = agent
+                .call(
+                    "get_library_sample_metadata",
+                    &json!({"source":{"library":w_library,"path":"Drums/kick.wav"}}),
+                )
+                .unwrap();
+            assert_eq!(
+                candidate["audio_file_metadata"]["apple"]["tag_groups"]["Effects"][0]["label"],
+                "Test Effect"
+            );
             for (tool, field, other) in [
                 (
                     "get_project_asset_analysis",
@@ -567,6 +615,12 @@ mod tests {
                     "filename must not be used as an ID"
                 );
                 let data = agent.call(tool, &json!({"asset_id":id})).unwrap();
+                if tool == "get_project_asset_metadata" {
+                    assert_eq!(
+                        data[field]["apple"]["tag_groups"]["Effects"][0]["label"],
+                        "Test Effect"
+                    );
+                }
                 assert_eq!(data["asset_id"], id);
                 assert_eq!(data["origin"]["path"], "Drums/kick.wav");
                 assert!(data.get(field).is_some() && data.get(other).is_none());

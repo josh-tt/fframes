@@ -31,7 +31,15 @@ impl NativeMenu {
             app.append_items(&[
                 &Standard::hide(None),
                 &Standard::separator(),
-                &Standard::quit(None),
+                &MenuItem::with_id(
+                    "project-quit",
+                    "Quit fframes Projects",
+                    true,
+                    Some(muda::accelerator::Accelerator::new(
+                        muda::accelerator::Modifiers::META,
+                        muda::accelerator::Code::KeyQ,
+                    )),
+                ),
             ])
             .unwrap();
             root.append(&app).unwrap();

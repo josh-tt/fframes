@@ -206,12 +206,16 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-pool-menu BOOL` | Request the pool actions menu. On macOS and Windows it is a native popup. Use the direct assignment, Roll source, and corpus commands for unattended changes. |
 | `set-pool-folder-included FOLDER BOOL [--track ID]` | Include or exclude the whole subtree in one undo step. Repeating the effective value is a no-op. An inherited track starts from its song rules. Other approved folders may be offline. |
 | `audition-library-sample [LIBRARY/PATH] [--slice INDEX] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
+| `request-library-action ACTION [--library ID] [--source SOURCE]` | Edit chat can request Register, Locate, Remove, or Metadata on this computer. Register and Locate open folder pickers. Remove asks for confirmation. Metadata accepts `csv` or a detected catalog and shows the review before attaching. No filesystem path is accepted from chat. |
 | `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |
 | `list-libraries` | Registered roots, discovery status, availability and counts of ready, pending and failed metadata reads. |
+| `detect-metadata-sources LIBRARY` | List detected catalogs with an indexed path match. |
+| `preview-metadata-source LIBRARY SOURCE [--csv FILE] [--column HEADER]` | Preview additional metadata and receive a snapshot ID. |
+| `attach-metadata-source LIBRARY PREVIEW_ID` | Attach that reviewed snapshot to this library on this computer. |
 | `relocate-library LIBRARY_ID NEW_FOLDER` | Reconnect a moved root while retaining library and pool references. |
 | `remove-library LIBRARY_ID` | Forget a local registration without changing project files. |
-| `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
-| `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
+| `refresh-library LIBRARY_ID` | Edit chat and the UI start the same live rescan of a registered library. Check completion with `list_libraries`. Refresh leaves project assignments and approvals unchanged. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
+| `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags, Broadcast Wave fields and grouped Apple file metadata, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
 | `show-audio-processing-result JOB` | Open this retained preview in Sample Editor without starting audio, applying it, or moving the playhead. |
 | `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Open Sample Editor with a library, project asset or region input, or return to the source browser. Read the active tab and retained sample_editor input through get-project. |
@@ -232,8 +236,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-inspection-detail [REQUEST_JSON]` | Request a curve page, range measurement or alternate slice set for the inspected file. No argument cancels. |
 | `audition-library-inspection BOOL` | Play the exact inspected interval or stop independent audition. |
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
-| `get-library-pool [--track ID]` | Effective pool with its origin, subfolders, local approval and availability. |
-| `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | Replace the song or track pool. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
+| `get-library-pool [--track ID]` | Plan and Edit report the effective assignment, inheritance, empty state, local approval, and each included folder’s status (`online`, `library_offline`, `folder_unavailable` or `unknown_library`). |
+| `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | For a guided repair, inspect the effective pool first and agree on the target and replacement folders. An explicit track replacement leaves the song pool alone. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
 | `find-library-matches QUERY_JSON` | Queue an independent cached search and return its request ID. |
 | `get-library-matches ID` | Read progress, effective criteria, coverage, results, and explanations. |
 | `cancel-library-matches ID` | Cancel this request. |
@@ -321,6 +325,14 @@ Both Agent modes can start, poll and cancel ranked searches and inspect one sour
 
 Chat previews leave the current panel alone. **Show in Sample Editor** invokes `show-audio-processing-result JOB`. Read `get-project` → `library_browser.processing_state.id` to verify which result is displayed. Opening a take does not start audition or move the playhead.
 
+Libraries and `search-library` accept repeated embedded tag filters, e.g. `tag:dark tag:dubstep tag:bass tag:loop`. Each word must match authored metadata on the same file. Results from the search command include matching fields and values in `matched_tags`. Plain multiword searches also try the tag combination alongside ordinary phrase search.
+
+Libraries and chat folder suggestions show registered roots and subfolders containing supported audio or MIDI descendants. Nested Logic project (.logicx) and patch (.patch) contents are hidden from this browser. MIDI folders are recorded on folder scan but MIDI is not yet playable or eligible for Roll. Browser visibility does not change saved pool rules or audio references.
+
+Additional metadata sources belong to a registered library on this computer. In that library’s ellipsis menu choose **Add metadata source…**, choose a detected catalog or CSV, review the match counts and examples, then attach. For direct session control use `detect-metadata-sources LIB`, `preview-metadata-source LIB apple-content` (or `logic-loops`, or `csv --csv FILE --column HEADER`), then `attach-metadata-source LIB PREVIEW_ID`. No audio rescan is involved. CSV paths are relative to the library root, or may be unique filenames. Repeated or ambiguous rows are skipped. Other columns are searchable by name/value readback and value text. Search e.g. `Hollow Echoes bpm:146 pack:Drill_Yard`. Plan and Edit receive `additional_metadata` separately from embedded tags and signal measurements. Attaching again replaces that source’s snapshot after preview.
+
 For a moved library, open its root and choose **… → Locate folder…**, or run `relocate-library LIBRARY_ID NEW_FOLDER`. Select the moved root. The catalog switches paths after the background scan succeeds. Song and track pool assignments keep their library ID and relative subfolder paths.
 
 An unavailable library root shows a warning in Libraries. Open the root and use **… → Remove from Libraries…** to forget its local registration, or reconnect the folder and choose **Refresh library**. The live command `remove-library LIBRARY_ID` leaves files, imported project samples and saved pool assignments untouched.
+
+For guided library actions, `list-libraries` returns `last_library_action` with a request ID. An `awaiting_user` response means the user still has a choice to make. Cancellation leaves the catalog unchanged. Register and Locate report `scan_requested` after folder selection. Check the library scan for its final result. Remove and Attach report `completed` after confirmation. These actions affect this computer’s library catalog across projects and are outside song undo.

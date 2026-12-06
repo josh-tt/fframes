@@ -29,6 +29,104 @@ fn pick_library_folder(title: &str) -> Option<std::path::PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_folder()
 }
 
+fn confirm_library_removal(parent: &Window, name: &str) -> bool {
+    rfd::MessageDialog::new().set_parent(parent).set_title(format!("Remove {name} from Libraries?"))
+        .set_description("This removes the library from this computer’s catalog. Files on disk, project samples and song pool assignments are kept.")
+        .set_buttons(rfd::MessageButtons::OkCancel).show() == rfd::MessageDialogResult::Ok
+}
+
+fn metadata_source_dialog(
+    host: &Shared,
+    parent: &Window,
+    library: &str,
+    source: Option<&str>,
+) -> Result<Option<String>, String> {
+    use rfd::{MessageButtons as B, MessageDialog as Dialog, MessageDialogResult as R};
+    let mut path = None;
+    let mut column = "path".to_owned();
+    if source.is_none() {
+        let Some(file) = rfd::FileDialog::new()
+            .set_parent(parent)
+            .set_title("Choose a CSV metadata source")
+            .add_filter("CSV metadata", &["csv"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let mut cols = crate::projects::metadata_sources::headers(&file)?;
+        cols.sort_by_key(|c| {
+            !matches!(
+                c.to_lowercase().as_str(),
+                "path" | "relative_path" | "filename"
+            )
+        });
+        let mut chosen = None;
+        for col in &cols {
+            let result=Dialog::new().set_parent(parent).set_title("Match CSV rows to samples")
+                .set_description(format!("Use “{col}” as the file column? Use paths relative to this library, or filenames that are unique within it. Other columns become searchable metadata."))
+                .set_buttons(B::YesNoCancelCustom("Use column".into(),"Next column".into(),"Cancel".into())).show();
+            match result {
+                R::Yes => {}
+                R::Custom(ref v) if v == "Use column" => {}
+                R::No => continue,
+                R::Custom(ref v) if v == "Next column" => continue,
+                _ => return Ok(None),
+            }
+            chosen = Some(col.clone());
+            break;
+        }
+        let Some(col) = chosen else { return Ok(None) };
+        column = col;
+        path = Some(file);
+    }
+    let report = host.lock().unwrap().preview_metadata_source(
+        library,
+        source.unwrap_or("csv"),
+        path.as_deref(),
+        &column,
+    )?;
+    let mut text = format!(
+        "{} files matched · {} with new or updated source values",
+        report["matched"], report["changed"]
+    );
+    if report["removed_on_replace"] != 0 {
+        text.push_str(&format!(
+            " · {} previous source rows will be removed on replacement",
+            report["removed_on_replace"]
+        ));
+    }
+    if report["skipped"] != 0 {
+        text.push_str(&format!(" · {} CSV rows skipped", report["skipped"]));
+    }
+    for row in report["examples"].as_array().into_iter().flatten() {
+        let fields = row["fields"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| format!("{k} = {}", v.as_str().unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        text.push_str(&format!(
+            "\n\n{}\n{}",
+            row["path"].as_str().unwrap_or(""),
+            fields.chars().take(240).collect::<String>()
+        ));
+    }
+    let dialog = Dialog::new()
+        .set_parent(parent)
+        .set_title("Preview additional metadata")
+        .set_description(text);
+    if report["fields_available"] == 0 {
+        dialog.show();
+        return Ok(None);
+    }
+    let choice = dialog
+        .set_buttons(B::OkCancelCustom("Attach".into(), "Cancel".into()))
+        .show();
+    Ok((choice == R::Ok || choice == R::Custom("Attach".into()))
+        .then(|| report["preview_id"].as_str().unwrap().to_owned()))
+}
+
 pub(super) struct PendingRoll {
     worker: std::thread::JoinHandle<Result<crate::projects::PreparedRoll, String>>,
     reply: Option<std::sync::mpsc::Sender<Reply>>,
@@ -291,6 +389,72 @@ impl App<'_, '_> {
             }
         }
         Ok(())
+    }
+    pub(super) fn present_library_request(&mut self) {
+        let Some(host) = self.config.studio.workspace.clone() else {
+            return;
+        };
+        let Some(req) = host.lock().unwrap().library_dialog.take() else {
+            return;
+        };
+        let result = (|| -> Result<Option<serde_json::Value>, String> {
+            use crate::projects::LibraryAction::*;
+            use SessionCommand as C;
+            let parent = self.window.as_deref().ok_or("No project window")?;
+            let lib = req.library.unwrap_or_default();
+            let name = if req.action == Register {
+                String::new()
+            } else {
+                host.lock().unwrap().catalog.get(&lib)?.name.clone()
+            };
+            let cmd = match req.action {
+                Register => pick_library_folder("Register or rescan an audio library")
+                    .map(|path| C::RegisterLibrary { path }),
+                Locate => pick_library_folder(&format!("Locate folder for {name}"))
+                    .map(|path| C::RelocateLibrary { library: lib, path }),
+                Remove => confirm_library_removal(parent, &name)
+                    .then_some(C::RemoveLibrary { library: lib }),
+                Metadata => metadata_source_dialog(
+                    &host,
+                    parent,
+                    &lib,
+                    req.source.as_deref().filter(|s| *s != "csv"),
+                )?
+                .map(|preview_id| C::AttachMetadataSource {
+                    library: lib,
+                    preview_id,
+                }),
+            };
+            cmd.map(|c| self.project_command(c)).transpose()
+        })();
+        let mut w = host.lock().unwrap();
+        let status = &mut w.library_dialog_status;
+        match result {
+            Ok(Some(value)) => {
+                status["state"] = json!(if matches!(
+                    req.action,
+                    crate::projects::LibraryAction::Locate
+                        | crate::projects::LibraryAction::Register
+                ) {
+                    "scan_requested"
+                } else {
+                    "completed"
+                });
+                if let Some(id) = value["created_id"].as_str() {
+                    status["library_id"] = json!(id);
+                }
+            }
+            Ok(None) => status["state"] = json!("cancelled"),
+            Err(e) => {
+                status["state"] = json!("failed");
+                drop(w);
+                rfd::MessageDialog::new()
+                    .set_title("Library action failed")
+                    .set_description(e)
+                    .show();
+            }
+        }
+        self.needs_redraw = true;
     }
     pub(super) fn project_command(&mut self, cmd: SessionCommand) -> Reply {
         use SessionCommand::*;
@@ -718,14 +882,29 @@ impl App<'_, '_> {
             GetLibrarySampleMetadata { library, path } => {
                 return w.library_sample_metadata(&Source { library, path });
             }
+            DetectMetadataSources { library } => return w.detect_metadata_sources(&library),
+            PreviewMetadataSource {
+                library,
+                source,
+                csv,
+                column,
+            } => return w.preview_metadata_source(&library, &source, csv.as_deref(), &column),
+            AttachMetadataSource {
+                library,
+                preview_id,
+            } => return w.attach_metadata_source(&library, &preview_id),
             RelocateLibrary { library, path } => {
                 created = Some(w.relocate_library(&library, &path)?)
             }
             RemoveLibrary { library } => w.remove_library(&library)?,
             RefreshLibrary { library } => {
-                let root = w.catalog.get(&library)?.root.clone();
-                created = Some(w.start_scan(&root)?);
+                created = Some(w.refresh_library(&library)?);
             }
+            RequestLibraryAction {
+                action,
+                library,
+                source,
+            } => return w.request_library_action(action, library, source),
             RegisterLibrary { path } => {
                 created = Some(w.start_scan(&path)?);
                 w.refresh_browser()?;
@@ -749,6 +928,7 @@ impl App<'_, '_> {
                 {
                     return Err("Open the Libraries list first".into());
                 }
+                b.metadata_choices = None;
                 b.show_pool_menu(open);
                 #[cfg(any(target_os = "macos", windows))]
                 {
@@ -1130,13 +1310,7 @@ impl App<'_, '_> {
         };
         let source = || {
             rfd::FileDialog::new()
-                .add_filter(
-                    "Audio",
-                    &[
-                        "wav", "wave", "bwf", "aif", "aiff", "flac", "mp3", "m4a", "ogg", "aac",
-                        "mp2", "pcm",
-                    ],
-                )
+                .add_filter("Audio", document::AUDIO_EXTENSIONS)
                 .pick_file()
         };
         let cmd = match a {
@@ -2055,6 +2229,58 @@ impl App<'_, '_> {
                     _ => unreachable!(),
                 }
             }
+            LibraryMetadataSource => {
+                let mut w = host.lock().unwrap();
+                let Some(library) = w
+                    .browser
+                    .as_ref()
+                    .and_then(|b| b.location.as_ref())
+                    .map(|l| l.library.clone())
+                else {
+                    return;
+                };
+                let sources = w.detect_metadata_sources(&library).unwrap_or_default();
+                let b = w.browser.as_mut().unwrap();
+                b.show_pool_menu(true);
+                b.metadata_choices = Some(sources);
+                #[cfg(any(target_os = "macos", windows))]
+                {
+                    self.pool_popup_pending = true;
+                }
+                self.needs_redraw = true;
+                return;
+            }
+            LibraryPickMetadataSource(index) => {
+                let choice = {
+                    let mut w = host.lock().unwrap();
+                    let b = w.browser.as_mut().unwrap();
+                    let sources = b.metadata_choices.take();
+                    b.show_pool_menu(false);
+                    b.location.as_ref().map(|l| {
+                        (
+                            l.library.clone(),
+                            sources.and_then(|v| v[index]["source"].as_str().map(str::to_owned)),
+                        )
+                    })
+                };
+                choice.and_then(|(library, source)| {
+                    let parent = self.window.as_deref()?;
+                    match metadata_source_dialog(&host, parent, &library, source.as_deref()) {
+                        Ok(id) => id.map(|preview_id| C::AttachMetadataSource {
+                            library,
+                            preview_id,
+                        }),
+                        Err(e) => {
+                            rfd::MessageDialog::new()
+                                .set_parent(parent)
+                                .set_title("Metadata source unavailable")
+                                .set_description(e)
+                                .show();
+                            None
+                        }
+                    }
+                })
+            }
             LibraryRefresh => host
                 .lock()
                 .unwrap()
@@ -2083,11 +2309,7 @@ impl App<'_, '_> {
                     let lib = w.catalog.get(&folder.library).ok()?;
                     (lib.id.clone(), lib.name.clone())
                 };
-                let result = rfd::MessageDialog::new().set_parent(self.window.as_deref()?)
-                    .set_title(format!("Remove {name} from Libraries?"))
-                    .set_description("This removes the library from this computer’s catalog. Files on disk, project samples and song pool assignments are kept.")
-                    .set_buttons(rfd::MessageButtons::OkCancel).show();
-                (result == rfd::MessageDialogResult::Ok)
+                confirm_library_removal(self.window.as_deref()?, &name)
                     .then_some(C::RemoveLibrary { library: key })
             })(),
             LibraryRegister => pick_library_folder("Register or rescan an audio library")
@@ -2174,6 +2396,52 @@ impl App<'_, '_> {
                     }
                 })
             }
+        };
+        // An imported pool may refer to libraries never approved on this computer.
+        // A checkbox can authorize only the folder the user actually chose.
+        let cmd = match cmd {
+            Some(C::SetPoolFolderIncluded {
+                track,
+                folder,
+                included: true,
+            }) => {
+                let w = host.lock().unwrap();
+                let unapproved = w
+                    .resolved(track.as_deref(), None)
+                    .is_ok_and(|(_, _, approved)| !approved);
+                if unapproved {
+                    let source = crate::projects::library::Source::parse(&folder).ok();
+                    let label = source.as_ref().and_then(|s| {
+                        w.catalog.get(&s.library).ok().map(|l| {
+                            if s.path.is_empty() {
+                                l.name.clone()
+                            } else {
+                                format!("{}/{}", l.name, s.path)
+                            }
+                        })
+                    });
+                    drop(w);
+                    let Some(label) = label else { return };
+                    let target = if track.is_some() { "track" } else { "song" };
+                    let result = rfd::MessageDialog::new()
+                        .set_title(format!("Use {label} for this {target}?"))
+                        .set_description(format!("The saved pool is not approved on this computer. Replace the {target} pool with {label} only? Existing regions and files will stay unchanged."))
+                        .set_buttons(rfd::MessageButtons::OkCancel)
+                        .show();
+                    (result == rfd::MessageDialogResult::Ok).then_some(C::SetLibraryPool {
+                        track,
+                        scope: vec![folder],
+                        inherit: false,
+                    })
+                } else {
+                    Some(C::SetPoolFolderIncluded {
+                        track,
+                        folder,
+                        included: true,
+                    })
+                }
+            }
+            other => other,
         };
         if let Some(cmd) = cmd {
             let result = if matches!(

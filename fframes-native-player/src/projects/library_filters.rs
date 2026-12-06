@@ -130,18 +130,63 @@ impl Quantity {
     }
 }
 enum Filter {
+    Pack(String),
     Number(Quantity, f64, f64),
     Note(bool, i32, bool),
     Key(bool, String),
 }
+// Match whole words across authored values. A weighted axis such as Bright / Dark
+// is a scale, so neither endpoint is evidence on its own.
+fn tag_evidence<'a>(meta: Option<&'a Record>, term: &str) -> Option<(&'a str, &'a str)> {
+    let m = meta
+        .filter(|r| r.error.is_none() && r.stale_version.is_none())?
+        .audio_file_metadata
+        .as_ref()?;
+    let matches = |value: &str| {
+        value.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            word.eq_ignore_ascii_case(term)
+                || (term == "distorted" && word.eq_ignore_ascii_case("distortion"))
+                || (term == "distortion" && word.eq_ignore_ascii_case("distorted"))
+        })
+    };
+    if let Some(a) = &m.apple {
+        for value in &a.descriptors {
+            if matches(value) {
+                return Some(("descriptors", value));
+            }
+        }
+        for (field, value) in &a.loop_properties {
+            if matches(value) {
+                return Some((field, value));
+            }
+        }
+        for (field, tags) in &a.tag_groups {
+            for t in tags {
+                if !t.label.contains(" / ") && t.weight.is_none_or(|w| w > 0.) && matches(&t.label)
+                {
+                    return Some((field, &t.label));
+                }
+            }
+        }
+    }
+    m.tags
+        .iter()
+        .chain(&m.broadcast_wave)
+        .find(|(_, v)| matches(v))
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+}
+
 pub(super) struct Query {
     base: LibraryQuery,
+    tags: Vec<String>,
+    plain_terms: Vec<String>,
     filters: Vec<Filter>,
 }
 impl Query {
     pub fn parse(input: &str) -> Result<Self, String> {
         let mut words = Vec::new();
         let mut filters = Vec::new();
+        let mut tags = Vec::new();
         let mut have_hit = false;
         let mut remaining = input.split_whitespace().peekable();
         while let Some(word) = remaining.next() {
@@ -152,6 +197,18 @@ impl Query {
             };
             let invalid = || format!("Invalid {field} filter: {value}");
             match field {
+                "pack" => {
+                    if value.is_empty() {
+                        return Err(invalid());
+                    }
+                    filters.push(Filter::Pack(value.replace('_', " ")));
+                }
+                "tag" => {
+                    if value.is_empty() || !value.chars().all(char::is_alphanumeric) {
+                        return Err(invalid());
+                    }
+                    tags.push(value.to_owned());
+                }
                 "note" | "hit-note" => {
                     let hit = field == "hit-note";
                     if hit && have_hit {
@@ -215,22 +272,62 @@ impl Query {
         }
         Ok(Self {
             base: LibraryQuery::new(&words.join(" ")),
+            plain_terms: words.iter().map(|w| w.to_lowercase()).collect(),
+            tags,
             filters,
         })
     }
     pub fn is_empty(&self) -> bool {
-        self.filters.is_empty() && self.base.is_empty()
+        self.tags.is_empty() && self.filters.is_empty() && self.base.is_empty()
+    }
+    pub fn matched_tags(&self, meta: Option<&Record>) -> Vec<Value> {
+        self.tags
+            .iter()
+            .chain(&self.plain_terms)
+            .filter_map(|term| {
+                let (field, value) = tag_evidence(meta, term)?;
+                Some(serde_json::json!({"term":term,"field":field,"value":value}))
+            })
+            .collect()
     }
     // Outer Option means the file matches, inner Option identifies the first matching hit.
+    #[cfg(test)]
     pub fn evaluate(
         &self,
         name: &str,
         meta: Option<&Record>,
         analysis: Option<&Record>,
     ) -> Option<Option<usize>> {
+        self.evaluate_sources(name, meta, analysis, None)
+    }
+    pub fn evaluate_sources(
+        &self,
+        name: &str,
+        meta: Option<&Record>,
+        analysis: Option<&Record>,
+        extra: Option<&super::metadata_sources::Sources>,
+    ) -> Option<Option<usize>> {
         let a = analysis.filter(|r| r.stale_version.is_none() && r.error.is_none());
         let midi = a.and_then(|r| r.nearest_midi_note);
-        if !self.base.matches(name, meta, midi) {
+        if !self.tags.iter().all(|t| tag_evidence(meta, t).is_some())
+            || !(self.base.matches(name, meta, midi)
+                || (extra.is_some()
+                    && !self.plain_terms.is_empty()
+                    && self.plain_terms.iter().all(|t| {
+                        name.to_lowercase().contains(t)
+                            || tag_evidence(meta, t).is_some()
+                            || extra
+                                .into_iter()
+                                .flat_map(|s| s.values())
+                                .flat_map(|f| f.values())
+                                .any(|v| v.to_lowercase().contains(t))
+                    }))
+                || (self.plain_terms.len() > 1
+                    && self
+                        .plain_terms
+                        .iter()
+                        .all(|t| tag_evidence(meta, t).is_some())))
+        {
             return None;
         }
         let tag = |k: &str| {
@@ -244,6 +341,15 @@ impl Query {
         let mut slice = None;
         for f in &self.filters {
             match f {
+                Filter::Pack(pack) => {
+                    if !extra?
+                        .values()
+                        .filter_map(|f| f.get("pack"))
+                        .any(|v| v.split(" | ").any(|p| p.eq_ignore_ascii_case(pack)))
+                    {
+                        return None;
+                    }
+                }
                 Filter::Note(hit, n, class) => {
                     let test = |m: i32| if *class { m % 12 == *n } else { m == *n };
                     if *hit {
@@ -264,7 +370,16 @@ impl Query {
                 }
                 Filter::Number(q, lo, hi) => {
                     let x = match q {
-                        Quantity::Bpm => tag("bpm")?.trim().parse::<f64>().ok(),
+                        Quantity::Bpm => tag("bpm")
+                            .into_iter()
+                            .chain(
+                                extra
+                                    .into_iter()
+                                    .flat_map(|s| s.values())
+                                    .filter_map(|f| f.get("bpm").map(String::as_str)),
+                            )
+                            .filter_map(|v| v.trim().parse::<f64>().ok())
+                            .find(|v| (*lo..=*hi).contains(v)),
                         Quantity::Duration => meta
                             .and_then(|r| r.audio_file_properties.as_ref()?.duration_seconds)
                             .or_else(|| a?.filter_facts.duration),
@@ -330,6 +445,48 @@ mod tests {
                 .unwrap()
                 .evaluate("Fmin", None, None)
                 .is_none()
+        );
+    }
+    #[test]
+    fn multi_tag_queries_use_file_evidence_even_with_an_unrelated_filename() {
+        let r: Record = serde_json::from_value(json!({"audio_file_metadata":{"tags":{"genre":"Dubstep"},"broadcast_wave":{},"apple":{
+            "loop_properties":{"category":"Synthetic Bass"},"descriptors":["Dark"],
+            "tag_groups":{"Content Type":[{"label":"Apple Loop"}],"Source":[{"label":"Kick"}],"Effects":[{"label":"Distortion","weight":0.33},{"label":"Echo","weight":0.0}],"Sound Descriptors":[{"label":"Soft / Hard","weight":0.5}]}
+        }}})).unwrap();
+        for q in [
+            "dark dubstep bass loop",
+            "tag:Dark tag:dubstep tag:bass tag:loop",
+            "distorted kick",
+            "tag:kick tag:distorted",
+        ] {
+            let query = Query::parse(q).unwrap();
+            assert_eq!(query.evaluate("unrelated.caf", Some(&r), None), Some(None));
+            assert_eq!(
+                query.matched_tags(Some(&r)).len(),
+                q.split_whitespace().count()
+            );
+        }
+        for q in [
+            "tag:hat",
+            "tag:echo",
+            "tag:soft",
+            "tag:kick tag:bright",
+            "tag:bas",
+        ] {
+            assert_eq!(Query::parse(q).unwrap().evaluate(q, Some(&r), None), None);
+        }
+        assert!(Query::parse("tag:").is_err());
+        assert!(
+            Query::parse("tag:kick")
+                .unwrap()
+                .evaluate("kick", None, None)
+                .is_none()
+        );
+        assert!(
+            Query::parse("kick 01")
+                .unwrap()
+                .evaluate("kick 01.wav", None, None)
+                .is_some()
         );
     }
     #[test]
