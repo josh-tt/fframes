@@ -59,7 +59,9 @@ def run(exe, root):
     shim.chmod(0o755)
     env = dict(os.environ, FFRAMES_PROJECT_HOME=str(root/"Prefs"), FFRAMES_CATALOG_TEST=str(root),
                PATH=str(bindir)+os.pathsep+os.environ["PATH"])
-    player = subprocess.Popen([exe,str(song)],env=env)
+    player_log = root / "player-stderr.log"
+    with player_log.open("wb") as log:
+        player = subprocess.Popen([exe,str(song)],env=env,stderr=log)
     session_id = None
 
     def call(*args):
@@ -368,8 +370,23 @@ def run(exe, root):
             earlier=call("show-audio-processing-result",previews[1])
             assert earlier["processing_state"]["id"]==previews[1]
             assert earlier["processing_state"]["result"]["recipe"]["notes"][-1]["pitch"]==60
-            assert call("audition-audio-processing",previews[1],"0")["last_audition_output"]==0
-            call("audition-audio-processing",previews[1])
+            try:
+                audition = call("audition-audio-processing", previews[1], "0")
+            except subprocess.CalledProcessError as err:
+                # This fixture has regions, so the mix and audition share the output stream.
+                # Accept only the known no-endpoint case. Decoder and invalid-job errors fail.
+                message = err.stderr.decode(errors="replace").strip()
+                no_device = "audio disabled (no audio output device)" in player_log.read_text(errors="replace")
+                if not (os.name == "nt" and no_device
+                        and call("get-project")["audio_unfilled_frames"] is None
+                        and message == 'Error: "Audio unavailable"'):
+                    raise RuntimeError(f"Preview audition failed: {message}") from err
+                assert call("get-audio-processing", previews[1]).get("last_audition_output") is None
+                print("Windows has no output device. Audition explicitly reported Audio unavailable.")
+            else:
+                assert audition["last_audition_output"] == 0
+                assert call("audition-audio-processing", previews[1])["last_audition_output"] is None
+                print("Preview audition started and stopped on the active audio output.")
             ready=call("show-audio-processing-result",previews[2])["processing_state"]
             assert view()["playing"] and doc()==after
             call("set-playing","false")
@@ -382,6 +399,14 @@ def run(exe, root):
             patch=(copied/clip["patch"]).read_bytes()
             earlier=rendered_doc["assets"][-2]
             assert earlier["processing"]["recipe"]["notes"][2]["pitch"]==60 and clip["recipe"]["notes"][2]["pitch"]==72
+            # Decode both actual takes, including the earlier preview we tried to audition.
+            for take in (earlier, a):
+                pcm = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-i", str(copied/take["path"]),
+                    "-f", "s16le", "-acodec", "pcm_s16le", "-",
+                ])
+                assert len(pcm) >= 44100 and any(pcm), f"Silent or empty preview: {take['id']}"
+            print("Both synth previews decoded to non-silent audio.")
             assert earlier["id"]!=a["id"] and len(rendered_doc["assets"])==len(after["assets"])+2
             assert len(audio)>100000 and len(patch)>0 and len(applied["affected"])==2
             call("undo-agent-turn",applied["id"])
@@ -417,6 +442,8 @@ def run(exe, root):
         else:
             player.terminate()
         player.wait(timeout=10)
+        if sys.exc_info()[0] is not None:
+            print(player_log.read_text(errors="replace")[-10000:], file=sys.stderr)
 
 
 if __name__=="__main__":
