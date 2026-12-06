@@ -128,6 +128,7 @@ impl Document {
             assets: vec![],
             pools: Default::default(),
             arrangement: SampleArrangement {
+                master_gain_db: None,
                 music: Some(MusicalGrid::default()),
                 sections: vec![],
                 tracks: vec![SampleLane {
@@ -181,6 +182,7 @@ impl Document {
     }
     pub fn translate(&self, arr: &SampleArrangement, to_ids: bool) -> Result<SampleArrangement> {
         let mut next = arr.clone();
+        next.master_gain_db = (!to_ids).then_some(self.master_gain_db);
         let keys: HashMap<_, _> = self
             .assets
             .iter()

@@ -33,12 +33,14 @@ pub struct Recent {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RevisionKind {
+    Mixer,
     Arrangement,
     Sources,
     LibrarySettings,
 }
 #[derive(Debug, Clone)]
 struct Revision {
+    master_gain_db: f32,
     assets: Option<Vec<document::Asset>>,
     agent_turn: Option<String>,
     kind: RevisionKind,
@@ -344,6 +346,7 @@ impl Workspace {
     fn revision(&self) -> Result<Revision> {
         let d = &self.song()?.doc;
         Ok(Revision {
+            master_gain_db: d.master_gain_db,
             assets: None,
             agent_turn: None,
             kind: RevisionKind::Arrangement,
@@ -358,6 +361,7 @@ impl Workspace {
         if let Some(assets) = r.assets {
             d.assets = assets;
         }
+        d.master_gain_db = r.master_gain_db;
         d.arrangement = r.arrangement;
         d.duration_seconds = r.duration;
         d.pools = r.pools;
@@ -371,8 +375,21 @@ impl Workspace {
         self.redo.clear();
         Ok(())
     }
+    pub(crate) fn mixer_replay(&self, redo: bool) -> bool {
+        (if redo { &self.redo } else { &self.undo })
+            .last()
+            .is_some_and(|r| r.kind == RevisionKind::Mixer)
+    }
+    pub(crate) fn save_mixer(&mut self, arr: &SampleArrangement) -> Result<()> {
+        let mut r = self.revision()?;
+        r.kind = RevisionKind::Mixer;
+        r.master_gain_db = arr.master_gain_db.unwrap_or(r.master_gain_db);
+        r.arrangement = self.song()?.doc.translate(arr, true)?;
+        self.edit(r)
+    }
     pub fn save_runtime(&mut self, arr: &SampleArrangement) -> Result<()> {
         let mut r = self.revision()?;
+        r.master_gain_db = arr.master_gain_db.unwrap_or(r.master_gain_db);
         r.arrangement = self.song()?.doc.translate(arr, true)?;
         self.edit(r)
     }
@@ -382,6 +399,9 @@ impl Workspace {
         duration: f64,
     ) -> Result<()> {
         let mut revision = self.revision()?;
+        revision.master_gain_db = arrangement
+            .master_gain_db
+            .unwrap_or(revision.master_gain_db);
         revision.arrangement = self.song()?.doc.translate(arrangement, true)?;
         revision.duration = duration;
         self.edit(revision)?;

@@ -277,6 +277,7 @@ pub struct PreparedSourceSwap<'m>(PreparedTrack<'m>);
 
 struct PreparedTrack<'m> {
     muted: bool,
+    bus: Option<String>,
     region_id: Option<String>,
     file: String,
     left: &'m [f32],
@@ -392,12 +393,53 @@ fn duck_db(voices: &[Range<f64>], ducking: &Ducking, n: f64, sample_rate: f64) -
     ducking.depth_db * depth as f32
 }
 
+#[derive(Clone, Copy)]
+struct StereoLevel {
+    from: [f32; 2],
+    to: [f32; 2],
+    remaining: usize,
+    length: usize,
+}
+impl StereoLevel {
+    fn new(gain: f32, pan: f32) -> Self {
+        let g = db_to_gain(gain);
+        let atten = (pan.abs() * std::f32::consts::FRAC_PI_2).cos().max(0.);
+        let v = [
+            if pan > 0. { g * atten } else { g },
+            if pan < 0. { g * atten } else { g },
+        ];
+        Self {
+            from: v,
+            to: v,
+            remaining: 0,
+            length: 1,
+        }
+    }
+    fn at(self, n: usize) -> [f32; 2] {
+        if n >= self.remaining {
+            return self.to;
+        }
+        let f = 1. - (self.remaining - n) as f32 / self.length as f32;
+        std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * f)
+    }
+    fn update(&mut self, target: Self, length: usize) {
+        if self.to != target.to {
+            self.from = self.at(0);
+            self.to = target.to;
+            self.length = length.max(1);
+            self.remaining = self.length;
+        }
+    }
+}
+
 /// Mixes the resolved audio map block by block. Blocks are expected in order (the limiter is
 /// stateful); jumping elsewhere resets the limiter.
 pub struct AudioMixer<'m> {
     tracks: Vec<PreparedTrack<'m>>,
     sample_rate: usize,
-    master_gain: f32,
+    bus_levels: std::collections::HashMap<String, StereoLevel>,
+    bus_scratch: (Vec<f32>, Vec<f32>),
+    master_gain: StereoLevel,
     limiter: Option<Limiter>,
     /// The next raw sample the limiter expects.
     next_raw: Option<usize>,
@@ -574,6 +616,7 @@ impl<'m> AudioMixer<'m> {
             let cut_end = (range.end as f64) < natural_end - 1.;
             tracks.push(PreparedTrack {
                 muted: track.muted,
+                bus: track.bus.as_ref().map(|b| b.0.clone()),
                 region_id: track.region_id.clone(),
                 file: track.file.clone(),
                 left: audio.samples.as_ref(),
@@ -605,10 +648,19 @@ impl<'m> AudioMixer<'m> {
             });
         }
 
+        let bus_levels = audio_map
+            .into_iter()
+            .flat_map(|m| m.0.iter())
+            .filter_map(|t| t.bus.as_ref())
+            .map(|(id, g, p)| (id.clone(), StereoLevel::new(*g, *p)))
+            .collect();
+
         Self {
+            bus_levels,
+            bus_scratch: Default::default(),
             tracks,
             sample_rate,
-            master_gain: db_to_gain(options.master_gain_db),
+            master_gain: StereoLevel::new(options.master_gain_db, 0.),
             limiter: options.limiter.map(|l| Limiter::new(l, sample_rate)),
             next_raw: None,
             output_range,
@@ -692,6 +744,7 @@ impl<'m> AudioMixer<'m> {
             } else {
                 indices.push(index);
                 rebuild.push(crate::ResolvedAudioTrack {
+                    bus: track.bus.as_ref().map(|id| (id.clone(), 0., 0.)),
                     muted: track.muted,
                     file: region.sample.clone(),
                     mix: region.mix.clone(),
@@ -708,6 +761,7 @@ impl<'m> AudioMixer<'m> {
                 AudioTimelineSamples::from_usize((s * self.sample_rate as f64).round() as usize)
             };
             rebuild.push(crate::ResolvedAudioTrack {
+                bus: None,
                 muted: false,
                 file: region.sample.clone(),
                 mix: region.mix.clone(),
@@ -770,6 +824,7 @@ impl<'m> AudioMixer<'m> {
         let at = |s: f64| AudioTimelineSamples::from_usize((s * rate as f64).round() as usize);
         let tracks = regions
             .map(|r| crate::ResolvedAudioTrack {
+                bus: None,
                 muted: false,
                 range: at(r.start)..at(r.start + r.duration),
                 file: r.sample,
@@ -812,6 +867,7 @@ impl<'m> AudioMixer<'m> {
             let sounding =
                 continuous && track.range.start < raw.max(position) && position < track.range.end;
             if !sounding && let Some(PreparedSourceSwap(mut new)) = ready.remove(id) {
+                new.bus.clone_from(&track.bus);
                 new.muted = track.muted;
                 // Mute may have changed while this source was being prepared.
                 new.mix.muted = track.mix.muted;
@@ -852,13 +908,39 @@ impl<'m> AudioMixer<'m> {
         self.next_raw = None;
     }
 
+    pub fn update_mix(
+        &mut self,
+        levels: &[(String, f32, f32)],
+        master: Option<f32>,
+        owners: Option<&std::collections::HashMap<String, String>>,
+    ) {
+        let ramp = self.sample_rate / 200;
+        if let Some(gain) = master {
+            self.master_gain.update(StereoLevel::new(gain, 0.), ramp);
+        }
+        for (id, g, p) in levels {
+            self.bus_levels
+                .entry(id.clone())
+                .or_insert(StereoLevel::new(0., 0.))
+                .update(StereoLevel::new(*g, *p), ramp);
+        }
+        if let Some(owners) = owners {
+            for t in &mut self.tracks {
+                if let Some(id) = &t.region_id {
+                    t.bus = owners.get(id).cloned();
+                }
+            }
+            self.tracks.sort_by(|a, b| a.bus.cmp(&b.bus));
+        }
+    }
+
     pub fn sample_rate(&self) -> usize {
         self.sample_rate
     }
 
     /// Sums all tracks for `start..start + left.len()` without the master bus.
     fn mix_raw<const METER: bool>(
-        &self,
+        &mut self,
         start: usize,
         left: &mut [f32],
         right: &mut [f32],
@@ -869,47 +951,77 @@ impl<'m> AudioMixer<'m> {
         let end = start + left.len();
         let rate = self.sample_rate as f64;
 
-        for track in &self.tracks {
-            if !track.audible() {
-                continue;
-            }
-            let from = track.range.start.max(start);
-            let to = track.range.end.min(end);
-            if from >= to {
-                continue;
-            }
-
-            let mut peak = 0f32;
-            for n in from..to {
-                let gain = track.envelope(n, rate);
-                if gain == 0. {
+        let (scratch_l, scratch_r) = &mut self.bus_scratch;
+        for group in self.tracks.chunk_by(|a, b| a.bus == b.bus) {
+            let level = group[0]
+                .bus
+                .as_ref()
+                .and_then(|id| self.bus_levels.get(id))
+                .copied();
+            let process = level.is_some_and(|v| v.remaining > 0 || v.to != [1., 1.]);
+            let (out_l, out_r) = if process {
+                scratch_l.resize(left.len(), 0.);
+                scratch_r.resize(right.len(), 0.);
+                scratch_l.fill(0.);
+                scratch_r.fill(0.);
+                (&mut scratch_l[..], &mut scratch_r[..])
+            } else {
+                (&mut *left, &mut *right)
+            };
+            for track in group {
+                if !track.audible() {
+                    continue;
+                }
+                let from = track.range.start.max(start);
+                let to = track.range.end.min(end);
+                if from >= to {
                     continue;
                 }
 
-                let i = n - start;
-                let (l, r) = track.frame(n);
-                let (l, r) = (l * gain * track.pan.0, r.unwrap_or(l) * gain * track.pan.1);
-                left[i] += l;
-                right[i] += r;
-                if METER {
-                    peak = peak.max(l.abs()).max(r.abs());
+                let mut peak = 0f32;
+                for n in from..to {
+                    let gain = track.envelope(n, rate);
+                    if gain == 0. {
+                        continue;
+                    }
+
+                    let i = n - start;
+                    let (l, r) = track.frame(n);
+                    let (l, r) = (l * gain * track.pan.0, r.unwrap_or(l) * gain * track.pan.1);
+                    out_l[i] += l;
+                    out_r[i] += r;
+                    if METER {
+                        let g = level.map_or([1., 1.], |f| f.at(i));
+                        peak = peak.max((l * g[0]).abs()).max((r * g[1]).abs());
+                    }
+                }
+                if METER
+                    && peak > 0.
+                    && let Some(id) = &track.region_id
+                {
+                    tap(id, from, to, peak);
                 }
             }
-            if METER
-                && peak > 0.
-                && let Some(id) = &track.region_id
-            {
-                tap(id, from, to, peak);
+
+            if process {
+                let f = level.unwrap();
+                for i in 0..left.len() {
+                    let g = f.at(i);
+                    left[i] += scratch_l[i] * g[0];
+                    right[i] += scratch_r[i] * g[1];
+                }
             }
         }
-
-        if self.master_gain != 1. {
-            for s in left.iter_mut() {
-                *s *= self.master_gain;
+        for f in self.bus_levels.values_mut() {
+            f.remaining = f.remaining.saturating_sub(left.len());
+        }
+        if self.master_gain.remaining > 0 || self.master_gain.to[0] != 1. {
+            for i in 0..left.len() {
+                let g = self.master_gain.at(i)[0];
+                left[i] *= g;
+                right[i] *= g;
             }
-            for s in right.iter_mut() {
-                *s *= self.master_gain;
-            }
+            self.master_gain.remaining = self.master_gain.remaining.saturating_sub(left.len());
         }
     }
 
@@ -1004,6 +1116,7 @@ impl<'m> AudioMixer<'m> {
         let length = (region.duration * rate as f64).round() as usize;
         let audible = ((natural * rate as f64).ceil() as usize).min(length);
         let map = ResolvedAudioMap(vec![crate::audio_map::ResolvedAudioTrack {
+            bus: None,
             region_id: Some(region.id.clone()),
             file: region.sample.clone(),
             muted: false,
@@ -1176,6 +1289,52 @@ mod tests {
     }
 
     #[test]
+    fn track_balance_isolates_overlaps_and_live_ramp_matches_fresh_render() {
+        let media = Media(HashMap::from([(
+            "tone".into(),
+            audio(vec![0.125; RATE], RATE as u32),
+        )]));
+        let map_at = |db, pan| {
+            let mut a = AudioTrack::new("tone", Second(0.)..Eof);
+            a.bus = Some(("drums", db, pan));
+            let mut b = a.clone();
+            b.bus = Some(("bass", 0., 0.));
+            resolve(AudioMap::from([a.clone(), a, b]), &media)
+        };
+        let before = map_at(0., 0.);
+        let after = map_at(-6., 1.);
+        for limiter in [None, AudioMixOptions::default().limiter] {
+            let opts = AudioMixOptions {
+                limiter,
+                ..no_master()
+            };
+            let mut live = AudioMixer::new(Some(&before), Some(&media), RATE, 0..RATE, RATE, opts);
+            let mut fresh = AudioMixer::new(
+                Some(&after),
+                Some(&media),
+                RATE,
+                0..RATE,
+                RATE,
+                AudioMixOptions {
+                    master_gain_db: -3.,
+                    ..opts
+                },
+            );
+            let (mut l, mut r) = ([0.; 1024], [0.; 1024]);
+            live.render(0, &mut l, &mut r);
+            let initial = l[900];
+            live.update_mix(&[("drums".into(), -6., 1.)], Some(-3.), None);
+            live.render(1024, &mut l, &mut r);
+            assert!((l[0] - initial).abs() < 1e-4);
+            assert!((l[900] - initial * db_to_gain(-3.) / 3.).abs() < 1e-5);
+            assert!((r[900] - l[900] * (1. + 2. * db_to_gain(-6.))).abs() < 1e-5);
+            let (mut a, mut b) = ([0.; 1024], [0.; 1024]);
+            fresh.render(1024, &mut a, &mut b);
+            assert_eq!((l[900], r[900]), (a[900], b[900]));
+        }
+    }
+
+    #[test]
     fn live_roll_finishes_current_hit_and_retriggers_on_cycle() {
         let bank = crate::ProjectAudioBank::default();
         bank.insert("old".into(), audio(vec![0.5; RATE], RATE as u32));
@@ -1187,6 +1346,7 @@ mod tests {
             mix: Default::default(),
         };
         let project = crate::SampleArrangement {
+            master_gain_db: None,
             tracks: vec![crate::SampleLane {
                 id: "t".into(),
                 name: "t".into(),
@@ -1266,6 +1426,7 @@ mod tests {
             ],
         };
         let mut project = SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: None,
             tracks: vec![lane],
@@ -1341,6 +1502,7 @@ mod tests {
         assert_ne!(audition.0, audition.1);
         region.start = 0.;
         let song = crate::SampleArrangement {
+            master_gain_db: None,
             tracks: vec![crate::SampleLane {
                 id: "t".into(),
                 name: "T".into(),
@@ -1380,6 +1542,7 @@ mod tests {
             mix: Default::default(),
         };
         let project = SampleArrangement {
+            master_gain_db: None,
             tracks: vec![SampleLane {
                 id: "track".into(),
                 name: "Track".into(),
@@ -1485,6 +1648,7 @@ mod tests {
         let mut bed = region("bed");
         bed.mix.duck = Some(Default::default());
         let mut project = SampleArrangement {
+            master_gain_db: None,
             tracks: vec![SampleLane {
                 id: "track".into(),
                 name: "Track".into(),
@@ -1565,6 +1729,7 @@ mod tests {
             }],
         };
         let mut project = SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: None,
             tracks: vec![lane("a"), lane("b")],

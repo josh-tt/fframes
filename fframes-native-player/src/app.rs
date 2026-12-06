@@ -163,6 +163,7 @@ pub(crate) struct App<'s, 'media> {
     /// The pointer is hidden with the dock while the video plays in the focus view.
     cursor_hidden: bool,
     last_pointer_activity: Instant,
+    last_mixer_click: Option<(&'static str, String, Instant)>,
     last_grid_click: Option<(GridField, Point, Instant)>,
     toolbar_focus: Option<Control>,
     hovered: Option<Control>,
@@ -243,6 +244,7 @@ impl<'s, 'media> App<'s, 'media> {
             cursor_hidden: false,
             last_pointer_activity: now,
             last_grid_click: None,
+            last_mixer_click: None,
             toolbar_focus: None,
             hovered: None,
             pressed: None,
@@ -830,6 +832,14 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
             return;
         }
+        if self.config.studio.mixer_drag.is_some()
+            && event.logical_key == Key::Named(NamedKey::Escape)
+        {
+            self.config.studio.mixer_drag = None;
+            self.set_drag(None);
+            self.publish_mixer();
+            return;
+        }
         let search = self
             .config
             .studio
@@ -869,6 +879,27 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some((kind, id, input)) = self.config.studio.metadata_input.as_mut() {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Escape) => self.config.studio.metadata_input = None,
+                Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
+                    if matches!(kind.as_str(), "track_level" | "track_pan" | "master_level") =>
+                {
+                    let dir = if event.logical_key == Key::Named(NamedKey::ArrowUp) {
+                        1.
+                    } else {
+                        -1.
+                    };
+                    let base = input.parse::<f32>().ok();
+                    let (kind, id) = (kind.clone(), id.clone());
+                    if let Some(v) = base.or_else(|| self.mixer_value(&kind, &id)) {
+                        let value = if kind == "track_pan" {
+                            (v + dir * 0.01).clamp(-1., 1.)
+                        } else {
+                            (v + dir).clamp(-96., 24.)
+                        };
+                        self.region_save_error =
+                            self.edit_metadata(&kind, &id, &value.to_string()).err();
+                        self.config.studio.metadata_input = Some((kind, id, value.to_string()));
+                    }
+                }
                 Key::Named(NamedKey::Backspace) => {
                     input.pop();
                 }
@@ -1610,6 +1641,44 @@ impl<'s, 'media> App<'s, 'media> {
         self.last_pointer_activity = Instant::now();
 
         let point = self.pointer();
+        if let Some(d) = &mut self.config.studio.mixer_drag {
+            let dy = d.origin_y - point.y;
+            d.moved |= dy.abs() >= 3.;
+            if d.moved {
+                d.value = if d.kind == "track_pan" {
+                    (d.initial + dy * 0.01).clamp(-1., 1.)
+                } else {
+                    (d.initial + dy * 0.25).clamp(-96., 24.)
+                };
+                #[cfg(feature = "audio")]
+                if let Some(audio) = self.audio {
+                    if d.kind == "master_level" {
+                        audio.mix_levels([], Some(d.value))
+                    } else if let Some(t) = self
+                        .config
+                        .studio
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == d.id)
+                    {
+                        let g = if d.kind == "track_level" {
+                            d.value
+                        } else {
+                            t.state.gain_db
+                        };
+                        let p = if d.kind == "track_pan" {
+                            d.value
+                        } else {
+                            t.state.pan
+                        };
+                        audio.mix_levels([(d.id.clone(), (g, p))], None)
+                    }
+                }
+                self.config.studio.timeline_revision += 1;
+                self.needs_redraw = true;
+            }
+        }
         if let Some(GridEdit::Drag {
             field,
             initial,
@@ -1795,6 +1864,9 @@ impl<'s, 'media> App<'s, 'media> {
         }
         if !matches!(control, Some(Control::GridField(_))) {
             self.last_grid_click = None;
+        }
+        if !matches!(control, Some(Control::MixerField(_))) {
+            self.last_mixer_click = None;
         }
         self.config.studio.metadata_input = None;
         if matches!(
@@ -2035,6 +2107,7 @@ impl<'s, 'media> App<'s, 'media> {
                 }
                 self.needs_redraw = true;
             }
+            Some(Control::MixerField(kind)) => self.begin_mixer_edit(kind),
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::ArrangeSeek) => self.set_drag(Some(Control::ArrangeSeek)),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
@@ -2354,7 +2427,13 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(w) = self.config.studio.workspace.clone() {
             let result = (|| {
                 let mut ws = w.lock().unwrap();
+                let mixer = ws.mixer_replay(matches!(direction, Direction::Redo));
                 let swapped = ws.replay(matches!(direction, Direction::Redo))?;
+                if mixer {
+                    let doc = &ws.song()?.doc;
+                    self.config.studio.arrangement = doc.translate(&doc.arrangement, false)?;
+                    self.publish_mixer();
+                }
                 if ws.reload {
                     self.remember_transport(&mut ws);
                 }
@@ -2408,7 +2487,73 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(id)
     }
 
+    fn begin_mixer_edit(&mut self, kind: &'static str) {
+        let id = if kind == "master_level" {
+            String::new()
+        } else {
+            self.config
+                .studio
+                .active_arrangement_track()
+                .map(|t| t.id.clone())
+                .unwrap_or_default()
+        };
+        if self.last_mixer_click.take().is_some_and(|(k, i, time)| {
+            k == kind && i == id && time.elapsed() < Duration::from_millis(500)
+        }) {
+            self.region_save_error = self.edit_metadata(kind, &id, "0").err();
+        } else if let Some(initial) = self.mixer_value(kind, &id) {
+            self.config.studio.mixer_drag = Some(crate::studio::MixerDrag {
+                kind,
+                id,
+                initial,
+                value: initial,
+                origin_y: self.pointer().y,
+                moved: false,
+            });
+            self.set_drag(Some(Control::MixerField(kind)));
+        }
+        self.needs_redraw = true;
+    }
+    fn mixer_value(&self, kind: &str, id: &str) -> Option<f32> {
+        let a = &self.config.studio.arrangement;
+        if kind == "master_level" {
+            return a.master_gain_db;
+        }
+        let s = a.tracks.iter().find(|t| t.id == id)?.state;
+        Some(if kind == "track_pan" {
+            s.pan
+        } else {
+            s.gain_db
+        })
+    }
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
+        if matches!(kind, "track_level" | "track_pan" | "master_level") {
+            let v = value
+                .trim()
+                .parse::<f32>()
+                .map_err(|_| "Enter a numeric mixer value")?;
+            let mut next = self.config.studio.arrangement.clone();
+            let changed = if kind == "master_level" {
+                if !(-96.0..=24.0).contains(&v) {
+                    return Err("Gain must be -96 to +24 dB".into());
+                }
+                next.master_gain_db.replace(v) != Some(v)
+            } else {
+                next.tracks
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or("Unknown track")?
+                    .state
+                    .set_mix(
+                        (kind == "track_level").then_some(v),
+                        (kind == "track_pan").then_some(v),
+                    )?
+            };
+            if changed {
+                self.commit_mixer(next)?;
+            }
+            return Ok(());
+        }
         if kind == "create_section" {
             self.create_arrangement_section(
                 value,
@@ -2680,6 +2825,8 @@ impl<'s, 'media> App<'s, 'media> {
             .ok_or_else(|| format!("Unknown track ID {id:?}"))?;
         let before = studio.arrangement.tracks[index].state;
         let after = fframes::SampleTrackState {
+            gain_db: before.gain_db,
+            pan: before.pan,
             muted: patch.muted.unwrap_or(before.muted),
             solo: patch.solo.unwrap_or(before.solo),
             locked: patch.locked.unwrap_or(before.locked),
@@ -2722,6 +2869,33 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(())
     }
 
+    fn publish_mixer(&mut self) {
+        #[cfg(feature = "audio")]
+        if let Some(audio) = self.audio {
+            let a = &self.config.studio.arrangement;
+            audio.mix_levels(
+                a.tracks
+                    .iter()
+                    .map(|t| (t.id.clone(), (t.state.gain_db, t.state.pan))),
+                a.master_gain_db,
+            );
+        }
+        self.config.studio.timeline_revision += 1;
+        self.needs_redraw = true;
+    }
+    fn commit_mixer(&mut self, next: fframes::SampleArrangement) -> Result<(), String> {
+        self.config
+            .studio
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap()
+            .save_mixer(&next)?;
+        self.config.studio.arrangement = next;
+        self.publish_mixer();
+        Ok(())
+    }
     fn commit_arrangement(
         &mut self,
         project: fframes::SampleArrangement,
@@ -2765,7 +2939,7 @@ impl<'s, 'media> App<'s, 'media> {
                 .flat_map(|t| &t.regions)
                 .filter(|r| ids.contains(r.id.as_str()))
                 .cloned();
-            audio.edit_regions(regions, studio.arrangement.muted_regions());
+            audio.edit_regions(regions, &studio.arrangement);
         }
         #[cfg(not(feature = "audio"))]
         let _ = moves;
@@ -2775,6 +2949,18 @@ impl<'s, 'media> App<'s, 'media> {
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
+        if let Some(d) = self.config.studio.mixer_drag.take() {
+            if d.moved {
+                self.region_save_error = self
+                    .edit_metadata(d.kind, &d.id, &d.value.to_string())
+                    .err();
+                self.publish_mixer();
+            } else {
+                self.last_mixer_click = Some((d.kind, d.id.clone(), Instant::now()));
+                self.config.studio.metadata_input = Some((d.kind.into(), d.id, String::new()));
+            }
+            self.needs_redraw = true;
+        }
         if matches!(drag, Some(Control::GridField(_)))
             && let Some(GridEdit::Drag {
                 field,
@@ -3246,6 +3432,9 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                if self.config.studio.mixer_drag.take().is_some() {
+                    self.publish_mixer();
+                }
                 self.toolbar_focus = None;
                 self.config.studio.metadata_input = None;
                 self.config.studio.grid_edit = None;
@@ -3710,6 +3899,47 @@ mod tests {
             app.session_command(cmd).unwrap();
             assert_eq!(app.config.studio.arrangement.music.map(values), expected);
         }
+    }
+
+    #[test]
+    fn inspector_mixer_drag_has_one_commit_and_numeric_edit_roundtrips() {
+        use crate::projects::{Workspace, document};
+        use crate::session::SessionCommand::*;
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::for_export(dir.path().join("prefs")).unwrap();
+        let loaded = document::new_project(&dir.path().join("Song")).unwrap();
+        let a = loaded
+            .doc
+            .translate(&loaded.doc.arrangement, false)
+            .unwrap();
+        let id = a.tracks[0].id.clone();
+        w.open(loaded).unwrap();
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.config.studio.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+        app.config.studio.arrangement = a;
+        app.config.studio.state.selected_track_id = Some(fframes::PreviewTrackId(id.clone()));
+        app.begin_mixer_edit("track_level");
+        app.on_pointer_moved(PhysicalPosition::new(0., 24.));
+        assert_eq!(app.config.studio.mixer_drag.as_ref().unwrap().value, -6.);
+        assert_eq!(app.mixer_value("track_level", &id), Some(0.));
+        app.on_pointer_released();
+        assert_eq!(app.mixer_value("track_level", &id), Some(-6.));
+        app.session_command(Undo).unwrap();
+        assert_eq!(app.mixer_value("track_level", &id), Some(0.));
+        assert_eq!(
+            app.session_command(GetSessionState).unwrap()["can_undo"],
+            false
+        );
+        app.session_command(Redo).unwrap();
+        app.begin_mixer_edit("track_level");
+        app.on_pointer_released();
+        assert_eq!(
+            app.config.studio.metadata_input.as_ref().unwrap().0,
+            "track_level"
+        );
+        app.begin_mixer_edit("track_level");
+        assert_eq!(app.mixer_value("track_level", &id), Some(0.));
     }
 
     #[test]

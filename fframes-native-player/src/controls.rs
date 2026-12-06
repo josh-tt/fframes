@@ -36,6 +36,7 @@ pub(crate) enum Control {
     PreviewTimelineDivider,
     TrackHeaderDivider,
     InspectorDivider,
+    MixerField(&'static str),
     Ruler,
     Snap,
     SectionLaunch,

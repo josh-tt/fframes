@@ -773,6 +773,20 @@ pub enum SessionCommand {
         action: ViewportAction,
     },
 
+    /// Set the stereo track fader and balance independently of region edits.
+    SetTrackMix {
+        #[arg(long)]
+        track_id: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        gain_db: Option<f32>,
+        #[arg(long, allow_hyphen_values = true)]
+        pan: Option<f32>,
+    },
+    /// Set output gain before the master limiter.
+    SetMasterLevel {
+        #[arg(allow_hyphen_values = true)]
+        db: f32,
+    },
     SetTrackState {
         /// When omitted, resolve the active track when the window handles this command.
         #[arg(long)]

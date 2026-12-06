@@ -977,6 +977,20 @@ disposition = "Keep out"
 note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
 
 [[command]]
+name = "set-track-mix"
+domain = "tracks"
+disposition = "Available"
+note = "Set track level or stereo balance. Plan reads track state with get_song."
+edit = { tool = "set_track_mix", args = { track_id = "track", gain_db = -3.0, pan = 0.0 } }
+
+[[command]]
+name = "set-master-level"
+domain = "project"
+disposition = "Available"
+note = "Set the pre-limiter master fader. Plan reads master_gain_db with get_song."
+edit = { tool = "set_master_level", args = { db = -3.0 } }
+
+[[command]]
 name = "set-track-state"
 domain = "tracks"
 disposition = "Available"

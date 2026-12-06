@@ -75,6 +75,7 @@ pub(crate) struct Studio {
     pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
+    pub(crate) mixer_drag: Option<MixerDrag>,
     pub string_owners: std::cell::OnceCell<std::collections::HashMap<String, usize>>,
     packed_lane_tracks: std::cell::OnceCell<Vec<usize>>,
     inspector_rows: std::cell::OnceCell<Vec<crate::region_inspector::Row>>,
@@ -115,7 +116,7 @@ pub(crate) struct PendingSectionLaunch {
 #[derive(Clone)]
 pub(crate) struct TimelineViewState {
     selected_packed_lane: Option<usize>,
-    selected_track_id: Option<fframes::PreviewTrackId>,
+    pub(crate) selected_track_id: Option<fframes::PreviewTrackId>,
     pub mix_visualizer: bool,
     pub mix_levels: [f32; 3],
     pub string_style: bool,
@@ -345,6 +346,7 @@ impl Studio {
             library_search_focused: false,
             media_scroll: 0.,
             available_sources,
+            mixer_drag: None,
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
             string_owners: Default::default(),
@@ -2001,20 +2003,70 @@ impl StudioLayout {
     const PACKED_LANE_TRACK_HEIGHT: f32 = 22.;
     const PROPERTY_HEIGHT: f32 = 26.;
 
+    fn mixer_rows(model: &Studio, panel: Rect) -> Vec<(&'static str, String, f32, Rect)> {
+        if model.arrangement.master_gain_db.is_none() {
+            return vec![];
+        }
+        let mut rows = Vec::with_capacity(3);
+        if let Some(t) = model.active_arrangement_track() {
+            rows.push(("track_level", format!("{} level", t.name), t.state.gain_db));
+            rows.push(("track_pan", "Track pan".into(), t.state.pan));
+        }
+        rows.push((
+            "master_level",
+            "Master level".into(),
+            model.arrangement.master_gain_db.unwrap_or(0.),
+        ));
+        rows.into_iter()
+            .enumerate()
+            .map(|(i, (k, l, v))| {
+                let r = Rect::from_xywh(
+                    panel.left + MARGIN,
+                    panel.top + 3. + i as f32 * 23.,
+                    panel.width() - 2. * MARGIN,
+                    21.,
+                );
+                (
+                    k,
+                    l,
+                    model
+                        .mixer_drag
+                        .as_ref()
+                        .filter(|d| d.kind == k)
+                        .map_or(v, |d| d.value),
+                    r,
+                )
+            })
+            .collect()
+    }
+    fn inspector_body(model: &Studio, mut panel: Rect) -> Rect {
+        if model.arrangement.master_gain_db.is_some() {
+            panel.top += if model.active_arrangement_track().is_some() {
+                72.
+            } else {
+                26.
+            };
+        }
+        panel
+    }
     pub fn inspector_scroll_limit(&self, model: &Studio) -> f32 {
         if model.selected_section.is_some() {
             return 0.;
         }
         if model.view().kind == TimelineViewMode::PackedLanes {
-            return self.inspector().map_or(0., |panel| {
-                (Self::PACKED_LANE_TRACK_TOP
-                    + model.packed_lane_tracks().len() as f32 * Self::PACKED_LANE_TRACK_HEIGHT
-                    + 6.
-                    - panel.height())
-                .max(0.)
-            });
+            return self
+                .inspector()
+                .map(|panel| Self::inspector_body(model, panel))
+                .map_or(0., |panel| {
+                    (Self::PACKED_LANE_TRACK_TOP
+                        + model.packed_lane_tracks().len() as f32 * Self::PACKED_LANE_TRACK_HEIGHT
+                        + 6.
+                        - panel.height())
+                    .max(0.)
+                });
         }
         self.inspector()
+            .map(|panel| Self::inspector_body(model, panel))
             .filter(|_| !model.selection.is_empty())
             .map_or(0., |panel| {
                 (Self::PROPERTY_TOP
@@ -2064,6 +2116,33 @@ impl StudioLayout {
             Rect::from_xywh(panel.left, panel.top, 1., panel.height()),
             LINE,
         );
+        for (kind, label, v, r) in Self::mixer_rows(model, panel) {
+            let split = r.right - 66.;
+            ui.clipped_text(
+                &label,
+                Rect::from_ltrb(r.left, r.top, split - 3., r.bottom),
+                r.top + 15.,
+                11.,
+                QUIET,
+                false,
+            );
+            let value = Rect::from_ltrb(split, r.top, r.right, r.bottom);
+            ui.round(value, CANVAS, 4.);
+            let display = model
+                .metadata_input
+                .as_ref()
+                .filter(|x| x.0 == kind)
+                .map(|x| format!("{}│", x.2))
+                .unwrap_or_else(|| {
+                    if kind == "track_pan" {
+                        format!("{v:.2}")
+                    } else {
+                        format!("{v:.1} dB")
+                    }
+                });
+            ui.clipped_text(&display, value, r.top + 15., 12., TEXT, false);
+        }
+        let panel = Self::inspector_body(model, panel);
         let visible = panel;
         let panel = self.inspector_content(model, panel);
         let x = panel.left + MARGIN;
@@ -2284,7 +2363,8 @@ impl StudioLayout {
         use TextButtonState::*;
         match control {
             Control::ToggleInspector
-                if (model.arrangement.tracks.is_empty()
+                if (model.arrangement.master_gain_db.is_none()
+                    && model.arrangement.tracks.is_empty()
                     && model.selected_packed_lane().is_none()
                     && !model.state.inspector_open)
                     || self.timeline.width() < 480. =>
@@ -2667,6 +2747,15 @@ impl StudioLayout {
                 return Some(Control::InspectorDivider);
             }
             if panel.contains(point) {
+                for (k, _, _, r) in Self::mixer_rows(model, panel) {
+                    if r.contains(point) {
+                        return Some(Control::MixerField(k));
+                    }
+                }
+                let panel = Self::inspector_body(model, panel);
+                if point.y < panel.top {
+                    return Some(Control::Bar);
+                }
                 if let Some(id) = &model.selected_section {
                     let y = point.y - panel.top;
                     return Some(if (28.0..52.).contains(&y) {
@@ -2912,6 +3001,7 @@ impl StudioLayout {
         self.draw_playhead(&ui, state);
         let region_panel = self
             .inspector()
+            .map(|p| Self::inspector_body(model, p))
             .filter(|_| model.view().kind != TimelineViewMode::PackedLanes);
         if let (Some(panel), Some(input)) = (region_panel, model.gain_input.as_ref()) {
             let value = Self::gain_controls(self.inspector_content(model, panel))[1].1;
@@ -3227,6 +3317,7 @@ impl StudioLayout {
         let mut focus_tip = None;
         let gain_buttons = self
             .inspector()
+            .map(|p| Self::inspector_body(model, p))
             .into_iter()
             .filter(|_| {
                 model.view().kind != TimelineViewMode::PackedLanes && !model.selection.is_empty()
@@ -4083,6 +4174,7 @@ mod tests {
             library_search_focused: false,
             media_scroll: 0.,
             available_sources: Vec::new(),
+            mixer_drag: None,
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
             string_owners: Default::default(),
@@ -4345,6 +4437,7 @@ mod tests {
     fn snapped_group_drag_preserves_timing_and_undo_across_tracks() {
         let mut model = studio();
         let mut project = fframes::SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: Some(Default::default()),
             tracks: vec![],
@@ -4487,6 +4580,7 @@ mod tests {
     #[test]
     fn track_header_selection_respects_exclusive_cycle_edges() {
         let arrangement = fframes::SampleArrangement {
+            master_gain_db: None,
             tracks: vec![fframes::SampleLane {
                 id: "a".into(),
                 name: "A".into(),
@@ -4536,6 +4630,7 @@ mod tests {
             regions: vec![],
         };
         let arrangement = fframes::SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: None,
             tracks: vec![lane("kick"), lane("hats")],
@@ -4592,6 +4687,7 @@ mod tests {
     fn tracks_share_the_named_rows_and_seek_over_the_waveform() {
         let mut model = studio();
         let arrangement = fframes::SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: None,
             tracks: vec![fframes::SampleLane {
@@ -4931,6 +5027,31 @@ mod tests {
             state.agent_open = false;
             layout.apply_view_state(&state, 720., 8);
             assert_eq!(layout.stage, original.0);
+        }
+    }
+
+    #[test]
+    fn inspector_mixer_hit_targets_match_the_displayed_controls() {
+        let mut model = studio();
+        model.arrangement.master_gain_db = Some(-1.);
+        model.arrangement.tracks.push(fframes::SampleLane {
+            id: "mix".into(),
+            name: "Balance".into(),
+            state: Default::default(),
+            regions: vec![],
+        });
+        model.state.selected_track_id = Some(fframes::PreviewTrackId("mix".into()));
+        model.state.inspector_open = true;
+        let mut layout = StudioLayout::new(1200., 700., 8, 16. / 9.).unwrap();
+        layout.apply_view_state(&model.state, 700., 8);
+        let panel = layout.inspector().unwrap();
+        let rows = StudioLayout::mixer_rows(&model, panel);
+        assert_eq!(rows.len(), 3);
+        for (key, _, _, r) in rows {
+            assert_eq!(
+                layout.hit(Point::new(r.right - 12., r.center_y()), &model),
+                Some(Control::MixerField(key))
+            );
         }
     }
 
@@ -5475,4 +5596,14 @@ mod tests {
             [3..5, 5..7, 15..18]
         );
     }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MixerDrag {
+    pub kind: &'static str,
+    pub id: String,
+    pub initial: f32,
+    pub value: f32,
+    pub origin_y: f32,
+    pub moved: bool,
 }

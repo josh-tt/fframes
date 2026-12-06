@@ -404,6 +404,7 @@ impl App<'_, '_> {
                     let changes = draft.changes(&self.config.studio.arrangement)?;
                     if draft.media_edit
                         || ((draft.structural_edit
+                            || draft.mixer_changed
                             || draft.metadata_changed
                             || !changes.is_empty())
                             && crate::agent::fingerprint(&draft.base)
@@ -431,6 +432,11 @@ impl App<'_, '_> {
                                 workspace.restored_region_selection = Some(draft.selected.clone());
                             }
                             self.remember_transport(&mut workspace);
+                        } else if draft.mixer_changed
+                            && !draft.metadata_changed
+                            && changes.is_empty()
+                        {
+                            self.commit_mixer(draft.song.clone())?;
                         } else if !self.commit_arrangement(draft.song.clone(), changes) {
                             return Err(self
                                 .region_save_error

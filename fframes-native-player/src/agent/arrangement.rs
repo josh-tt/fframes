@@ -14,6 +14,18 @@ pub(super) fn schemas() -> Vec<Value> {
     let flag = json!({"type":"boolean"});
     vec![
         tool(
+            "set_track_mix",
+            "Set track fader in dB and/or stereo pan (-1 left, 0 center, +1 right). Does not edit regions.",
+            json!({"track_id":id,"gain_db":{"type":"number","minimum":-96,"maximum":24},"pan":{"type":"number","minimum":-1,"maximum":1}}),
+            json!(["track_id"]),
+        ),
+        tool(
+            "set_master_level",
+            "Set project master level in dB before the limiter.",
+            json!({"db":{"type":"number","minimum":-96,"maximum":24}}),
+            json!(["db"]),
+        ),
+        tool(
             "set_track_state",
             "Set explicit mute, solo or lock flags on one arrangement track. Omitted flags are unchanged.",
             json!({"track_id":id,"muted":flag,"solo":flag,"locked":flag}),
@@ -89,6 +101,31 @@ impl Draft {
                 .transpose()
         };
         let result = match name {
+            "set_track_mix" => {
+                let id = text("track_id")?;
+                let t = self
+                    .song
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or("Unknown track")?;
+                let opt = |k| a.get(k).map(|_| number(k).map(|n| n as f32)).transpose();
+                let changed = t.state.set_mix(opt("gain_db")?, opt("pan")?)?;
+                self.mixer_changed |= changed;
+                json!({"track_id":id,"state":t.state,"changed":changed})
+            }
+            "set_master_level" => {
+                let db = number("db")? as f32;
+                if !(-96.0..=24.0).contains(&db) {
+                    return Err("Gain must be -96 to +24 dB".into());
+                }
+                let changed = self.song.master_gain_db.unwrap_or(0.) != db;
+                if changed {
+                    self.song.master_gain_db = Some(db);
+                    self.mixer_changed = true;
+                }
+                json!({"master_gain_db":db,"changed":changed})
+            }
             "set_track_state" => {
                 let id = text("track_id")?;
                 let (m, s, l) = (flag("muted")?, flag("solo")?, flag("locked")?);
@@ -103,6 +140,8 @@ impl Draft {
                     .ok_or("Unknown track")?;
                 let old = track.state;
                 track.state = fframes::SampleTrackState {
+                    gain_db: old.gain_db,
+                    pan: old.pan,
                     muted: m.unwrap_or(old.muted),
                     solo: s.unwrap_or(old.solo),
                     locked: l.unwrap_or(old.locked),

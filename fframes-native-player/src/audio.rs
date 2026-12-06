@@ -123,6 +123,9 @@ struct Control {
     /// Refill behind stale samples without waiting for the callback to discard them.
     refill: usize,
     shutdown: bool,
+    levels: std::collections::HashMap<String, (f32, f32)>,
+    master: Option<f32>,
+    owners: Option<std::collections::HashMap<String, String>>,
     muted: Option<std::collections::HashSet<String>>,
     swap_serial: u64,
     swaps: std::collections::HashMap<String, (u64, fframes::SampleRegion)>,
@@ -197,6 +200,9 @@ impl AudioOutput {
                 launch_prefetched: false,
                 refill: 0,
                 shutdown: false,
+                levels: Default::default(),
+                master: None,
+                owners: None,
                 muted: None,
                 swaps: Default::default(),
                 swap_serial: 0,
@@ -352,12 +358,40 @@ impl AudioOutput {
         self.shared.prepare_wakeup.notify_all();
     }
 
+    pub(crate) fn mix_levels(
+        &self,
+        levels: impl IntoIterator<Item = (String, (f32, f32))>,
+        master: Option<f32>,
+    ) {
+        let mut c = self.shared.lock();
+        c.levels.extend(levels);
+        if master.is_some() {
+            c.master = master;
+        }
+        drop(c);
+        self.shared.feeder_wakeup.notify_all();
+    }
+
     pub(crate) fn edit_regions(
         &self,
         regions: impl Iterator<Item = fframes::SampleRegion>,
-        muted: std::collections::HashSet<String>,
+        arrangement: &fframes::SampleArrangement,
     ) {
+        let owners = arrangement
+            .tracks
+            .iter()
+            .flat_map(|t| t.regions.iter().map(|r| (r.id.clone(), t.id.clone())))
+            .collect();
+        let muted = arrangement.muted_regions();
         let mut control = self.shared.lock();
+        control.owners = Some(owners);
+        control.master = arrangement.master_gain_db;
+        control.levels.extend(
+            arrangement
+                .tracks
+                .iter()
+                .map(|t| (t.id.clone(), (t.state.gain_db, t.state.pan))),
+        );
         control.muted = Some(muted);
         for r in regions {
             control.swap_versions.remove(&r.id);
@@ -485,7 +519,18 @@ impl AudioOutput {
             let mut versions = std::collections::HashMap::new();
             let mut previous = None;
             loop {
-                let (position, cycle_enabled, cycle_range, boundary, epoch, edits, muted) = {
+                let (
+                    position,
+                    cycle_enabled,
+                    cycle_range,
+                    boundary,
+                    epoch,
+                    edits,
+                    muted,
+                    levels,
+                    master,
+                    owners,
+                ) = {
                     let mut control = self.shared.lock();
                     loop {
                         if control.shutdown {
@@ -524,6 +569,9 @@ impl AudioOutput {
                         self.shared.epoch.load(Ordering::Acquire),
                         std::mem::take(&mut control.edits),
                         control.muted.take(),
+                        std::mem::take(&mut control.levels),
+                        control.master.take(),
+                        control.owners.take(),
                     )
                 };
 
@@ -541,6 +589,16 @@ impl AudioOutput {
                 }
                 if !edits.is_empty() {
                     mixer.update_regions(&edits, ctx.media_source);
+                }
+                if !levels.is_empty() || master.is_some() || owners.is_some() {
+                    mixer.update_mix(
+                        &levels
+                            .into_iter()
+                            .map(|(id, (g, p))| (id, g, p))
+                            .collect::<Vec<_>>(),
+                        master,
+                        owners.as_ref(),
+                    );
                 }
                 if let Some(muted) = muted {
                     mixer.set_muted_regions(&muted);

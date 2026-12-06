@@ -129,8 +129,10 @@ impl StudioLayout {
     }
 
     fn visible_inspector(&self, model: &Studio, panel: Rect) -> Value {
+        let mut rows:Vec<_>=Self::mixer_rows(model,panel).into_iter().map(|(kind,label,value,r)|json!({"control":kind,"label":label,"value":value,"bounds":[r.left,r.top,r.right,r.bottom]})).collect();
+        let outer = panel;
+        let panel = Self::inspector_body(model, panel);
         let content = self.inspector_content(model, panel);
-        let mut rows = Vec::new();
         if let Some(section) = model
             .selected_section
             .as_ref()
@@ -175,7 +177,7 @@ impl StudioLayout {
                 }
             }
         }
-        json!({"panel":{"left":panel.left,"top":panel.top,"right":panel.right,"bottom":panel.bottom},"scroll":model.inspector_scroll.min(self.inspector_scroll_limit(model)),"rows":rows})
+        json!({"panel":{"left":outer.left,"top":outer.top,"right":outer.right,"bottom":outer.bottom},"scroll":model.inspector_scroll.min(self.inspector_scroll_limit(model)),"rows":rows})
     }
 }
 

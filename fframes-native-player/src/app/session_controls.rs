@@ -29,6 +29,9 @@ impl App<'_, '_> {
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
         let interaction = || {
+            if let Some(d) = &studio.mixer_drag {
+                return json!({"kind":"mixer_drag","field":d.kind,"track_id":d.id,"value":d.value});
+            }
             if let Some(drag) = &studio.cycle_drag {
                 return json!({"kind":"cycle_drag","mode":format!("{:?}",drag.mode),"active":drag.active,"anchor_seconds":drag.anchor_seconds,"pending":drag.pending.as_ref().map(|r|json!({"start_seconds":r.start,"end_seconds":r.end})),"effective_snap":self.effective_snap().label()});
             }
@@ -521,7 +524,7 @@ impl App<'_, '_> {
                 let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
-                    json!({"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_region_ids":studio.selection,
+                    json!({"master_gain_db":studio.arrangement.master_gain_db.unwrap_or(0.),"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_region_ids":studio.selection,
                     "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"toolbar_focus":self.toolbar_focus.and_then(crate::studio::transport_buttons::label),"keyboard_focus":if self.toolbar_focus.is_some(){json!("toolbar")}else if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "time_range_clipboard":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().time_range_clipboard.as_ref().map(|c|json!({"start_seconds":c.range.start,"end_seconds":c.range.end,"region_count":c.count()}))),
@@ -973,6 +976,39 @@ impl App<'_, '_> {
                 self.controls_enabled = enabled;
             }
             Zoom { action } => self.apply_zoom(action),
+            SetTrackMix {
+                track_id,
+                gain_db,
+                pan,
+            } => {
+                let id = track_id
+                    .or_else(|| active.map(str::to_owned))
+                    .ok_or("No active track")?;
+                let mut next = self.config.studio.arrangement.clone();
+                let t = next
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or("Unknown track")?;
+                let changed = t.state.set_mix(gain_db, pan)?;
+                let state = t.state;
+                if changed {
+                    self.commit_mixer(next)?;
+                }
+                return Ok(json!({"track_id":id,"state":state,"changed":changed}));
+            }
+            SetMasterLevel { db } => {
+                if !(-96.0..=24.0).contains(&db) {
+                    return Err("Gain must be -96 to +24 dB".into());
+                }
+                let mut next = self.config.studio.arrangement.clone();
+                let changed = next.master_gain_db.unwrap_or(0.) != db;
+                if changed {
+                    next.master_gain_db = Some(db);
+                    self.commit_mixer(next)?;
+                }
+                return Ok(json!({"master_gain_db":db,"changed":changed}));
+            }
             SetTrackState { track_id, patch } => {
                 let id = track_id
                     .or_else(|| active.map(str::to_owned))

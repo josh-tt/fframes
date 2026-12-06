@@ -53,6 +53,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `save-project-as` | — | — | Keep out | These manage documents, paths or recent history outside the current song draft. |
 | `remove-recent-project` | — | — | Keep out | These manage documents, paths or recent history outside the current song draft. |
 | `locate-recent-project` | — | — | Keep out | These manage documents, paths or recent history outside the current song draft. |
+| `set-master-level` | — | `set_master_level` | Available | Set the pre-limiter master fader. Plan reads master_gain_db with get_song. |
 
 ## Media
 
@@ -126,6 +127,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `add-audio-tracks` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
 | `add-audio-track` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
 | `rename-track` | — | `rename_track` | Available | Rename by stable track ID. |
+| `set-track-mix` | — | `set_track_mix` | Available | Set track level or stereo balance. Plan reads track state with get_song. |
 | `set-track-state` | — | `set_track_state` | Available | Set explicit mute, solo and lock flags together. |
 
 ## Regions

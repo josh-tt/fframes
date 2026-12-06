@@ -5,6 +5,9 @@ use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SampleArrangement {
+    /// Runtime project master. Portable documents persist this at their top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_gain_db: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<crate::MusicalGrid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -21,15 +24,31 @@ pub struct ArrangementSection {
 }
 
 /// Persistent controls on the arrangement track, independent of region processing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SampleTrackState {
+    pub gain_db: f32,
+    pub pan: f32,
     pub muted: bool,
     pub solo: bool,
     pub locked: bool,
 }
 
 impl SampleTrackState {
+    pub fn set_mix(&mut self, gain_db: Option<f32>, pan: Option<f32>) -> Result<bool, String> {
+        if gain_db.is_none() && pan.is_none() {
+            return Err("Supply gain_db or pan".into());
+        }
+        if gain_db.is_some_and(|v| !(-96.0..=24.0).contains(&v))
+            || pan.is_some_and(|v| !(-1.0..=1.0).contains(&v))
+        {
+            return Err("Gain must be -96 to +24 dB and pan -1 to +1".into());
+        }
+        let old = *self;
+        self.gain_db = gain_db.unwrap_or(self.gain_db);
+        self.pan = pan.unwrap_or(self.pan);
+        Ok(*self != old)
+    }
     pub fn audible(self, any_solo: bool) -> bool {
         !self.muted && (!any_solo || self.solo)
     }
@@ -131,6 +150,8 @@ impl SampleArrangement {
         let mut lanes = HashSet::new();
         let mut ids = HashSet::new();
         for track in &self.tracks {
+            let mut state = track.state;
+            state.set_mix(Some(state.gain_db), Some(state.pan))?;
             if track.id.is_empty() || !lanes.insert(&track.id) {
                 return Err(format!("invalid or duplicate track ID {:?}", track.id));
             }
@@ -195,6 +216,7 @@ impl SampleArrangement {
                     AudioTimestamp::ExactSecond(region.start)
                         ..AudioTimestamp::ExactSecond(region.start + region.duration),
                 );
+                placement.bus = Some((&lane.id, lane.state.gain_db, lane.state.pan));
                 placement.muted = !lane.state.audible(any_solo);
                 placement.mix = region.mix.clone();
                 placement.region_id = Some(&region.id);
@@ -401,6 +423,7 @@ mod tests {
     #[test]
     fn group_moves_preserve_spacing_and_reject_stale_targets() {
         let mut p = SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: None,
             tracks: vec![SampleLane {

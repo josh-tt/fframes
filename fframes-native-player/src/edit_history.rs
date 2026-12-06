@@ -286,6 +286,7 @@ mod tests {
             regions: vec![],
         };
         let mut before = SampleArrangement {
+            master_gain_db: None,
             sections: Vec::new(),
             music: None,
             tracks: vec![lane("kick"), lane("hat"), lane("snare")],

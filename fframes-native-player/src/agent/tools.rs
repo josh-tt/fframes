@@ -17,6 +17,7 @@ pub struct Draft {
     pub(super) playhead_seconds: Option<f64>,
     pub(super) cycle_enabled: bool,
     pub(crate) metadata_changed: bool,
+    pub(crate) mixer_changed: bool,
     pub selection_changed: bool,
     pub base: SampleArrangement,
     pub song: SampleArrangement,
@@ -46,6 +47,7 @@ impl Draft {
             playhead_seconds: None,
             cycle_enabled: false,
             metadata_changed: false,
+            mixer_changed: false,
             selection_changed: false,
             base: song.clone(),
             song,
@@ -236,7 +238,7 @@ impl Draft {
         }
         if name == "get_song" {
             return Ok(
-                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
+                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"master_gain_db":self.song.master_gain_db.unwrap_or(0.),"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
         }
         if matches!(
@@ -664,6 +666,7 @@ impl Draft {
         }
         if self.affected.is_empty()
             && !self.structural_edit
+            && !self.mixer_changed
             && !self.metadata_changed
             && !self.selection_changed
         {

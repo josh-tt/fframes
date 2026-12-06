@@ -330,6 +330,7 @@ impl MediaDraft {
             w.catalog.indexed_path(s)?;
         }
         let mut next = self.doc.clone();
+        next.master_gain_db = song.master_gain_db.unwrap_or(next.master_gain_db);
         next.arrangement = next.translate(song, true)?;
         next.duration_seconds = duration;
         let cat = (!std::sync::Arc::ptr_eq(&self.catalog, &self.base_catalog))

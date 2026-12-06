@@ -134,6 +134,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-region-voice BOOL` | Set the selected regions’ voice flags. |
 | `set-region-ducking BOOL` | Enable or disable ducking on the selection. |
 | `set-region-fade-curve CURVE` | Set linear, equal_power, s_curve, or exponential. |
+| `set-track-mix [--track-id ID] [--gain-db DB] [--pan VALUE]` | Set track level or balance. Read tracks[].state in get-session-state. |
+| `set-master-level DB` | Set master gain before limiting. Read master_gain_db in get-session-state. |
 | `set-track-state [--track-id ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omitting the ID targets the active arrangement track. Returns the resolved ID, state and changed flag. |
 | `create-arrangement-section NAME [--start-bar BAR] [--start-seconds SECONDS]` | Create a named musical section at exactly one of the two positions. Returns its stable ID. Also available in chat as `create_arrangement_section`. |
 | `rename-track ID NAME` | Rename an arrangement track. Also available in chat as `rename_track`. |

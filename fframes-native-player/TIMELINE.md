@@ -293,3 +293,9 @@ Agent Edit stages group moves, track flags, musical grid, arrangement section ed
 Agent library matches retain ranked source identities in chat. Explicit song and track pool edits and Roll use the same inheritance, folder exclusions and replacement rules as the Libraries panel and track dice. One undo reverses a committed turn, including its staged imports.
 
 Chat previews leave the current panel alone. **Show in Sample Editor** invokes `show-audio-processing-result JOB`. Read `get-project` → `library_browser.processing_state.id` to verify which result is displayed. Opening a take does not start audition or move the playhead.
+
+### Track and master levels
+
+Open Inspector and select an audio track for Track level (dB), Pan (stereo balance), and Master level (dB). Drag up or down to hear a change, then release to keep it as one undo step. Escape cancels the drag. Click a value for numeric entry, use the arrow keys for steps, or double-click to restore 0 dB or center. Master level feeds the existing output limiter. Region properties remain independent.
+
+Use `set-track-mix --track-id ID --gain-db DB --pan VALUE` (either value may be omitted) and `set-master-level DB` in a live session. Read values with `get-session-state`; the inspector rows are also available in `get-visible-arrangement`.

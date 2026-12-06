@@ -216,7 +216,7 @@ impl StudioLayout {
             if m.selected_section.is_none()
                 && m.view_mode() != TimelineViewMode::PackedLanes
                 && let Some(track) = m.active_arrangement_track()
-                && let Some(p) = self.inspector()
+                && let Some(p) = self.inspector().map(|p| Self::inspector_body(m, p))
             {
                 let w = host.lock().unwrap();
                 out.push((
