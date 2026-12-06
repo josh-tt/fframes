@@ -383,7 +383,7 @@ mod visualizer_tests {
 const STRING_MARGIN: f32 = 0.12;
 
 /// One fixed-end string per arrangement track in header order, left to right.
-fn draw_track_strings(
+pub(crate) fn draw_track_strings(
     canvas: &Canvas,
     area: Rect,
     levels: &[f32],
@@ -396,6 +396,7 @@ fn draw_track_strings(
     use fframes_skia_renderer::skia_safe::{Paint, PathBuilder, paint::Style};
     canvas.save();
     canvas.clip_rect(area, None, false);
+    hits.lines.clear();
     let mut ink = Paint::default();
     ink.set_color(Color::from_rgb(5, 9, 12));
     canvas.draw_rect(area, &ink);
@@ -557,7 +558,7 @@ fn draw_string_labels(
 
 /// Geometry of the presented frame in device pixels, including vibrating strings.
 #[derive(Default)]
-struct StringHits {
+pub(crate) struct StringHits {
     lines: Vec<[f32; 33]>,
     top: f32,
     length: f32,
@@ -566,7 +567,7 @@ struct StringHits {
     reach: f32,
 }
 impl StringHits {
-    fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+    pub(crate) fn nearest(&self, x: f32, y: f32) -> Option<usize> {
         if self.length <= 0. || y < self.top - self.reach || y > self.marker_bottom + self.reach {
             return None;
         }

@@ -234,7 +234,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-expand` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-mix-visualizer` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-arrange-overview-visible` | — | — | Keep out | Arrange overview presentation is controlled by the user or a direct session command. |
-| `set-arrange-overview-style` | — | — | Keep out | Arrange overview presentation is controlled by the user or a direct session command. |
+| `set-arrange-overview-style` | — | — | Keep out | Video Frames or Strings presentation is controlled by the user or a direct session command. |
 | `set-normalize-display` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-agent-pane` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-inspector` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |

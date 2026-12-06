@@ -21,6 +21,7 @@ use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
 mod library_browser;
 mod region_display;
+mod strings_overview;
 use region_display::RegionDisplay;
 mod project_media;
 mod project_menu;
@@ -1264,6 +1265,12 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             "Overview Style: Video Frames",
             185.,
         ),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        (
+            Control::ArrangeOverviewStyle(crate::session::OverviewStyle::Strings),
+            "Overview Style: Strings",
+            150.,
+        ),
         (Control::FollowPlayhead, "Follow", 56.),
         (Control::ToggleSelectedTrackHeight, "Expand", 60.),
         (
@@ -1476,6 +1483,9 @@ pub(crate) struct StudioLayout {
     track_header_width: f32,
     pub zoom: TimelineViewport,
     timeline_cache: Option<TimelineCache>,
+    live_overview_tile: Option<Rect>,
+    live_overview_hits: crate::presenter::StringHits,
+    overview_strings: std::cell::RefCell<Vec<(Rect, crate::presenter::StringHits)>>,
 }
 
 struct TimelineCache {
@@ -1521,6 +1531,9 @@ impl StudioLayout {
                 overview_visible: true,
                 film_height: 0.,
                 timeline_cache: None,
+                overview_strings: Default::default(),
+                live_overview_tile: None,
+                live_overview_hits: Default::default(),
                 inspector_width: 0.,
                 track_header_width: 138.,
                 zoom: TimelineViewport::default(),
@@ -1550,6 +1563,9 @@ impl StudioLayout {
             overview_visible: true,
             film_height,
             timeline_cache: None,
+            overview_strings: Default::default(),
+            live_overview_tile: None,
+            live_overview_hits: Default::default(),
             inspector_width: 0.,
             track_header_width: 138.,
             zoom: TimelineViewport::default(),
@@ -1566,6 +1582,8 @@ impl StudioLayout {
         }
     }
     pub fn apply_view_state(&mut self, state: &TimelineViewState, height: f32, rows: usize) {
+        self.overview_strings.get_mut().clear();
+        self.live_overview_tile = None;
         self.overview_visible = state.overview_visible;
         self.timeline_cache = None;
         if !self.portrait {
@@ -1733,7 +1751,11 @@ impl StudioLayout {
                 );
             }
         }
-        if self.overview_visible && !model.thumbnails.is_empty() {
+        if self.overview_visible
+            && model.state.overview_style == crate::session::OverviewStyle::Strings
+        {
+            self.draw_strings_overview(ui, model, film);
+        } else if self.overview_visible && !model.thumbnails.is_empty() {
             let h = film.height() / model.thumbnails.len() as f32;
             canvas.save();
             canvas.clip_rrect(RRect::new_rect_xy(film, 4., 4.), None, true);
@@ -2931,6 +2953,23 @@ impl StudioLayout {
             return Some(Control::MarkerSource);
         }
         if tracks.contains(point) {
+            if self.overview_visible
+                && model.state.overview_style == crate::session::OverviewStyle::Strings
+                && let Some(i) = self
+                    .overview_strings
+                    .borrow()
+                    .iter()
+                    .find(|(r, _)| r.contains(point))
+                    .and_then(|(tile, hits)| {
+                        if Some(*tile) == self.live_overview_tile {
+                            self.live_overview_hits.nearest(point.x, point.y)
+                        } else {
+                            hits.nearest(point.x, point.y)
+                        }
+                    })
+            {
+                return Some(Control::TrackString(i));
+            }
             if !self.portrait && point.y < tracks.top + RULER {
                 let mut mode = CycleDragMode::Create;
                 if let Some(range) = &model.cycle_range {
@@ -3076,6 +3115,12 @@ impl StudioLayout {
             return;
         }
         self.draw_cached_timeline(&ui, state, model, scroll);
+        self.draw_live_strings(
+            &ui,
+            model,
+            state.frame as f64 / state.fps.max(1) as f64,
+            state.playing,
+        );
         if !self.portrait
             && model
                 .cycle_drag
@@ -3093,7 +3138,9 @@ impl StudioLayout {
             ui.fill(r, SURFACE);
             ui.fill(Rect::from_xywh(r.left, r.top, 1., r.height()), LINE);
         }
-        self.draw_arriving_thumbnails(&ui, state, model);
+        if model.state.overview_style == crate::session::OverviewStyle::VideoFrames {
+            self.draw_arriving_thumbnails(&ui, state, model);
+        }
         self.draw_scene_hover(&ui, state, model);
         if self.portrait
             && model.view().kind == TimelineViewMode::Regions
@@ -3196,7 +3243,10 @@ impl StudioLayout {
 
     pub fn thumbnail_tier(&self, studio: &Studio, scale: f32) -> u8 {
         let n = studio.thumbnails.len() as f32;
-        if !self.overview_visible || n == 0. {
+        if !self.overview_visible
+            || studio.state.overview_style != crate::session::OverviewStyle::VideoFrames
+            || n == 0.
+        {
             return 0;
         }
         let (w, h) = if self.portrait {
@@ -3957,7 +4007,20 @@ impl StudioLayout {
                 );
             }
         }
-        if self.film_height > 0. && !model.thumbnails.is_empty() {
+        if self.film_height > 0.
+            && model.state.overview_style == crate::session::OverviewStyle::Strings
+        {
+            self.draw_strings_overview(
+                ui,
+                model,
+                Rect::from_ltrb(
+                    track.left,
+                    strip_top,
+                    track.right,
+                    strip_top + self.film_height,
+                ),
+            );
+        } else if self.film_height > 0. && !model.thumbnails.is_empty() {
             let strip = Rect::from_ltrb(
                 track.left,
                 strip_top,
@@ -5281,6 +5344,61 @@ mod tests {
     }
 
     #[test]
+    fn eight_bar_string_tiles_share_track_hit_testing_including_the_last_partial_tile() {
+        let mut model = studio();
+        model.index.duration_in_frames = 33 * 30;
+        model.arrangement.music = Some(Default::default()); // 120 BPM, eight bars = 16s
+        model.arrangement.tracks = ["kick", "bass"]
+            .map(|id| fframes::SampleLane {
+                id: id.into(),
+                name: id.into(),
+                regions: vec![],
+                state: Default::default(),
+            })
+            .to_vec();
+        model.state.overview_style = crate::session::OverviewStyle::Strings;
+        let controls = Controls::new();
+        let mut surface = surfaces::raster_n32_premul((800, 800)).unwrap();
+        for aspect in [16. / 9., 9. / 16.] {
+            let mut l = StudioLayout::new(800., 800., 2, aspect).unwrap();
+            l.apply_view_state(&model.state, 800., 2);
+            let t = l.tracks();
+            let top = t.top + RULER + SCENE_HEIGHT;
+            let strip = if l.portrait {
+                l.portrait_columns().0
+            } else {
+                Rect::from_ltrb(t.left, top, t.right, top + l.film_height)
+            };
+            l.draw_strings_overview(&Ink::new(surface.canvas(), &controls), &model, strip);
+            let tiles = l.overview_strings.borrow();
+            assert_eq!(tiles.len(), 3);
+            for (rect, _) in tiles.iter() {
+                for (i, fraction) in [0.27, 0.73].into_iter().enumerate() {
+                    let pt = Point::new(rect.left + rect.width() * fraction, rect.center_y());
+                    assert_eq!(l.hit(pt, &model), Some(Control::TrackString(i)));
+                }
+            }
+            let first = tiles[0].0;
+            let second = tiles[1].0;
+            drop(tiles);
+            model.state.string_levels = vec![0.9, 0.2];
+            let ink = Ink::new(surface.canvas(), &controls);
+            l.draw_live_strings(&ink, &model, 15.9, true);
+            assert_eq!(l.live_overview_tile, Some(first));
+            l.draw_live_strings(&ink, &model, 16., true);
+            assert_eq!(l.live_overview_tile, Some(second));
+            let point = Point::new(
+                second.left + second.width() * 0.73,
+                second.top + second.height() * 0.12,
+            );
+            assert_eq!(l.hit(point, &model), Some(Control::TrackString(1)));
+            l.draw_live_strings(&ink, &model, 16., false);
+            assert_eq!(l.live_overview_tile, None);
+            assert_eq!(l.thumbnail_tier(&model, 2.), 0);
+        }
+    }
+
+    #[test]
     fn hiding_overview_reclaims_space_without_moving_the_ruler() {
         let mut s = TimelineViewState {
             preview_height_fraction: Some(0.36),
@@ -5428,6 +5546,7 @@ mod tests {
         let layout = StudioLayout::new(1200., 720., 4, 1.6).unwrap();
         let now = Instant::now();
         let state = ControlsState {
+            playing: false,
             hovered: None,
             portrait_pointer: None,
             toolbar_focus: Some(Control::AgentPane),
@@ -5482,6 +5601,7 @@ mod tests {
             .collect();
         let mut scroll = StudioScroll::default();
         let mut state = ControlsState {
+            playing: false,
             hovered: None,
             portrait_pointer: None,
             toolbar_focus: None,

@@ -66,6 +66,7 @@ pub enum RegionSelectionMode {
 pub enum OverviewStyle {
     #[default]
     VideoFrames,
+    Strings,
 }
 
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]

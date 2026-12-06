@@ -164,7 +164,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-expand BOOL` | Expand the selected row’s display height. |
 | `set-mix-visualizer BOOL [--style STYLE]` | Switch the top picture between the overview and the live song mix. Read `get-session-state.mix_visualizer` for enabled, low/mid/high levels (0–1), track peaks keyed by track ID in Strings, and GPU status. |
 | `set-arrange-overview-visible BOOL` | Show or hide the Arrange filmstrip. Read `arrange_overview_visible` in session state. |
-| `set-arrange-overview-style video-frames` | Select the overview source, including while hidden. Read `arrange_overview_style` in session state. Each entry in `arrange_overview_frame_sizes` gives the cached width and height in pixels, or null while that frame is unavailable. |
+| `set-arrange-overview-style STYLE` | Select `video-frames` or `strings`, including while hidden. Read `arrange_overview_style` in session state. Each entry in `arrange_overview_frame_sizes` gives the cached width and height in pixels, or null while that frame is unavailable. |
 | `set-normalize-display BOOL` | Normalize waveform drawing across views. Audio gain is unchanged. |
 | `set-agent-pane BOOL` | Open or close the empty Agent sidebar. Read `get-session-state.agent_pane_open`. |
 | `set-inspector BOOL` | Show or hide the inspector. |

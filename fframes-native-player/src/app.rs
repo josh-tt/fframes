@@ -652,7 +652,12 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(audio) = self.audio {
             let studio = &mut self.config.studio;
             let state = &mut studio.state;
-            let strings = state.mix_visualizer && state.string_style;
+            let top_strings = state.mix_visualizer && state.string_style;
+            let strings = top_strings
+                || (self.studio_open
+                    && state.overview_visible
+                    && state.overview_style == crate::session::OverviewStyle::Strings
+                    && self.clock.is_playing());
             if strings || !state.string_levels.is_empty() {
                 let owners = studio.string_owners.get_or_init(|| {
                     studio
@@ -673,7 +678,7 @@ impl<'s, 'media> App<'s, 'media> {
                 );
                 audio.track_string_levels(strings, owners, &mut state.string_levels);
             }
-            let levels = audio.visualizer_levels(state.mix_visualizer && !strings);
+            let levels = audio.visualizer_levels(state.mix_visualizer && !top_strings);
             if state.mix_visualizer && state.mix_levels != levels {
                 state.mix_levels = levels;
                 self.needs_redraw = true;
@@ -3188,6 +3193,7 @@ impl<'s, 'media> App<'s, 'media> {
             }
         }
         let controls = ControlsState {
+            playing: self.clock.is_playing(),
             hovered: self.cursor_inside.then_some(self.hovered).flatten(),
             portrait_pointer: self.cursor_inside.then(|| self.pointer()),
             toolbar_focus: self.toolbar_focus,

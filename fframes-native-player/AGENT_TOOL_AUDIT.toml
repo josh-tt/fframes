@@ -938,7 +938,7 @@ note = "Arrange overview presentation is controlled by the user or a direct sess
 name = "set-arrange-overview-style"
 domain = "workspace"
 disposition = "Keep out"
-note = "Arrange overview presentation is controlled by the user or a direct session command."
+note = "Video Frames or Strings presentation is controlled by the user or a direct session command."
 
 [[command]]
 name = "set-normalize-display"

@@ -109,6 +109,13 @@ impl NativeMenu {
         let styles = Submenu::new("Overview Style", open);
         let frames = muda::CheckMenuItem::new("Video Frames", open, true, None);
         styles.append(&frames).unwrap();
+        let strings = muda::CheckMenuItem::new("Strings", open, false, None);
+        styles.append(&strings).unwrap();
+        view_items.push((
+            Control::ArrangeOverviewStyle(crate::session::OverviewStyle::Strings),
+            strings,
+            None,
+        ));
         view.append(&styles).unwrap();
         view_items.push((
             Control::ArrangeOverviewStyle(crate::session::OverviewStyle::VideoFrames),
