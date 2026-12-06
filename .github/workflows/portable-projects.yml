@@ -62,6 +62,9 @@ jobs:
         run: cargo build -p signal-lab --bin fframes-projects
       - if: ${{ !inputs.match_scale }}
         run: 'cargo test -p fframes_native_player --lib agent::'
+      - name: Test Ctrl-D, plain D and Ctrl-Z in the native Arrange window
+        if: ${{ !inputs.match_scale }}
+        run: python fframes-native-player/tests/windows_arrange_keys.py target/debug/fframes-projects.exe
       - name: Ensure the Edge WebView2 Runtime is installed
         if: ${{ !inputs.match_scale }}
         shell: pwsh
