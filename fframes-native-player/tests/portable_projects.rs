@@ -772,7 +772,7 @@ fn pool_checkbox_allows_other_approved_folders_to_be_offline() {
 
 #[test]
 fn offline_library_reports_location_and_removes_only_the_registration() {
-    use fframes_native_player::projects::library::Source;
+    use fframes_native_player::projects::library::{Catalog, Source};
     let tmp = tempfile::tempdir().unwrap();
     let prefs = tmp.path().join("prefs");
     let song = tmp.path().join("Song");
@@ -802,7 +802,7 @@ fn offline_library_reports_location_and_removes_only_the_registration() {
     assert_eq!(project, fs::read(song.join("Project.json")).unwrap());
     assert!(moved.join("hit.wav").is_file());
     drop(w);
-    assert!(Workspace::new(prefs).unwrap().catalog.get(&lib).is_err());
+    assert!(Catalog::load(&prefs).unwrap().get(&lib).is_err());
 }
 
 #[test]
