@@ -718,25 +718,10 @@ impl Workspace {
         track: Option<&str>,
         edit: PoolEdit,
     ) -> Result<bool> {
-        let validate = |s: &Source| -> Result<()> {
-            let l = cat.get(&s.library)?;
-            let path = l.root.join(&s.path);
-            if !safe(&s.path)
-                || !cat.owns(l, &s.path)
-                || !path.is_dir()
-                || path.canonicalize().ok().as_ref() != Some(&path)
-            {
-                return Err(format!(
-                    "Library folder unavailable: {}. Check that the drive is connected and the folder still exists, then refresh the library.",
-                    path.display()
-                ));
-            }
-            Ok(())
-        };
         let (scopes, mut exclusions) = match edit {
             PoolEdit::Replace(scopes) => {
                 for scope in scopes.iter().flatten() {
-                    validate(scope)?;
+                    cat.validate_pool_folder(scope)?;
                 }
                 (scopes, vec![])
             }
@@ -753,7 +738,7 @@ impl Workspace {
                     return Ok(false);
                 };
                 if on {
-                    validate(&folder)?;
+                    cat.validate_pool_folder(&folder)?;
                 }
                 (Some(inc), exc)
             }
@@ -1477,6 +1462,21 @@ impl Catalog {
 }
 
 impl Catalog {
+    pub(super) fn validate_pool_folder(&self, s: &Source) -> Result<()> {
+        let l = self.get(&s.library)?;
+        let path = l.root.join(&s.path);
+        if !safe(&s.path)
+            || !self.owns(l, &s.path)
+            || !path.is_dir()
+            || path.canonicalize().ok().as_ref() != Some(&path)
+        {
+            return Err(format!(
+                "Library folder unavailable: {}. Check that the drive is connected and the folder still exists, then refresh the library.",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
     pub(super) fn describe_pool(
         &self,
         mode: &str,

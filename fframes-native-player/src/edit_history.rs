@@ -28,6 +28,33 @@ struct SavedPlacement {
 }
 
 impl ArrangementEdit {
+    /// Move the entire track to its final one-based position, keeping every track ID stable.
+    pub fn move_track(
+        song: &mut SampleArrangement,
+        id: &str,
+        position: usize,
+    ) -> Result<bool, String> {
+        let index = song
+            .tracks
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or("Unknown track")?;
+        if !(1..=song.tracks.len()).contains(&position) {
+            return Err(format!(
+                "Enter a track position from 1 to {}",
+                song.tracks.len()
+            ));
+        }
+        if song.tracks[index].state.locked {
+            return Err("Track is locked".into());
+        }
+        if index == position - 1 {
+            return Ok(false);
+        }
+        let track = song.tracks.remove(index);
+        song.tracks.insert(position - 1, track);
+        Ok(true)
+    }
     pub fn capture(
         before: &SampleArrangement,
         after: &SampleArrangement,

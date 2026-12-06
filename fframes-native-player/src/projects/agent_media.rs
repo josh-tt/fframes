@@ -500,6 +500,7 @@ impl Workspace {
         rows.sort();
         json!(
             rows.into_iter()
+                .filter(|(_, _, source)| self.catalog.validate_pool_folder(source).is_ok())
                 .take(limit)
                 .map(|(_, label, s)| json!({"label":label,"library":s.library,"path":s.path}))
                 .collect::<Vec<_>>()
@@ -511,6 +512,56 @@ impl Workspace {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+    #[test]
+    fn unavailable_pool_retry_is_scoped_to_the_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for folder in ["Lost/Kicks", "Available/Kicks"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("beat.wav"), []).unwrap();
+        }
+        let mut w = Workspace::new(root.join("prefs")).unwrap();
+        w.open(document::new_project(&root.join("Song")).unwrap())
+            .unwrap();
+        let lost = w.register_library(&root.join("Lost")).unwrap();
+        let good = w.register_library(&root.join("Available")).unwrap();
+        fs::rename(root.join("Lost"), root.join("Moved")).unwrap();
+        let matches = w.agent_folder_choices("Kicks", 1);
+        assert_eq!(matches[0]["library"], good);
+        assert!(
+            w.agent_folder_choices("Lost/", 10)
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let base = w.song().unwrap().doc.arrangement.clone();
+        let track = base.tracks[0].id.clone();
+        let mut draft = crate::agent::Draft::new(base.clone(), 16., false);
+        let shared = Arc::new(Mutex::new(w));
+        draft.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+        let pool = |id: &str| json!({"track_id":track,"folders":[{"library":id,"path":"Kicks"}]});
+        assert!(draft.call("set_library_pool", &pool(&lost)).is_err());
+        draft
+            .call("set_library_pool", &json!({"folders":[]}))
+            .unwrap();
+        assert!(draft.changes(&base).unwrap_err().contains(&track));
+        draft.call("set_library_pool", &pool(&good)).unwrap();
+        draft.changes(&base).unwrap();
+        let mut w = shared.lock().unwrap();
+        assert!(
+            draft
+                .media
+                .unwrap()
+                .commit(&mut w, &draft.song, draft.duration)
+                .unwrap()
+        );
+        assert_eq!(
+            w.song().unwrap().doc.pools.tracks[&track].scopes[0].library,
+            good
+        );
+        w.replay(false).unwrap();
+        assert!(!w.song().unwrap().doc.pools.tracks.contains_key(&track));
+    }
     #[test]
     fn staged_song_pool_beat_and_imports_share_one_revision() {
         let tmp = tempfile::tempdir().unwrap();

@@ -674,3 +674,30 @@ fn delete_regions_is_atomic_and_only_available_in_edit() {
     assert!(d.song.tracks.iter().all(|t| t.regions.is_empty()));
     assert_eq!(d.region_change_groups()["s"], "Removed");
 }
+
+#[test]
+fn move_track_uses_final_position_and_preserves_whole_tracks() {
+    let base = song();
+    let a = json!({"track_id":"d","position":2});
+    let mut plan = Draft::new(base.clone(), 5., true);
+    assert!(plan.call("move_track", &a).is_err());
+    let mut edit = Draft::new(base.clone(), 5., false);
+    assert_eq!(edit.call("move_track", &a).unwrap()["changed"], true);
+    assert_eq!(
+        edit.call("get_song", &json!({})).unwrap()["tracks"][1]["id"],
+        "d"
+    );
+    assert_eq!(json!(edit.song.tracks[1]), json!(base.tracks[0]));
+    assert_eq!(edit.call("move_track", &a).unwrap()["changed"], false);
+    for pos in [0, 3] {
+        assert!(
+            edit.call("move_track", &json!({"track_id":"d","position":pos}))
+                .is_err()
+        );
+    }
+    edit.song.tracks[1].state.locked = true;
+    assert!(
+        edit.call("move_track", &json!({"track_id":"d","position":1}))
+            .is_err()
+    );
+}

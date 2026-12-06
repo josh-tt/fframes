@@ -2187,6 +2187,17 @@ impl<'s, 'media> App<'s, 'media> {
                 }
                 self.needs_redraw = true;
             }
+            Some(Control::MoveTrack) | Some(Control::MixerField("track_position")) => {
+                if let Some(t) = self.config.studio.active_arrangement_track()
+                    && !t.state.locked
+                {
+                    let id = t.id.clone();
+                    self.config.studio.state.inspector_open = true;
+                    self.config.studio.metadata_input =
+                        Some(("track_position".into(), id, String::new()));
+                    self.needs_redraw = true;
+                }
+            }
             Some(Control::MixerField(kind)) => self.begin_mixer_edit(kind),
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::ArrangeSeek) => self.set_drag(Some(Control::ArrangeSeek)),
@@ -2659,6 +2670,26 @@ impl<'s, 'media> App<'s, 'media> {
             s.gain_db
         })
     }
+    fn move_track(&mut self, id: &str, position: usize) -> Result<bool, String> {
+        let studio = &self.config.studio;
+        let mut w = studio
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        if w.reload {
+            return Err("Project is reloading".into());
+        }
+        let mut next = studio.arrangement.clone();
+        if !ArrangementEdit::move_track(&mut next, id, position)? {
+            return Ok(false);
+        }
+        let duration = w.song()?.doc.duration_seconds;
+        w.save_structural_edit(&next, duration)?;
+        self.remember_transport(&mut w);
+        Ok(true)
+    }
     fn edit_metadata(&mut self, kind: &str, id: &str, value: &str) -> Result<(), String> {
         if matches!(kind, "track_level" | "track_pan" | "master_level") {
             let v = value
@@ -2685,6 +2716,16 @@ impl<'s, 'media> App<'s, 'media> {
             if changed {
                 self.commit_mixer(next)?;
             }
+            return Ok(());
+        }
+        if kind == "track_position" {
+            self.move_track(
+                id,
+                value
+                    .trim()
+                    .parse()
+                    .map_err(|_| "Enter a whole track position starting at 1")?,
+            )?;
             return Ok(());
         }
         if kind == "create_section" {

@@ -595,6 +595,11 @@ pub enum SessionCommand {
         #[arg(long)]
         start_seconds: Option<f64>,
     },
+    /// Move an audio track by stable ID to its final one-based position.
+    MoveTrack {
+        id: String,
+        position: usize,
+    },
     /// Rename an arrangement track by ID.
     RenameTrack {
         id: String,

@@ -140,6 +140,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-master-level DB` | Set master gain before limiting. Read master_gain_db in get-session-state. |
 | `set-track-state [--track-id ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omitting the ID targets the active arrangement track. Returns the resolved ID, state and changed flag. |
 | `create-arrangement-section NAME [--start-bar BAR] [--start-seconds SECONDS]` | Create a named musical section at exactly one of the two positions. Returns its stable ID. Also available in chat as `create_arrangement_section`. |
+| `move-track ID POSITION` | Move the track to its final one-based position. Also available in Edit chat as `move_track`. |
 | `rename-track ID NAME` | Rename an arrangement track. Also available in chat as `rename_track`. |
 | `rename-section ID NAME` | Rename a song section. |
 | `move-section-boundary ID SECONDS` | Move the boundary at the start of that song section. The neighboring section shares the boundary. |
@@ -336,3 +337,7 @@ For a moved library, open its root and choose **… → Locate folder…**, or r
 An unavailable library root shows a warning in Libraries. Open the root and use **… → Remove from Libraries…** to forget its local registration, or reconnect the folder and choose **Refresh library**. The live command `remove-library LIBRARY_ID` leaves files, imported project samples and saved pool assignments untouched.
 
 For guided library actions, `list-libraries` returns `last_library_action` with a request ID. An `awaiting_user` response means the user still has a choice to make. Cancellation leaves the catalog unchanged. Register and Locate report `scan_requested` after folder selection. Check the library scan for its final result. Remove and Attach report `completed` after confirmation. These actions affect this computer’s library catalog across projects and are outside song undo.
+
+Chat folder suggestions omit unavailable directories. Use `list_libraries` to diagnose an offline registration. If a pool assignment fails during an Edit turn, a successful `set_library_pool` for the same track (or the same song pool) resolves that rejection. Unresolved pool assignments still prevent the draft from being applied.
+
+**Move Track…** in Arrange opens the selected track’s **Track position** field in the Inspector. Enter its final position (1 is the top) and press Enter, or Escape to cancel. The live command is `move-track TRACK_ID POSITION`; Edit chat uses `move_track` and both modes can read ordered tracks with `get_song`. Moving a locked track is rejected. Track IDs, regions, mix settings, and pool assignments remain attached. A move is one undo step.

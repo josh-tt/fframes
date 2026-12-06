@@ -1300,6 +1300,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
+        (Control::MoveTrack, "Move Track…", 95.),
     ];
     let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
     items.into_iter().map(move |(control, label, w)| {
@@ -2159,6 +2160,19 @@ impl StudioLayout {
                 track_y + 3.,
             ));
             rows.push(("track_pan", "Track pan".into(), t.state.pan, track_y + 26.));
+            let pos = model
+                .arrangement
+                .tracks
+                .iter()
+                .position(|track| track.id == t.id)
+                .unwrap()
+                + 1;
+            rows.push((
+                "track_position",
+                "Track position".into(),
+                pos as f32,
+                track_y + 52.,
+            ));
         }
         rows.into_iter()
             .map(|(k, l, v, y)| {
@@ -2189,7 +2203,7 @@ impl StudioLayout {
             .map_or_else(|| Self::track_top(model, panel), |h| h.bottom);
         if model.arrangement.master_gain_db.is_some() && model.active_arrangement_track().is_some()
         {
-            panel.top += 49.;
+            panel.top += 75.;
         }
         panel
     }
@@ -2314,7 +2328,9 @@ impl StudioLayout {
                 .filter(|x| x.0 == kind)
                 .map(|x| format!("{}│", x.2))
                 .unwrap_or_else(|| {
-                    if kind == "track_pan" {
+                    if kind == "track_position" {
+                        format!("{v:.0}")
+                    } else if kind == "track_pan" {
                         format!("{v:.2}")
                     } else {
                         format!("{v:.1} dB")
@@ -2522,6 +2538,15 @@ impl StudioLayout {
             }
             Control::GoToCycleStart | Control::PlayFromCycleStart
                 if model.cycle_range.is_none() =>
+            {
+                Disabled
+            }
+            Control::MoveTrack
+                if model.workspace.is_none()
+                    || !model.editable_arrangement
+                    || model
+                        .active_arrangement_track()
+                        .is_none_or(|t| t.state.locked) =>
             {
                 Disabled
             }
@@ -5000,11 +5025,13 @@ mod tests {
         let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
         let time_x = layout.frame_position(50, 100);
         let original_slots = layout.audio_slots;
-        layout.set_stage_height(130., 24);
-        assert!(layout.audio_slots >= original_slots + 8);
+        // The toolbar can wrap. Drag by eight lane heights from the actual divider.
+        let divider_y = layout.stage.bottom - 8. * layout.zoom.lane;
+        layout.set_stage_height(divider_y, 24);
+        assert_eq!(layout.audio_slots, original_slots + 8);
         assert_eq!(layout.frame_position(50, 100), time_x);
         assert_eq!(
-            layout.hit(Point::new(550., 130.), &studio()),
+            layout.hit(Point::new(550., divider_y), &studio()),
             Some(Control::PreviewTimelineDivider)
         );
         layout.set_stage_height(900., 24);
@@ -5334,10 +5361,10 @@ mod tests {
                 Some(Control::TrackName)
             );
             assert!(rows[1].3.top >= header.bottom);
-            assert!(rows[2].3.bottom <= StudioLayout::inspector_body(&model, panel).top);
+            assert!(rows[3].3.bottom <= StudioLayout::inspector_body(&model, panel).top);
         }
         let rows = StudioLayout::mixer_rows(&model, panel);
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 4);
         for (key, _, _, r) in rows {
             assert_eq!(
                 layout.hit(Point::new(r.right - 12., r.center_y()), &model),

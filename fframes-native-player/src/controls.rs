@@ -45,6 +45,7 @@ pub(crate) enum Control {
     PlayFromCycleStart,
     CopyCycleRange,
     CopySelectedRegions,
+    MoveTrack,
     DuplicateSelectedRegions,
     DeleteSelectedRegions,
     SelectRegionsInCycle,

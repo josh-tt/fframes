@@ -28,6 +28,7 @@ pub struct Draft {
     pub duration: f64,
     pub failed: bool,
     rejected_applies: std::collections::BTreeMap<(String, String), String>,
+    rejected_pools: std::collections::BTreeMap<Option<String>, String>,
     rejected_sections: std::collections::BTreeMap<String, String>,
     pub structural_edit: bool,
 }
@@ -58,6 +59,7 @@ impl Draft {
             audio_previews: Vec::new(),
             failed: false,
             rejected_applies: Default::default(),
+            rejected_pools: Default::default(),
             rejected_sections: Default::default(),
             structural_edit: false,
         }
@@ -89,7 +91,7 @@ impl Draft {
         ];
         v.push(tool("search_regions_by_sample_name","Find placed timeline regions by case-insensitive sample filename substring. Returns counts by asset and displays a navigable grouped result in chat. Pass asset_id to read ten exact placements at offset. Set show_in_chat=false for internal lookups.",json!({"query":string,"asset_id":string,"offset":{"type":"integer","minimum":0},"show_in_chat":{"type":"boolean"}}),json!(["query"])));
         let source = json!({"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false});
-        v.push(tool("list_library_folders","Discover registered pack and folder names for setup. Empty query lists roots; a trailing slash browses children. Listing never grants sample access.",json!({"query":string}),json!([])));
+        v.push(tool("list_library_folders","Discover available registered packs and folders for setup. Use list_libraries to diagnose offline roots. Empty query lists roots; a trailing slash browses children. Listing never grants sample access.",json!({"query":string}),json!([])));
         v.push(tool("get_library_pool","Diagnose the song or effective track pool: empty, inherited, local approval, and each folder online, offline, unavailable or unknown. Unknown IDs cannot be refreshed. Inspect before proposing a replacement.",json!({"track_id":string}),json!([])));
         v.push(tool("search_library_samples","Search the song pool by default. An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples.",json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
         v.push(tool(
@@ -149,6 +151,7 @@ impl Draft {
             ));
             v.push(tool("copy_selected_regions","Copy whole regions into the private turn clipboard, preserving gaps. Defaults to the captured selection or the result of select_regions_in_cycle. Optionally supply explicit region IDs.",json!({"regions":ids}),json!([])));
             v.push(tool("create_arrangement_section","Create a named musical section. Supply start_bar (one-based) OR start_seconds. Start must be within the current song duration. If a placement extends the song, you can retry a rejected section with the same name. Ends at the next section or song end. A first section after zero also creates an Opening section from zero. Does not create a video scene.",json!({"name":string,"start_bar":bar,"start_seconds":sec}),json!(["name"])));
+            v.push(tool("move_track","Move an unlocked audio track by stable ID to its final one-based position in the song. Read ordered tracks and positions with get_song. All other tracks keep their relative order.",json!({"track_id":string,"position":{"type":"integer","minimum":1}}),json!(["track_id","position"])));
             v.push(tool("rename_track","Rename an existing arrangement track by stable track ID. Preserves its regions and library assignment.",json!({"track_id":string,"name":string}),json!(["track_id","name"])));
             v.push(tool("add_audio_tracks","Append empty audio tracks in one undoable edit. Supply count=1 for a single track, optionally with a name.",json!({"count":{"type":"integer","minimum":1,"maximum":1024},"name":string}),json!(["count"])));
             v.push(tool("copy_time_range","Capture editable regions across all tracks into this turn’s private clipboard. Use first_bar and last_bar_inclusive (one-based), OR start_seconds and end_seconds (end exclusive). Does not edit the song or move transport.",json!({"first_bar":bar,"last_bar_inclusive":bar,"start_seconds":sec,"end_seconds":sec}),json!([])));
@@ -238,7 +241,7 @@ impl Draft {
         }
         if name == "get_song" {
             return Ok(
-                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"master_gain_db":self.song.master_gain_db.unwrap_or(0.),"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
+                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"master_gain_db":self.song.master_gain_db.unwrap_or(0.),"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"position":i+1,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
         }
         if matches!(
@@ -300,6 +303,20 @@ impl Draft {
                 }
                 Err(reason) => {
                     self.rejected_sections.insert(section, reason.clone());
+                }
+            }
+        } else if name == "set_library_pool"
+            && (a.get("track_id").is_none() || a["track_id"].is_string())
+        {
+            // Replacing a pool validates all folders before changing the draft.
+            // Only a successful replacement of this same pool resolves its error.
+            let target = a["track_id"].as_str().map(str::to_owned);
+            match &result {
+                Ok(_) => {
+                    self.rejected_pools.remove(&target);
+                }
+                Err(reason) => {
+                    self.rejected_pools.insert(target, reason.clone());
                 }
             }
         } else if name == "apply_audio_processing" {
@@ -398,6 +415,20 @@ impl Draft {
                 )?;
                 self.structural_edit = true;
                 return Ok(json!({"section_id":id}));
+            }
+            "move_track" => {
+                let track = a["track_id"].as_str().ok_or("Missing track_id")?;
+                let position = a["position"]
+                    .as_u64()
+                    .and_then(|p| usize::try_from(p).ok())
+                    .ok_or("Expected a positive integer position")?;
+                let changed = crate::edit_history::ArrangementEdit::move_track(
+                    &mut self.song,
+                    track,
+                    position,
+                )?;
+                self.structural_edit |= changed;
+                return Ok(json!({"track_id":track,"position":position,"changed":changed}));
             }
             "rename_track" => {
                 let id = a["track_id"].as_str().ok_or("Missing track_id")?;
@@ -655,6 +686,12 @@ impl Draft {
             return Err(format!(
                 "Could not create arrangement section ‘{name}’. {reason}. Draft discarded."
             ));
+        }
+        if let Some((track, reason)) = self.rejected_pools.iter().next() {
+            let target = track
+                .as_ref()
+                .map_or_else(|| "song pool".into(), |id| format!("pool for track {id}"));
+            return Err(format!("Could not set {target}. {reason} Draft discarded."));
         }
         if let Some(reason) = self.rejected_applies.values().next() {
             return Err(format!(

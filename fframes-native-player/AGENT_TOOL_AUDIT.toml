@@ -47,7 +47,7 @@ note = "The host resolves issued citation tokens. Keep reveal and audition gestu
 name = "search-agent-library-folders"
 domain = "library"
 disposition = "Available"
-note = "Folder suggestions follow the Libraries media tree. Discovery grants no permission to import."
+note = "Folder suggestions include currently available folders from the Libraries media tree. Discovery grants no permission to import."
 both = { tool = "list_library_folders", args = { query = "Drums/" } }
 
 [[command]]
@@ -668,6 +668,13 @@ domain = "sections"
 disposition = "Available"
 note = "Create a named musical boundary in the draft."
 edit = { tool = "create_arrangement_section", args = { name = "Drop", start_bar = 17 } }
+
+[[command]]
+name = "move-track"
+domain = "tracks"
+disposition = "Available"
+note = "Edit moves an unlocked track by stable ID to a final one-based position. Plan reads the order with get_song."
+edit = { tool = "move_track", args = { track_id = "track", position = 1 } }
 
 [[command]]
 name = "rename-track"

@@ -69,7 +69,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder suggestions follow the Libraries media tree. Discovery grants no permission to import. |
+| `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder suggestions include currently available folders from the Libraries media tree. Discovery grants no permission to import. |
 | `register-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `list-libraries` | `list_libraries` | `list_libraries` | Available | Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths. |
 | `relocate-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
@@ -132,6 +132,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|---|
 | `add-audio-tracks` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
 | `add-audio-track` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
+| `move-track` | — | `move_track` | Available | Edit moves an unlocked track by stable ID to a final one-based position. Plan reads the order with get_song. |
 | `rename-track` | — | `rename_track` | Available | Rename by stable track ID. |
 | `set-track-mix` | — | `set_track_mix` | Available | Set track level or stereo balance. Plan reads track state with get_song. |
 | `set-track-state` | — | `set_track_state` | Available | Set explicit mute, solo and lock flags together. |

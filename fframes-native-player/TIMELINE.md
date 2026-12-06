@@ -311,3 +311,5 @@ Use `set-track-mix --track-id ID --gain-db DB --pan VALUE` (either value may be 
 For a moved library, open its root and choose **… → Locate folder…**, or run `relocate-library LIBRARY_ID NEW_FOLDER`. Select the moved root. The catalog switches paths after the background scan succeeds. Song and track pool assignments keep their library ID and relative subfolder paths.
 
 An unavailable library root shows a warning in Libraries. Open the root and use **… → Remove from Libraries…** to forget its local registration, or reconnect the folder and choose **Refresh library**. The live command `remove-library LIBRARY_ID` leaves files, imported project samples and saved pool assignments untouched.
+
+**Move Track…** in Arrange opens the selected track’s **Track position** field in the Inspector. Enter its final position (1 is the top) and press Enter, or Escape to cancel. The live command is `move-track TRACK_ID POSITION`; Edit chat uses `move_track` and both modes can read ordered tracks with `get_song`. Moving a locked track is rejected. Track IDs, regions, mix settings, and pool assignments remain attached. A move is one undo step.

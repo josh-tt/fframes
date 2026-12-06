@@ -466,6 +466,10 @@ impl App<'_, '_> {
                     json!({"section_id":id,"arrangement_sections":self.config.studio.arrangement.sections}),
                 );
             }
+            MoveTrack { id, position } => {
+                let changed = self.move_track(&id, position)?;
+                return Ok(json!({"track_id":id,"position":position,"changed":changed}));
+            }
             RenameTrack { id, name } => self.edit_metadata("track", &id, &name)?,
             RenameSection { id, name } => self.edit_metadata("section", &id, &name)?,
             MoveSectionBoundary { id, seconds } => {
@@ -527,7 +531,8 @@ impl App<'_, '_> {
                     .arrangement
                     .tracks
                     .iter()
-                    .map(|t| json!({"id":t.id,"name":t.name,"state":t.state}))
+                    .enumerate()
+                    .map(|(i, t)| json!({"id":t.id,"position":i+1,"name":t.name,"state":t.state}))
                     .collect::<Vec<_>>();
                 let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
