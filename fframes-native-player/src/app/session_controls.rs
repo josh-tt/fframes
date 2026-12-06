@@ -175,6 +175,8 @@ impl App<'_, '_> {
             | SetRollMenu { .. }
             | RollRegions { .. }
             | RefreshLibrary { .. }
+            | RemoveLibrary { .. }
+            | RelocateLibrary { .. }
             | RegisterLibrary { .. }
             | SetTrackRollSource { .. }
             | SetLibraryPool { .. }

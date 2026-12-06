@@ -36,6 +36,10 @@ pub(super) fn included(scopes: &[Source], exclusions: &[Source], lib: &str, path
     };
     longest(scopes) > longest(exclusions)
 }
+pub(super) enum PoolEdit {
+    Replace(Option<Vec<Source>>),
+    Folder(Source, bool),
+}
 impl Assignment {
     pub(super) fn with_folder(
         &self,
@@ -274,8 +278,35 @@ impl Workspace {
         self.metadata.schedule(self.catalog.clone(), key, true);
         self.refresh_browser()
     }
+    pub fn remove_library(&mut self, key: &str) -> Result<()> {
+        self.catalog.get(key)?;
+        let mut cat = (*self.catalog).clone();
+        cat.libraries.retain(|l| l.id != key);
+        cat.persist(&self.prefs)?;
+        self.catalog = cat.into();
+        self.pending.remove(key);
+        self.scan_status.remove(key);
+        for b in [
+            &mut self.browser,
+            &mut self.last_library_view,
+            &mut self.saved_editor,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if b.location.as_ref().is_some_and(|s| s.library == key) {
+                b.location = None;
+                b.scroll = 0.;
+                b.pool_menu = false;
+            }
+            if b.selected.as_ref().is_some_and(|s| s.library == key) {
+                b.selected = None;
+            }
+        }
+        self.refresh_browser()
+    }
     pub fn start_scan(&mut self, path: &Path) -> Result<String> {
-        let root = path.canonicalize().map_err(|e| e.to_string())?;
+        let root = path.canonicalize().map_err(|e| format!("Cannot open {} ({e}). Check the folder location or reconnect its drive, then choose Refresh library.", path.display()))?;
         if !root.is_dir() {
             return Err("Choose a folder".into());
         }
@@ -283,6 +314,40 @@ impl Workspace {
             return Ok(id.clone());
         }
         let key = self.library_id(&root);
+        self.queue_scan(key, root)
+    }
+    pub fn relocate_library(&mut self, library: &str, path: &Path) -> Result<String> {
+        self.catalog.get(library)?;
+        let root = path
+            .canonicalize()
+            .map_err(|e| format!("Cannot open {} ({e})", path.display()))?;
+        if !root.is_dir() {
+            return Err("Choose a folder".into());
+        }
+        if self
+            .catalog
+            .libraries
+            .iter()
+            .any(|l| l.id != library && l.root == root)
+            || self
+                .pending
+                .iter()
+                .any(|(id, (p, _))| id != library && p == &root)
+        {
+            return Err(
+                "That folder is already registered or being scanned as another library".into(),
+            );
+        }
+        self.queue_scan(library.to_owned(), root)
+    }
+    fn queue_scan(&mut self, key: String, root: PathBuf) -> Result<String> {
+        if let Some((pending, _)) = self.pending.get(&key) {
+            return if pending == &root {
+                Ok(key)
+            } else {
+                Err("A scan of this library is already running. Try again when it finishes.".into())
+            };
+        }
         let worker = root.clone();
         self.scan_status
             .insert(key.clone(), json!({"state":"scanning","root":root}));
@@ -499,7 +564,7 @@ impl Workspace {
         self.edit(next)
     }
     pub fn set_pool(&mut self, track: Option<&str>, scopes: Option<Vec<Source>>) -> Result<()> {
-        self.write_pool(track, scopes, vec![])
+        self.write_pool(track, PoolEdit::Replace(scopes))
     }
     fn effective_assignment(&self, track: Option<&str>) -> Result<&Assignment> {
         self.track_exists(track)?;
@@ -515,21 +580,9 @@ impl Workspace {
         if !self.tree().contains(&folder) {
             return Err("Unknown registered folder".into());
         }
-        let a = self.effective_assignment(track)?;
-        if !self.resolved(track, None)?.2 {
-            return Err("Approve the pool on this machine before editing its folders".into());
-        }
-        let Some((inc, exc)) = a.with_folder(folder, on) else {
-            return Ok(());
-        };
-        self.write_pool(track, Some(inc), exc)
+        self.write_pool(track, PoolEdit::Folder(folder, on))
     }
-    fn write_pool(
-        &mut self,
-        track: Option<&str>,
-        scopes: Option<Vec<Source>>,
-        exclusions: Vec<Source>,
-    ) -> Result<()> {
+    fn write_pool(&mut self, track: Option<&str>, edit: PoolEdit) -> Result<()> {
         self.track_exists(track)?;
         if track.is_some_and(|id| {
             self.current
@@ -546,7 +599,7 @@ impl Workspace {
         let mut next = self.revision()?;
         next.kind = super::RevisionKind::LibrarySettings;
         let mut cat = (*self.catalog).clone();
-        if !Self::prepare_pool(&mut cat, &mut next.pools, track, scopes, exclusions)? {
+        if !Self::prepare_pool(&mut cat, &mut next.pools, track, edit)? {
             return Ok(());
         }
         cat.persist(&self.prefs)?;
@@ -558,24 +611,49 @@ impl Workspace {
         cat: &mut Catalog,
         pools: &mut Pools,
         track: Option<&str>,
-        scopes: Option<Vec<Source>>,
-        mut exclusions: Vec<Source>,
+        edit: PoolEdit,
     ) -> Result<bool> {
-        let assignment = if let Some(mut scopes) = scopes {
-            for s in &scopes {
-                let l = cat.get(&s.library)?;
-                if !safe(&s.path)
-                    || !cat.owns(l, &s.path)
-                    || !l.root.join(&s.path).is_dir()
-                    || l.root
-                        .join(&s.path)
-                        .canonicalize()
-                        .ok()
-                        .is_none_or(|p| p != l.root.join(&s.path))
-                {
-                    return Err("Choose an available library folder".into());
-                }
+        let validate = |s: &Source| -> Result<()> {
+            let l = cat.get(&s.library)?;
+            let path = l.root.join(&s.path);
+            if !safe(&s.path)
+                || !cat.owns(l, &s.path)
+                || !path.is_dir()
+                || path.canonicalize().ok().as_ref() != Some(&path)
+            {
+                return Err(format!(
+                    "Library folder unavailable: {}. Check that the drive is connected and the folder still exists, then refresh the library.",
+                    path.display()
+                ));
             }
+            Ok(())
+        };
+        let (scopes, mut exclusions) = match edit {
+            PoolEdit::Replace(scopes) => {
+                for scope in scopes.iter().flatten() {
+                    validate(scope)?;
+                }
+                (scopes, vec![])
+            }
+            PoolEdit::Folder(folder, on) => {
+                if !cat.pool_rules(pools, track).2 {
+                    return Err(
+                        "Approve the pool on this machine before editing its folders".into(),
+                    );
+                }
+                let a = track
+                    .and_then(|id| pools.tracks.get(id))
+                    .unwrap_or(&pools.song);
+                let Some((inc, exc)) = a.with_folder(folder.clone(), on) else {
+                    return Ok(false);
+                };
+                if on {
+                    validate(&folder)?;
+                }
+                (Some(inc), exc)
+            }
+        };
+        let assignment = if let Some(mut scopes) = scopes {
             scopes.sort();
             scopes.dedup();
             exclusions.sort();
@@ -811,11 +889,77 @@ impl Source {
         }
     }
 }
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FolderProgress {
+    pub total: usize,
+    pub analyzed: usize,
+    pub metadata: usize,
+    pub failed: usize,
+    pub pending: usize,
+    pub state: &'static str,
+}
+impl Workspace {
+    fn folder_progress(&self, l: &Library, dir: &str) -> Option<FolderProgress> {
+        if dir.is_empty() && !l.root.is_dir() {
+            return Some(FolderProgress {
+                state: "offline",
+                ..Default::default()
+            });
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        let start = l.files.partition_point(|p| p < &prefix);
+        let mut v = FolderProgress::default();
+        for p in l.files[start..]
+            .iter()
+            .take_while(|p| p.starts_with(&prefix))
+            .filter(|p| self.catalog.owns(l, p))
+        {
+            let a = self
+                .analysis
+                .get(l, p)
+                .filter(|r| r.stale_version.is_none());
+            let m = self
+                .metadata
+                .get(l, p)
+                .filter(|r| r.stale_version.is_none());
+            v.total += 1;
+            v.analyzed += usize::from(a.is_some_and(|r| r.error.is_none()));
+            v.metadata += usize::from(m.is_some_and(|r| r.error.is_none()));
+            v.failed += usize::from(
+                a.is_some_and(|r| r.error.is_some()) || m.is_some_and(|r| r.error.is_some()),
+            );
+            v.pending += usize::from(a.is_none() || m.is_none());
+        }
+        if v.total == 0 {
+            return None;
+        }
+        v.state = if v.pending > 0
+            && (self.analysis.working_under(&l.id, dir) || self.metadata.working_under(&l.id, dir))
+        {
+            "working"
+        } else if self.analysis.worker_failed(&l.id) || self.metadata.worker_failed(&l.id) {
+            "warning"
+        } else if v.pending > 0 {
+            "queued"
+        } else if v.failed > 0 {
+            "warning"
+        } else {
+            "complete"
+        };
+        Some(v)
+    }
+}
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowserEntry {
     pub source: Source,
     pub name: String,
     pub metadata_summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_progress: Option<FolderProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_matching_slice_index: Option<usize>,
     pub membership: Option<&'static str>,
@@ -1079,21 +1223,21 @@ impl Workspace {
                 return;
             };
             let membership = is_dir.then(|| a.folder_state(&s));
+            let progress = is_dir.then(|| self.folder_progress(l, &s.path)).flatten();
             entries.push(BrowserEntry {
                 source: s.clone(),
                 name,
                 membership,
                 first_matching_slice_index: hit,
-                metadata_summary: if is_dir && relative.is_empty() {
-                    let p = self.metadata.progress(&self.catalog, l);
-                    format!(
-                        "Analysis {}/{} · Metadata {}/{} · {} failed",
-                        self.analysis.progress(&self.catalog, l)["ready"],
-                        p["total"],
-                        p["ready"],
-                        p["total"],
-                        p["failed"]
-                    )
+                metadata_summary: if progress.as_ref().is_some_and(|p| p.state == "offline") {
+                    "Folder unavailable · Open folder for library options".into()
+                } else if is_dir && relative.is_empty() {
+                    progress.as_ref().map_or_else(String::new, |p| {
+                        format!(
+                            "Analysis {}/{} · Metadata {}/{} · {} failed",
+                            p.analyzed, p.total, p.metadata, p.total, p.failed
+                        )
+                    })
                 } else if is_dir {
                     String::new()
                 } else {
@@ -1110,6 +1254,7 @@ impl Workspace {
                         self.analysis.status(l, &s.path)
                     )
                 },
+                folder_progress: progress,
             });
         };
         for s in self.tree() {

@@ -2,6 +2,33 @@ use super::*;
 use crate::projects::{MenuAction, Shared, document};
 use crate::session::{Reply, SessionCommand};
 use serde_json::json;
+fn pick_library_folder(title: &str) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+        use objc2_foundation::{MainThreadMarker, NSArray, NSString};
+        let panel = NSOpenPanel::openPanel(MainThreadMarker::new()?);
+        // Finder can present a .bundle directory as a selectable file package.
+        panel.setTitle(Some(&NSString::from_str(title)));
+        panel.setCanChooseFiles(true);
+        #[allow(deprecated)]
+        panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
+            "bundle",
+        )])));
+        panel.setCanChooseDirectories(true);
+        panel.setTreatsFilePackagesAsDirectories(true);
+        panel.setMessage(Some(&NSString::from_str(
+            "Choose a library folder, a .bundle package, or a folder inside one.",
+        )));
+        (panel.runModal() == NSModalResponseOK)
+            .then(|| panel.URL()?.to_file_path())
+            .flatten()
+            .filter(|path| path.is_dir())
+    }
+    #[cfg(not(target_os = "macos"))]
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
+
 pub(super) struct PendingRoll {
     worker: std::thread::JoinHandle<Result<crate::projects::PreparedRoll, String>>,
     reply: Option<std::sync::mpsc::Sender<Reply>>,
@@ -691,6 +718,10 @@ impl App<'_, '_> {
             GetLibrarySampleMetadata { library, path } => {
                 return w.library_sample_metadata(&Source { library, path });
             }
+            RelocateLibrary { library, path } => {
+                created = Some(w.relocate_library(&library, &path)?)
+            }
+            RemoveLibrary { library } => w.remove_library(&library)?,
             RefreshLibrary { library } => {
                 let root = w.catalog.get(&library)?.root.clone();
                 created = Some(w.start_scan(&root)?);
@@ -2033,9 +2064,33 @@ impl App<'_, '_> {
                 .map(|s| C::RefreshLibrary {
                     library: s.library.clone(),
                 }),
-            LibraryRegister => rfd::FileDialog::new()
-                .set_title("Register or rescan an audio library")
-                .pick_folder()
+            LibraryLocate => (|| {
+                let (library, name) = {
+                    let w = host.lock().unwrap();
+                    let l = w
+                        .catalog
+                        .get(&w.browser.as_ref()?.location.as_ref()?.library)
+                        .ok()?;
+                    (l.id.clone(), l.name.clone())
+                };
+                pick_library_folder(&format!("Locate folder for {name}"))
+                    .map(|path| C::RelocateLibrary { library, path })
+            })(),
+            LibraryRemove => (|| {
+                let (key, name) = {
+                    let w = host.lock().unwrap();
+                    let folder = w.browser.as_ref()?.location.as_ref()?;
+                    let lib = w.catalog.get(&folder.library).ok()?;
+                    (lib.id.clone(), lib.name.clone())
+                };
+                let result = rfd::MessageDialog::new().set_parent(self.window.as_deref()?)
+                    .set_title(format!("Remove {name} from Libraries?"))
+                    .set_description("This removes the library from this computer’s catalog. Files on disk, project samples and song pool assignments are kept.")
+                    .set_buttons(rfd::MessageButtons::OkCancel).show();
+                (result == rfd::MessageDialogResult::Ok)
+                    .then_some(C::RemoveLibrary { library: key })
+            })(),
+            LibraryRegister => pick_library_folder("Register or rescan an audio library")
                 .map(|path| C::RegisterLibrary { path }),
             Menu | Dismiss => Some(C::SetFileMenu { open: a == Menu }),
             New => dest().map(|folder| C::NewProject { folder }),

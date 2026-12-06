@@ -204,10 +204,12 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `navigate-library-folder [FOLDER]` | Open a registered folder by library ID and relative path. Omit the folder to return to the roots. |
 | `set-library-layout LAYOUT` | Choose list or grid. |
 | `set-library-pool-menu BOOL` | Request the pool actions menu. On macOS and Windows it is a native popup. Use the direct assignment, Roll source, and corpus commands for unattended changes. |
-| `set-pool-folder-included FOLDER BOOL [--track ID]` | Include or exclude the whole subtree in one undo step. Repeating the effective value is a no-op. An inherited track starts from its song rules. |
+| `set-pool-folder-included FOLDER BOOL [--track ID]` | Include or exclude the whole subtree in one undo step. Repeating the effective value is a no-op. An inherited track starts from its song rules. Other approved folders may be offline. |
 | `audition-library-sample [LIBRARY/PATH] [--slice INDEX] [--track ID] [--scope SPEC]` | Play an eligible file without importing or seeking, or stop when omitted. |
 | `register-library PATH` | Start a background scan. Poll list-libraries.scans for completion. |
 | `list-libraries` | Registered roots, discovery status, availability and counts of ready, pending and failed metadata reads. |
+| `relocate-library LIBRARY_ID NEW_FOLDER` | Reconnect a moved root while retaining library and pool references. |
+| `remove-library LIBRARY_ID` | Forget a local registration without changing project files. |
 | `refresh-library LIBRARY_ID` | Rescan an existing library. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags and Broadcast Wave fields, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
@@ -318,3 +320,7 @@ Agent Edit stages group moves, track flags, musical grid, arrangement section ed
 Both Agent modes can start, poll and cancel ranked searches and inspect one source range or curve page without opening the drawer. For a library kick’s decay, use `inspect_library_sample_detail` with `request.channel` set to `pitch`, `confidence`, or `envelope` over the same source-time interval. The schema lists every supported channel. Match jobs belong to the turn. Cited results retain source identity in conversation history for follow-ups. Edit can explicitly change song or track pool rules, restore inheritance, set the Roll source and roll a whole track or specified regions. Edits in one successful turn share one undo and replay the saved replacements on redo.
 
 Chat previews leave the current panel alone. **Show in Sample Editor** invokes `show-audio-processing-result JOB`. Read `get-project` → `library_browser.processing_state.id` to verify which result is displayed. Opening a take does not start audition or move the playhead.
+
+For a moved library, open its root and choose **… → Locate folder…**, or run `relocate-library LIBRARY_ID NEW_FOLDER`. Select the moved root. The catalog switches paths after the background scan succeeds. Song and track pool assignments keep their library ID and relative subfolder paths.
+
+An unavailable library root shows a warning in Libraries. Open the root and use **… → Remove from Libraries…** to forget its local registration, or reconnect the folder and choose **Refresh library**. The live command `remove-library LIBRARY_ID` leaves files, imported project samples and saved pool assignments untouched.

@@ -286,6 +286,15 @@ pub enum SessionCommand {
     RefreshLibrary {
         library: String,
     },
+    /// Locate a moved library on this machine, retaining its ID and relative pool scopes.
+    RelocateLibrary {
+        library: String,
+        path: std::path::PathBuf,
+    },
+    /// Remove a machine-local library registration without deleting files or editing song pools.
+    RemoveLibrary {
+        library: String,
+    },
     /// Read the current folder, contents, target and effective folder memberships.
     GetLibraryBrowser,
     /// Show the Project, Libraries or Sample Editor tab in the media pane.

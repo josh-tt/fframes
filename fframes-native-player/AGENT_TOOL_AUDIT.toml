@@ -313,6 +313,18 @@ note = "Measurements for an approved candidate, whole-file summary or one slice.
 both = { tool = "get_library_sample_analysis", args = { source = { library = "pack", path = "kick.wav" }, slice = 0 } }
 
 [[command]]
+name = "relocate-library"
+domain = "library"
+disposition = "Keep out"
+note = "The user chooses a local folder to associate with an existing library ID. Changes local catalog access across projects."
+
+[[command]]
+name = "remove-library"
+domain = "library"
+disposition = "Keep out"
+note = "Explicit machine-local catalog management. Does not remove media files or change song pool assignments."
+
+[[command]]
 name = "refresh-library"
 domain = "library"
 disposition = "Keep out"
@@ -359,7 +371,7 @@ note = "Opening a native menu is a presentation detail."
 name = "set-pool-folder-included"
 domain = "library"
 disposition = "Available"
-note = "Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance."
+note = "Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline."
 edit = { tool = "set_pool_folder_included", args = { folder = { library = "pack", path = "Drums" }, included = true } }
 
 [[command]]

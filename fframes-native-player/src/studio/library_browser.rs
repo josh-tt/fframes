@@ -10,6 +10,10 @@ impl Studio {
         let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
         if b.location.is_some() {
             actions.push((LibraryRefresh, "Refresh library".into()));
+            if b.location.as_ref().is_some_and(|s| s.path.is_empty()) {
+                actions.push((LibraryLocate, "Locate folder…".into()));
+                actions.push((LibraryRemove, "Remove from Libraries…".into()));
+            }
             actions.push((ReplaceSongPool, "Replace song pool".into()));
             if b.track.is_some() || self.active_arrangement_track().is_some() {
                 actions.push((ReplaceTrackPool, "Replace track pool".into()));
@@ -1150,7 +1154,14 @@ impl StudioLayout {
         }
         out
     }
-    pub(super) fn draw_libraries(&self, ui: &Ink, m: &Studio, b: &Browser, auditioning: bool) {
+    pub(super) fn draw_libraries(
+        &self,
+        ui: &Ink,
+        m: &Studio,
+        b: &Browser,
+        auditioning: bool,
+        hovered: Option<Control>,
+    ) {
         use MenuAction::*;
         let Some(p) = self.media_panel() else { return };
         let top = Self::media_tab_height(m);
@@ -1182,6 +1193,7 @@ impl StudioLayout {
             },
         );
         let grid = b.layout == crate::projects::library::LibraryLayout::Grid;
+        let mut tip = None;
         for (a, label, r) in self.library_widgets(m, b) {
             let header = matches!(
                 a,
@@ -1326,6 +1338,59 @@ impl StudioLayout {
                         let c = icon.center();
                         ui.round(Rect::from_xywh(c.x - 9., c.y - 6., 8., 5.), QUIET, 1.);
                         ui.round(Rect::from_xywh(c.x - 9., c.y - 3., 18., 11.), QUIET, 2.);
+                        if let Some(v) = &b.entries[i].folder_progress {
+                            let (x, y) = (c.x + 8., c.y + 7.);
+                            let amber = Color::from_rgb(238, 184, 95);
+                            let color = match v.state {
+                                "complete" => Color::from_rgb(142, 206, 172),
+                                "warning" | "offline" => amber,
+                                _ => TEXT,
+                            };
+                            ui.canvas.draw_circle((x, y), 6.5, &Ink::paint(AUDIO));
+                            let mut pen = Ink::paint(color);
+                            pen.set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                                .set_stroke_width(1.4);
+                            let line = |a: f32, b: f32, c: f32, d: f32| {
+                                ui.canvas.draw_line((x + a, y + b), (x + c, y + d), &pen);
+                            };
+                            match v.state {
+                                "working" => {
+                                    static START: std::sync::OnceLock<std::time::Instant> =
+                                        std::sync::OnceLock::new();
+                                    let phase = START
+                                        .get_or_init(std::time::Instant::now)
+                                        .elapsed()
+                                        .as_secs_f32()
+                                        * 300.;
+                                    ui.canvas.draw_arc(
+                                        Rect::from_xywh(x - 4.5, y - 4.5, 9., 9.),
+                                        phase % 360.,
+                                        255.,
+                                        false,
+                                        &pen,
+                                    );
+                                }
+                                "complete" => {
+                                    line(-4., 0., -1., 3.);
+                                    line(-1., 3., 4., -3.);
+                                }
+                                "warning" | "offline" => {
+                                    line(0., -5., 5., 4.);
+                                    line(5., 4., -5., 4.);
+                                    line(-5., 4., 0., -5.);
+                                    line(0., -1.5, 0., 1.);
+                                    line(0., 2., 0., 2.8);
+                                }
+                                _ => {
+                                    ui.canvas.draw_circle((x, y), 4.5, &pen);
+                                    line(0., -3., 0., 0.);
+                                    line(0., 0., 2.5, 1.5);
+                                }
+                            }
+                            if hovered == Some(Control::ProjectAction(a)) {
+                                tip = Some((r, v));
+                            }
+                        }
                     } else {
                         Self::draw_audio_glyph(ui, icon, grid);
                     }
@@ -1424,6 +1489,58 @@ impl StudioLayout {
                 Self::LIBRARY_ROWS_TOP + 19.,
                 12.,
                 QUIET,
+                false,
+            );
+        }
+        if let Some((r, v)) = tip {
+            let label = match v.state {
+                "working" => "Working",
+                "complete" => "Complete",
+                "warning" => "Warning",
+                _ => "Queued",
+            };
+            let line1 = format!("{label} · {} audio files · {} pending", v.total, v.pending);
+            let line2 = format!(
+                "Analysis {}/{} · Metadata {}/{} · {} failed",
+                v.analyzed, v.total, v.metadata, v.total, v.failed
+            );
+            let (line1, line2) = if v.state == "offline" {
+                (
+                    "Folder unavailable at its saved location".into(),
+                    "Open the folder, then choose … → Locate folder…".into(),
+                )
+            } else {
+                (line1, line2)
+            };
+            let font = ui.font.with_size(11.).unwrap();
+            let width = (font
+                .measure_str(&line1, None)
+                .0
+                .max(font.measure_str(&line2, None).0)
+                + 16.)
+                .min(p.width() - 8.);
+            let x = r.left.min(p.right - width - 4.).max(4.);
+            let y = if r.bottom + 43. < p.bottom {
+                r.bottom
+            } else {
+                r.top - 38.
+            };
+            let rect = Rect::from_xywh(x, y, width, 38.);
+            ui.round(rect, TEXT, 6.);
+            ui.clipped_text(
+                &line1,
+                rect.with_inset((7., 0.)),
+                y + 15.,
+                11.,
+                SURFACE,
+                false,
+            );
+            ui.clipped_text(
+                &line2,
+                rect.with_inset((7., 0.)),
+                y + 30.,
+                11.,
+                SURFACE,
                 false,
             );
         }

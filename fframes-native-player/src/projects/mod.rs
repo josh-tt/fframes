@@ -518,6 +518,8 @@ pub(crate) enum MenuAction {
     HeaderLibraries(usize),
     LibraryRegister,
     LibraryRefresh,
+    LibraryLocate,
+    LibraryRemove,
     SpliceFolder,
     OpenLibraryFolder(usize),
     SetFolderIncluded(usize),

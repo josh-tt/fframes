@@ -414,7 +414,7 @@ impl StudioLayout {
                 .then_some(Control::Bar)
             })
     }
-    pub(super) fn draw_project_menu(&self, ui: &Ink, m: &Studio) {
+    pub(super) fn draw_project_menu(&self, ui: &Ink, m: &Studio, hovered: Option<Control>) {
         let Some(host) = &m.workspace else { return };
         let tab = host.lock().unwrap().media_tab();
         if !m.file_menu
@@ -426,7 +426,7 @@ impl StudioLayout {
             );
             let workspace = host.lock().unwrap();
             if let Some(b) = &workspace.browser {
-                self.draw_libraries(ui, m, b, workspace.auditioning.is_some());
+                self.draw_libraries(ui, m, b, workspace.auditioning.is_some(), hovered);
             }
         }
         let widgets = self.project_widgets(m);

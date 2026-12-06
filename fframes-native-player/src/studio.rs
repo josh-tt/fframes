@@ -3131,7 +3131,7 @@ impl StudioLayout {
     ) {
         let ui = Ink::new(canvas, controls);
         if model.file_menu && model.workspace.is_some() {
-            self.draw_project_menu(&ui, model);
+            self.draw_project_menu(&ui, model, state.hovered);
             return;
         }
         self.draw_cached_timeline(&ui, state, model, scroll);
@@ -3258,7 +3258,7 @@ impl StudioLayout {
             border.set_stroke_width(1.);
             canvas.draw_rect(rect, &border);
         }
-        self.draw_project_menu(&ui, model);
+        self.draw_project_menu(&ui, model, state.hovered);
     }
 
     pub fn thumbnail_tier(&self, studio: &Studio, scale: f32) -> u8 {
@@ -4578,7 +4578,7 @@ mod tests {
         let controls = Controls::new();
         let info = ImageInfo::new_n32_premul((840, 520), None);
         let mut surface = surfaces::raster(&info, None, None).unwrap();
-        l.draw_project_menu(&Ink::new(surface.canvas(), &controls), &m);
+        l.draw_project_menu(&Ink::new(surface.canvas(), &controls), &m, None);
         for (i, a) in [
             MenuAction::Recent(0),
             MenuAction::Forget(0),

@@ -726,3 +726,144 @@ fn filtered_pool_and_browser_agree_after_cache_reopen() {
     w.open(Loaded::open(&song).unwrap()).unwrap();
     check(&mut w);
 }
+
+#[test]
+fn pool_checkbox_allows_other_approved_folders_to_be_offline() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut w = Workspace::new(tmp.path().join("prefs")).unwrap();
+    w.open(document::new_project(&tmp.path().join("Song")).unwrap())
+        .unwrap();
+    let mut register = |name: &str| {
+        let path = tmp.path().join(name);
+        fs::create_dir(&path).unwrap();
+        wave(&path.join("hit.wav"), 20);
+        Source {
+            library: w.register_library(&path).unwrap(),
+            path: String::new(),
+        }
+    };
+    let old = register("Old pack");
+    let alpha = register("Alpha Waves");
+    w.set_folder_included(None, old.clone(), true).unwrap();
+    fs::rename(tmp.path().join("Old pack"), tmp.path().join("Offline")).unwrap();
+    let track = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    w.set_folder_included(Some(&track), alpha.clone(), true)
+        .unwrap();
+    assert_eq!(
+        w.pool_info(Some(&track), None).unwrap()["scopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        w.pool_info(None, None).unwrap()["scopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    w.set_folder_included(Some(&track), old.clone(), false)
+        .unwrap();
+    let err = w.set_folder_included(Some(&track), old, true).unwrap_err();
+    assert!(err.contains("Old pack") && err.contains("refresh"), "{err}");
+}
+
+#[test]
+fn offline_library_reports_location_and_removes_only_the_registration() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let prefs = tmp.path().join("prefs");
+    let song = tmp.path().join("Song");
+    let source = tmp.path().join("LE05_Cooh");
+    fs::create_dir(&source).unwrap();
+    wave(&source.join("hit.wav"), 20);
+    let mut w = Workspace::new(prefs.clone()).unwrap();
+    w.open(document::new_project(&song).unwrap()).unwrap();
+    let lib = w.register_library(&source).unwrap();
+    let root = Source {
+        library: lib.clone(),
+        path: String::new(),
+    };
+    w.set_folder_included(None, root.clone(), true).unwrap();
+    let project = fs::read(song.join("Project.json")).unwrap();
+    let moved = tmp.path().join("Moved");
+    fs::rename(&source, &moved).unwrap();
+    w.library_browser(true, None, "".into()).unwrap();
+    let entry = &w.browser.as_ref().unwrap().entries[0];
+    assert_eq!(entry.folder_progress.as_ref().unwrap().state, "offline");
+    let error = w.start_scan(&source).unwrap_err();
+    assert!(error.contains(source.to_str().unwrap()) && error.contains("reconnect"));
+    w.navigate_folder(Some(root)).unwrap();
+    w.remove_library(&lib).unwrap();
+    assert!(w.browser.as_ref().unwrap().entries.is_empty());
+    assert!(w.browser.as_ref().unwrap().location.is_none());
+    assert_eq!(project, fs::read(song.join("Project.json")).unwrap());
+    assert!(moved.join("hit.wav").is_file());
+    drop(w);
+    assert!(Workspace::new(prefs).unwrap().catalog.get(&lib).is_err());
+}
+
+#[test]
+fn relocate_library_preserves_pool_grants_and_relative_samples_after_reopen() {
+    use fframes_native_player::projects::library::Source;
+    let tmp = tempfile::tempdir().unwrap();
+    let prefs = tmp.path().join("prefs");
+    let song = tmp.path().join("Song");
+    let original = tmp.path().join("LE05_Cooh");
+    let moved = tmp.path().join("Moved pack");
+    let other = tmp.path().join("Other");
+    fs::create_dir_all(original.join("Kicks")).unwrap();
+    fs::create_dir(&other).unwrap();
+    wave(&original.join("Kicks/hit.wav"), 20);
+    let mut w = Workspace::new(prefs.clone()).unwrap();
+    w.open(document::new_project(&song).unwrap()).unwrap();
+    let key = w.register_library(&original).unwrap();
+    w.register_library(&other).unwrap();
+    let folder = |p: &str| Source {
+        library: key.clone(),
+        path: p.into(),
+    };
+    let track = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
+    w.set_pool(None, Some(vec![folder("")])).unwrap();
+    w.set_pool(Some(&track), Some(vec![folder("Kicks")]))
+        .unwrap();
+    let saved = fs::read(song.join("Project.json")).unwrap();
+    fs::rename(&original, &moved).unwrap();
+    assert!(w.relocate_library(&key, &original).is_err());
+    assert!(w.relocate_library(&key, &other).is_err());
+    assert_eq!(
+        w.catalog.get(&key).unwrap().root,
+        original.canonicalize().unwrap_or_else(|_| tmp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("LE05_Cooh"))
+    );
+    assert_eq!(w.relocate_library(&key, &moved).unwrap(), key);
+    for _ in 0..300 {
+        w.finish_scans();
+        if !w.pending.contains_key(&key) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        w.catalog.get(&key).unwrap().root,
+        moved.canonicalize().unwrap()
+    );
+    drop(w);
+    let mut w = Workspace::new(prefs).unwrap();
+    w.open(Loaded::open(&song.join("Project.json")).unwrap())
+        .unwrap();
+    for scope in [None, Some(track.as_str())] {
+        assert_eq!(w.pool_info(scope, None).unwrap()["approved"], true);
+        assert_eq!(
+            w.candidate_path(scope, None, &folder("Kicks/hit.wav"))
+                .unwrap(),
+            moved.join("Kicks/hit.wav").canonicalize().unwrap()
+        );
+    }
+    assert_eq!(saved, fs::read(song.join("Project.json")).unwrap());
+}

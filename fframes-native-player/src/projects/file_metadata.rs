@@ -124,6 +124,7 @@ pub(super) struct FileCache {
     analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
+    active_folder: Option<(String, String)>,
     jobs: mpsc::Sender<Job>,
     updates: mpsc::Receiver<Update>,
     rows: BTreeMap<String, BTreeMap<String, (Option<FileStamp>, Record)>>,
@@ -133,6 +134,7 @@ impl FileCache {
     pub fn idle() -> Self {
         Self {
             analysis_reader: None,
+            active_folder: None,
             jobs_pending: 0,
             running: Default::default(),
             jobs: mpsc::channel().0,
@@ -191,6 +193,7 @@ impl FileCache {
             } else {
                 None
             },
+            active_folder: None,
             jobs_pending: 0,
             running,
             jobs,
@@ -208,7 +211,14 @@ impl FileCache {
         }
     }
     pub fn poll(&mut self, c: &Catalog) -> bool {
-        let mut changed = false;
+        let active = self
+            .running
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(k, p)| (k.clone(), p.rsplit_once('/').map_or("", |v| v.0).to_owned()));
+        let mut changed = self.active_folder != active;
+        self.active_folder = active;
         for update in self.updates.try_iter().take(16) {
             changed = true;
             match update {
@@ -245,6 +255,14 @@ impl FileCache {
     pub fn get(&self, l: &Library, p: &str) -> Option<&Record> {
         let (stamp, r) = self.rows.get(&l.id)?.get(p)?;
         (l.file_stamps.as_ref()?.get(p).copied() == *stamp).then_some(r)
+    }
+    pub fn working_under(&self, key: &str, dir: &str) -> bool {
+        self.active_folder.as_ref().is_some_and(|(k, p)| {
+            k == key && (dir.is_empty() || p == dir || super::library::under(p, dir))
+        })
+    }
+    pub fn worker_failed(&self, key: &str) -> bool {
+        self.errors.contains_key(key)
     }
     pub fn progress(&self, c: &Catalog, l: &Library) -> Value {
         let (mut total, mut ready, mut failed, mut stale) = (0, 0, 0, 0);
@@ -360,6 +378,7 @@ fn process(
     let mut rows = vec![];
     let mut last = std::time::Instant::now();
     for p in l.files.iter().filter(|p| c.owns(l, p)) {
+        *running.lock().unwrap() = Some((key.into(), p.clone()));
         let stamp = stamps.get(p).copied();
         let sig = serde_json::to_string(&stamp).unwrap();
         let saved: Option<(i32, String)> = conn
@@ -403,7 +422,6 @@ fn process(
                 continue;
             }
             let path: PathBuf = l.root.join(p);
-            *running.lock().unwrap() = Some((key.into(), p.clone()));
             let record = if stamp.is_none()
                 || path.canonicalize().ok().as_ref() != Some(&path)
                 || FileStamp::read(&path) != stamp

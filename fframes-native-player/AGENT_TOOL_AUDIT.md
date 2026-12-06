@@ -72,10 +72,12 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder discovery grants no permission to import. |
 | `register-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
 | `list-libraries` | `list_libraries` | `list_libraries` | Available | Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths. |
+| `relocate-library` | — | — | Keep out | The user chooses a local folder to associate with an existing library ID. Changes local catalog access across projects. |
+| `remove-library` | — | — | Keep out | Explicit machine-local catalog management. Does not remove media files or change song pool assignments. |
 | `refresh-library` | — | — | Keep out | Changing the machine-local catalog or starting a rescan should be an explicit library-management action. |
 | `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details. |
 | `navigate-library-folder` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
-| `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. |
+| `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
 | `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |

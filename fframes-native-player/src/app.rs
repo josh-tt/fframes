@@ -681,7 +681,16 @@ impl<'s, 'media> App<'s, 'media> {
         self.finish_ready_roll();
         if let Some(host) = &self.config.studio.workspace {
             let mut w = host.lock().unwrap();
-            if w.finish_scans() {
+            if w.finish_scans()
+                || w.browser.as_ref().is_some_and(|b| {
+                    !b.editor
+                        && b.entries.iter().any(|e| {
+                            e.folder_progress
+                                .as_ref()
+                                .is_some_and(|p| p.state == "working")
+                        })
+                })
+            {
                 self.needs_redraw = true;
             }
             #[cfg(feature = "audio")]

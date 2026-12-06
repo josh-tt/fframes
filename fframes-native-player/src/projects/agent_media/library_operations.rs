@@ -1,7 +1,7 @@
 use super::*;
 use crate::projects::{
     inspection::detail,
-    library::{TrackRollSource, included},
+    library::{PoolEdit, TrackRollSource, included},
     matching,
     roll::RollInput,
 };
@@ -64,8 +64,7 @@ impl MediaDraft {
             Arc::make_mut(&mut self.catalog),
             &mut self.doc.pools,
             t,
-            folders,
-            vec![],
+            PoolEdit::Replace(folders),
         )
     }
     pub fn include_folder(
@@ -79,21 +78,11 @@ impl MediaDraft {
         if !self.bound_workspace()?.tree().contains(&folder) {
             return Err("Unknown library folder".into());
         }
-        if !self.rules(t, false).3 {
-            return Err("Approve the pool before editing its folders".into());
-        }
-        let a = t
-            .and_then(|id| self.doc.pools.tracks.get(id))
-            .unwrap_or(&self.doc.pools.song);
-        let Some((inc, exc)) = a.with_folder(folder, on) else {
-            return Ok(false);
-        };
         Workspace::prepare_pool(
             Arc::make_mut(&mut self.catalog),
             &mut self.doc.pools,
             t,
-            Some(inc),
-            exc,
+            PoolEdit::Folder(folder, on),
         )
     }
     pub fn set_roll_source(
