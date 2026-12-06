@@ -29,6 +29,8 @@ The landscape timeline provides the zoom toolbar, dividers and track-header inte
 
 In Regions view, each editable region’s waveform shows its own gain and fade envelope before track and master mixing. A thin curve traces each visible fade using the saved curve shape. Normalize scales the source peak before applying the region gain and fades. Hover or select a region to see gain at the lower left and pan at the lower right (C, L or R). A thin gain line joins the fades while those labels are visible. Its height uses a dB scale with room above unity for boosts. The line and both labels disappear when the visible area is too small. These indicators are read-only. Existing Inspector edits, selection and dragging work as before.
 
+Use **View → Show Overview** to hide or show the Arrange filmstrip. **View → Overview Style → Video Frames** is selected by default and is currently the only source. Frames are cached at the displayed tile size and screen scale, up to 384 × 216 pixels. Zooming or resizing can upgrade the cached frames after the layout settles. Hiding the overview pauses new thumbnail work. These window settings leave the upper preview, section markers, ruler, and playhead alone. The live commands are `set-arrange-overview-visible BOOL` and `set-arrange-overview-style video-frames`.
+
 ### Musical time
 
 Editable arrangements can save a fixed `music` grid with quarter-note `bpm`, `numerator`, and `denominator`. Metro Contact opens at 120 BPM in 4/4. A project without a grid opens in Time. Changes use the project save path. Existing placements, source trims, song duration, and marked time ranges keep their times.

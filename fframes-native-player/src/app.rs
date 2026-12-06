@@ -143,6 +143,7 @@ pub(crate) struct App<'s, 'media> {
     current: Option<(u64, fframes::usvgr::Tree)>,
     presenter: Option<Presenter>,
     redraw_pending: bool,
+    thumbnail_tier: u8,
     pub(crate) error: Option<PlayerError>,
 
     clock: Clock,
@@ -220,6 +221,7 @@ impl<'s, 'media> App<'s, 'media> {
             window: None,
             presenter: None,
             redraw_pending: false,
+            thumbnail_tier: 0,
             error: None,
             clock,
             current: None,
@@ -2236,6 +2238,9 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::FollowPlayhead) => {
                 self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
             }
+            Some(c @ (Control::ToggleArrangeOverview | Control::ArrangeOverviewStyle(_))) => {
+                self.toolbar_action(c)
+            }
             Some(Control::ToggleTrackWaveformDisplayNormalization) => {
                 let state = &mut self.config.studio.state;
                 state.track_waveform_display_normalized = !state.track_waveform_display_normalized;
@@ -3097,8 +3102,26 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
 
+    fn set_arrange_overview(
+        &mut self,
+        visible: Option<bool>,
+        style: Option<crate::session::OverviewStyle>,
+    ) {
+        let state = &mut self.config.studio.state;
+        if let Some(v) = visible {
+            state.overview_visible = v;
+        }
+        if let Some(s) = style {
+            state.overview_style = s;
+        }
+        self.refresh_lane_view();
+    }
     fn toolbar_action(&mut self, c: Control) {
         match c {
+            Control::ToggleArrangeOverview => {
+                self.set_arrange_overview(Some(!self.config.studio.state.overview_visible), None)
+            }
+            Control::ArrangeOverviewStyle(style) => self.set_arrange_overview(None, Some(style)),
             Control::ProjectMedia => {
                 self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
             }
@@ -3123,6 +3146,19 @@ impl<'s, 'media> App<'s, 'media> {
     }
     fn redraw(&mut self) -> Result<(), PlayerError> {
         self.redraw_pending = false;
+        let tier = self
+            .studio_layout()
+            .filter(|_| self.studio_open)
+            .map_or(0, |layout| {
+                layout.thumbnail_tier(
+                    &self.config.studio,
+                    self.window.as_ref().map_or(1., |w| w.scale_factor() as f32),
+                )
+            });
+        if tier != self.thumbnail_tier {
+            self.thumbnail_tier = tier;
+            self.scheduler.request_thumbnail_tier(tier);
+        }
         #[cfg(any(target_os = "macos", windows))]
         {
             let full = self.is_fullscreen();
@@ -3133,6 +3169,8 @@ impl<'s, 'media> App<'s, 'media> {
             let s = &self.config.studio;
             if let Some(menu) = &mut self.native_menu {
                 menu.sync_view(|c| match c {
+                    Control::ToggleArrangeOverview => (s.state.overview_visible, true),
+                    Control::ArrangeOverviewStyle(style) => (s.state.overview_style == style, true),
                     Control::LaneView(v) => (
                         s.view_mode() == v,
                         s.has_custom_lanes() && s.supports_view(v),

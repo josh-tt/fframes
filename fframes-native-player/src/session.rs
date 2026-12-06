@@ -60,6 +60,14 @@ pub enum RegionSelectionMode {
     AddRange,
 }
 
+/// Source drawn in the Arrange overview, independent of the main preview.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum OverviewStyle {
+    #[default]
+    VideoFrames,
+}
+
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
@@ -732,6 +740,15 @@ pub enum SessionCommand {
         style: Option<String>,
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
+    },
+    /// Show or hide the Arrange overview strip without changing the upper preview.
+    SetArrangeOverviewVisible {
+        #[arg(action=clap::ArgAction::Set)]
+        visible: bool,
+    },
+    /// Choose the Arrange overview source without changing its visibility.
+    SetArrangeOverviewStyle {
+        style: OverviewStyle,
     },
     SetNormalizeDisplay {
         #[arg(action=clap::ArgAction::Set)]

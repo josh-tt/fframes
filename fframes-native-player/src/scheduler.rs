@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::{app::FrameReady, studio::thumbnail};
 use fframes::{FFramesContext, TextCache, Video, VideoDecodersWorker, usvgr};
@@ -67,6 +68,9 @@ struct State {
     in_flight: usize,
     shutdown: bool,
     next_thumbnail: usize,
+    requested_tier: u8,
+    active_tier: u8,
+    settle_at: Instant,
 }
 
 struct Job {
@@ -76,7 +80,7 @@ struct Job {
 
 enum JobKind {
     Playback { position: u64, epoch: u64 },
-    Thumbnail(usize),
+    Thumbnail(usize, u8),
 }
 
 #[derive(Clone, Copy)]
@@ -106,6 +110,9 @@ impl Scheduler {
                 in_flight: 0,
                 shutdown: false,
                 next_thumbnail: 0,
+                requested_tier: 0,
+                active_tier: 0,
+                settle_at: Instant::now(),
             }),
             workers_wakeup: Condvar::new(),
             duration: duration_in_frames.max(1) as u64,
@@ -279,23 +286,51 @@ impl Scheduler {
         })
     }
 
+    /// A zero tier pauses filmstrip work. Keep completed higher-resolution tiles on zoom-out.
+    pub(crate) fn request_thumbnail_tier(&self, tier: u8) {
+        let mut s = self.lock();
+        if s.requested_tier != tier {
+            s.requested_tier = tier;
+            s.settle_at = Instant::now() + Duration::from_millis(200);
+            self.workers_wakeup.notify_all();
+        }
+    }
+
     // The filmstrip seeks across the video with its own decoder. It waits until the
     // first frame is shown, no drag is in progress and the playback workers have nothing
     // left to prepare, so thumbnails never compete with playback or a scrub.
     fn next_thumbnail_job(&self) -> Option<Job> {
         let mut state = self.lock();
-        while !state.shutdown
-            && (state.displayed.is_none()
-                || state.scrubbing
-                || self.claimable_position(&state).is_some())
-        {
+        loop {
+            if state.shutdown {
+                return None;
+            }
+            if state.requested_tier > 0
+                && state.displayed.is_some()
+                && !state.scrubbing
+                && self.claimable_position(&state).is_none()
+            {
+                if state.requested_tier > state.active_tier {
+                    let delay = state.settle_at.saturating_duration_since(Instant::now());
+                    if !delay.is_zero() {
+                        state = self
+                            .workers_wakeup
+                            .wait_timeout(state, delay)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .0;
+                        continue;
+                    }
+                    state.active_tier = state.requested_tier;
+                    state.next_thumbnail = 0;
+                }
+                if state.next_thumbnail < self.thumbnails {
+                    break;
+                }
+            }
             state = self
                 .workers_wakeup
                 .wait(state)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        if state.shutdown || state.next_thumbnail >= self.thumbnails {
-            return None;
         }
         let slot = state.next_thumbnail;
         state.next_thumbnail += 1;
@@ -303,7 +338,7 @@ impl Scheduler {
             / (2 * self.thumbnails) as u128) as usize;
         Some(Job {
             frame,
-            kind: JobKind::Thumbnail(slot),
+            kind: JobKind::Thumbnail(slot, state.active_tier),
         })
     }
 
@@ -381,8 +416,8 @@ impl Scheduler {
             };
             video_decoders.finish_preview_frame(concurrent_jobs);
             match (tree, job.kind) {
-                (Ok(tree), JobKind::Thumbnail(slot)) => {
-                    if let Some(image) = thumbnail(&tree, TVideo::BACKGROUND_COLOR) {
+                (Ok(tree), JobKind::Thumbnail(slot, tier)) => {
+                    if let Some(image) = thumbnail(&tree, TVideo::BACKGROUND_COLOR, tier) {
                         on_frame_ready(FrameReady::Thumbnail(slot, image));
                     }
                 }
@@ -549,10 +584,11 @@ mod tests {
         assert_eq!(scheduler.next_job().unwrap().frame, 0);
         scheduler.complete(0, 0, Some(tree()));
         scheduler.take(0).unwrap();
+        scheduler.request_thumbnail_tier(2);
         let (sender, thumbnails) = std::sync::mpsc::channel();
         let scheduler = &scheduler;
         std::thread::scope(|scope| {
-            // The channel closes when the filmstrip worker runs out of jobs.
+            // The worker sleeps after finishing a tier and wakes for an upgrade.
             scope.spawn(move || {
                 while let Some(job) = scheduler.next_thumbnail_job() {
                     sender.send(job.frame).unwrap();
@@ -568,7 +604,12 @@ mod tests {
             }
             assert_eq!(thumbnails.recv().unwrap(), 25);
             assert_eq!(thumbnails.recv().unwrap(), 75);
-            assert!(thumbnails.recv().is_err());
+            scheduler.request_thumbnail_tier(1);
+            assert!(thumbnails.recv_timeout(Duration::from_millis(250)).is_err());
+            scheduler.request_thumbnail_tier(4);
+            assert_eq!(thumbnails.recv().unwrap(), 25);
+            assert_eq!(thumbnails.recv().unwrap(), 75);
+            scheduler.shutdown();
         });
         assert!(scheduler.claim_playback(&mut scheduler.lock()).is_none());
         let stopped = Scheduler::new(100, 3, false, 2, false);

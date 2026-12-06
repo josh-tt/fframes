@@ -119,6 +119,8 @@ pub(crate) struct PendingSectionLaunch {
 pub(crate) struct TimelineViewState {
     selected_packed_lane: Option<usize>,
     pub(crate) selected_track_id: Option<fframes::PreviewTrackId>,
+    pub overview_visible: bool,
+    pub overview_style: crate::session::OverviewStyle,
     pub mix_visualizer: bool,
     pub mix_levels: [f32; 3],
     pub string_style: bool,
@@ -147,6 +149,8 @@ impl Default for TimelineViewState {
             agent_open: false,
             inspector_open: false,
             inspector_width: 232.,
+            overview_visible: true,
+            overview_style: Default::default(),
             mix_visualizer: false,
             mix_levels: [0.; 3],
             string_style: false,
@@ -1035,9 +1039,17 @@ impl Studio {
         self.state.active_view = (self.state.active_view + 1) % self.views.len();
     }
 
+    pub fn overview_frame_sizes(&self) -> Vec<Option<(i32, i32)>> {
+        self.thumbnails
+            .iter()
+            .map(|i| i.as_ref().map(|i| (i.width(), i.height())))
+            .collect()
+    }
+
     pub fn set_thumbnail(&mut self, slot: usize, image: Image, now: Instant) {
-        self.thumbnails[slot] = Some(image);
-        self.thumbnail_arrivals[slot] = Some(now);
+        if self.thumbnails[slot].replace(image).is_none() {
+            self.thumbnail_arrivals[slot] = Some(now);
+        }
         self.timeline_revision += 1;
     }
 
@@ -1096,9 +1108,13 @@ impl Studio {
 }
 
 /// Rasterize only the small overview image on the frame worker that owns the decoder.
-pub(crate) fn thumbnail(tree: &fframes::usvgr::Tree, bg: fframes::Color) -> Option<Image> {
+pub(crate) fn thumbnail(
+    tree: &fframes::usvgr::Tree,
+    bg: fframes::Color,
+    tier: u8,
+) -> Option<Image> {
     let video = tree.size();
-    let scale = (192. / video.width()).min(108. / video.height());
+    let scale = ((96. / video.width()).min(54. / video.height()) * f32::from(tier)).min(1.);
     let size = (
         (video.width() * scale).ceil() as i32,
         (video.height() * scale).ceil() as i32,
@@ -1240,6 +1256,14 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Zoom(PanEarlier), "Pan ‹", 54.),
         (Control::Zoom(PanLater), "Pan ›", 54.),
         (Control::Zoom(Reset), "Reset", 54.),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        (Control::ToggleArrangeOverview, "Show Overview", 108.),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        (
+            Control::ArrangeOverviewStyle(crate::session::OverviewStyle::VideoFrames),
+            "Overview Style: Video Frames",
+            185.,
+        ),
         (Control::FollowPlayhead, "Follow", 56.),
         (Control::ToggleSelectedTrackHeight, "Expand", 60.),
         (
@@ -1446,6 +1470,7 @@ pub(crate) struct StudioLayout {
     transport: Rect,
     pub portrait: bool,
     audio_slots: usize,
+    overview_visible: bool,
     film_height: f32,
     inspector_width: f32,
     track_header_width: f32,
@@ -1493,6 +1518,7 @@ impl StudioLayout {
                 restore,
                 portrait: true,
                 audio_slots: audio_rows.min(if panel >= 260. { 3 } else { 1 }),
+                overview_visible: true,
                 film_height: 0.,
                 timeline_cache: None,
                 inspector_width: 0.,
@@ -1505,13 +1531,7 @@ impl StudioLayout {
         } else {
             usize::from(height >= 340.)
         });
-        let film_height = if height >= 480. {
-            58.
-        } else if height >= 340. {
-            36.
-        } else {
-            0.
-        };
+        let film_height = Self::overview_height(height);
         let timeline_y = height
             - TRANSPORT
             - toolbar_height(width)
@@ -1527,6 +1547,7 @@ impl StudioLayout {
             transport: Rect::from_xywh(0., timeline_y, width, TRANSPORT),
             portrait: false,
             audio_slots,
+            overview_visible: true,
             film_height,
             timeline_cache: None,
             inspector_width: 0.,
@@ -1535,7 +1556,25 @@ impl StudioLayout {
         })
     }
 
+    fn overview_height(height: f32) -> f32 {
+        if height >= 480. {
+            58.
+        } else if height >= 340. {
+            36.
+        } else {
+            0.
+        }
+    }
     pub fn apply_view_state(&mut self, state: &TimelineViewState, height: f32, rows: usize) {
+        self.overview_visible = state.overview_visible;
+        self.timeline_cache = None;
+        if !self.portrait {
+            self.film_height = if self.overview_visible {
+                Self::overview_height(height)
+            } else {
+                0.
+            };
+        }
         if self.portrait {
             return;
         }
@@ -1616,7 +1655,11 @@ impl StudioLayout {
         let film = Rect::from_xywh(
             film_x,
             track.top,
-            (track.width() * 0.16).clamp(22., 52.),
+            if self.overview_visible {
+                (track.width() * 0.16).clamp(22., 52.)
+            } else {
+                0.
+            },
             track.height(),
         );
         let audio_x = track.right - 18. * self.audio_slots as f32;
@@ -1690,7 +1733,7 @@ impl StudioLayout {
                 );
             }
         }
-        if !model.thumbnails.is_empty() {
+        if self.overview_visible && !model.thumbnails.is_empty() {
             let h = film.height() / model.thumbnails.len() as f32;
             canvas.save();
             canvas.clip_rrect(RRect::new_rect_xy(film, 4., 4.), None, true);
@@ -2484,6 +2527,8 @@ impl StudioLayout {
             {
                 Active
             }
+            Control::ToggleArrangeOverview if model.state.overview_visible => Active,
+            Control::ArrangeOverviewStyle(s) if model.state.overview_style == s => Active,
             Control::FollowPlayhead if model.state.follow_playhead => Active,
             Control::LaneView(mode) if mode == model.view().kind => Active,
             _ => Normal,
@@ -3149,9 +3194,29 @@ impl StudioLayout {
         self.draw_project_menu(&ui, model);
     }
 
+    pub fn thumbnail_tier(&self, studio: &Studio, scale: f32) -> u8 {
+        let n = studio.thumbnails.len() as f32;
+        if !self.overview_visible || n == 0. {
+            return 0;
+        }
+        let (w, h) = if self.portrait {
+            let film = self.portrait_columns().0;
+            (film.width(), film.height() / n)
+        } else {
+            (self.tracks().width() / self.zoom.span / n, self.film_height)
+        };
+        if w <= 0. || h <= 0. {
+            return 0;
+        }
+        // The filmstrip draws aspect-fill, so both tile dimensions must be covered.
+        let aspect = studio.video_aspect;
+        let unit_h = 54f32.min(96. / aspect);
+        ((w / aspect).max(h) * scale / unit_h).ceil().clamp(1., 4.) as u8
+    }
+
     /// The rectangle of every thumbnail slot and the rounded strip that clips them.
     fn thumbnail_slots(&self, count: usize) -> Option<(RRect, Vec<Rect>)> {
-        if count == 0 {
+        if !self.overview_visible || count == 0 {
             return None;
         }
         let track = self.tracks();
@@ -5216,6 +5281,34 @@ mod tests {
     }
 
     #[test]
+    fn hiding_overview_reclaims_space_without_moving_the_ruler() {
+        let mut s = TimelineViewState {
+            preview_height_fraction: Some(0.36),
+            ..Default::default()
+        };
+        let mut l = StudioLayout::new(1280., 800., 64, 16. / 9.).unwrap();
+        l.apply_view_state(&s, 800., 64);
+        let slots = l.audio_slots;
+        let track = l.tracks();
+        assert!(l.thumbnail_slots(8).is_some());
+        s.overview_visible = false;
+        l.apply_view_state(&s, 800., 64);
+        assert!(l.thumbnail_slots(8).is_none());
+        assert_eq!(l.film_height, 0.);
+        assert!(l.audio_slots > slots);
+        assert_eq!(l.tracks(), track);
+        s.overview_visible = true;
+        l.apply_view_state(&s, 800., 64);
+        assert_eq!(l.audio_slots, slots);
+        assert!(l.thumbnail_slots(8).is_some());
+        let mut p = StudioLayout::new(600., 800., 10, 9. / 16.).unwrap();
+        s.overview_visible = false;
+        p.apply_view_state(&s, 800., 10);
+        assert!(p.thumbnail_slots(8).is_none());
+        assert_eq!(p.portrait_columns().0.width(), 0.);
+    }
+
+    #[test]
     fn zoom_toolbar_actions_have_hit_targets_above_the_ruler() {
         for width in [320., 1200.] {
             let layout = StudioLayout::new(width, 720., 24, 16. / 9.).unwrap();
@@ -5246,6 +5339,8 @@ mod tests {
                     )
                     | Control::FollowPlayhead
                     | Control::ProjectMedia
+                    | Control::ToggleArrangeOverview
+                    | Control::ArrangeOverviewStyle(_)
                     | Control::ToggleTrackWaveformDisplayNormalization => control,
                     _ => Control::Bar,
                 };

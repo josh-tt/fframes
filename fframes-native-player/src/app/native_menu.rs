@@ -102,6 +102,19 @@ impl NativeMenu {
             view.append(&item).unwrap();
             view_items.push((c, item, None));
         }
+        view.append(&Standard::separator()).unwrap();
+        let visibility = muda::CheckMenuItem::new("Show Overview", open, true, None);
+        view.append(&visibility).unwrap();
+        view_items.push((Control::ToggleArrangeOverview, visibility, None));
+        let styles = Submenu::new("Overview Style", open);
+        let frames = muda::CheckMenuItem::new("Video Frames", open, true, None);
+        styles.append(&frames).unwrap();
+        view.append(&styles).unwrap();
+        view_items.push((
+            Control::ArrangeOverviewStyle(crate::session::OverviewStyle::VideoFrames),
+            frames,
+            None,
+        ));
         root.append(&file).unwrap();
         #[cfg(target_os = "macos")]
         {

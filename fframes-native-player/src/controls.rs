@@ -77,6 +77,8 @@ pub(crate) enum Control {
     CycleRuler(crate::studio::CycleDragMode),
     FollowPlayhead,
     ToggleSelectedTrackHeight,
+    ToggleArrangeOverview,
+    ArrangeOverviewStyle(crate::session::OverviewStyle),
     ToggleTrackWaveformDisplayNormalization,
     History(crate::edit_history::Direction),
     Zoom(crate::studio::ViewportAction),

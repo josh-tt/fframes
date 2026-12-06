@@ -929,6 +929,18 @@ disposition = "Keep out"
 note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
 
 [[command]]
+name = "set-arrange-overview-visible"
+domain = "workspace"
+disposition = "Keep out"
+note = "Arrange overview presentation is controlled by the user or a direct session command."
+
+[[command]]
+name = "set-arrange-overview-style"
+domain = "workspace"
+disposition = "Keep out"
+note = "Arrange overview presentation is controlled by the user or a direct session command."
+
+[[command]]
 name = "set-normalize-display"
 domain = "workspace"
 disposition = "Keep out"
