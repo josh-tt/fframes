@@ -129,7 +129,27 @@ impl StudioLayout {
     }
 
     fn visible_inspector(&self, model: &Studio, panel: Rect) -> Value {
-        let mut rows:Vec<_>=Self::mixer_rows(model,panel).into_iter().map(|(kind,label,value,r)|json!({"control":kind,"label":label,"value":value,"bounds":[r.left,r.top,r.right,r.bottom]})).collect();
+        let mut rows = Vec::new();
+        let mut mixer_rows = Self::mixer_rows(model, panel).into_iter();
+        if let Some((kind, label, value, r)) = mixer_rows.next() {
+            if kind == "master_level" {
+                let h = Self::master_heading(r);
+                rows.push(json!({"label":"Master","kind":"heading","bounds":[h.left,h.top,h.right,h.bottom]}));
+            }
+            rows.push(json!({"control":kind,"label":label,"value":value,"bounds":[r.left,r.top,r.right,r.bottom]}));
+        }
+        if Self::track_header(model, panel).is_some()
+            && let Some(track) = model.active_arrangement_track()
+        {
+            rows.push(json!({"label":"Track","track_id":track.id,"value":track.name}));
+            if let Some(host) = &model.workspace {
+                let w = host.lock().unwrap();
+                rows.push(json!({"label":"Sample libraries","value":w.pool_label(Some(&track.id)),"pool":w.pool_info(Some(&track.id),None).ok()}));
+            }
+        }
+        for (kind, label, value, r) in mixer_rows {
+            rows.push(json!({"control":kind,"label":label,"value":value,"bounds":[r.left,r.top,r.right,r.bottom]}));
+        }
         let outer = panel;
         let panel = Self::inspector_body(model, panel);
         let content = self.inspector_content(model, panel);
@@ -150,13 +170,6 @@ impl StudioLayout {
                 }
             }
         } else {
-            if let Some(track) = model.active_arrangement_track() {
-                rows.push(json!({"label":"Track","track_id":track.id,"value":track.name}));
-                if let Some(host) = &model.workspace {
-                    let w = host.lock().unwrap();
-                    rows.push(json!({"label":"Sample libraries","value":w.pool_label(Some(&track.id)),"pool":w.pool_info(Some(&track.id),None).ok()}));
-                }
-            }
             if !model.selection.is_empty() {
                 for (label, offset, height) in [
                     ("Region", 0., 24.),
@@ -164,7 +177,7 @@ impl StudioLayout {
                     ("Gain", 80., 48.),
                 ] {
                     if content.top + offset + height > panel.top
-                        && content.top + offset < panel.bottom - Self::TRACK_FOOTER
+                        && content.top + offset < panel.bottom
                     {
                         rows.push(json!({"label":label}));
                     }
@@ -172,7 +185,7 @@ impl StudioLayout {
             }
             for (i, r) in model.property_rows().iter().enumerate() {
                 let rect = Self::property_rect(content, i);
-                if rect.bottom > panel.top && rect.top < panel.bottom - Self::TRACK_FOOTER {
+                if rect.bottom > panel.top && rect.top < panel.bottom {
                     rows.push(json!({"index":i,"label":r.label,"value":r.value}));
                 }
             }

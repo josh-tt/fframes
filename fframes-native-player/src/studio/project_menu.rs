@@ -1,6 +1,39 @@
 use super::*;
 use crate::projects::MenuAction;
 
+// Fit the visible label without changing the underlying pool description.
+fn fit_pool_label(
+    label: &str,
+    width: f32,
+    measure: impl Fn(&str) -> f32,
+) -> std::borrow::Cow<'_, str> {
+    if measure(label) <= width {
+        return label.into();
+    }
+    let room = width - measure("…");
+    if room < 0. {
+        return "".into();
+    }
+    let mut end = 0;
+    for (i, c) in label.char_indices() {
+        let next = i + c.len_utf8();
+        if measure(&label[..next]) > room {
+            break;
+        }
+        end = next;
+    }
+    format!("{}…", label[..end].trim_end()).into()
+}
+
+#[cfg(test)]
+#[test]
+fn pool_caption_fits_without_cutting_a_character() {
+    let width = |s: &str| s.chars().count() as f32;
+    assert_eq!(fit_pool_label("Track pool", 10., width), "Track pool");
+    assert_eq!(fit_pool_label("踢鼓和鈸", 3., width), "踢鼓…");
+    assert_eq!(fit_pool_label("Track pool", 0., width), "");
+}
+
 // All chooser geometry is shared between painting and hit testing.
 struct Chooser {
     left: f32,
@@ -216,22 +249,13 @@ impl StudioLayout {
             if m.selected_section.is_none()
                 && m.view_mode() != TimelineViewMode::PackedLanes
                 && let Some(track) = m.active_arrangement_track()
-                && let Some(p) = self.inspector().map(|p| Self::inspector_body(m, p))
+                && let Some(p) = self.inspector().and_then(|p| Self::track_header(m, p))
             {
                 let w = host.lock().unwrap();
                 out.push((
                     TrackLibraries,
                     w.pool_label(Some(&track.id)),
-                    Rect::from_xywh(
-                        p.left + 8.,
-                        if m.selection.is_empty() {
-                            p.top + 48.
-                        } else {
-                            p.bottom - 25.
-                        },
-                        p.width() - 16.,
-                        24.,
-                    ),
+                    Rect::from_xywh(p.left + MARGIN, p.top + 24., p.width() - 2. * MARGIN, 24.),
                 ));
             }
             #[cfg(not(any(target_os = "macos", windows)))]
@@ -538,6 +562,12 @@ impl StudioLayout {
                 12.
             };
             f.set_size(size);
+            if a == TrackLibraries {
+                let inner = Rect::from_ltrb(r.left + 8., r.top, r.right - 8., r.bottom);
+                let text = fit_pool_label(&label, inner.width(), |s| f.measure_str(s, None).0);
+                ui.clipped_text(&text, inner, r.center_y() + size * 0.34, size, TEXT, false);
+                continue;
+            }
             let width = f.measure_str(&label, None).0;
             let b = Rect::from_ltrb(
                 (r.center_x() - width * 0.5).max(r.left),

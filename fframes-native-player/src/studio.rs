@@ -1998,34 +1998,58 @@ impl StudioLayout {
     }
 
     const PROPERTY_TOP: f32 = 140.;
-    const TRACK_FOOTER: f32 = 48.;
+    fn track_top(model: &Studio, panel: Rect) -> f32 {
+        panel.top
+            + if model.arrangement.master_gain_db.is_some() {
+                Self::MASTER_HEADING_HEIGHT + 26.
+            } else {
+                0.
+            }
+    }
+
+    fn track_header(model: &Studio, panel: Rect) -> Option<Rect> {
+        (model.selected_section.is_none()
+            && model.view_mode() != TimelineViewMode::PackedLanes
+            && model.active_arrangement_track().is_some())
+        .then(|| {
+            Rect::from_xywh(
+                panel.left,
+                Self::track_top(model, panel),
+                panel.width(),
+                52.,
+            )
+        })
+    }
     const PACKED_LANE_TRACK_TOP: f32 = 52.;
     const PACKED_LANE_TRACK_HEIGHT: f32 = 22.;
     const PROPERTY_HEIGHT: f32 = 26.;
 
+    const MASTER_HEADING_HEIGHT: f32 = 24.;
     fn mixer_rows(model: &Studio, panel: Rect) -> Vec<(&'static str, String, f32, Rect)> {
         if model.arrangement.master_gain_db.is_none() {
             return vec![];
         }
+        let track_y = Self::track_header(model, panel)
+            .map_or_else(|| Self::track_top(model, panel), |h| h.bottom);
         let mut rows = Vec::with_capacity(3);
-        if let Some(t) = model.active_arrangement_track() {
-            rows.push(("track_level", format!("{} level", t.name), t.state.gain_db));
-            rows.push(("track_pan", "Track pan".into(), t.state.pan));
-        }
         rows.push((
             "master_level",
             "Master level".into(),
             model.arrangement.master_gain_db.unwrap_or(0.),
+            panel.top + 3. + Self::MASTER_HEADING_HEIGHT,
         ));
+        if let Some(t) = model.active_arrangement_track() {
+            rows.push((
+                "track_level",
+                format!("{} level", t.name),
+                t.state.gain_db,
+                track_y + 3.,
+            ));
+            rows.push(("track_pan", "Track pan".into(), t.state.pan, track_y + 26.));
+        }
         rows.into_iter()
-            .enumerate()
-            .map(|(i, (k, l, v))| {
-                let r = Rect::from_xywh(
-                    panel.left + MARGIN,
-                    panel.top + 3. + i as f32 * 23.,
-                    panel.width() - 2. * MARGIN,
-                    21.,
-                );
+            .map(|(k, l, v, y)| {
+                let r = Rect::from_xywh(panel.left + MARGIN, y, panel.width() - 2. * MARGIN, 21.);
                 (
                     k,
                     l,
@@ -2039,13 +2063,20 @@ impl StudioLayout {
             })
             .collect()
     }
+    fn master_heading(level: Rect) -> Rect {
+        Rect::from_ltrb(
+            level.left,
+            level.top - Self::MASTER_HEADING_HEIGHT,
+            level.right,
+            level.top,
+        )
+    }
     fn inspector_body(model: &Studio, mut panel: Rect) -> Rect {
-        if model.arrangement.master_gain_db.is_some() {
-            panel.top += if model.active_arrangement_track().is_some() {
-                72.
-            } else {
-                26.
-            };
+        panel.top = Self::track_header(model, panel)
+            .map_or_else(|| Self::track_top(model, panel), |h| h.bottom);
+        if model.arrangement.master_gain_db.is_some() && model.active_arrangement_track().is_some()
+        {
+            panel.top += 49.;
         }
         panel
     }
@@ -2071,7 +2102,6 @@ impl StudioLayout {
             .map_or(0., |panel| {
                 (Self::PROPERTY_TOP
                     + model.property_rows().len() as f32 * Self::PROPERTY_HEIGHT
-                    + Self::TRACK_FOOTER
                     + 8.
                     - panel.height())
                 .max(0.)
@@ -2116,7 +2146,44 @@ impl StudioLayout {
             Rect::from_xywh(panel.left, panel.top, 1., panel.height()),
             LINE,
         );
+        if let Some(header) = Self::track_header(model, panel)
+            && let Some(track) = model.active_arrangement_track()
+        {
+            let x = header.left + MARGIN;
+            let header = Rect::from_ltrb(x, header.top, header.right - MARGIN, header.bottom);
+            ui.clipped_text(
+                &format!(
+                    "Track · {}",
+                    model
+                        .metadata_input
+                        .as_ref()
+                        .filter(|v| v.0 == "track")
+                        .map_or_else(|| track.name.clone(), |v| format!("{}│", v.2))
+                ),
+                header,
+                header.top + 18.,
+                12.,
+                TEXT,
+                true,
+            );
+            if model.workspace.is_none() {
+                let count = track.regions.len();
+                let unit = if count == 1 { "region" } else { "regions" };
+                ui.clipped_text(
+                    &format!("{count} {unit}"),
+                    header,
+                    header.top + 38.,
+                    12.,
+                    QUIET,
+                    false,
+                );
+            }
+        }
         for (kind, label, v, r) in Self::mixer_rows(model, panel) {
+            if kind == "master_level" {
+                let heading = Self::master_heading(r);
+                ui.clipped_text("Master", heading, heading.bottom - 6., 12., TEXT, true);
+            }
             let split = r.right - 66.;
             ui.clipped_text(
                 &label,
@@ -2235,51 +2302,12 @@ impl StudioLayout {
             }
             return;
         }
-        let top = if model.selection.is_empty() {
-            visible.top
-        } else {
-            let top = visible.bottom - Self::TRACK_FOOTER;
-            ui.fill(Rect::from_ltrb(x, top, text_box.right, top + 1.), LINE);
-            top
-        };
-        if let Some(track) = model.active_arrangement_track() {
-            ui.clipped_text(
-                &format!(
-                    "Track · {}",
-                    model
-                        .metadata_input
-                        .as_ref()
-                        .filter(|v| v.0 == "track")
-                        .map_or_else(|| track.name.clone(), |v| format!("{}│", v.2))
-                ),
-                text_box,
-                top + 18.,
-                12.,
-                TEXT,
-                true,
-            );
-            let count = track.regions.len();
-            let unit = if count == 1 { "region" } else { "regions" };
-            ui.clipped_text(
-                &format!("{count} {unit}"),
-                text_box,
-                top + 38.,
-                12.,
-                QUIET,
-                false,
-            );
-        }
         if model.selection.is_empty() {
             return;
         }
         ui.canvas.save();
         ui.canvas.clip_rect(
-            Rect::from_ltrb(
-                visible.left,
-                visible.top,
-                visible.right,
-                visible.bottom - Self::TRACK_FOOTER,
-            ),
+            Rect::from_ltrb(visible.left, visible.top, visible.right, visible.bottom),
             None,
             false,
         );
@@ -2340,7 +2368,7 @@ impl StudioLayout {
         }
         let limit = self.inspector_scroll_limit(model);
         if limit > 0. {
-            let height = (visible.height() - Self::TRACK_FOOTER).max(1.);
+            let height = visible.height().max(1.);
             let thumb = (height * height / (height + limit)).clamp(12., height.max(12.));
             ui.round(
                 Rect::from_xywh(
@@ -2747,6 +2775,11 @@ impl StudioLayout {
                 return Some(Control::InspectorDivider);
             }
             if panel.contains(point) {
+                if let Some(h) = Self::track_header(model, panel)
+                    && (h.top..h.top + 24.).contains(&point.y)
+                {
+                    return Some(Control::TrackName);
+                }
                 for (k, _, _, r) in Self::mixer_rows(model, panel) {
                     if r.contains(point) {
                         return Some(Control::MixerField(k));
@@ -2772,24 +2805,9 @@ impl StudioLayout {
                         Control::Bar
                     });
                 }
-                let track_top = if model.selection.is_empty() {
-                    panel.top
-                } else {
-                    panel.bottom - Self::TRACK_FOOTER
-                };
-                if model.view_mode() != TimelineViewMode::PackedLanes
-                    && model.active_arrangement_track().is_some()
-                    && (track_top..track_top + 24.).contains(&point.y)
-                {
-                    return Some(Control::TrackName);
-                }
-
                 if model.view().kind == TimelineViewMode::PackedLanes
                     || model.arrangement.selection_locked(&model.selection, 0)
                 {
-                    return Some(Control::Bar);
-                }
-                if !model.selection.is_empty() && point.y >= panel.bottom - Self::TRACK_FOOTER {
                     return Some(Control::Bar);
                 }
                 let content = self.inspector_content(model, panel);
@@ -3005,6 +3023,8 @@ impl StudioLayout {
             .filter(|_| model.view().kind != TimelineViewMode::PackedLanes);
         if let (Some(panel), Some(input)) = (region_panel, model.gain_input.as_ref()) {
             let value = Self::gain_controls(self.inspector_content(model, panel))[1].1;
+            canvas.save();
+            canvas.clip_rect(panel, None, false);
             ui.round(value, AUDIO, 4.);
             ui.clipped_text(
                 &format!("{input}│"),
@@ -3014,17 +3034,13 @@ impl StudioLayout {
                 TEXT,
                 true,
             );
+            canvas.restore();
         }
         if let (Some(panel), Some((i, input))) = (region_panel, model.property_input.as_ref()) {
             let rect = Self::property_rect(self.inspector_content(model, panel), *i);
             canvas.save();
             canvas.clip_rect(
-                Rect::from_ltrb(
-                    panel.left,
-                    panel.top,
-                    panel.right,
-                    panel.bottom - Self::TRACK_FOOTER,
-                ),
+                Rect::from_ltrb(panel.left, panel.top, panel.right, panel.bottom),
                 None,
                 false,
             );
@@ -3325,9 +3341,7 @@ impl StudioLayout {
             .flat_map(|panel| {
                 Self::gain_controls(self.inspector_content(model, panel))
                     .into_iter()
-                    .filter(move |(_, r)| {
-                        r.top >= panel.top && r.bottom <= panel.bottom - Self::TRACK_FOOTER
-                    })
+                    .filter(move |(_, r)| r.top >= panel.top && r.bottom <= panel.bottom)
             })
             .filter_map(|(c, r)| match c {
                 Control::GainDown => Some((c, "−", r)),
@@ -5045,6 +5059,21 @@ mod tests {
         let mut layout = StudioLayout::new(1200., 700., 8, 16. / 9.).unwrap();
         layout.apply_view_state(&model.state, 700., 8);
         let panel = layout.inspector().unwrap();
+        model.views[0].kind = TimelineViewMode::Regions;
+        model.selection.insert("selected".into());
+        for scroll in [0., 100.] {
+            model.inspector_scroll = scroll;
+            let header = StudioLayout::track_header(&model, panel).unwrap();
+            let rows = StudioLayout::mixer_rows(&model, panel);
+            assert_eq!(rows[0].0, "master_level");
+            assert!(rows[0].3.bottom <= header.top);
+            assert_eq!(
+                layout.hit(Point::new(header.center_x(), header.top + 12.), &model),
+                Some(Control::TrackName)
+            );
+            assert!(rows[1].3.top >= header.bottom);
+            assert!(rows[2].3.bottom <= StudioLayout::inspector_body(&model, panel).top);
+        }
         let rows = StudioLayout::mixer_rows(&model, panel);
         assert_eq!(rows.len(), 3);
         for (key, _, _, r) in rows {
