@@ -45,8 +45,6 @@ def render_stage(path, q, expected, state, source, output):
     builtin = path == REVERB
     if expected not in (None, info["identifier"]):
         raise ValueError("Installed plug-in identity changed")
-    if state is not None and not builtin:
-        p.raw_state = state
     def set_param(k, value):
         if k not in params:
             raise ValueError(f"Unknown parameter {k}")
@@ -56,9 +54,27 @@ def render_stage(path, q, expected, state, source, output):
         else:
             p.parameters[k].raw_value = value
 
-    for k, value in q.get("parameters", {}).items():
-        set_param(k, value)
-    patch = b"" if builtin else p.raw_state
+    def configure():
+        if state is not None and not builtin:
+            p.raw_state = state
+        for k, value in q.get("parameters", {}).items():
+            set_param(k, value)
+
+    configure()
+    if not builtin and q.get("parameters"):
+        # Some AUs commit parameter writes on their next processing block.
+        # Capture the base sound before automation, including points at beat zero.
+        if info["instrument"]:
+            p([], duration=512 / RATE, sample_rate=RATE, num_channels=2, reset=False)
+        else:
+            p(np.zeros((2, 512), dtype=np.float32), RATE, reset=False)
+        patch = p.raw_state
+        # Keep the silent block out of the actual render and its DSP history.
+        del p
+        p = load_plugin(path)
+        configure()
+    else:
+        patch = b"" if builtin else (state if state is not None else p.raw_state)
     tempo = number(q.get("tempo", 120), 1, 999)
     beat = 60 / tempo
     tail = number(q.get("tail_seconds", 1), 0, 30)

@@ -41,6 +41,17 @@ def test(effect, synth, folder):
     assert desc["instrument"]
     notes = [dict(id=str(i), start=i, duration=.7, pitch=n, velocity=88, channel=1) for i, n in enumerate([50,57,60])]
     q = dict(kind="instrument", notes=notes, tempo=120, tail_seconds=1)
+    if "envelope4_sust_lev" in desc["parameters"]:  # Classic Massive AU
+        from pedalboard import load_plugin
+        key = "envelope4_sust_lev"
+        for automation in ([], [dict(parameter=key, value=0.9, beat=0),
+                                 dict(parameter=key, value=0.6, beat=1)]):
+            invoke(synth, dict(q, parameters={key: 0.2}, automation=automation))
+            fresh = load_plugin(str(synth))
+            fresh.raw_state = (folder/"patch.bin").read_bytes()
+            fresh([], duration=.02, sample_rate=48000, num_channels=2, reset=False)
+            assert abs(fresh.parameters[key].raw_value - 0.2) < 1e-5
+            del fresh
     original = invoke(synth,q)
     (folder/"initial.bin").write_bytes((folder/"patch.bin").read_bytes())
     notes[-1]["pitch"] = 72
