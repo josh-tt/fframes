@@ -20,6 +20,8 @@ use crate::controls::{
 use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
 mod library_browser;
+mod region_display;
+use region_display::RegionDisplay;
 mod project_media;
 mod project_menu;
 pub(crate) mod transport_buttons;
@@ -203,6 +205,8 @@ impl TimelineLane {
 
 #[derive(Clone)]
 struct ClipRegion {
+    mix: RegionDisplay,
+    faded_shape: Option<Path>,
     id: String,
     seconds: Range<f64>,
 }
@@ -273,6 +277,8 @@ impl Studio {
             for track in audio.tracks() {
                 clips.push(Clip {
                     region: track.region_id.as_ref().map(|id| ClipRegion {
+                        mix: Default::default(),
+                        faded_shape: None,
                         id: id.clone(),
                         seconds: track.range.start.to_seconds(&time)
                             ..track.range.end.to_seconds(&time),
@@ -487,6 +493,8 @@ impl Studio {
                 let mut clip = (*clip).clone();
                 clip.frames = self.region_frames(region.start, region.duration);
                 if let Some(placement) = &mut clip.region {
+                    placement.mix = RegionDisplay::new(&region.mix, region.duration);
+                    placement.faded_shape = placement.mix.shaped(clip.waveform.as_ref());
                     placement.seconds = region.start..region.start + region.duration;
                 }
                 clips.push(clip);
@@ -802,6 +810,11 @@ impl Studio {
                             .clone();
                     }
                     clip.frames = range.clone();
+                    let mix = RegionDisplay::new(&r.mix, r.duration);
+                    if *source_changed || region.mix != mix {
+                        region.faded_shape = mix.shaped(clip.waveform.as_ref());
+                        region.mix = mix;
+                    }
                     region.seconds = seconds.clone();
                 }
             }
@@ -1104,6 +1117,7 @@ pub(crate) fn thumbnail(tree: &fframes::usvgr::Tree, bg: fframes::Color) -> Opti
 
 #[derive(Clone)]
 struct Waveform {
+    relative_peaks: std::sync::Arc<[f32]>,
     // Peak-relative envelope above a zero baseline, shared by both display modes.
     shape: Path,
     peak: f32,
@@ -1159,12 +1173,14 @@ fn waveform_bins(
     let mut path = PathBuilder::new();
     path.move_to((0., 0.));
     if maximum > 0. {
-        for (i, peak) in peaks.into_iter().enumerate() {
-            path.line_to(((i as f32 + 0.5) / bins as f32, -peak / maximum));
+        for (i, peak) in peaks.iter_mut().enumerate() {
+            *peak /= maximum;
+            path.line_to(((i as f32 + 0.5) / bins as f32, -*peak));
         }
     }
     path.line_to((1., 0.)).close();
     Waveform {
+        relative_peaks: peaks.into(),
         shape: path.detach(),
         peak: maximum,
     }
@@ -1771,7 +1787,27 @@ impl StudioLayout {
                 if !continuous {
                     ui.round(r, AUDIO, 3.);
                 }
-                if let Some(waveform) = &clip.waveform {
+                if let Some(region) = clip
+                    .region
+                    .as_ref()
+                    .filter(|_| model.view().kind == TimelineViewMode::Regions)
+                {
+                    canvas.save();
+                    canvas.translate((r.right, r.top));
+                    canvas.rotate(90., None);
+                    region.mix.draw(
+                        ui,
+                        Rect::from_wh(r.height(), r.width()),
+                        clip,
+                        model.state.track_waveform_display_normalized,
+                    );
+                    canvas.restore();
+                    if model.selection.contains(&region.id)
+                        && let Some(visible) = visible_part(r, track)
+                    {
+                        region.mix.readout(ui, r, visible, true);
+                    }
+                } else if let Some(waveform) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.right - 1., r.top));
                     canvas.rotate(90., None);
@@ -3014,6 +3050,60 @@ impl StudioLayout {
         }
         self.draw_arriving_thumbnails(&ui, state, model);
         self.draw_scene_hover(&ui, state, model);
+        if self.portrait
+            && model.view().kind == TimelineViewMode::Regions
+            && state.hovered == Some(Control::Timeline)
+            && let Some(point) = state.portrait_pointer
+        {
+            let (_, scenes, mut audio) = self.portrait_columns();
+            if model.index.scenes.is_empty() {
+                audio.left = scenes.left;
+            }
+            let width = audio.width() / self.audio_slots.max(1) as f32;
+            if audio.contains(point) && width > 0. {
+                let column = ((point.x - audio.left) / width) as usize;
+                let first = scroll
+                    .audio
+                    .min(model.audio_rows().saturating_sub(self.audio_slots));
+                if let Some(lane) = model.lanes().get(first + column) {
+                    let x = audio.left + width * column as f32;
+                    for clip in lane.clips.iter().rev() {
+                        let r = Rect::from_ltrb(
+                            x,
+                            self.frame_position(clip.frames.start, state.duration_in_frames),
+                            x + width - 3.,
+                            self.frame_position(clip.frames.end, state.duration_in_frames),
+                        );
+                        if r.contains(point)
+                            && let Some(region) = &clip.region
+                        {
+                            if !model.selection.contains(&region.id)
+                                && let Some(visible) = visible_part(r, self.tracks())
+                            {
+                                region.mix.readout(&ui, r, visible, true);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if model.view().kind == TimelineViewMode::Regions
+            && let Some(Control::Region(row, col)) = state.hovered
+            && let Some(clip) = model.lanes().get(row).and_then(|l| l.clips.get(col))
+            && let Some(region) = &clip.region
+            && !model.selection.contains(&region.id)
+            && let Some((_, top, h)) = self
+                .visible_rows(model, scroll.audio)
+                .find(|(i, _, _)| *i == row)
+            && !self.portrait
+        {
+            let bounds = self.clip_bounds(clip, model, 0.);
+            let full = Rect::from_ltrb(bounds.start, top, bounds.end, top + h - 3.);
+            if let Some(r) = visible_part(full, self.tracks()) {
+                region.mix.readout(&ui, full, r, false);
+            }
+        }
         self.draw_project_media(&ui, model);
         self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
@@ -3968,7 +4058,18 @@ impl StudioLayout {
                         4.,
                     );
                 }
-                if let Some(waveform) = &clip.waveform {
+                let display = clip
+                    .region
+                    .as_ref()
+                    .filter(|_| model.view().kind == TimelineViewMode::Regions);
+                if let Some(region) = display {
+                    region
+                        .mix
+                        .draw(ui, r, clip, model.state.track_waveform_display_normalized);
+                    if selected && let Some(visible) = visible_part(r, track) {
+                        region.mix.readout(ui, r, visible, false);
+                    }
+                } else if let Some(waveform) = &clip.waveform {
                     canvas.save();
                     canvas.translate((r.left, r.top + 2.));
                     canvas.scale((r.width(), r.height() - 3.));
@@ -4012,6 +4113,10 @@ impl StudioLayout {
         );
         ui.round(Rect::from_xywh(x - 4., track.top - 3., 8., 7.), ORANGE, 2.);
     }
+}
+
+fn visible_part(mut r: Rect, viewport: Rect) -> Option<Rect> {
+    r.intersect(viewport).then_some(r)
 }
 
 fn tick_step(duration: usize, fps: usize, span: f32, spacing: f32) -> usize {
@@ -4467,6 +4572,8 @@ mod tests {
             };
             clips.push(Clip {
                 region: Some(ClipRegion {
+                    mix: Default::default(),
+                    faded_shape: None,
                     id: id.into(),
                     seconds: start..start + 0.1,
                 }),
@@ -4528,6 +4635,8 @@ mod tests {
             };
             clips.push(Clip {
                 region: Some(ClipRegion {
+                    mix: Default::default(),
+                    faded_shape: None,
                     id: id.into(),
                     seconds: start..start + 0.5,
                 }),
@@ -5224,6 +5333,8 @@ mod tests {
         let layout = StudioLayout::new(1200., 720., 4, 1.6).unwrap();
         let now = Instant::now();
         let state = ControlsState {
+            hovered: None,
+            portrait_pointer: None,
             toolbar_focus: Some(Control::AgentPane),
             frame: 0,
             duration_in_frames: 100,
@@ -5276,6 +5387,8 @@ mod tests {
             .collect();
         let mut scroll = StudioScroll::default();
         let mut state = ControlsState {
+            hovered: None,
+            portrait_pointer: None,
             toolbar_focus: None,
             frame: 0,
             duration_in_frames: 100,
@@ -5334,6 +5447,7 @@ mod tests {
         model.views[0].lanes[0].clips[0].waveform = Some(Waveform {
             shape: path.detach().with_offset((0., -1.)),
             peak: 0.25,
+            relative_peaks: vec![1.].into(),
         });
         let after = draw(&mut clipped, &state, &model, &scroll, 1., false);
         assert!(before != after);

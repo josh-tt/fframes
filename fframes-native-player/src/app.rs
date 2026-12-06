@@ -1791,6 +1791,9 @@ impl<'s, 'media> App<'s, 'media> {
         }
 
         let hovered = self.control_under_cursor();
+        if hovered == Some(Control::Timeline) && self.studio_layout().is_some_and(|l| l.portrait) {
+            self.needs_redraw = true;
+        }
         if hovered != self.hovered {
             self.config.studio.dice_hover = match hovered {
                 Some(Control::ProjectAction(crate::projects::MenuAction::HeaderDice(i))) => Some(i),
@@ -3147,6 +3150,8 @@ impl<'s, 'media> App<'s, 'media> {
             }
         }
         let controls = ControlsState {
+            hovered: self.cursor_inside.then_some(self.hovered).flatten(),
+            portrait_pointer: self.cursor_inside.then(|| self.pointer()),
             toolbar_focus: self.toolbar_focus,
             frame: self.playhead(),
             duration_in_frames: self.config.duration_in_frames,
