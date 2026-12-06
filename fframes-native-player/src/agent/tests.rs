@@ -447,10 +447,12 @@ fn search_placed_regions_pages_the_same_asset_without_editing() {
     assert!(draft.changes(&s).unwrap().is_empty());
 }
 
+#[path = "../../tests/support/session_cli.rs"]
+mod session_cli;
+
 #[test]
 fn command_catalog_covers_the_compiled_native_commands() {
-    use clap::Subcommand;
-    let cli = crate::session::SessionCommand::augment_subcommands(clap::Command::new("session"));
+    let cli = session_cli::build::<crate::session::SessionCommand>();
     let native: BTreeSet<_> = cli.get_subcommands().map(|c| c.get_name()).collect();
     let catalog: toml::Table = toml::from_str(include_str!("../../AGENT_TOOL_AUDIT.toml")).unwrap();
     let rows = catalog["command"].as_array().unwrap();

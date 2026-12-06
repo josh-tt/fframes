@@ -1,19 +1,10 @@
 //! Keep the live command index discoverable as the CLI evolves.
 use std::collections::{BTreeMap, BTreeSet};
 
-use clap::Subcommand;
 use fframes_native_player::session::SessionCommand;
 
-fn session_cli() -> clap::Command {
-    // Clap's generated debug builder needs the stack reserved for the Windows
-    // player in examples/signal-lab/build.rs. Libtest uses smaller workers.
-    std::thread::Builder::new()
-        .stack_size(16 * 1024 * 1024)
-        .spawn(|| SessionCommand::augment_subcommands(clap::Command::new("session")))
-        .unwrap()
-        .join()
-        .unwrap()
-}
+#[path = "support/session_cli.rs"]
+mod session_cli;
 
 #[test]
 fn reference_matches_live_commands_and_long_options() {
@@ -38,7 +29,7 @@ fn reference_matches_live_commands_and_long_options() {
             .collect();
         assert!(listed.insert(name, options).is_none(), "duplicate {name}");
     }
-    let cli = session_cli();
+    let cli = session_cli::build::<SessionCommand>();
     let actual: BTreeMap<_, BTreeSet<_>> = cli
         .get_subcommands()
         .map(|cmd| {
@@ -55,7 +46,7 @@ fn reference_matches_live_commands_and_long_options() {
 
 #[test]
 fn zoom_uses_explicit_view_actions_in_cli_and_wire_requests() {
-    let cli = session_cli();
+    let cli = session_cli::build::<SessionCommand>();
     for (name, valid) in [
         ("wider-regions", true),
         ("narrower-regions", true),
@@ -96,7 +87,7 @@ fn older_roll_settings_migrate_only_in_saved_projects() {
         ("assigned-pool", true),
         ("original-library-folder", true),
     ] {
-        let cli = session_cli();
+        let cli = session_cli::build::<SessionCommand>();
         assert_eq!(
             cli.try_get_matches_from(["session", "set-track-roll-source", "kick", value])
                 .is_ok(),
