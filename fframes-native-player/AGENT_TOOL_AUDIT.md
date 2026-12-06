@@ -146,11 +146,13 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-region-fade-curve` | — | `set_region_property` (`fade_curve`) | Available | Apply an explicit native inspector value to unlocked regions. |
 | `copy-cycle-range` | — | `copy_cycle_range` | Available | Clip to captured Cycle bounds using a private draft clipboard. |
 | `select-regions-in-cycle` | — | `select_regions_in_cycle` | Available | Stage selection of whole overlapping regions. |
+| `delete-selected-regions` | — | `delete_selected_regions` | Available | Delete region placements in one undo step. Project assets remain available. Any locked track in the selection rejects the whole action. |
+| `duplicate-selected-regions` | — | `duplicate_selected_regions` | Available | Duplicate whole selected regions immediately after the group, preserving tracks and spacing. Select the copies. One undo step. |
 | `copy-selected-regions` | — | `copy_selected_regions` | Available | Copies whole regions from captured selection or explicit IDs. |
 | `paste-at-playhead` | — | `paste_at_playhead` | Partial | Uses the private turn clipboard and the position captured at Send. Never reads the system clipboard or moves the playhead. |
 | `select-track-regions` | — | `select_track_regions` | Available | Activate a track and select all regions that overlap the enabled Cycle, or all on the track when disabled. |
 | `select-regions` | — | `select_regions` | Available | Select exact stable IDs or clear selection with an empty array. No song undo. |
-| `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. |
+| `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. Set copy to duplicate the group. |
 | `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. |
 | `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
 | `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including effect edits. Source changes use the project sample key. The picker itself remains in the UI. |

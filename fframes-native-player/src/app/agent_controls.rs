@@ -28,6 +28,20 @@ impl AgentPanel {
     }
 }
 impl App<'_, '_> {
+    // Keep the actual WebView (including its composer and scroll position), but
+    // reopen history using the same queue handoff rules as any worker reload.
+    pub(super) fn resume_agent_view(&mut self) {
+        let had_chat = self.agent.chat.take().is_some();
+        self.agent.checked_queue_handoff = false;
+        if had_chat {
+            if let Err(e) = self.init_chat() {
+                self.agent.error = Some(e);
+            }
+            if let Some(chat) = &mut self.agent.chat {
+                chat.dirty = true;
+            }
+        }
+    }
     fn init_chat(&mut self) -> Result<(), String> {
         if self.agent.chat.is_none() {
             let mut w = self

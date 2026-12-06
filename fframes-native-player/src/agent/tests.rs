@@ -595,3 +595,79 @@ fn batch_two_group_move_checks_both_tracks_and_stale_ids() {
             .is_err()
     );
 }
+
+#[test]
+fn duplicate_regions_preserves_sources_and_selects_new_ids() {
+    let mut d = Draft::new(song(), 8., false);
+    let args = json!({"regions":["s"],"anchor":"s","seconds":3,"track_shift":1,"copy":true});
+    let result = d.call("move_regions", &args).unwrap();
+    let id = result["selected_region_ids"][0].as_str().unwrap();
+    assert!(d.structural_edit && d.selected.contains(id) && id != "s");
+    assert_eq!(d.song.tracks[0].regions[0].start, 1.);
+    let copy = d.song.tracks[1]
+        .regions
+        .iter()
+        .find(|r| r.id == id)
+        .unwrap();
+    assert_eq!((copy.start, copy.mix.gain_db), (3., -5.));
+    let mut s = song();
+    s.tracks[1].state.locked = true;
+    assert!(
+        Draft::new(s, 8., false)
+            .call("move_regions", &args)
+            .is_err()
+    );
+}
+
+#[test]
+fn duplicate_action_repeats_group_and_extends_song_without_clipboard() {
+    let mut draft = Draft::new(song(), 2., false);
+    draft.selected = ["k1".to_string(), "s".to_string()].into();
+    draft
+        .call("copy_selected_regions", &json!({"regions":["k1"]}))
+        .unwrap();
+    let ids = draft
+        .call("duplicate_selected_regions", &json!({}))
+        .unwrap();
+    assert_eq!(ids["selected_region_ids"].as_array().unwrap().len(), 2);
+    assert!(draft.structural_edit && draft.selection_changed);
+    assert_eq!(draft.song.tracks[0].regions[1].start, 2.4);
+    assert_eq!(draft.song.tracks[1].regions[1].start, 1.4);
+    assert!((draft.duration - 2.8).abs() < 1e-9);
+    draft
+        .call("paste_time_range", &json!({"destination_seconds":4.0}))
+        .unwrap();
+    assert_eq!(draft.song.tracks[0].regions.len(), 2);
+    assert_eq!(draft.song.tracks[1].regions.len(), 3);
+    assert!(
+        Draft::new(song(), 2., true)
+            .call("duplicate_selected_regions", &json!({"regions":["s"]}))
+            .is_err()
+    );
+}
+
+#[test]
+fn delete_regions_is_atomic_and_only_available_in_edit() {
+    let ids = json!({"regions":["s","k1"]});
+    let mut plan = Draft::new(song(), 8., true);
+    assert!(plan.call("delete_selected_regions", &ids).is_err());
+    for locked in [0, 1] {
+        let mut base = song();
+        base.tracks[locked].state.locked = true;
+        let mut d = Draft::new(base.clone(), 8., false);
+        assert!(d.call("delete_selected_regions", &ids).is_err());
+        assert_eq!(fingerprint(&d.song), fingerprint(&base));
+    }
+    for args in [json!({}), json!({"regions":["s","missing"]})] {
+        let mut d = Draft::new(song(), 8., false);
+        assert!(d.call("delete_selected_regions", &args).is_err());
+        assert_eq!(fingerprint(&d.song), fingerprint(&song()));
+    }
+    let mut d = Draft::new(song(), 8., false);
+    d.selected = ["s".to_string(), "k1".to_string()].into();
+    let result = d.call("delete_selected_regions", &json!({})).unwrap();
+    assert_eq!(result["removed_region_ids"], json!(["k1", "s"]));
+    assert!(d.structural_edit && d.selected.is_empty());
+    assert!(d.song.tracks.iter().all(|t| t.regions.is_empty()));
+    assert_eq!(d.region_change_groups()["s"], "Removed");
+}

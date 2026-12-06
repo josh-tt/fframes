@@ -50,9 +50,21 @@ pub(super) fn schemas() -> Vec<Value> {
             json!(["section_id", "seconds"]),
         ),
         tool(
+            "delete_selected_regions",
+            "Remove whole region placements from Arrange. Defaults to the selected regions or accepts explicit IDs. Leaves Project Media unchanged. A locked track rejects the whole deletion.",
+            json!({"regions":ids}),
+            json!([]),
+        ),
+        tool(
+            "duplicate_selected_regions",
+            "Duplicate whole regions immediately after the end of the group on their original tracks. Defaults to the selection. Selects the copies and leaves the clipboard unchanged.",
+            json!({"regions":ids}),
+            json!([]),
+        ),
+        tool(
             "move_regions",
-            "Move explicit regions together. Supply the ID of one of them as anchor, its destination in seconds, and an optional signed track offset. Timing and row shifts clamp as in Arrange. Optional snap uses the division captured at Send.",
-            json!({"regions":ids,"anchor":id,"seconds":{"type":"number"},"track_shift":{"type":"integer"},"snap":flag}),
+            "Move explicit regions together. Supply the ID of one of them as anchor, its destination in seconds, and an optional signed track offset. Set copy to true to duplicate and select the copies. Timing and row shifts clamp as in Arrange. Optional snap uses the division captured at Send.",
+            json!({"regions":ids,"anchor":id,"seconds":{"type":"number"},"track_shift":{"type":"integer"},"snap":flag,"copy":flag}),
             json!(["regions", "anchor", "seconds"]),
         ),
         tool(
@@ -101,6 +113,34 @@ impl Draft {
                 .transpose()
         };
         let result = match name {
+            "delete_selected_regions" => {
+                let targets = if a.get("regions").is_some() {
+                    ids.clone()
+                } else {
+                    self.selected.clone()
+                };
+                self.song.delete_selected_regions(&targets)?;
+                self.selected.retain(|id| !targets.contains(id));
+                self.affected.extend(targets.iter().cloned());
+                self.structural_edit = true;
+                self.selection_changed = true;
+                json!({"removed_region_ids":targets,"selected_region_ids":self.selected})
+            }
+            "duplicate_selected_regions" => {
+                let selection = if a.get("regions").is_some() {
+                    ids
+                } else {
+                    &self.selected
+                };
+                let (copies, end) =
+                    crate::time_range::TimeRangeCopy::duplicate_after(&mut self.song, selection)?;
+                self.duration = self.duration.max(end);
+                self.selected = copies.iter().cloned().collect();
+                self.affected.extend(copies.iter().cloned());
+                self.structural_edit = true;
+                self.selection_changed = true;
+                json!({"selected_region_ids":copies})
+            }
             "set_track_mix" => {
                 let id = text("track_id")?;
                 let t = self
@@ -246,6 +286,20 @@ impl Draft {
                     let shift = self.song.track_shift(ids, shift);
                     if self.song.selection_locked(ids, shift) {
                         return Err("Move includes a locked track".into());
+                    }
+                    if flag("copy")?.unwrap_or(false) {
+                        let copies = crate::time_range::TimeRangeCopy::duplicate(
+                            &mut self.song,
+                            ids,
+                            target - from,
+                            shift,
+                            self.duration,
+                        )?;
+                        self.structural_edit = true;
+                        self.affected.extend(copies.iter().cloned());
+                        self.selected = copies.iter().cloned().collect();
+                        self.selection_changed = true;
+                        return Ok(Some(json!({"selected_region_ids":copies})));
                     }
                     let moves =
                         self.song

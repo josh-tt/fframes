@@ -65,6 +65,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `copy-cycle-range` | Capture regions intersecting the marked Cycle across tracks in the project clipboard, even when Cycle is disabled. Read `get-session-state.time_range_clipboard` for bounds and count. |
 | `select-regions-in-cycle` | Select whole regions that overlap the marked interval across all tracks, even with Cycle disabled. Read `selected_region_ids`. |
 | `copy-selected-regions` | Copy whole selected regions, preserving gaps. Paste aligns the earliest start to the destination. |
+| `delete-selected-regions` | Delete the selected placements. Agent Edit exposes `delete_selected_regions` with optional explicit region IDs. Project samples stay available. |
+| `duplicate-selected-regions` | Repeat the selected group immediately after its end. Returns selection through session readback. Agent Edit exposes `duplicate_selected_regions`. |
 | `paste-at-playhead` | Paste the project clipboard at the current transport position as editable regions. Each paste is one undo step. |
 | `set-agent-composer [--provider NAME] [--model MODEL] [--plan BOOL]` | Set project composer controls without sending a message. |
 | `search-agent-library-folders [QUERY]` | Sidebar reference picker. Lists registered roots, searches leaf names and pack-relative paths, or browses children with a trailing slash. No pool changes. |
@@ -125,7 +127,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | --- | --- |
 | `select-track-regions TRACK` | Select a track and replace the region selection with all its regions that overlap the enabled Cycle, or all its regions when Cycle is off. Also used for string selection. Opens Regions when needed to reveal the track. |
 | `select-regions [IDS…]` | Replace the region selection. No IDs clears it. |
-| `move-regions ANCHOR SECONDS [--track-shift N] [--snap]` | Move the selected group relative to its selected anchor. Track shift is a signed row offset. Locked tracks are protected. |
+| `move-regions ANCHOR SECONDS [--track-shift N] [--snap] [--copy]` | Move the selected group relative to its selected anchor. Use `--copy` (Agent Edit `copy: true`) to duplicate the selected group. Track shift is a signed row offset. Locked tracks are protected. |
 | `set-region-property INDEX LABEL [VALUE]` | Apply the matching actionable inspector row to the selection. Read the current index and label together. See the property inventory below. |
 | `set-region-gain DB` | Set the same absolute gain on all selected regions. |
 | `adjust-region-gain --db DELTA` | Apply a relative dB change to each selected region in one undo step. |

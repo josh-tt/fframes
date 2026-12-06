@@ -127,10 +127,21 @@ impl NativeMenu {
         {
             // AppKit dispatches these selectors to the focused text responder.
             let edit = Submenu::new("Edit", true);
+            use muda::accelerator::{Accelerator, Code, Modifiers};
+            let shortcut = |id, label, key| {
+                MenuItem::with_id(
+                    id,
+                    label,
+                    true,
+                    Some(Accelerator::new(Modifiers::META, key)),
+                )
+            };
+            let copy = shortcut("edit-copy", "Copy", Code::KeyC);
+            let paste = shortcut("edit-paste", "Paste", Code::KeyV);
             edit.append_items(&[
                 &Standard::cut(None),
-                &Standard::copy(None),
-                &Standard::paste(None),
+                &copy,
+                &paste,
                 &Standard::separator(),
                 &Standard::select_all(None),
             ])

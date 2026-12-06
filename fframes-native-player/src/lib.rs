@@ -79,6 +79,7 @@ pub fn play<'a, 'media: 'a, TVideo: Video + Sync>(
 pub struct ProjectWindow {
     events: EventLoop<PlayerEvent>,
     window: Option<std::rc::Rc<winit::window::Window>>,
+    edit_surface: Option<app::EditSurface>,
     generation: u64,
     resume: Option<app::project_controls::Resume>,
 }
@@ -87,6 +88,7 @@ impl ProjectWindow {
         Ok(Self {
             events: EventLoop::<PlayerEvent>::with_user_event().build()?,
             window: None,
+            edit_surface: None,
             generation: 0,
             resume: None,
         })
@@ -269,7 +271,11 @@ impl ProjectWindow {
         }
         app.set_workspace(workspace.clone(), self.resume.take());
         if let Some(window) = self.window.take() {
-            app.attach_window(window)?;
+            if let Some(surface) = self.edit_surface.take() {
+                app.restore_edit_surface(window, surface)?;
+            } else {
+                app.attach_window(window)?;
+            }
         }
         let run_worker = |kind| {
             let db = font_source.as_db_ref();
@@ -313,6 +319,12 @@ impl ProjectWindow {
         }
 
         if workspace.as_ref().is_some_and(|w| w.lock().unwrap().reload) {
+            if workspace
+                .as_ref()
+                .is_some_and(|w| Some(&w.lock().unwrap().session) == identity.as_ref())
+            {
+                self.edit_surface = app.take_edit_surface();
+            }
             self.resume = identity.map(|id| app.capture_workspace(id));
             self.window = app.window.take();
         }

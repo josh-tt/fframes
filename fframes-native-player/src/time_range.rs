@@ -84,6 +84,35 @@ impl TimeRangeCopy {
         }
         Ok(Self { range, tracks })
     }
+    pub fn duplicate_after(
+        song: &mut SampleArrangement,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<(Vec<String>, f64), String> {
+        let copy = Self::selected(song, ids)?;
+        copy.paste(song, copy.range.end)
+    }
+    pub fn duplicate(
+        song: &mut SampleArrangement,
+        ids: &std::collections::BTreeSet<String>,
+        delta: f64,
+        shift: isize,
+        duration: f64,
+    ) -> Result<Vec<String>, String> {
+        let mut copy = Self::selected(song, ids)?;
+        let shift = song.track_shift(ids, shift);
+        if song.selection_locked(ids, shift)
+            || !delta.is_finite()
+            || duration < copy.range.end - copy.range.start
+        {
+            return Err("Cannot duplicate to this destination".into());
+        }
+        let at = copy.range.start + delta.clamp(-copy.range.start, duration - copy.range.end);
+        for (id, _) in &mut copy.tracks {
+            let row = song.tracks.iter().position(|t| t.id == *id).unwrap();
+            *id = song.tracks[row.saturating_add_signed(shift)].id.clone();
+        }
+        Ok(copy.paste(song, at.max(0.))?.0)
+    }
     pub fn intersecting(
         song: &SampleArrangement,
         range: &Range<f64>,

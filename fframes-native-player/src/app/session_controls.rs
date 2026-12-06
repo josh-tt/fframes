@@ -659,6 +659,8 @@ impl App<'_, '_> {
                 self.mark_cycle(Some(start as f64 / fps..end as f64 / fps), start);
             }
             CopySelectedRegions => self.copy_selected_regions()?,
+            DeleteSelectedRegions => self.delete_selected_regions()?,
+            DuplicateSelectedRegions => self.duplicate_selection(None)?,
             SelectRegionsInCycle => self.select_regions_in_cycle()?,
             CopyCycleRange => self.copy_marked_range()?,
             PasteAtPlayhead => self.paste_at_playhead()?,
@@ -754,6 +756,7 @@ impl App<'_, '_> {
                 );
             }
             MoveRegions {
+                copy,
                 anchor,
                 seconds,
                 track_shift,
@@ -782,7 +785,11 @@ impl App<'_, '_> {
                 };
                 let delta = target - r.start;
                 self.region_save_error = None;
-                self.move_selected_regions(delta, track_shift);
+                if copy {
+                    self.duplicate_selected(delta, track_shift)?;
+                } else {
+                    self.move_selected_regions(delta, track_shift);
+                }
                 if let Some(error) = &self.region_save_error {
                     return Err(error.clone());
                 }

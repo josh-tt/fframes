@@ -639,6 +639,10 @@ pub enum SessionCommand {
     SelectRegionsInCycle,
     /// Capture the current selection on the project clipboard without clipping.
     CopySelectedRegions,
+    /// Duplicate whole selected regions immediately after the selection.
+    DuplicateSelectedRegions,
+    /// Remove selected placements from Arrange without removing project media.
+    DeleteSelectedRegions,
     /// Place the captured range at the current exact transport position.
     PasteAtPlayhead,
     SetCycleToSelection,
@@ -691,6 +695,9 @@ pub enum SessionCommand {
     },
     /// Move the selected group using a selected anchor and a timeline target in seconds.
     MoveRegions {
+        /// Leave the originals in place and select the copies.
+        #[arg(long)]
+        copy: bool,
         anchor: String,
         seconds: f64,
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]

@@ -95,6 +95,25 @@ impl Presenter {
         Ok(presenter)
     }
 
+    /// Keep the drawable and its last picture while updating document geometry.
+    pub(crate) fn refresh_document(&mut self, config: &crate::app::AppConfig<'_, '_>) {
+        self.render_cache = self.target.render_cache();
+        self.string_hits = Default::default();
+        self.duration_label = crate::controls::format_time(config.duration_in_frames, config.fps);
+        let bg = config.background;
+        self.background = Color::from_argb(bg.a, bg.r, bg.g, bg.b);
+        self.video_aspect = config.studio.video_aspect;
+        let size = self.window.inner_size();
+        self.layout = ControlsLayout::new(
+            &self.controls,
+            &self.duration_label,
+            size.width as f32,
+            size.height as f32,
+            self.window.scale_factor() as f32,
+        );
+        self.refresh_studio_layout(&config.studio.state, config.studio.audio_rows());
+    }
+
     pub(crate) fn is_gpu(&self) -> bool {
         self.target.is_gpu()
     }

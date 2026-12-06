@@ -197,6 +197,30 @@ impl SampleArrangement {
         })
     }
 
+    /// Remove whole placements atomically. Tracks, media and surviving placement order are unchanged.
+    pub fn delete_selected_regions(&mut self, ids: &BTreeSet<String>) -> Result<(), String> {
+        if ids.is_empty() {
+            return Err("Select regions to delete".into());
+        }
+        if self.selection_locked(ids, 0) {
+            return Err("Selection includes a locked track".into());
+        }
+        if self
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .filter(|r| ids.contains(&r.id))
+            .count()
+            != ids.len()
+        {
+            return Err("Selection includes an unknown region".into());
+        }
+        for track in &mut self.tracks {
+            track.regions.retain(|r| !ids.contains(&r.id));
+        }
+        Ok(())
+    }
+
     /// Placement IDs gated by track mute or solo. Each placement also retains its own mix mute.
     pub fn muted_regions(&self) -> HashSet<String> {
         let any_solo = self.tracks.iter().any(|t| t.state.solo);

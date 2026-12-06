@@ -124,6 +124,18 @@ pub(crate) struct AppConfig<'a, 'media> {
     pub start_frame: usize,
 }
 
+/// Window-owned objects retained while the playback workers rebuild for the same song.
+pub(crate) struct EditSurface {
+    presenter: Presenter,
+    #[cfg(any(target_os = "macos", windows))]
+    menu: Option<native_menu::NativeMenu>,
+    agent: agent_controls::AgentPanel,
+    frame: Option<(u64, fframes::usvgr::Tree)>,
+    thumbnails: Vec<Option<fframes_skia_renderer::skia_safe::Image>>,
+    studio_open: bool,
+    motion: Motion,
+}
+
 pub(crate) struct App<'s, 'media> {
     pub(crate) generation: u64,
     pub(crate) agent: agent_controls::AgentPanel,
@@ -271,24 +283,6 @@ impl<'s, 'media> App<'s, 'media> {
             app.config.studio.cycle_range = Some(0.0..app.config.studio.duration_seconds());
         }
         let start = app.config.start_frame.min(app.last_frame()) as u64;
-        let selection = app
-            .config
-            .studio
-            .workspace
-            .as_ref()
-            .and_then(|w| w.lock().unwrap().restored_region_selection.take());
-        let track = app
-            .config
-            .studio
-            .workspace
-            .as_ref()
-            .and_then(|w| w.lock().unwrap().restored_track_selection.take());
-        if let Some(id) = track {
-            let _ = app.select_track_by_id_with_regions(&id);
-        }
-        if let Some(ids) = selection {
-            app.config.studio.set_region_selection(ids);
-        }
         let resume = app
             .config
             .studio
@@ -1123,6 +1117,23 @@ impl<'s, 'media> App<'s, 'media> {
                 return;
             }
         }
+        if matches!(
+            event.logical_key.as_ref(),
+            Key::Named(NamedKey::Delete | NamedKey::Backspace)
+        ) && self.modifiers.is_empty()
+            && self.studio_open
+            && !self.media_focused
+            && self.config.studio.editable_arrangement
+            && !self.config.studio.file_menu
+            && self.toolbar_focus.is_none()
+            && !self.config.studio.selection.is_empty()
+        {
+            if !event.repeat {
+                self.region_save_error = self.delete_selected_regions().err();
+                self.needs_redraw = true;
+            }
+            return;
+        }
         let command = if cfg!(target_os = "macos") {
             self.modifiers.super_key()
         } else {
@@ -1130,6 +1141,43 @@ impl<'s, 'media> App<'s, 'media> {
         };
         if command && !self.modifiers.alt_key() {
             use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+            if event.key_without_modifiers().as_ref() == Key::Character("d") {
+                if !event.repeat
+                    && self.modifiers
+                        == if cfg!(target_os = "macos") {
+                            winit::keyboard::ModifiersState::SUPER
+                        } else {
+                            winit::keyboard::ModifiersState::CONTROL
+                        }
+                    && self.studio_open
+                    && !self.media_focused
+                    && !self.config.studio.file_menu
+                    && self.config.studio.editable_arrangement
+                    && !self.config.studio.selection.is_empty()
+                {
+                    self.region_save_error = self.duplicate_selection(None).err();
+                    self.needs_redraw = true;
+                }
+                return;
+            }
+            if !self.modifiers.shift_key()
+                && let Key::Character(key @ ("c" | "v")) = event.key_without_modifiers().as_ref()
+            {
+                if !event.repeat
+                    && self.studio_open
+                    && !self.media_focused
+                    && self.config.studio.workspace.is_some()
+                {
+                    self.region_save_error = if key == "c" {
+                        self.copy_selected_regions()
+                    } else {
+                        self.paste_at_playhead()
+                    }
+                    .err();
+                    self.needs_redraw = true;
+                }
+                return;
+            }
             let direction = match event.key_without_modifiers().as_ref() {
                 Key::Character("z" | "Z") if self.modifiers.shift_key() => Some(Direction::Redo),
                 Key::Character("z" | "Z") => Some(Direction::Undo),
@@ -1267,7 +1315,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
             Key::Character(key @ ("+" | "=" | "-" | "w" | "s" | "a" | "d" | "\\"))
-                if self.studio_open =>
+                if self.studio_open && !command =>
             {
                 use crate::studio::ViewportAction::*;
                 let action = match key {
@@ -1468,6 +1516,9 @@ impl<'s, 'media> App<'s, 'media> {
         }
         if drag != Some(Control::RegionMarquee) {
             self.config.studio.marquee = None;
+        }
+        if !matches!(drag, Some(Control::Region(..))) {
+            self.config.studio.duplicate_drag = false;
         }
         self.drag = drag;
         self.scheduler
@@ -1932,6 +1983,8 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::PlayFromCycleStart
                     | Control::SelectRegionsInCycle
                     | Control::CopySelectedRegions
+                    | Control::DuplicateSelectedRegions
+                    | Control::DeleteSelectedRegions
                     | Control::CopyCycleRange
                     | Control::PasteAtPlayhead
                     | Control::SetCycleToSelectedRegions
@@ -1951,6 +2004,14 @@ impl<'s, 'media> App<'s, 'media> {
                 let _ = self.seek_cycle_start(
                     control == Control::PlayFromCycleStart || self.clock.is_playing(),
                 );
+            }
+            Some(Control::DeleteSelectedRegions) => {
+                self.region_save_error = self.delete_selected_regions().err();
+                self.needs_redraw = true;
+            }
+            Some(Control::DuplicateSelectedRegions) => {
+                self.region_save_error = self.duplicate_selection(None).err();
+                self.needs_redraw = true;
             }
             Some(Control::CopySelectedRegions) => {
                 self.region_save_error = self.copy_selected_regions().err();
@@ -2121,12 +2182,11 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
             Some(Control::ArrangeSeek) => self.set_drag(Some(Control::ArrangeSeek)),
             Some(Control::RegionMarquee) => self.begin_region_marquee(None),
-            Some(Control::Region(row, col))
-                if self.modifiers.shift_key() || self.modifiers.alt_key() =>
-            {
+            Some(Control::Region(row, col)) if self.modifiers.shift_key() => {
                 self.begin_region_marquee(Some((row, col)));
             }
             Some(c @ Control::Region(row, col)) => {
+                self.config.studio.duplicate_drag = self.modifiers.alt_key();
                 let toggle = self.modifiers.shift_key()
                     || self.modifiers.super_key()
                     || self.modifiers.control_key();
@@ -2336,6 +2396,57 @@ impl<'s, 'media> App<'s, 'media> {
             project.adjust_selected_gain(&studio.selection, db)
         };
         self.record_region_edit(project, changes);
+    }
+
+    fn delete_selected_regions(&mut self) -> Result<(), String> {
+        let s = &self.config.studio;
+        let mut w = s
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        if w.reload {
+            return Err("Project is reloading".into());
+        }
+        let mut next = s.arrangement.clone();
+        next.delete_selected_regions(&s.selection)?;
+        let duration = w.song()?.doc.duration_seconds;
+        w.save_structural_edit(&next, duration)?;
+        w.restored_region_selection = Some(Default::default());
+        self.remember_transport(&mut w);
+        Ok(())
+    }
+
+    fn duplicate_selected(&mut self, delta: f64, shift: isize) -> Result<(), String> {
+        self.duplicate_selection(Some((delta, shift)))
+    }
+
+    fn duplicate_selection(&mut self, offset: Option<(f64, isize)>) -> Result<(), String> {
+        let s = &self.config.studio;
+        let mut w = s
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        if w.reload {
+            return Err("Project is reloading".into());
+        }
+        let mut next = s.arrangement.clone();
+        let duration = w.song()?.doc.duration_seconds;
+        use crate::time_range::TimeRangeCopy;
+        let (copies, end) = match offset {
+            Some((delta, shift)) => (
+                TimeRangeCopy::duplicate(&mut next, &s.selection, delta, shift, duration)?,
+                duration,
+            ),
+            None => TimeRangeCopy::duplicate_after(&mut next, &s.selection)?,
+        };
+        w.save_structural_edit(&next, duration.max(end))?;
+        w.restored_region_selection = Some(copies.into_iter().collect());
+        self.remember_transport(&mut w);
+        Ok(())
     }
 
     fn move_selected_regions(&mut self, delta: f64, shift: isize) {
@@ -3064,7 +3175,11 @@ impl<'s, 'media> App<'s, 'media> {
                 let delta = studio.drag_seconds;
                 let shift = studio.drag_tracks;
                 studio.preview_move(0.);
-                self.move_selected_regions(delta, shift);
+                if self.config.studio.duplicate_drag {
+                    self.region_save_error = self.duplicate_selected(delta, shift).err();
+                } else {
+                    self.move_selected_regions(delta, shift);
+                }
             }
             self.needs_redraw = true;
         }
@@ -3242,6 +3357,46 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(())
     }
 
+    pub(crate) fn take_edit_surface(&mut self) -> Option<EditSurface> {
+        let presenter = self.presenter.take()?;
+        let motion = Motion::new(self.intent(), Timing::DEFAULT, Instant::now());
+        Some(EditSurface {
+            presenter,
+            #[cfg(any(target_os = "macos", windows))]
+            menu: self.native_menu.take(),
+            agent: std::mem::take(&mut self.agent),
+            frame: self.current.take(),
+            thumbnails: std::mem::take(&mut self.config.studio.thumbnails),
+            studio_open: self.studio_open,
+            motion: std::mem::replace(&mut self.motion, motion),
+        })
+    }
+
+    pub(crate) fn restore_edit_surface(
+        &mut self,
+        window: Rc<Window>,
+        surface: EditSurface,
+    ) -> crate::PlayerResult<()> {
+        let mut presenter = surface.presenter;
+        presenter.refresh_document(&self.config);
+        self.presenter = Some(presenter);
+        self.window = Some(window);
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.native_menu = surface.menu;
+        }
+        self.current = surface.frame;
+        if self.config.studio.thumbnails.len() == surface.thumbnails.len() {
+            self.config.studio.thumbnails = surface.thumbnails;
+        }
+        self.studio_open = surface.studio_open;
+        self.motion = surface.motion;
+        self.agent = surface.agent;
+        self.resume_agent_view();
+        self.needs_redraw = true;
+        Ok(())
+    }
+
     pub(crate) fn attach_window(&mut self, window: Rc<Window>) -> crate::PlayerResult<()> {
         window.set_title(self.config.title);
         #[cfg(any(target_os = "macos", windows))]
@@ -3305,6 +3460,37 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             PlayerEvent::AgentWake => {}
             #[cfg(any(target_os = "macos", windows))]
             PlayerEvent::NativeMenu(id) => {
+                #[cfg(target_os = "macos")]
+                if matches!(id.0.as_str(), "edit-copy" | "edit-paste") {
+                    let copy = id.0 == "edit-copy";
+                    let app = objc2_app_kit::NSApplication::sharedApplication(
+                        objc2::MainThreadMarker::new().unwrap(),
+                    );
+                    let selector = if copy {
+                        objc2::sel!(copy:)
+                    } else {
+                        objc2::sel!(paste:)
+                    };
+                    // Give the focused WebKit or native text responder its normal Edit action.
+                    if !unsafe { app.sendAction_to_from(selector, None, None) }
+                        && self.studio_open
+                        && !self.media_focused
+                        && self.config.studio.workspace.is_some()
+                        && self.config.studio.metadata_input.is_none()
+                        && self.config.studio.property_input.is_none()
+                        && self.config.studio.gain_input.is_none()
+                        && self.config.studio.grid_edit.is_none()
+                    {
+                        self.region_save_error = if copy {
+                            self.copy_selected_regions()
+                        } else {
+                            self.paste_at_playhead()
+                        }
+                        .err();
+                        self.needs_redraw = true;
+                    }
+                    return;
+                }
                 if let Some(c) = self.native_menu.as_mut().and_then(|m| m.view_action(&id)) {
                     self.toolbar_action(c);
                 } else if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {

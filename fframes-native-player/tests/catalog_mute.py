@@ -151,6 +151,25 @@ def run(exe, root):
         assert {r["id"]:r.get("mix",{}).get("muted",False) for r in restored} == dict.fromkeys(ids,False)
         print("Plan and Edit read the same six-hit edit, UI state, and scoped library records. Read-only turns left the song untouched. Edit muted one kick and one undo restored all six.")
 
+        # Remove two placements through the advertised Edit tool and undo the whole turn.
+        before_delete = json.loads(project.read_bytes())
+        sample_bytes = (song/"Samples/kick.wav").read_bytes()
+        call("send-agent-message","Delete the selected regions")
+        session_id = None
+        deleted = until(completed)
+        session_id = until(restored_session)
+        after_delete = json.loads(project.read_bytes())
+        assert deleted["affected"] == ["hit","untouched"]
+        assert [r["id"] for r in after_delete["arrangement"]["tracks"][0]["regions"]] == ids[2:]
+        assert after_delete["assets"] == before_delete["assets"]
+        assert (song/"Samples/kick.wav").read_bytes() == sample_bytes
+        call("undo-agent-turn",deleted["id"])
+        session_id = None
+        session_id = until(restored_session)
+        assert json.loads(project.read_bytes())["arrangement"] == before_delete["arrangement"]
+        call("select-regions","hit","untouched")
+        print("Agent deletion preserved project media and one Undo restored both placements.")
+
         # A second pass on a copy of the restored arrangement. Make the deliberately
         # offline fixture asset available so the ordinary export command can render.
         shutil.copy(song/"Samples/kick.wav", song/"Samples/missing.wav")

@@ -758,6 +758,20 @@ note = "Stage selection of whole overlapping regions."
 edit = { tool = "select_regions_in_cycle", args = {} }
 
 [[command]]
+name = "delete-selected-regions"
+domain = "regions"
+disposition = "Available"
+note = "Delete region placements in one undo step. Project assets remain available. Any locked track in the selection rejects the whole action."
+edit = { tool = "delete_selected_regions", args = { regions = ["hit", "h3"] } }
+
+[[command]]
+name = "duplicate-selected-regions"
+domain = "regions"
+disposition = "Available"
+note = "Duplicate whole selected regions immediately after the group, preserving tracks and spacing. Select the copies. One undo step."
+edit = { tool = "duplicate_selected_regions", args = { regions = ["hit"] } }
+
+[[command]]
 name = "copy-selected-regions"
 domain = "regions"
 disposition = "Available"
@@ -855,8 +869,8 @@ edit = { tool = "select_regions", args = { regions = ["hit"] } }
 name = "move-regions"
 domain = "regions"
 disposition = "Available"
-note = "Move a group by selected anchor and signed row offset with native bounds, locks and optional snap."
-edit = { tool = "move_regions", args = { regions = ["hit", "h3"], anchor = "hit", seconds = 1.5, track_shift = 1 } }
+note = "Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. Set copy to duplicate the group."
+edit = { tool = "move_regions", args = { regions = ["hit", "h3"], anchor = "hit", seconds = 1.5, track_shift = 1, copy = true } }
 
 [[command]]
 name = "list-regions"

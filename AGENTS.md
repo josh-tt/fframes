@@ -25,6 +25,8 @@ When adding, renaming or removing a native session command, or changing its Agen
 
 See the [native-player documentation index](fframes-native-player/README.md) for current feature guides and design plans.
 
+List new Arrange editing actions by name in the visible Arrange action list, including actions that also have a shortcut or drag gesture.
+
 Ship each new or changed arrangement, transport, or view control with its UI, AI readback, and direct live session command. An agent must be able to inspect the current value or selection, apply the same action to the running preview, and read back the result without simulating clicks or reopening the project.
 
 Use the same validation, track locks, playback updates, persistence, and undo behavior as the UI. Expose the command through `session --help` and document it in [the native timeline guide](fframes-native-player/TIMELINE.md).
@@ -34,6 +36,8 @@ Before calling a control complete, exercise it in the UI and through the live se
 During pre-release development, replace renamed live commands and arguments outright. Update callers, help, tests, and documentation together. Do not add compatibility aliases unless the user requests them.
 
 For Agent sidebar UI, consult the official shadcn Base demo before implementing a pattern. Reuse the shared Rhea components in `ui-lab` and add custom interactions only where the editor needs them.
+
+After player changes, keep the latest successfully built player open on the current test project copy for the user. When a rebuild replaces the running binary, reopen the updated build and verify the project through the live session. Keep temporary automated test windows separate.
 
 ## Native preview input across platforms
 

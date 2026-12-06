@@ -194,7 +194,23 @@ impl App<'_, '_> {
                 }
             }
         }
+        let requested = w.as_ref().map(|ws| {
+            let mut ws = ws.lock().unwrap();
+            (
+                ws.restored_track_selection.take(),
+                ws.restored_region_selection.take(),
+            )
+        });
         s.workspace = w;
+        // A structural edit can request new copies to be selected after the old view resumes.
+        if let Some((track, regions)) = requested {
+            if let Some(id) = track {
+                let _ = self.select_track_by_id_with_regions(&id);
+            }
+            if let Some(ids) = regions {
+                self.config.studio.set_region_selection(ids);
+            }
+        }
         if let Some((t, playing)) = seek {
             self.seek_seconds(t, playing);
         }

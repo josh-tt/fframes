@@ -48,6 +48,11 @@ async function main() {
       assert(["running","cancelling"].includes(v.status),JSON.stringify(v));await wait(30);}
     throw Error("Job timed out");
   }
+  if(input.request==="Delete the selected regions") {
+    assert.equal(mode,"edit");
+    assert.deepEqual((await get("delete_selected_regions",{})).removed_region_ids,["hit","untouched"]);
+    say("Removed both placements.");return;
+  }
   if(input.request==="Preview offline plug-ins") {
     const {effect,instrument}=JSON.parse(fs.readFileSync(path.join(root,"plugins.json")));
     const render=async request=>{

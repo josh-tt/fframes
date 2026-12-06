@@ -84,6 +84,7 @@ pub(crate) struct Studio {
     inspector_rows: std::cell::OnceCell<Vec<crate::region_inspector::Row>>,
     pub gain_input: Option<String>,
     pub marquee: Option<RegionMarquee>,
+    pub duplicate_drag: bool,
     pub drag_seconds: f64,
     pub drag_tracks: isize,
     pub(crate) editable_arrangement: bool,
@@ -102,7 +103,7 @@ pub(crate) struct Studio {
     pub video_aspect: f32,
     views: Vec<LaneView>,
     pub state: TimelineViewState,
-    thumbnails: Vec<Option<Image>>,
+    pub(crate) thumbnails: Vec<Option<Image>>,
     /// When each thumbnail arrived, so it can fade in instead of popping.
     thumbnail_arrivals: Vec<Option<Instant>>,
     pub(crate) timeline_revision: u64,
@@ -364,6 +365,7 @@ impl Studio {
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
+            duplicate_drag: false,
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
@@ -1250,6 +1252,16 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             156.,
         ),
         (Control::CopySelectedRegions, "Copy Selected Regions", 150.),
+        (
+            Control::DuplicateSelectedRegions,
+            "Duplicate Selected Regions",
+            176.,
+        ),
+        (
+            Control::DeleteSelectedRegions,
+            "Delete Selected Regions",
+            164.,
+        ),
         (Control::Zoom(NarrowerRegions), "Time −", 60.),
         (Control::Zoom(WiderRegions), "Time +", 60.),
         (Control::Zoom(ShorterRows), "Rows −", 60.),
@@ -2513,7 +2525,15 @@ impl StudioLayout {
             {
                 Disabled
             }
+            Control::DuplicateSelectedRegions | Control::DeleteSelectedRegions
+                if !model.editable_arrangement
+                    || model.arrangement.selection_locked(&model.selection, 0) =>
+            {
+                Disabled
+            }
             Control::CopySelectedRegions
+            | Control::DuplicateSelectedRegions
+            | Control::DeleteSelectedRegions
                 if model.workspace.is_none() || model.selection.is_empty() =>
             {
                 Disabled
@@ -4152,7 +4172,14 @@ impl StudioLayout {
             } else {
                 None
             };
-            for clip in lane
+            let originals = lane
+                .clips
+                .iter()
+                .filter(|c| {
+                    model.duplicate_drag && (shifted || model.drag_seconds != 0.) && is_selected(c)
+                })
+                .map(|c| (c, false));
+            let moving = lane
                 .clips
                 .iter()
                 .filter(|c| !shifted || !is_selected(c))
@@ -4162,11 +4189,8 @@ impl StudioLayout {
                         .flat_map(|l| &l.clips)
                         .filter(|c| is_selected(c)),
                 )
-            {
-                let selected = clip
-                    .region
-                    .as_ref()
-                    .is_some_and(|r| model.selection.contains(&r.id));
+                .map(|c| (c, is_selected(c)));
+            for (clip, selected) in originals.chain(moving) {
                 let shift = if selected { model.drag_seconds } else { 0. };
                 let bounds = self.clip_bounds(clip, model, shift);
                 let r = Rect::from_ltrb(bounds.start, top, bounds.end, top + height - 3.);
@@ -4428,6 +4452,7 @@ mod tests {
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
+            duplicate_drag: false,
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
