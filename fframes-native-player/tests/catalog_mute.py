@@ -379,7 +379,7 @@ def run(exe, root):
                 no_device = "audio disabled (no audio output device)" in player_log.read_text(errors="replace")
                 if not (os.name == "nt" and no_device
                         and call("get-project")["audio_unfilled_frames"] is None
-                        and message == 'Error: "Audio unavailable"'):
+                        and message == 'Error: Custom { kind: Other, error: "Audio unavailable" }'):
                     raise RuntimeError(f"Preview audition failed: {message}") from err
                 assert call("get-audio-processing", previews[1]).get("last_audition_output") is None
                 print("Windows has no output device. Audition explicitly reported Audio unavailable.")
