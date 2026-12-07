@@ -60,6 +60,8 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>(),
         [
+            "analyze_mix",
+            "analyze_rhythm_grid",
             "get_song",
             "list_regions",
             "search_regions_by_sample_name",

@@ -82,6 +82,39 @@ impl MediaDraft {
             self.pool_view(&w, track, true),
         )
     }
+    pub(crate) fn measure(
+        &self,
+        song: &SampleArrangement,
+        duration: f64,
+        cycle: Option<std::ops::Range<f64>>,
+        name: &str,
+        a: &Value,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        let snap = super::measurements::Snapshot {
+            song: song.clone(),
+            duration,
+            cycle,
+            bank: w.song()?.media.clone(),
+            staged: Default::default(),
+        };
+        for (_, asset, data) in &self.staged {
+            snap.staged.insert(asset.name.clone(), data.clone())
+        }
+        if name == "analyze_mix" {
+            drop(w);
+            return snap.mix(a.clone(), stop);
+        }
+        let q: super::rhythm::Grid =
+            serde_json::from_value(a.clone()).map_err(|e| e.to_string())?;
+        if let Some(source) = &q.source {
+            self.check_scope(q.track_id.as_deref(), source)?
+        }
+        let input = super::rhythm::Input::prepare(q, &w, &self.doc, &self.catalog)?;
+        drop(w);
+        input.run(&snap, stop)
+    }
     pub fn asset_names(&self) -> std::collections::HashMap<&str, &str> {
         self.doc
             .assets
@@ -721,4 +754,122 @@ mod tests {
         w.replay(true).unwrap();
         assert_eq!(json!(w.song().unwrap().doc), after);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn draft_analysis_and_atomic_roll() {
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let pack = root.join("pack");
+    fs::create_dir(&pack).unwrap();
+    let x = (0..44100)
+        .map(|i| {
+            if i < 3800 {
+                0.4 * (i as f32 * 0.08).sin()
+            } else {
+                0.
+            }
+        })
+        .collect::<Vec<_>>();
+    fs::write(
+        pack.join("snare.wav"),
+        fframes::encode_wav(&x, &x, 44100, false),
+    )
+    .unwrap();
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    let lib = w.register_library(&pack).unwrap();
+    w.set_pool(
+        None,
+        Some(vec![Source {
+            library: lib.clone(),
+            path: String::new(),
+        }]),
+    )
+    .unwrap();
+    w.begin_generation();
+    let song = w.song().unwrap().doc.arrangement.clone();
+    let track = &song.tracks[0].id;
+    let before = json!(w.song().unwrap().doc);
+    let shared = Arc::new(Mutex::new(w));
+    let source = json!({"library":lib,"path":"snare.wav"});
+    let mut d = crate::agent::Draft::new(song.clone(), 32., true);
+    d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+    assert!(d.call("batch_edit_regions", &json!({})).is_err());
+    assert_eq!(
+        d.call("analyze_rhythm_grid", &json!({"source":source,"bpm":120}))
+            .unwrap()["total_steps"],
+        8
+    );
+    assert!(
+        d.call(
+            "analyze_rhythm_grid",
+            &json!({"source":{"library":lib,"path":"../snare.wav"},"bpm":120})
+        )
+        .is_err()
+    );
+    assert!(d.call("analyze_mix", &json!({"end_seconds":2})).unwrap()["integrated_lufs"].is_null());
+    d.plan = false;
+    let asset = d
+        .call("import_library_sample", &json!({"source":source}))
+        .unwrap()["asset_id"]
+        .clone();
+    let edits=(0..16).map(|i|json!({"asset_id":asset,"track_id":track,"start_quarters":i as f64/4.,"duration_seconds":0.125,"gain_db":i-18,"pan":if i%2==0{-0.25}else{0.25},"effects":[{"highpass":{"hz":100+i,"q":0.707}}]})).collect::<Vec<_>>();
+    let batch = json!({"batch_id":"snare","edits":edits});
+    let mut bad = batch.clone();
+    bad["edits"][5]["pan"] = json!(3.);
+    assert!(
+        d.call("batch_edit_regions", &bad)
+            .unwrap_err()
+            .contains("edits[5]")
+    );
+    assert!(d.song.tracks[0].regions.is_empty());
+    assert!(d.changes(&song).is_err());
+    d.song.tracks[0].state.locked = true;
+    assert!(d.call("batch_edit_regions", &batch).is_err());
+    d.song.tracks[0].state.locked = false;
+    let ids = d.call("batch_edit_regions", &batch).unwrap()["region_ids"].clone();
+    assert_eq!(ids.as_array().unwrap().len(), 16);
+    let a = d.call("analyze_mix", &json!({"end_seconds":2})).unwrap();
+    let grid = d
+        .call("analyze_rhythm_grid", &json!({"region_id":ids[0]}))
+        .unwrap();
+    let changes = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| json!({"region_id":id,"gain_db":-30}))
+        .collect::<Vec<_>>();
+    d.call(
+        "batch_edit_regions",
+        &json!({"batch_id":"adjust","edits":changes}),
+    )
+    .unwrap();
+    let b = d.call("analyze_mix", &json!({"end_seconds":2})).unwrap();
+    assert!(a["integrated_lufs"].as_f64().unwrap() > b["integrated_lufs"].as_f64().unwrap() + 10.);
+    let lower = d
+        .call("analyze_rhythm_grid", &json!({"region_id":ids[0]}))
+        .unwrap();
+    assert!(grid["rms_dbfs"][0].as_f64().unwrap() > lower["rms_dbfs"][0].as_f64().unwrap() + 11.);
+    assert!(d.changes(&song).is_ok());
+    let mut w = shared.lock().unwrap();
+    assert_eq!(json!(w.song().unwrap().doc), before);
+    let n = w.undo.len();
+    d.media
+        .as_mut()
+        .unwrap()
+        .commit(&mut w, &d.song, d.duration)
+        .unwrap();
+    assert_eq!(w.undo.len(), n + 1);
+    let after = json!(w.song().unwrap().doc);
+    w.replay(false).unwrap();
+    assert_eq!(json!(w.song().unwrap().doc), before);
+    w.replay(true).unwrap();
+    assert_eq!(
+        json!(document::Loaded::open(&root.join("Song")).unwrap().doc),
+        after
+    );
 }

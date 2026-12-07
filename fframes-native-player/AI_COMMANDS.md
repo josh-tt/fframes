@@ -242,6 +242,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-inspection [SOURCE] [--region ID] [--slice N] [--slice-set JSON]` | Open the source, region or named detector hit. No arguments closes it. Read through get-library-browser. |
 | `set-library-inspection-detail [REQUEST_JSON]` | Request a curve page, range measurement or alternate slice set for the inspected file. No argument cancels. |
 | `audition-library-inspection BOOL` | Play the exact inspected interval or stop independent audition. |
+| `analyze-mix [REQUEST]` | Measure the live mix. Optional JSON scope, or status, show and cancel. |
+| `analyze-rhythm-grid REQUEST` | Measure a library source, project asset or region using a JSON request, or status, show and cancel. |
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Plan and Edit report the effective assignment, inheritance, empty state, local approval, and each included folder’s status (`online`, `library_offline`, `folder_unavailable` or `unknown_library`). |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | For a guided repair, inspect the effective pool first and agree on the target and replacement folders. An explicit track replacement leaves the song pool alone. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
@@ -365,3 +367,11 @@ Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an
 
 
 Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.
+
+## Draft analysis and batch edits
+
+Plan and Edit can call `analyze_mix` against the current draft, including staged media. Omit arguments for the whole song. Supply one of `cycle:true`, `section_id` or a range in `start_seconds` and `end_seconds`. Optional `track_ids` restrict audible tracks before the master. Reports include post-limiter level measurements and section comparisons, stereo correlation, and relative band powers with Hz edges. Undefined measurements are null. Silence ranges and section times use song seconds. Analyze at most 30 minutes per request.
+
+`analyze_rhythm_grid` takes one of `source: {library, path}` with the same optional track scope as search, `asset_id`, or `region_id`. File grids use `bpm` or available tempo metadata and optional `origin_seconds`. Edited regions follow the song grid. Set `subdivision` to 4, 8, 16 (default) or 32. Pass `bands:true` for per-step levels. Continue using `offset` from `next_offset`. The library stores 10 ms energy profiles separately from authored tags and descriptor summaries. Background backfill leaves existing measurements intact. A pending profile can be measured immediately. The live equivalents accept JSON requests or status, show and cancel as documented in TIMELINE.md.
+
+Edit alone offers `batch_edit_regions`. Give a batch_id and 1–4096 edits. Create with track_id, asset_id and start_seconds or zero-based start_quarters. Update with region_id. Optional duration_seconds, offset, gain_db, rate, pan, reverse, muted, fade_in, fade_out, fade_curve and effects vary per row. An explicit effects array replaces the chain in order, e.g. `[{"highpass":{"hz":120,"q":0.707}}]`. Omitted fields are preserved. Errors identify zero-based entries. Retry the complete corrected batch with the same batch_id. All edits share the turn's undo.

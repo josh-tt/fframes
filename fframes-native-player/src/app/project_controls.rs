@@ -381,6 +381,8 @@ impl App<'_, '_> {
                     | InspectAudioPlugin { .. }
                     | GetPluginClip { .. }
                     | GetLibraryAnalysisCapabilities
+                    | AnalyzeMix { .. }
+                    | AnalyzeRhythmGrid { .. }
                     | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
                     | GetLibraryBrowser
@@ -483,6 +485,47 @@ impl App<'_, '_> {
         let mut created_tracks = Vec::new();
         use crate::projects::library::{Source, parse};
         match cmd {
+            AnalyzeMix { .. } | AnalyzeRhythmGrid { .. } => {
+                use crate::projects::{measurements::Snapshot, rhythm::Input};
+                let s = &mut self.config.studio;
+                let (kind, request) = match cmd {
+                    AnalyzeMix { request } => ("mix", request.unwrap_or("{}".into())),
+                    AnalyzeRhythmGrid { request } => ("rhythm", request),
+                    _ => unreachable!(),
+                };
+                if request == "status" || request == "cancel" || request == "show" {
+                    if s.report.state["kind"] != kind {
+                        return Err("No matching analysis".into());
+                    }
+                    if request == "cancel" {
+                        s.report.cancel()
+                    } else if request == "show" && s.report.state["status"] != "cancelled" {
+                        s.report.show = true
+                    }
+                    self.needs_redraw = true;
+                    return Ok(s.report.state.clone());
+                }
+                let args = serde_json::from_str(&request)
+                    .map_err(|e| format!("Invalid analysis request: {e}"))?;
+                let loaded = w.song()?;
+                let snap = Snapshot {
+                    song: s.arrangement.clone(),
+                    bank: loaded.media.clone(),
+                    duration: s.duration_seconds(),
+                    cycle: s.cycle_range.clone(),
+                    staged: Default::default(),
+                };
+                if kind == "mix" {
+                    return s.report.start(kind, move |stop| snap.mix(args, stop));
+                }
+                let input = Input::prepare(
+                    serde_json::from_value(args).map_err(|e| e.to_string())?,
+                    &w,
+                    &loaded.doc,
+                    &w.catalog,
+                )?;
+                return s.report.start(kind, move |stop| input.run(&snap, stop));
+            }
             RollRegions {
                 track,
                 entire_track,
@@ -1438,6 +1481,84 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            Measure("cancel") => {
+                self.config.studio.report.cancel();
+                self.needs_redraw = true;
+                return;
+            }
+            Measure(_) | RhythmFile(_) => {
+                let s = &self.config.studio;
+                let command = (|| -> Result<C, String> {
+                    let w = host.lock().unwrap();
+                    let mut q = match a {
+                        Measure("song") => json!({}),
+                        Measure("selected") => {
+                            let ids = s.selected_track_ids();
+                            if ids.is_empty() {
+                                return Err("Select tracks first".into());
+                            }
+                            json!({"track_ids":ids})
+                        }
+                        Measure("section") => {
+                            json!({"section_id":s.selected_section.as_ref().ok_or("Select a section first")?})
+                        }
+                        Measure("cycle") => json!({"cycle":true}),
+                        Measure("range") => {
+                            let span = s.selected_region_cycle().ok_or("Select regions first")?;
+                            json!({"start_seconds":span.start,"end_seconds":span.end})
+                        }
+                        Measure("region") => {
+                            if s.selection.len() != 1 {
+                                return Err("Select one region".into());
+                            }
+                            json!({"region_id":s.selection.first()})
+                        }
+                        Measure("asset") => {
+                            let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
+                            let asset = w
+                                .song()?
+                                .doc
+                                .assets
+                                .iter()
+                                .find(|a| Some(&a.name) == key)
+                                .ok_or("Select project audio")?;
+                            json!({"asset_id":asset.id})
+                        }
+                        RhythmFile(i) => {
+                            json!({"source":w.browser.as_ref().and_then(|b|b.entries.get(i)).ok_or("Select a library sample")?.source})
+                        }
+                        _ => unreachable!(),
+                    };
+                    if q.get("asset_id").is_some()
+                        || q.get("source").is_some()
+                        || q.get("region_id").is_some()
+                    {
+                        if let Some(m) = s.arrangement.music {
+                            q["bpm"] = json!(m.bpm)
+                        }
+                        Ok(C::AnalyzeRhythmGrid {
+                            request: q.to_string(),
+                        })
+                    } else {
+                        Ok(C::AnalyzeMix {
+                            request: Some(q.to_string()),
+                        })
+                    }
+                })();
+                match command.and_then(|c| self.project_command(c)) {
+                    Ok(_) => {
+                        self.config.studio.report.show = true;
+                        self.needs_redraw = true
+                    }
+                    Err(e) => {
+                        rfd::MessageDialog::new()
+                            .set_title("Analysis")
+                            .set_description(e)
+                            .show();
+                    }
+                }
+                return;
+            }
             RegionStage => Some(C::SetSampleEditorView {
                 enabled: true,
                 asset: None,

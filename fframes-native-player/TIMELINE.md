@@ -405,3 +405,11 @@ Use `select-tracks kick hat`, `set-track-state --selected --solo true` and `move
 Press **M**, **S** or the padlock in an Arrange track header and drag vertically. Every crossed track takes the first button’s new state, even if you reverse direction. Release to apply the change to playback and save one undo step. Escape or loss of focus cancels the preview. Track and region selection stay intact.
 
 Use `set-track-state --track-ids kick,snare --muted true` for the same batch operation. Edit chat accepts `set_track_state` with `track_ids` or a single `track_id`. Read the resulting track flags with `get-session-state`.
+
+## Mix Analysis and Rhythm Grid
+
+Arrange → Analyze Mix… measures a read-only snapshot through the master bus. The Arrange menu also measures the marked cycle, selected section, selected tracks or time spanned by the selected regions. Selected tracks still obey mute and solo. Close or Escape dismisses the report. Cancel stops an active measurement. Neither measurement seeks or writes to the song.
+
+Select one region and choose Rhythm Grid… to inspect the edited sound before the track mixer, aligned to the song grid. The same action in Libraries and Project Media measures the original audio. The UI uses sixteenths at song tempo. Each block shows relative RMS strength, a dot means silence, and active steps are within 20 dB of the loudest step. The panel previews up to 128 steps. Chat and the session can page through longer material.
+
+Use `session analyze-mix` with optional JSON such as `'{"start_seconds":192,"end_seconds":200}'`, `'{"cycle":true}'`, `'{"section_id":"intro"}'` or `'{"track_ids":["kick"]}'`. Use `session analyze-rhythm-grid '{"asset_id":"asset","bpm":120,"subdivision":16,"bands":true}'`. Replace the JSON argument with `status` to poll, `show` to display the last matching report or `cancel` to stop. Only one window report runs at a time. Session state includes audio_report visibility and status.

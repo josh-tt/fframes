@@ -9,6 +9,16 @@ use std::path::Path;
 pub(super) const VERSION: i32 = 4;
 pub(super) fn measure(path: &Path) -> Result<Value, String> {
     // Fixed rate makes the analysis window and pitch range comparable across files.
+    measure_inner(path, false).map(|v| v.0)
+}
+pub(super) fn measure_profile(path: &Path) -> Result<(Value, super::rhythm::Profile), String> {
+    let (value, p) = measure_inner(path, true)?;
+    Ok((value, p.unwrap()))
+}
+fn measure_inner(
+    path: &Path,
+    collect: bool,
+) -> Result<(Value, Option<super::rhythm::Profile>), String> {
     let a =
         fframes::media::PreloadedAudioData::decode_raw_file_stereo(Some(44100), &path.to_owned())
             .map_err(|e| format!("{e:?}"))?;
@@ -32,7 +42,11 @@ pub(super) fn measure(path: &Path) -> Result<Value, String> {
         }
     }
     let mut dsp = Descriptors::new(sr)?;
-    let mut families = dsp.summarize(&samples)?;
+    let mut profile = collect.then(|| super::rhythm::Profile::new(&samples));
+    let mut families = dsp.describe(&samples, profile.as_mut())?;
+    if let Some(p) = profile.as_mut() {
+        p.finish()
+    }
     families["timing"]["onset_count"] = json!(starts.len());
     families["timing"]["onset_seconds"] =
         json!(starts.iter().map(|i| *i as f64 / sr).collect::<Vec<_>>());
@@ -41,9 +55,10 @@ pub(super) fn measure(path: &Path) -> Result<Value, String> {
         let end = starts.get(index + 1).copied().unwrap_or(samples.len());
         slices.push(json!({"index":index,"start_seconds":start as f64/sr,"end_seconds":end as f64/sr,"families":dsp.summarize(&samples[start..end])?}));
     }
-    Ok(
+    Ok((
         json!({"analysis_sample_rate_hz":sr,"window_samples":N,"hop_samples":H,"channels":"mono downmix","families":families,"slices":slices}),
-    )
+        profile,
+    ))
 }
 const N: usize = 1024;
 const H: usize = 256;
@@ -75,6 +90,13 @@ impl Descriptors {
         })
     }
     pub(super) fn summarize(&mut self, samples: &[f32]) -> Result<Value, String> {
+        self.describe(samples, None)
+    }
+    fn describe(
+        &mut self,
+        samples: &[f32],
+        mut profile: Option<&mut super::rhythm::Profile>,
+    ) -> Result<Value, String> {
         let sr = self.sr;
         self.loud.reset();
         let mut mel_sum = [0.; B];
@@ -103,6 +125,9 @@ impl Descriptors {
             // so the read-only slice passed through the binding stays read-only.
             for bin in &mut mag {
                 *bin *= *bin;
+            }
+            if let Some(p) = profile.as_deref_mut() {
+                p.spectrum(start, &mag)
             }
             let bands = self.mel.process_frame(&mag, false, false, false);
             for (sum, v) in mel_sum.iter_mut().zip(bands) {

@@ -244,9 +244,10 @@ fn category(tool: &str) -> &'static str {
         | "list_library_folders"
         | "list_project_assets" => "search",
         "import_library_sample" => "import",
-        "place_sample_regions" => "placement",
+        "place_sample_regions" | "batch_edit_regions" => "placement",
         _ if tool.contains("metadata")
             || tool.contains("analysis")
+            || tool.starts_with("analyze_")
             || tool.starts_with("inspect_") =>
         {
             "inspection"
@@ -258,7 +259,7 @@ fn category(tool: &str) -> &'static str {
 fn items<'a>(c: &Call, v: &'a Value) -> &'a [Value] {
     let rows = match c.tool.as_str() {
         "search_library_samples" | "get_library_matches" => v["results"].as_array(),
-        "place_sample_regions" => v["region_ids"].as_array(),
+        "place_sample_regions" | "batch_edit_regions" => v["region_ids"].as_array(),
         _ => v.as_array(),
     };
     rows.filter(|r| !r.is_empty())

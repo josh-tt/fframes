@@ -543,3 +543,19 @@ fn trim_preserves_source_at_opposite_edge() {
     trim(&mut r, true, -0.25);
     assert_eq!((r.start, r.duration, r.mix.offset), (1., 1.75, 1.));
 }
+
+/// Validate native effect values against the same bounds as an Inspector edit.
+pub(crate) fn replace_effects(
+    r: &mut SampleRegion,
+    fx: Vec<Effect>,
+    seconds: f64,
+) -> Result<(), String> {
+    r.mix.effects = fx;
+    for i in 0..r.mix.effects.len() {
+        for &label in effect_info(&r.mix.effects[i]).1 {
+            let v = *effect_param(&mut r.mix.effects[i], label).ok_or("Unknown effect field")?;
+            Property::EffectParam(i, label).apply(r, &v.to_string(), "", seconds)?;
+        }
+    }
+    Ok(())
+}

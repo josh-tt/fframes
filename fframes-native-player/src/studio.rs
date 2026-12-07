@@ -60,6 +60,7 @@ pub(crate) struct Studio {
     pub workspace: Option<crate::projects::Shared>,
     pub file_menu: bool,
     pub roll_menu: Option<usize>,
+    pub report: crate::projects::measurements::Job,
     pub roll_in_progress: Option<(String, Instant)>,
     pub dice_hover: Option<usize>,
     pub history: EditHistory,
@@ -354,6 +355,7 @@ impl Studio {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            report: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
             project_media,
@@ -1418,6 +1420,16 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::TrimEdge(true), "Trim Start…", 88.),
         (Control::TrimEdge(false), "Trim End…", 82.),
         (Control::MoveTrack, "Move Track…", 95.),
+        (
+            Control::ProjectAction(crate::projects::MenuAction::Measure("song")),
+            "Analyze Mix…",
+            98.,
+        ),
+        (
+            Control::ProjectAction(crate::projects::MenuAction::Measure("region")),
+            "Rhythm Grid…",
+            104.,
+        ),
         (
             Control::SelectedTrackFlag(crate::controls::TrackButton::Mute),
             "Mute Selected Tracks",
@@ -2718,6 +2730,12 @@ impl StudioLayout {
             {
                 Disabled
             }
+            Control::ProjectAction(crate::projects::MenuAction::Measure(kind))
+                if model.workspace.is_none()
+                    || (kind == "region" && model.selection.len() != 1) =>
+            {
+                Disabled
+            }
             Control::MoveTrack
                 if model.workspace.is_none()
                     || !model.editable_arrangement
@@ -3073,7 +3091,26 @@ impl StudioLayout {
         ids
     }
 
+    fn report_panel(&self, model: &Studio) -> Rect {
+        let width = self.stage.right.min(self.timeline.right).max(180.);
+        let w = (width - 20.).min(460.);
+        let (_, body) = crate::projects::measurements::display(&model.report.state);
+        let h = (body.lines().count() as f32 * 19. + 60.).min(self.timeline.bottom - 24.);
+        Rect::from_xywh((width - w) / 2., 12., w, h)
+    }
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
+        if model.report.show {
+            let panel = self.report_panel(model);
+            if panel.contains(point) {
+                return Some(
+                    if point.y < panel.top + 40. && point.x > panel.right - 80. {
+                        Control::ProjectAction(crate::projects::MenuAction::Measure("cancel"))
+                    } else {
+                        Control::Bar
+                    },
+                );
+            }
+        }
         if let Some(control) = self.project_hit(point, model) {
             return Some(control);
         }
@@ -3493,6 +3530,38 @@ impl StudioLayout {
             canvas.draw_rect(rect, &border);
         }
         self.draw_project_menu(&ui, model, state.hovered);
+        if model.report.show {
+            let panel = self.report_panel(model);
+            let (title, body) = crate::projects::measurements::display(&model.report.state);
+            ui.round(panel, LINE, 10.);
+            ui.round(panel.with_inset((1., 1.)), SURFACE, 9.);
+            ui.text(title, panel.left + 14., panel.top + 25., 14., TEXT, true);
+            ui.text(
+                if model.report.busy() {
+                    "Cancel"
+                } else {
+                    "Close"
+                },
+                panel.right - 61.,
+                panel.top + 25.,
+                12.,
+                TEXT,
+                true,
+            );
+            canvas.save();
+            canvas.clip_rect(panel.with_inset((14., 6.)), None, false);
+            for (i, line) in body.lines().enumerate() {
+                ui.text(
+                    line,
+                    panel.left + 14.,
+                    panel.top + 50. + 19. * i as f32,
+                    13.,
+                    QUIET,
+                    false,
+                )
+            }
+            canvas.restore();
+        }
     }
 
     pub fn thumbnail_tier(&self, studio: &Studio, scale: f32) -> u8 {
@@ -4695,6 +4764,7 @@ mod tests {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            report: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
             project_media: Default::default(),

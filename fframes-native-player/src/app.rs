@@ -678,6 +678,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
+        self.needs_redraw |= self.config.studio.report.poll();
         self.finish_ready_roll();
         self.needs_redraw |= self.config.studio.sample_stage.poll();
         if self
@@ -845,6 +846,11 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        if self.config.studio.report.show && event.logical_key == Key::Named(NamedKey::Escape) {
+            self.config.studio.report.cancel();
+            self.needs_redraw = true;
+            return;
+        }
         if self.config.studio.roll_menu.is_some()
             && matches!(event.logical_key.as_ref(), Key::Named(NamedKey::Escape))
         {
@@ -4052,6 +4058,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         let now = Instant::now();
         let next_motion_frame = if self.is_animating(now)
             || self.pending_roll.is_some()
+            || self.config.studio.report.busy()
             || self.config.studio.sample_stage.pending()
         {
             Some(now + MOTION_FRAME)

@@ -307,6 +307,14 @@ pub enum SessionCommand {
         #[arg(long)]
         result: Option<usize>,
     },
+    /// Start a mix report with an optional JSON scope, or show, poll or cancel the active report.
+    AnalyzeMix {
+        request: Option<String>,
+    },
+    /// Start rhythm analysis with a JSON source and tempo, or show, poll or cancel the active report.
+    AnalyzeRhythmGrid {
+        request: String,
+    },
     /// Read measured signal descriptors and onset times for one indexed file.
     GetLibrarySampleAnalysis {
         library: String,

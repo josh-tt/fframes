@@ -1144,3 +1144,23 @@ name = "set-plugin-interpolation"
 domain = "workspace"
 disposition = "Keep out"
 note = "The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin."
+
+[[command]]
+name = "analyze-mix"
+domain = "analysis"
+disposition = "Available"
+note = "Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly."
+both = { tool = "analyze_mix", args = { start_seconds = 0, end_seconds = 8 } }
+
+[[command]]
+name = "analyze-rhythm-grid"
+domain = "analysis"
+disposition = "Available"
+note = "Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop."
+both = { tool = "analyze_rhythm_grid", args = { asset_id = "asset", bpm = 120, subdivision = 16 } }
+
+[[provider_only]]
+name = "batch_edit_regions"
+domain = "regions"
+note = "Apply heterogeneous placements and Inspector edits atomically in one Edit draft."
+edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ track_id = "drums", asset_id = "snare", start_quarters = 0, gain_db = -12 }] } }

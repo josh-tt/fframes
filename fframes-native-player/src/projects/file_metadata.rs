@@ -119,11 +119,14 @@ enum Update {
     Rows(String, Vec<Row>),
     Failure(String, String),
     Done(String),
+    RhythmQueued(String),
+    RhythmDone(String),
 }
 #[derive(Debug)]
 pub(super) struct FileCache {
     analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
+    rhythm_pending: BTreeMap<String, usize>,
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     active_folder: Option<(String, String)>,
     jobs: Option<mpsc::Sender<Job>>,
@@ -152,6 +155,7 @@ impl FileCache {
             analysis_reader: None,
             active_folder: None,
             jobs_pending: 0,
+            rhythm_pending: Default::default(),
             running: Default::default(),
             jobs: None,
             stop: Default::default(),
@@ -171,6 +175,7 @@ impl FileCache {
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         if analysis {
             conn.execute_batch("CREATE TABLE IF NOT EXISTS file_note_lookup(library TEXT,path TEXT,stamp TEXT,version INTEGER,midi INTEGER,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS replace_file_note BEFORE INSERT ON records BEGIN DELETE FROM file_note_lookup WHERE library=NEW.library AND path=NEW.path; END; CREATE TRIGGER IF NOT EXISTS retire_file_note AFTER DELETE ON records BEGIN DELETE FROM file_note_lookup WHERE library=OLD.library AND path=OLD.path; END;").map_err(|e|e.to_string())?;
+            super::rhythm::init(&conn, true).map_err(|e| e.to_string())?;
             super::library_filters::init(&conn).map_err(|e| e.to_string())?;
             super::key_estimate::init(&conn).map_err(|e| e.to_string())?;
             super::matching::index::init(&conn).map_err(|e| e.to_string())?;
@@ -191,12 +196,52 @@ impl FileCache {
                 .into(),
             )
             .spawn(move || {
-                for (catalog, key, retry) in rx {
+                // Hydrate ordinary catalog rows first. Missing profiles only run in idle
+                // slots between scan jobs, one file at a time, and resume by stamp.
+                let mut backlog =
+                    std::collections::VecDeque::<(String, PathBuf, String, String)>::new();
+                loop {
+                    let job = if backlog.is_empty() {
+                        rx.recv().ok()
+                    } else {
+                        rx.try_recv().ok()
+                    };
+                    let Some((catalog, key, retry)) = job else {
+                        if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        let Some((lib, path, rel, sig)) = backlog.pop_front() else {
+                            break;
+                        };
+                        *current.lock().unwrap() = Some((lib.clone(), rel.clone()));
+                        if let Err(e) = super::rhythm::ensure(
+                            &conn,
+                            &lib,
+                            rel.as_bytes(),
+                            &sig,
+                            &path,
+                            &stopping,
+                        ) && !stopping.load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            eprintln!("Rhythm analysis {rel}: {e}")
+                        }
+                        *current.lock().unwrap() = None;
+                        let _ = tx.send(Update::RhythmDone(lib));
+                        continue;
+                    };
                     if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
                     if let Err(e) = process(
-                        &conn, &catalog, &key, retry, &tx, analysis, &current, &stopping,
+                        &conn,
+                        &catalog,
+                        &key,
+                        retry,
+                        &tx,
+                        analysis,
+                        &current,
+                        &stopping,
+                        &mut backlog,
                     ) && tx.send(Update::Failure(key.clone(), e)).is_err()
                     {
                         break;
@@ -219,6 +264,7 @@ impl FileCache {
             },
             active_folder: None,
             jobs_pending: 0,
+            rhythm_pending: Default::default(),
             running,
             jobs: Some(jobs),
             stop,
@@ -249,7 +295,7 @@ impl FileCache {
             .map(|(k, p)| (k.clone(), p.rsplit_once('/').map_or("", |v| v.0).to_owned()));
         let mut changed = self.active_folder != active;
         self.active_folder = active;
-        for update in self.updates.try_iter().take(16) {
+        for update in self.updates.try_iter().take(256) {
             changed = true;
             match update {
                 Update::Rows(k, rows) => {
@@ -269,6 +315,14 @@ impl FileCache {
                 }
                 Update::Failure(k, e) => {
                     self.errors.insert(k, e);
+                }
+                Update::RhythmQueued(k) => {
+                    self.jobs_pending += 1;
+                    *self.rhythm_pending.entry(k).or_default() += 1;
+                }
+                Update::RhythmDone(k) => {
+                    self.jobs_pending -= 1;
+                    *self.rhythm_pending.entry(k).or_default() -= 1;
                 }
                 Update::Done(k) => {
                     self.jobs_pending -= 1;
@@ -310,7 +364,7 @@ impl FileCache {
                 }
             }
         }
-        json!({"total":total,"ready":ready,"failed":failed,"pending":total-ready-failed,"stale":stale,"worker_error":self.errors.get(&l.id)})
+        json!({"rhythm_backfill_pending":self.rhythm_pending.get(&l.id).copied().unwrap_or(0),"total":total,"ready":ready,"failed":failed,"pending":total-ready-failed,"stale":stale,"worker_error":self.errors.get(&l.id)})
     }
     pub fn status(&self, l: &Library, p: &str) -> &'static str {
         if let Some(r) = self.get(l, p) {
@@ -379,6 +433,7 @@ fn process(
     analysis: bool,
     running: &std::sync::Mutex<Option<(String, String)>>,
     stopping: &std::sync::atomic::AtomicBool,
+    backlog: &mut std::collections::VecDeque<(String, PathBuf, String, String)>,
 ) -> Result<()> {
     let version = if analysis {
         super::file_analysis::VERSION
@@ -452,6 +507,7 @@ fn process(
                 continue;
             }
         }
+        let mut fresh = None;
         let mut record = if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
             r
         } else {
@@ -466,14 +522,17 @@ fn process(
                 Err("File changed or is unavailable. Refresh the library.".into())
             } else {
                 let v = if analysis {
-                    super::file_analysis::measure(&path).map(|data| Record {
-                        analysis: Some(data),
-                        stale_version: None,
-                        nearest_midi_note: None,
-                        filter_facts: Default::default(),
-                        audio_file_metadata: None,
-                        audio_file_properties: None,
-                        error: None,
+                    super::file_analysis::measure_profile(&path).map(|(data, profile)| {
+                        fresh = Some(profile);
+                        Record {
+                            analysis: Some(data),
+                            stale_version: None,
+                            nearest_midi_note: None,
+                            filter_facts: Default::default(),
+                            audio_file_metadata: None,
+                            audio_file_properties: None,
+                            error: None,
+                        }
                     })
                 } else {
                     Ok(Record::from_result(read_audio_file_metadata(&path)))
@@ -506,6 +565,15 @@ fn process(
             super::matching::index::store(conn, key, p, &sig, version, &data).map_err(err)?;
         }
         if analysis {
+            if record.error.is_none() && l.root.is_dir() {
+                if let Some(profile) = fresh {
+                    super::rhythm::store(conn, key, p.as_bytes(), &sig, &profile).map_err(err)?
+                } else if !super::rhythm::present(conn, key, p.as_bytes(), &sig)? {
+                    backlog.push_back((key.to_owned(), l.root.join(p), p.clone(), sig.clone()));
+                    tx.send(Update::RhythmQueued(key.to_owned()))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
             // Hydrate the lightweight browser rows on the existing background worker. Read
             // the exact f64 measurement once per revision, even for a pre-feature cache.
             let cached:Option<Option<i32>>=conn.prepare_cached("SELECT midi FROM file_note_lookup WHERE library=? AND path=? AND stamp=? AND version=?").map_err(err)?.query_row(params![key,p,sig,version],|r|r.get(0)).optional().map_err(err)?;

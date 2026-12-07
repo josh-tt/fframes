@@ -10,10 +10,12 @@ mod key_estimate;
 pub mod library;
 mod library_filters;
 pub mod matching;
+pub(crate) mod measurements;
 pub(crate) mod metadata_sources;
 pub(crate) mod note;
 pub(crate) mod processing;
 mod render_analysis;
+pub(crate) mod rhythm;
 mod roll;
 mod roll_filters;
 use document::{Loaded, Result, id};
@@ -584,6 +586,8 @@ pub(crate) enum MenuAction {
     ReplaceTrackPool,
     LibraryListen(usize),
     InspectFile(usize),
+    Measure(&'static str),
+    RhythmFile(usize),
     InspectRegion,
     InspectBack,
     InspectHit(Option<usize>),
