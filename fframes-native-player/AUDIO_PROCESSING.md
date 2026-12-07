@@ -50,7 +50,7 @@ For a musical check, use two bars of Cooh Chipbeat, guide the first NMF componen
 
 ## Offline effects and instruments
 
-In Sample Editor, choose **Choose offline plug-in…**, filter by name and pick the AU or VST3 installation you want. Select a project sample or region first for an effect. An instrument can start with no source. Edit a note as five numbers in order (MIDI pitch, start beat, duration in beats, velocity, channel). Set tempo, release tail, normalized parameters, or step automation points, then choose **Render preview**. Listen, stop, revise, or use the existing import, place and replace actions. Only Apply changes the song.
+In Sample Editor, choose **Choose offline plug-in…**, filter by name and pick the AU or VST3 installation you want. Select a project sample or region first for an effect. An instrument can start with no source. Edit a note as five numbers in order (MIDI pitch, start beat, duration in beats, velocity, channel). Set tempo, release tail, normalized parameters, or automation points, then choose **Render preview**. Listen, stop, revise, or use the existing import, place and replace actions. Only Apply changes the song.
 
 Applying an output to Project Media or Arrange queues FluCoMa analysis of the saved WAV. In chat, `get_project_asset_analysis` reads its summary or a single hit by project asset ID. Previewing or cancelling a take starts no analysis. For a chat edit, analysis starts when the edit commits. Measurements live in the local preferences cache (`project-render-analysis.sqlite`). Opening a project reuses matching measurements and queues older renders that have none. This does not register a library or change a Roll pool. To browse these WAVs as library sounds, register their folder normally.
 
@@ -60,9 +60,9 @@ The helper requires a local Python environment with `pedalboard==0.9.26`. Instal
 
 Pedalboard is the only plug-in host. The helper requests stereo for instrument renders. Pedalboard does not expose a separate audio input for an external sidechain. A plug-in with a fixed mono main input and stereo output can fail during loading, before MIDI is sent.
 
-Use `list-audio-plugins` and `inspect-audio-plugin` to discover exact installation keys and parameter names. `render-audio-plugin` takes a JSON request. For an instrument specify `kind`, `plugin`, `tempo`, `tail_seconds`, and `notes` such as `[{"id":"lead","pitch":60,"velocity":96,"channel":1,"start":0,"duration":1}]`. For an effect set `kind` to `effect` and provide `input` with a project asset or region ID. The region input uses its unprocessed source interval. Neither region effects nor mix levels are baked in. A step automation point has a clip-relative `beat`, parameter key and normalized `value`. Output is stereo at 48 kHz.
+Use `list-audio-plugins` and `inspect-audio-plugin` to discover exact installation keys and parameter names. `render-audio-plugin` takes a JSON request. For an instrument specify `kind`, `plugin`, `tempo`, `tail_seconds`, and `notes` such as `[{"id":"lead","pitch":60,"velocity":96,"channel":1,"start":0,"duration":1}]`. For an effect set `kind` to `effect` and provide `input` with a project asset or region ID. The region input uses its unprocessed source interval. Neither region effects nor mix levels are baked in. An automation point has a clip-relative `beat`, parameter key and normalized `value`. Output is stereo at 48 kHz.
 
-In Sample Editor, choose **Add chain effect…** to append an installed effect or Pedalboard’s built-in Reverb. Open an effect row to edit its normalized parameters and beat-relative step automation, move it earlier, or remove it. The source and effects share one release tail, one preview and one Apply. Allow enough release time for the reverb to decay.
+In Sample Editor, choose **Add chain effect…** to append an installed effect or Pedalboard’s built-in Reverb. Open an effect row to edit its normalized parameters and beat-relative automation, move it earlier, or remove it. The source and effects share one release tail, one preview and one Apply. Allow enough release time for the reverb to decay.
 
 In chat or a live render request, supply `effects` in signal order. For example, append `{"id":"space","plugin":"builtin/Reverb","parameters":{"room_size":0.75,"wet_level":0.3}}` after an installed EQ stage. Omit the array on revision to keep it, send an empty array to remove all effects, or replace it with the complete ordered list. Keep the returned stage IDs for existing effects so their patches follow them when reordered. The saved take includes the source and all effect states; revisions render from the original notes or source audio.
 
@@ -70,10 +70,13 @@ Pass `from_job` or `from_asset` to revise an existing recipe. Omitted fields ret
 
 Opening an applied take in Sample Editor checks the instrument or source effect and each chain effect against the local plug-in list. Missing stages are named in signal order. The saved WAV can still play. Opening the project alone does not trigger this check. Presence in the list does not verify licenses, presets or external samples.
 
-This pass is offline. There is no piano roll, live insert, track automation, or plug-in vendor window. Parameter automation currently supports steps only.
+This pass is offline. There is no piano roll, live insert, track automation, or plug-in vendor window.
 
 The opt-in native test `offline_plugins_from_sample_editor_controls` drives the picker, note and parameter editors, Render, Listen and Stop using AngleEQ and Absynth 6. Set `FFRAMES_PLUGIN_TEST_PROJECT` to a project containing a short audio sample. The test uses Save As to work on a temporary copy and needs an audio device. The Windows integration uses CHOWTapeModel and Magical 8bit Plug in the same render and Agent workflow.
 
 Render one take at a time. Every successful preview created in an active Agent turn stays available through that turn. After the turn, the current job and the eight most recent previous successful jobs can be inspected, auditioned and applied by their original IDs while this project remains open. Apply can omit the output index for a single-output take. A rejected Apply leaves the draft untouched and can be corrected at the same destination. An unresolved rejection still prevents committing a partial arrangement.
 
 Chat renders run in the background. Choose **Show in Sample Editor** beside a take in the reply to inspect that exact job, then **Listen** to audition it. Opening a result neither starts its audio nor changes the arrangement or transport.
+
+
+Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.

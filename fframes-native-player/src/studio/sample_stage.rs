@@ -2,6 +2,12 @@ use super::*;
 use serde_json::{Value, json};
 use std::sync::mpsc::Receiver;
 
+struct AutomationPoint<'a> {
+    beat: f64,
+    value: f64,
+    interpolation: &'a str,
+}
+
 #[derive(Default)]
 pub(crate) struct SampleStage {
     pub open: bool,
@@ -35,7 +41,7 @@ impl SampleStage {
         }
         json!({"source":self.name,"region_id":self.region,"duration_seconds":self.duration,"highlight_seconds":self.range.as_ref().map(|r|[r.start,r.end]),"notes":self.recipe["notes"].as_array().map_or(0,Vec::len),"automation_lanes":self.lanes().len(),"loading":self.pending(),"message":self.message})
     }
-    fn lanes(&self) -> Vec<(&str, &str, Vec<(f64, f64)>)> {
+    fn lanes(&self) -> Vec<(&str, &str, Vec<AutomationPoint<'_>>)> {
         let mut lanes = vec![];
         for stage in std::iter::once(&self.recipe)
             .chain(self.recipe["effects"].as_array().into_iter().flatten())
@@ -47,15 +53,29 @@ impl SampleStage {
                     p["beat"].as_f64(),
                     p["value"].as_f64(),
                 ) {
-                    grouped.entry(k).or_insert_with(Vec::new).push((t, v));
+                    grouped
+                        .entry(k)
+                        .or_insert_with(Vec::new)
+                        .push(AutomationPoint {
+                            beat: t,
+                            value: v,
+                            interpolation: p["interpolation"].as_str().unwrap_or("step"),
+                        });
                 }
             }
             for (k, mut points) in grouped {
-                points.sort_by(|a, b| a.0.total_cmp(&b.0));
-                if points[0].0 > 0.
+                points.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+                if points[0].beat > 0.
                     && let Some(v) = stage["parameters"][k].as_f64()
                 {
-                    points.insert(0, (0., v))
+                    points.insert(
+                        0,
+                        AutomationPoint {
+                            beat: 0.,
+                            value: v,
+                            interpolation: "step",
+                        },
+                    )
                 }
                 lanes.push((stage["plugin"].as_str().unwrap_or_default(), k, points));
             }
@@ -312,25 +332,33 @@ impl StudioLayout {
                     - 2.
                     - (lane_h - if lane_h >= 23. { 18. } else { 4. }).max(1.) * value as f32
             };
-            for (i, (t, value)) in points.iter().enumerate() {
-                let next = points.get(i + 1);
-                let end = next.map_or(x + width, |p| beat(p.0));
-                ui.fill(
-                    Rect::from_xywh(beat(*t), line(*value), end - beat(*t), 1.5),
-                    ORANGE,
-                );
-                if let Some((_, val)) = next {
-                    ui.fill(
-                        Rect::from_xywh(
-                            end,
-                            line(*value).min(line(*val)),
-                            1.,
-                            (line(*value) - line(*val)).abs(),
-                        ),
-                        ORANGE,
-                    );
+            let mut path = fframes_skia_renderer::skia_safe::PathBuilder::new();
+            path.move_to((beat(points[0].beat), line(points[0].value)));
+            for pair in points.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                let (x0, y0) = (beat(a.beat), line(a.value));
+                let (x1, y1) = (beat(b.beat), line(b.value));
+                match a.interpolation {
+                    "smooth" => {
+                        // Cubic smoothstep with linear time, matching the helper.
+                        let dx = (x1 - x0) / 3.;
+                        path.cubic_to((x0 + dx, y0), (x1 - dx, y1), (x1, y1));
+                    }
+                    "linear" => {
+                        path.line_to((x1, y1));
+                    }
+                    _ => {
+                        path.line_to((x1, y0)).line_to((x1, y1));
+                    }
                 }
             }
+            path.line_to((x + width, line(points.last().unwrap().value)));
+            let mut paint = Ink::paint(ORANGE);
+            paint
+                .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                .set_anti_alias(true)
+                .set_stroke_width(1.5);
+            ui.canvas.draw_path(&path.detach(), &paint);
             row += lane_h;
         }
         if let Some(r) = &v.range {

@@ -1,5 +1,7 @@
 """Private protocol v1. The parent owns this working directory and resolves plug-in paths."""
 from contextlib import nullcontext
+from heapq import merge
+from itertools import groupby, pairwise
 import json
 import math
 import zipfile
@@ -38,6 +40,52 @@ def open_plugin(path):
     info = dict(identifier=p.identifier, name=p.name, vendor=p.manufacturer_name,
                 version=p.version, instrument=p.is_instrument, latency_samples=p.reported_latency_samples)
     return p, info, {k: v.raw_value for k, v in p.parameters.items()}
+
+
+# A point controls the interval to the next point on its own parameter.
+# Align intermediate updates across lanes, keeping exact authored boundaries.
+RAMP_FRAMES = 64
+
+
+def lane_events(key, points):
+    ordered = sorted(points.items())
+    for (start, (value, mode)), (end, (target, _)) in pairwise(ordered):
+        yield start, key, value
+        if mode == "step" or value == target:
+            continue
+        first = (start // RAMP_FRAMES + 1) * RAMP_FRAMES
+        for frame in range(first, end, RAMP_FRAMES):
+            t = (frame - start) / (end - start)
+            if mode == "smooth":
+                t = t * t * (3 - 2 * t)
+            yield frame, key, value + (target - value) * t
+    last, (value, _) = ordered[-1]
+    yield last, key, value
+
+
+def automation_blocks(points, beat, frames):
+    lanes = {}
+    boundaries = set()
+    for point in points:
+        mode = point.get("interpolation", "step")
+        if mode not in ("step", "linear", "smooth"):
+            raise ValueError("Expected step, linear or smooth interpolation")
+        at = round(number(point["beat"], 0, 2048) * beat * RATE)
+        if at >= frames:
+            raise ValueError("Automation point outside render")
+        boundaries.add(at)
+        if len(boundaries) > 4096:
+            raise ValueError("Too many automation points")
+        lanes.setdefault(point["parameter"], {})[at] = (number(point["value"], 0, 1), mode)
+
+    # Stream intermediate points so long sweeps don't inflate the saved recipe or memory.
+    events = merge(*(lane_events(k, lane) for k, lane in lanes.items()), key=lambda e: e[0])
+    start, changes = 0, []
+    for frame, group in groupby(events, key=lambda e: e[0]):
+        if frame > start:
+            yield start, frame, changes
+        start, changes = frame, [(key, value) for _, key, value in group]
+    yield start, frames, changes
 
 
 def render_stage(path, q, expected, state, source, output):
@@ -112,17 +160,7 @@ def render_stage(path, q, expected, state, source, output):
     frames = length + round(tail * RATE)
     if not 0 < frames <= 90 * RATE:
         raise ValueError("Render duration must be within 90 seconds")
-    changes = {}
-    for pt in q.get("automation", []):
-        if pt.get("interpolation", "step") != "step":
-            raise ValueError("Only step automation is supported")
-        at = round(number(pt["beat"], 0, 2048) * beat * RATE)
-        if at >= frames:
-            raise ValueError("Automation point outside render")
-        changes.setdefault(at, []).append((pt["parameter"], pt["value"]))
-    if len(changes) > 4096:
-        raise ValueError("Too many automation points")
-    cuts = sorted({0, frames, *changes})
+    blocks = automation_blocks(q.get("automation", []), beat, frames)
     if not info["instrument"] and frames > length:
         src = np.pad(src, ((0, 0), (0, frames - length)))
     intermediate = np.empty((2, frames), dtype=np.float32) if output is None else None
@@ -135,8 +173,8 @@ def render_stage(path, q, expected, state, source, output):
 
         written = 0
         j = 0
-        for a, b in zip(cuts, cuts[1:]):
-            for k, value in changes.get(a, []):
+        for a, b, changes in blocks:
+            for k, value in changes:
                 set_param(k, value)
             if info["instrument"]:
                 events = []

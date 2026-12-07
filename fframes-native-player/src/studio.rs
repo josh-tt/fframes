@@ -4600,7 +4600,7 @@ mod tests {
         assert_eq!(b.scroll, 37.);
     }
     #[test]
-    #[ignore = "requires a project with a placed instrument render"]
+    #[ignore = "requires a project with a placed instrument or automated effect render"]
     fn sample_editor_stage_on_render() {
         use crate::projects::{MenuAction, Workspace, document};
         let path = std::env::var("FFRAMES_PLUGIN_TEST_PROJECT").unwrap();
@@ -4613,11 +4613,12 @@ mod tests {
             .doc
             .assets
             .iter()
+            .rev()
             .find(|a| {
                 a.processing.as_ref().is_some_and(|p| {
-                    p["recipe"]["notes"]
-                        .as_array()
-                        .is_some_and(|v| !v.is_empty())
+                    ["notes", "automation"]
+                        .iter()
+                        .any(|key| p["recipe"][*key].as_array().is_some_and(|v| !v.is_empty()))
                 }) && m
                     .arrangement
                     .tracks
@@ -4661,7 +4662,9 @@ mod tests {
         m.update_sample_stage(Some(media.as_ref()));
         let info = m.sample_stage.info();
         assert_eq!(info["highlight_seconds"], serde_json::json!([0.5, 2.5]));
-        assert!(info["notes"].as_u64().unwrap() > 0);
+        assert!(
+            info["notes"].as_u64().unwrap() > 0 || info["automation_lanes"].as_u64().unwrap() > 0
+        );
         let controls = Controls::new();
         let mut surface = surfaces::raster_n32_premul((1200, 900)).unwrap();
         let ui = Ink::new(surface.canvas(), &controls);

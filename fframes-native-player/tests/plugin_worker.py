@@ -1,5 +1,6 @@
 """Run with the helper's Python and two absolute installed effect/instrument paths."""
 import json
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +12,26 @@ from pedalboard.io import AudioFile
 WORKER = Path(__file__).resolve().parents[1] / "src/projects/processing/pedalboard_worker.py"
 
 
+def test_automation():
+    blocks = runpy.run_path(str(WORKER))["automation_blocks"]
+    points = [
+        dict(beat=1, parameter="feedback", value=1),
+        dict(beat=0, parameter="feedback", value=0, interpolation="smooth"),
+        dict(beat=0, parameter="delay", value=0.25),
+        dict(beat=0.5, parameter="delay", value=0.75),
+        dict(beat=0, parameter="mix", value=1, interpolation="linear"),
+        dict(beat=1, parameter="mix", value=0),
+    ]
+    events = list(blocks(points, 256 / 48000, 512))
+    assert [(a,b) for a,b,_ in events] == [(0,64),(64,128),(128,192),(192,256),(256,512)]
+    assert dict(events[1][2]) == {"feedback": 0.15625, "mix": 0.75}
+    assert dict(events[2][2]) == {"feedback": 0.5, "mix": 0.5, "delay": 0.75}
+    assert dict(events[-1][2]) == {"feedback": 1, "mix": 0}
+    assert list(blocks([], 0.5, 512)) == [(0, 512, [])]
+
+
 def test(effect, synth, folder):
+    test_automation()
     def invoke(path, recipe=None, **extra):
         req = {"version": 1, "path": str(path), "operation": "inspect" if recipe is None else "render", "recipe": recipe}
         req.update(extra)

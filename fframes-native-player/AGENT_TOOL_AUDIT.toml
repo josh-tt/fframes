@@ -171,8 +171,8 @@ both = { tool = "get_plugin_clip", args = { asset = "asset" } }
 name = "render-audio-plugin"
 domain = "audio_processing"
 disposition = "Available"
-note = "Render or revise an instrument or effect with an ordered offline effects chain. Optional render_name labels the applied project asset and its regions. Only Apply changes the project."
-edit = { tool = "render_audio_plugin", args = { request = { from_job = "job", tail_seconds = 1 } } }
+note = "Render or revise an instrument or effect with an ordered offline effects chain. Automation supports step, linear and smooth per segment. Optional render_name labels the applied project asset and its regions. Only Apply changes the project."
+edit = { tool = "render_audio_plugin", args = { request = { from_job = "job", automation = [{ parameter = "feedback", beat = 0, value = 0.2, interpolation = "smooth" }, { parameter = "feedback", beat = 2, value = 0.6 }] } } }
 
 [[command]]
 name = "run-audio-processing"

@@ -371,6 +371,9 @@ Read the current “Trim start Δ s” or “Trim end Δ s” row with `get-regi
 
 Choose Sample Editor beside the visualizers or in a single region’s Inspector. Selecting another region follows its source. From Project Media open a file’s … menu and choose Open in Sample Editor for the entire asset. The Sample Editor sidebar also opens the main display. Show Overview returns to the song.
 
-The display uses source time. Highlighting covers offset through offset plus region duration times playback rate, bounded by the file. Reverse plays that interval backwards. Applied plug-in recipes show saved notes, step automation and parameter values when present.
+The display uses source time. Highlighting covers offset through offset plus region duration times playback rate, bounded by the file. Reverse plays that interval backwards. Applied plug-in recipes show saved notes, step, linear or smooth automation and parameter values when present.
 
 Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an entire project file or `--editor` for the current Sample Editor input. Use `set-sample-editor-view false` to close. Read `get-session-state.sample_editor_view` for source, highlight in seconds, note and lane counts. Agent Plan and Edit can read this through `get_session_state`.
+
+
+Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.
