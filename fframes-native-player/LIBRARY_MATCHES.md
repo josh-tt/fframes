@@ -1,6 +1,18 @@
 # Find matching library files and hits
 
-In Libraries, choose **Match…** beside a file. For a selected region, use the track menu to choose its original source file or the detected hit containing its source offset. Region processing does not change the reference. Choose **Similar**, **Contrast**, or **Layer**, select a result, then audition the reference, candidate, or both together. Together aligns the two interval starts and applies the same preview gain to both. Back returns to the browser. Searching and auditioning leave the arrangement, playhead, assignments and undo history unchanged.
+In Libraries, choose **Match…** beside a file. For a selected region, use the track menu to choose its original source file or the detected hit containing its source offset. Region processing does not change the reference. Choose **Similar**, **Contrast**, **Layer**, **Similar Rhythm** or **Interlocking Rhythm**, select a result, then audition the reference, candidate, or both together. Together aligns the two interval starts and applies the same preview gain to both. Back returns to the browser. Searching and auditioning leave the arrangement, playhead, assignments and undo history unchanged.
+
+## Layer and rhythm
+
+**Layer** starts at Brighter and Shorter. Click either preference to cycle through the opposite direction and Any. Keep at least one preference active. Centroid describes spectral brightness, and decay is the time from peak to the last crossing 20 dB below peak. Quiet tails can influence the whole-file centroid. These preferences affect ranking. A selected candidate shows how its values compare and which preferences it missed.
+
+**Similar Rhythm** compares normalized sixteenth-note energy using cosine similarity. **Interlocking Rhythm** measures how well a candidate fills the reference's gaps, discounted by accent overlap. Neither tests harmony. Each loop starts at its inferred or corrected first beat. Shorter patterns repeat to a common bar boundary, with a maximum comparison of 16 bars. The panel shows the first bar and the full compared grids are available in result intervals under `rhythm.steps` on a 0–100 scale.
+
+Use whole 4/4 loops. The matcher checks a local correction first, then an embedded BPM or Apple beat count, then an unambiguous BPM in the filename. It checks duration against whole bars within 35 ms. Untimed, silent, insufficiently accented and explicitly marked one-shot files are skipped. File start is an inference. To correct timing, enter BPM and first beat in seconds, for example `120 0.125`. Submit an empty field to clear. Corrections follow the local library ID, relative path and file stamp. Source tags and FluCoMa measurements stay intact.
+
+Select **Search all approved libraries** to explicitly search registered roots. Use the Scope field to return to `song`, `track TRACK_ID` or a library folder. A missing pool never triggers a wider search. The original three presets still support hits. Rhythm matches operate on the whole source.
+
+**Together** plays at original speeds. **Together aligned** starts each loop at its first beat and changes only the candidate's preview rate by reference BPM divided by candidate BPM. The displayed pitch change is in semitones. This is a preview with resampling. It leaves placed regions and source files untouched.
 
 ## Live commands
 
@@ -18,7 +30,11 @@ fframes-projects session get-library-matches REQUEST_ID
 * Set `k` from 1 to 200. For match-only preferences an optional `radius` limits standardized distance. Scaling uses the eligible indexed population for the chosen granularity. Constant dimensions have no preference weight. Missing requested measurements exclude a candidate. Equal scores sort by library ID, relative path and slice index.
 * Embedded tag substring (`tag`) and path substring (`name`) are optional hard filters. `use_metadata`, `use_names` and `use_analysis` default to true. For an unranked lookup without acoustic evidence, explicitly set `criteria:[]`. This search still enumerates indexed intervals. Use the ordinary library browser for unanalysed files.
 * Poll the ID for completion, failure or cancellation. Results report source-relative boundaries in seconds, contributions, evidence used, audition availability and coverage. A score expresses the query preferences and is not a probability. `cancel-library-matches ID` stops a request.
-* `set-library-match-search JSON` shows the same query in the open browser. With no argument it leaves the match view. `get-library-browser` reports the displayed search and selection. `select-library-match-result ID INDEX` selects without playing. Use `audition-library-match ID reference|candidate|together|stop [--result INDEX]` to listen. Result indexes are zero-based. Audition rechecks the file stamp and local access.
+* `set-library-match-search JSON` shows the same query in the open browser. With no argument it leaves the match view. `get-library-browser` reports the displayed search and selection. `select-library-match-result ID INDEX` selects without playing. Use `audition-library-match ID reference|candidate|together|aligned|stop [--result INDEX]` to listen. Result indexes are zero-based. Audition rechecks the file stamp and local access.
+
+* For Layer, use `{"source":"LIB/a.wav","preset":"layer","brightness":"darker","decay":"longer"}`. Both preferences also accept `any`. Custom rules replace the preset controls.
+* For rhythm, use `{"source":"LIB/a.wav","preset":"similar_rhythm","all_libraries":true}` or `interlocking_rhythm`. The coverage object includes pending counts and reasons for skipped files. Use `set-library-rhythm-timing LIB/a.wav 120 0.125` to correct timing or omit the numbers to clear. Rerun the search to see the new scores.
+* Both chat modes can search. An explicit folder mention takes precedence over all libraries. Edit can audition on request by job ID and zero-based index, stop and save timing corrections. Chat searches survive follow-up turns within the same open project. Rerun an expired search after reopening or job eviction.
 
 ## Scale and remaining work
 

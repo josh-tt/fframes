@@ -248,7 +248,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `get-library-pool [--track ID]` | Plan and Edit report the effective assignment, inheritance, empty state, local approval, and each included folder’s status (`online`, `library_offline`, `folder_unavailable` or `unknown_library`). |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | For a guided repair, inspect the effective pool first and agree on the target and replacement folders. An explicit track replacement leaves the song pool alone. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
 | `set-library-rhythm-timing LIBRARY/PATH [BPM] [ORIGIN]` | Set local loop timing in seconds. Omit both numbers to clear. Read back via `get-library-sample-analysis`. |
-| `find-library-matches QUERY_JSON` | Queue an independent cached search and return its request ID. |
+| `find-library-matches QUERY_JSON` | Queue a [ranked search](LIBRARY_MATCHES.md). Layer supports brightness and decay. Whole loops support similar_rhythm and interlocking_rhythm. Use all_libraries=true for explicit library-wide scope. |
 | `get-library-matches ID` | Read progress, effective criteria, coverage, results, and explanations. |
 | `cancel-library-matches ID` | Cancel this request. |
 | `set-library-match-search [QUERY_JSON]` | Start or replace the Libraries panel search. Omit the query to go back. |
