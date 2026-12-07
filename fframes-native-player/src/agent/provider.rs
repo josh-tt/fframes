@@ -13,6 +13,13 @@ use std::{
     time::Duration,
 };
 use tiny_http::{Header, Response, Server};
+fn completed_usage(event: &Value) -> Option<super::TokenUsage> {
+    if event["type"] != "turn.completed" {
+        return None;
+    }
+    serde_json::from_value(event.get("usage")?.clone()).ok()
+}
+
 fn cli(name: &str) -> Result<Command, String> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)
@@ -208,6 +215,7 @@ pub fn run(
         String::from_utf8_lossy(&tail).into_owned()
     });
     let updates = tx.clone();
+    let codex = p == "codex";
     let out = std::thread::spawn(move || {
         let mut answer = String::new();
         let mut failure = None;
@@ -215,6 +223,9 @@ pub fn run(
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
+            if codex && let Some(usage) = completed_usage(&v) {
+                let _ = updates.send(Event::Usage(usage));
+            }
             let text = match v["type"].as_str() {
                 Some("item.completed") if v["item"]["type"] == "agent_message" => {
                     v["item"]["text"].as_str().map(str::to_owned)
@@ -297,4 +308,23 @@ pub fn run(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn usage_comes_only_from_complete_provider_totals() {
+    let mut event = json!({"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":100,"output_tokens":9,"future_field":true}});
+    let usage = completed_usage(&event).unwrap();
+    assert_eq!(usage.input_tokens, 120);
+    assert_eq!(usage.cached_input_tokens, Some(100));
+    assert_eq!(usage.output_tokens, 9);
+    assert_eq!(usage.reasoning_output_tokens, None);
+    event["type"] = json!("item.completed");
+    assert!(completed_usage(&event).is_none());
+    event["type"] = json!("turn.completed");
+    event["usage"] = json!({"input_tokens":0,"output_tokens":0});
+    assert_eq!(completed_usage(&event).unwrap().cached_input_tokens, None);
+    event["usage"] = json!({"input_tokens":-1,"output_tokens":10});
+    assert!(completed_usage(&event).is_none());
+    assert!(completed_usage(&json!({"type":"turn.completed"})).is_none());
 }

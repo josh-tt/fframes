@@ -179,7 +179,18 @@ pub(super) fn store(
     }
     Ok(())
 }
-fn load(db: &Connection, lib: &str, key: &[u8], stamp: &str) -> Option<Profile> {
+/// Sum linear band energy from a short cached profile, without decoding audio.
+pub(super) fn dominant_band(profile: &Profile) -> Option<[usize; 2]> {
+    let mut sums = [0f64; 5];
+    for frame in &profile.frames {
+        for (sum, power) in sums.iter_mut().zip(&frame[1..]) {
+            *sum += f64::from(*power);
+        }
+    }
+    let (i, peak) = sums.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+    (*peak > 0. && peak.is_finite()).then(|| [EDGES[i], EDGES[i + 1]])
+}
+pub(super) fn load(db: &Connection, lib: &str, key: &[u8], stamp: &str) -> Option<Profile> {
     let(n,bytes):(usize,Vec<u8>)=db.query_row("SELECT samples,frames FROM rhythm_profiles WHERE library=? AND path=? AND stamp=? AND version=?",params![lib,key,stamp,VERSION],|r|Ok((r.get(0)?,r.get(1)?))).ok()?;
     if n == 0 || n.div_ceil(BLOCK).checked_mul(24)? != bytes.len() {
         return None;

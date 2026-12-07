@@ -88,6 +88,17 @@ impl References {
         Ok(r)
     }
 }
+/// Codex turn totals. Cached input is already included in input_tokens.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TokenUsage {
+    pub input_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_output_tokens: Option<u64>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Turn {
     /// Read-only reply displaying the original edit's live region list.
@@ -103,6 +114,8 @@ pub struct Turn {
     pub started_at_ms: Option<u64>,
     #[serde(default)]
     pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_usage: Option<TokenUsage>,
     pub id: String,
     pub text: String,
     pub provider: String,
@@ -202,6 +215,7 @@ pub struct History {
 pub enum Event {
     Activity(String),
     Answer(String),
+    Usage(TokenUsage),
     Done(Result<(), String>),
 }
 pub struct Run {
@@ -281,6 +295,7 @@ impl Chat {
             region_changes: Default::default(),
             started_at_ms: None,
             elapsed_ms: None,
+            token_usage: None,
             id: id(),
             text,
             provider,
@@ -350,6 +365,16 @@ impl Chat {
         }
         let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"turn_id":t.id,"user":t.text,"assistant":t.answer,"citations":t.citations,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
         let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements. When naming a sample or library folder in your reply, insert the exact citation token from its tool result in place of the filename. The app displays its name.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
+        if tools::compact_enabled()
+            && !t.plan
+            && song.tracks.len() == 1
+            && song.tracks[0].regions.is_empty()
+            && song.sections.is_empty()
+        {
+            input["composition"] = json!(
+                "For a new song, find_compatible_sounds and compose_arrangement can place any audio at precise times, including one-shots and overlapping free-time material. Choose musical structure and tools to suit the request. Regular blocks are optional."
+            );
+        }
         if t.plan {
             input["edit_mode_tools"] = json!(Draft::edit_catalog());
             input["planning"] = json!(

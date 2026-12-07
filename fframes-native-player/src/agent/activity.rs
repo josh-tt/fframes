@@ -145,6 +145,37 @@ impl Record {
         let value = match result {
             Err(e) => json!({"error":safe_text(e)}),
             Ok(_) if tool == "get_agent_activity" => json!({"retrieved":true}),
+            // Keep individual hits addressable in history, even when the live
+            // response groups them by query or match job.
+            Ok(v)
+                if matches!(tool, "search_library_samples" | "get_library_matches")
+                    && v["batched"] == true =>
+            {
+                let mut rows = Vec::new();
+                let mut pages = Vec::new();
+                for (i, page) in v["results"].as_array().into_iter().flatten().enumerate() {
+                    let mut info = json!({"request_index":i});
+                    for key in ["id", "status", "offset", "total", "error"] {
+                        if let Some(value) = page.get(key) {
+                            info[key] = clean(value, 0, &mut 16);
+                        }
+                    }
+                    pages.push(info);
+                    for hit in page["results"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .take(100 - rows.len())
+                    {
+                        let mut row = clean(hit, 0, &mut 100);
+                        if row.is_object() {
+                            row["request_index"] = json!(i);
+                        }
+                        rows.push(row);
+                    }
+                }
+                json!({"pages":pages,"results":rows})
+            }
             Ok(v) if tool == "search_library_samples" => {
                 let mut summary = json!({"total":v["total"],"offset":v["offset"],"pool":clean(&v["pool"],0,&mut 128)});
                 summary["results"] = Value::Array(

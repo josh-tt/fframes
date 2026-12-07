@@ -113,7 +113,10 @@ impl Record {
     }
 }
 type Row = (String, Option<FileStamp>, Record);
-type Job = (Arc<Catalog>, String, bool);
+enum Job {
+    Scan(Arc<Catalog>, String, bool),
+    Derive(Arc<Catalog>, String),
+}
 #[derive(Debug)]
 enum Update {
     Rows(String, Vec<Row>),
@@ -121,11 +124,14 @@ enum Update {
     Done(String),
     RhythmQueued(String),
     RhythmDone(String),
+    Derived(super::derived_features::Names),
 }
 #[derive(Debug)]
 pub(super) struct FileCache {
     analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
+    pub(super) names: super::derived_features::Names,
+    dirty: std::collections::BTreeSet<String>,
     rhythm_pending: BTreeMap<String, usize>,
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     active_folder: Option<(String, String)>,
@@ -142,6 +148,26 @@ impl Drop for FileCache {
         self.shutdown();
     }
 }
+/// Rename the original cache tables in place. SQLite also updates their triggers.
+/// A database may predate either cache. Preserve the facts built by revision one.
+fn migrate_cache_names(db: &Connection) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    let exists = |table: &str| {
+        tx.prepare_cached("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")?
+            .exists([table])
+    };
+    if exists("library_filter_v1")? && !exists("library_filter")? {
+        tx.execute_batch(
+            "ALTER TABLE library_filter_v1 RENAME TO library_filter;
+            ALTER TABLE library_filter ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;",
+        )?;
+    }
+    if exists("derived_features_v1")? && !exists("derived_features")? {
+        tx.execute_batch("ALTER TABLE derived_features_v1 RENAME TO derived_features;")?;
+    }
+    tx.commit()
+}
+
 impl FileCache {
     pub(super) fn shutdown(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -156,6 +182,8 @@ impl FileCache {
             analysis_reader: None,
             active_folder: None,
             jobs_pending: 0,
+            names: Default::default(),
+            dirty: Default::default(),
             rhythm_pending: Default::default(),
             running: Default::default(),
             jobs: None,
@@ -189,11 +217,14 @@ impl FileCache {
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         if analysis {
             conn.execute_batch("CREATE TABLE IF NOT EXISTS file_note_lookup(library TEXT,path TEXT,stamp TEXT,version INTEGER,midi INTEGER,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS replace_file_note BEFORE INSERT ON records BEGIN DELETE FROM file_note_lookup WHERE library=NEW.library AND path=NEW.path; END; CREATE TRIGGER IF NOT EXISTS retire_file_note AFTER DELETE ON records BEGIN DELETE FROM file_note_lookup WHERE library=OLD.library AND path=OLD.path; END;").map_err(|e|e.to_string())?;
+            migrate_cache_names(&conn).map_err(|e| e.to_string())?;
             super::rhythm::init(&conn, true).map_err(|e| e.to_string())?;
             super::library_filters::init(&conn).map_err(|e| e.to_string())?;
             super::key_estimate::init(&conn).map_err(|e| e.to_string())?;
             super::matching::index::init(&conn).map_err(|e| e.to_string())?;
+            super::derived_features::init(&conn).map_err(|e| e.to_string())?;
         }
+        let prefs = prefs.to_owned();
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, updates) = mpsc::channel();
         let running = Arc::new(std::sync::Mutex::new(None));
@@ -223,7 +254,24 @@ impl FileCache {
                     } else {
                         rx.try_recv().ok()
                     };
-                    let Some((catalog, key, retry)) = job else {
+                    if let Some(Job::Derive(c, key)) = job {
+                        let names =
+                            match super::derived_features::warm(&prefs, &c, &key, &stopping, &busy)
+                            {
+                                Ok(n) => n,
+                                Err(e) => {
+                                    if !stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                                        eprintln!("Derived features for {key}: {e}");
+                                    }
+                                    Default::default()
+                                }
+                            };
+                        if tx.send(Update::Derived(names)).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    let Some(Job::Scan(catalog, key, retry)) = job else {
                         if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             break;
                         }
@@ -284,6 +332,8 @@ impl FileCache {
             },
             active_folder: None,
             jobs_pending: 0,
+            names: Default::default(),
+            dirty: Default::default(),
             rhythm_pending: Default::default(),
             running,
             jobs: Some(jobs),
@@ -297,14 +347,33 @@ impl FileCache {
     }
     pub fn schedule(&mut self, c: Arc<Catalog>, key: String, retry: bool) {
         self.errors.remove(&key);
+        if self.analysis_reader.is_some() {
+            self.dirty.insert(key.clone());
+            self.names.remove(&key);
+        }
         if self
             .jobs
             .as_ref()
-            .is_some_and(|jobs| jobs.send((c, key.clone(), retry)).is_ok())
+            .is_some_and(|jobs| jobs.send(Job::Scan(c, key.clone(), retry)).is_ok())
         {
             self.jobs_pending += 1
         } else {
             self.errors.insert(key, "Library worker unavailable".into());
+        }
+    }
+    pub(super) fn derive_pending(&mut self, c: &Arc<Catalog>) {
+        if self.jobs_pending != 0 {
+            return;
+        }
+        for key in std::mem::take(&mut self.dirty) {
+            if c.get(&key).is_ok()
+                && self
+                    .jobs
+                    .as_ref()
+                    .is_some_and(|j| j.send(Job::Derive(c.clone(), key)).is_ok())
+            {
+                self.jobs_pending += 1;
+            }
         }
     }
     pub fn poll(&mut self, c: &Catalog, deadline: std::time::Instant) -> bool {
@@ -350,6 +419,14 @@ impl FileCache {
                 Update::RhythmDone(k) => {
                     self.jobs_pending -= 1;
                     *self.rhythm_pending.entry(k).or_default() -= 1;
+                }
+                Update::Derived(names) => {
+                    self.jobs_pending -= 1;
+                    for (key, map) in names {
+                        if c.get(&key).is_ok() && !self.dirty.contains(&key) {
+                            self.names.insert(key, map);
+                        }
+                    }
                 }
                 Update::Done(k) => {
                     self.jobs_pending -= 1;
@@ -760,7 +837,7 @@ impl super::Workspace {
         }
     }
 }
-fn pace(playing: &std::sync::atomic::AtomicBool, stop: &std::sync::atomic::AtomicBool) {
+pub(super) fn pace(playing: &std::sync::atomic::AtomicBool, stop: &std::sync::atomic::AtomicBool) {
     use std::sync::atomic::Ordering::Relaxed;
     if playing.load(Relaxed) && !stop.load(Relaxed) {
         std::thread::sleep(std::time::Duration::from_millis(3))
@@ -790,6 +867,40 @@ pub(super) fn lower_priority() {
 mod worker_tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn stable_cache_names_keep_old_rows_and_retirement_triggers() -> rusqlite::Result<()> {
+        let db = Connection::open_in_memory()?;
+        migrate_cache_names(&db)?;
+        db.execute_batch("CREATE TABLE records(library TEXT,path TEXT);
+            INSERT INTO records VALUES('kit','loop');
+            CREATE TABLE library_filter_v1(library TEXT,path TEXT,stamp TEXT,version INTEGER,facts TEXT,PRIMARY KEY(library,path));
+            INSERT INTO library_filter_v1 VALUES('kit','loop','s',4,'{}');
+            CREATE TRIGGER filter_retire AFTER DELETE ON records BEGIN
+              DELETE FROM library_filter_v1 WHERE library=OLD.library AND path=OLD.path; END;")?;
+        migrate_cache_names(&db)?;
+        db.execute_batch(
+            "CREATE TABLE derived_features_v1(data TEXT);
+            INSERT INTO derived_features_v1 VALUES('retained');",
+        )?;
+        migrate_cache_names(&db)?;
+        migrate_cache_names(&db)?;
+        assert_eq!(
+            db.query_row("SELECT version,revision FROM library_filter", [], |r| Ok((
+                r.get::<_, i32>(0)?,
+                r.get::<_, i32>(1)?
+            )))?,
+            (4, 1)
+        );
+        assert_eq!(
+            db.query_row("SELECT data FROM derived_features", [], |r| r
+                .get::<_, String>(0))?,
+            "retained"
+        );
+        db.execute("DELETE FROM records", [])?;
+        assert!(!db.prepare("SELECT 1 FROM library_filter")?.exists([])?);
+        Ok(())
+    }
 
     fn scan(
         dir: &Path,

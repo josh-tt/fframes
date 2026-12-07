@@ -39,7 +39,7 @@ impl Jobs {
             q.items.retain(|(_, _, b)| !*b);
             jobs.retain(|_, j| !j.browser)
         }
-        if q.items.len() >= 8 {
+        if q.items.len() >= MAX_QUEUED {
             return Err("Search queue is full".into());
         }
         if jobs.len() >= 32 {

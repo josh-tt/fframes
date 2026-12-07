@@ -129,8 +129,7 @@ fn pattern(
     let n = bars.round() as usize * 16;
     let mut energy = vec![0f64; n.min(256)];
     for (i, &v) in x.iter().enumerate() {
-        let step = (((i as f64 * 0.01 + 0.005 - origin) * bpm / 15.).floor() as isize)
-            .rem_euclid(n as isize) as usize;
+        let step = step_index(i, bpm, origin, n);
         if step < energy.len() {
             energy[step] += f64::from(v).powi(2)
         }
@@ -161,15 +160,18 @@ fn pattern(
     })
 }
 fn score(a: &Pattern, b: &Pattern, gaps: bool) -> f64 {
-    let (m, n) = (a.steps.len(), b.steps.len());
+    score_steps(&a.steps, &b.steps, gaps)
+}
+fn score_steps(a: &[u8], b: &[u8], gaps: bool) -> f64 {
+    let (m, n) = (a.len(), b.len());
     let len = (1..=16)
         .map(|v| v * 16)
         .find(|l| l % m == 0 && l % n == 0)
         .unwrap_or(256);
     let (mut dot, mut aa, mut bb, mut gap, mut gg) = (0., 0., 0., 0., 0.);
     for i in 0..len {
-        let x = a.steps[i % m] as f64 / 100.;
-        let y = b.steps[i % n] as f64 / 100.;
+        let x = a[i % m] as f64 / 100.;
+        let y = b[i % n] as f64 / 100.;
         dot += x * y;
         aa += x * x;
         bb += y * y;
@@ -183,7 +185,7 @@ fn score(a: &Pattern, b: &Pattern, gaps: bool) -> f64 {
         overlap.clamp(0., 1.)
     }
 }
-fn open(p: &Path) -> Result<Connection> {
+pub(in crate::projects) fn open(p: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
         p.join("audio-file-analysis.sqlite"),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -197,7 +199,7 @@ fn open(p: &Path) -> Result<Connection> {
     db.execute_batch("BEGIN").map_err(err)?;
     Ok(db)
 }
-fn stamp(c: &Catalog, s: &Source) -> Option<String> {
+pub(in crate::projects) fn stamp(c: &Catalog, s: &Source) -> Option<String> {
     Some(json!(c.get(&s.library).ok()?.file_stamps.as_ref()?.get(&s.path)?).to_string())
 }
 fn read(
@@ -253,6 +255,147 @@ fn read(
     )
     .map(|p| (p, st))
     .map_err(err))
+}
+fn step_index(i: usize, bpm: f64, origin: f64, n: usize) -> usize {
+    (((i as f64 * 0.01 + 0.005 - origin) * bpm / 15.).floor() as isize).rem_euclid(n as isize)
+        as usize
+}
+
+fn compact(steps: &[u8]) -> Vec<String> {
+    steps
+        .chunks_exact(16)
+        .map(|bar| {
+            bar.iter()
+                .map(|&x| char::from(b'0' + ((u16::from(x) * 9 + 50) / 100) as u8))
+                .collect()
+        })
+        .collect()
+}
+
+impl Pattern {
+    fn bars(&self) -> usize {
+        (self.seconds * self.bpm / 240.).round() as usize
+    }
+    fn summary(&self) -> Value {
+        let mut out = json!({"bpm":(self.bpm*100.).round()/100.,"tempo_source":self.tempo_source,
+          "origin_seconds":self.origin,"bars_4_4":self.bars(),"subdivision":16,
+          "accents":compact(&self.steps),"complete":self.steps.len()==self.bars()*16,
+          "active_steps":self.steps.iter().filter(|&&x|x>=25).count(),
+          "strongest_16ths":self.steps.iter().enumerate().filter_map(|(i,&x)|(x==100).then_some(i+1)).collect::<Vec<_>>()});
+        if out["complete"] == false {
+            out["more"] = json!("analyze_rhythm_grid");
+        }
+        out
+    }
+
+    /// Share one peak across bands to preserve relative levels, including silence.
+    fn bands(&self, frames: &[[f32; 6]]) -> Value {
+        let mut energy = vec![[0f64; 3]; self.steps.len()];
+        for (i, f) in frames.iter().enumerate() {
+            let idx = step_index(i, self.bpm, self.origin, self.bars() * 16);
+            if let Some(e) = energy.get_mut(idx) {
+                e[0] += f64::from(f[1]) + f64::from(f[2]);
+                e[1] += f64::from(f[3]) + f64::from(f[4]);
+                e[2] += f64::from(f[5]);
+            }
+        }
+        let peak = energy.iter().flatten().copied().fold(0., f64::max);
+        let mut out = json!({});
+        for (i, key) in ["low", "mid", "high"].into_iter().enumerate() {
+            let steps: Vec<_> = energy
+                .iter()
+                .map(|e| {
+                    if peak > 0. {
+                        (100. * (e[i] / peak).sqrt()).round() as u8
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            out[key] = json!(compact(&steps));
+        }
+        out
+    }
+}
+
+/// Compute the reusable musical features and retain the unquantized matching steps.
+pub(in crate::projects) fn derive(
+    db: &Connection,
+    c: &Catalog,
+    s: &Source,
+    out: &mut Value,
+) -> Result<Vec<u8>> {
+    let pattern = read(db, c, s, None)?.ok().map(|(p, _)| p);
+    let st = stamp(c, s).ok_or("Missing file stamp")?;
+    if let Some(p) = &pattern {
+        out["rhythm"] = p.summary();
+        out["loop_type"] = json!("whole_4_4_loop");
+    }
+    if let Some(profile) = super::super::rhythm::load(db, &s.library, s.path.as_bytes(), &st) {
+        if let Some(band) = super::super::rhythm::dominant_band(&profile) {
+            out["dominant_band_hz"] = json!(band);
+        }
+        if let Some(p) = pattern.as_ref().filter(|p| p.bars() <= 16) {
+            out["rhythm"]["band_accents"] = p.bands(&profile.frames);
+        }
+    }
+    let est = super::super::key_estimate::read(db, &s.library, &s.path, &st).map_err(err)?;
+    if let Some(key) = est["likely_musical_key"].as_str() {
+        out["estimated_key"] = json!(key);
+        out["key_confidence_margin"] = est["likely_musical_key_confidence"].clone();
+    }
+    Ok(pattern.map_or_else(Vec::new, |p| p.steps))
+}
+
+pub(in crate::projects) fn measurements(
+    db: &Connection,
+    c: &Catalog,
+    s: &Source,
+    measurements: &mut Value,
+    project: bool,
+) {
+    let Some(st) = stamp(c, s) else { return };
+    let Ok(bytes) = db.prepare_cached("SELECT r.features FROM match_files m JOIN match_rows r USING(library,path) WHERE m.library=? AND m.path=? AND m.stamp=? AND m.version=? AND r.slice=-1")
+        .and_then(|mut q|q.query_row(params![s.library,s.path,st,super::super::file_analysis::VERSION],|r|r.get::<_,Vec<u8>>(0))) else {return};
+    let Ok(v) = super::index::unpack(&bytes) else {
+        return;
+    };
+    for key in [
+        "duration_seconds",
+        "time_to_peak_seconds",
+        "peak_to_last_minus20db_seconds",
+        "onset_count",
+        "maximum_frame_loudness_db",
+        "mean_centroid_hz",
+        "voiced_frame_fraction",
+        "mean_flatness_db",
+        "sample_peak_dbfs",
+        "median_voiced_pitch_hz",
+        "mean_rolloff95_hz",
+        "mean_spread_hz",
+        "mean_crest_db",
+        "mean_skewness",
+        "mean_kurtosis",
+    ] {
+        if !project && key == "sample_peak_dbfs" {
+            break;
+        }
+        if let Some(range) = super::index::field(key) {
+            let n = v[range.start];
+            if n.is_finite() {
+                let scale = if key.ends_with("_seconds") {
+                    10000.
+                } else {
+                    100.
+                };
+                measurements[key] = if key == "onset_count" {
+                    json!(n as usize)
+                } else {
+                    json!((n * scale).round() / scale)
+                };
+            }
+        }
+    }
 }
 fn interval(s: &Source, p: &Pattern) -> Value {
     json!({"source":s,"slice":null,"start":0.,"end":p.seconds,"rhythm":p})
@@ -353,8 +496,14 @@ pub(in crate::projects) fn rank_roll<'a>(
         .map_err(|e| format!("Roll reference: {e}"))?;
     let mut ranked = vec![];
     for (s, sc) in v {
-        if let Ok((b, _)) = read(&db, c, s, None)? {
-            let r = score(&a, &b, false);
+        let steps = match super::super::derived_features::steps(&db, c, s) {
+            Some(v) => v,
+            None => read(&db, c, s, None)?
+                .map(|(p, _)| p.steps)
+                .unwrap_or_default(),
+        };
+        if !steps.is_empty() {
+            let r = score_steps(&a.steps, &steps, false);
             ranked.push((s, if character { (sc + r) / 2. } else { r }))
         }
     }
@@ -400,6 +549,15 @@ impl Workspace {
         .map_err(err)?;
         db.busy_timeout(std::time::Duration::from_millis(35))
             .map_err(err)?;
+        db.execute(
+            "ATTACH DATABASE ? AS meta",
+            [self
+                .prefs
+                .join("audio-file-metadata.sqlite")
+                .to_string_lossy()],
+        )
+        .map_err(err)?;
+        let tx = db.unchecked_transaction().map_err(err)?;
         if let Some(b) = bpm {
             let o = origin.unwrap_or(0.);
             let seconds: f64 = db
@@ -426,6 +584,8 @@ impl Workspace {
         } else {
             return Err("Specify BPM with first beat".into());
         }
+        super::super::derived_features::store(&tx, &self.catalog, s, &st)?;
+        tx.commit().map_err(err)?;
         Ok(json!({"source":s,"rhythm_timing":self.rhythm_timing(s)}))
     }
 }
@@ -433,6 +593,40 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_bars_and_band_alignment() {
+        let mut p = Pattern {
+            bpm: 120.,
+            origin: 0.25,
+            seconds: 4.,
+            tempo_source: "corrected",
+            alignment: "corrected",
+            steps: vec![0; 32],
+        };
+        p.steps[16] = 100;
+        let r = p.summary();
+        assert_eq!(
+            r["accents"],
+            json!(["0000000000000000", "9000000000000000"])
+        );
+        assert_eq!(r["strongest_16ths"], json!([17]));
+        assert_eq!(r["complete"], true);
+        let mut f = vec![[0.; 6]; 400];
+        f[25][1] = 1.;
+        f[225][4] = 0.25;
+        f[0][5] = 1.;
+        let b = p.bands(&f);
+        assert_eq!(b["low"][0], "9000000000000000");
+        assert_eq!(b["mid"][1], "5000000000000000");
+        assert_eq!(b["high"][1], "0000000000000090");
+        p.seconds = 34.;
+        p.steps.resize(256, 0);
+        let r = p.summary();
+        assert_eq!(r["complete"], false);
+        assert_eq!(r["accents"].as_array().unwrap().len(), 16);
+        assert_eq!(r["more"], "analyze_rhythm_grid");
+    }
+
     #[test]
     fn time_alignment_and_density() {
         let make = |seconds: f64, bpm: f64, shift: usize, origin: f64| {

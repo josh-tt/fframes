@@ -31,7 +31,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Keep full history and queue management with the user. |
+| `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user. |
 | `get-agent-activity` | `get_agent_activity` | `get_agent_activity` | Available | Bounded, read-only tool evidence for earlier turns in this project. No transcript or queue access. |
 | `list-agent-turn-regions` | `list_agent_turn_regions` | `list_agent_turn_regions` | Available | Reads the same completed-edit rows as the sidebar, with live availability, change groups and stable region IDs. |
 | `agent-media-citation` | — | — | Keep out | The host resolves issued citation tokens. Keep reveal and audition gestures in the citation UI. |
@@ -60,10 +60,10 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `import-library-sample` | — | `import_library_sample` | Available | Stage or reuse the exact approved source. |
+| `import-library-sample` | — | `import_library_sample` | Available | Stage or reuse the exact approved source. Edit can stage up to 64 sources atomically in request order. |
 | `import-audio` | — | — | Keep out | Import a file in its original format or convert to WAV with --as-wav. Keep arbitrary paths user-mediated. Approved library imports have a separate action. |
 | `relink-asset` | — | — | Keep out | Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action. |
-| `list-project-media` | `list_project_assets` | `list_project_assets` | Available | Draft-aware asset list with stable IDs, source, disk availability, staged imports and track usage. |
+| `list-project-media` | `list_project_assets` | `list_project_assets` | Available | Draft-aware asset list with IDs, usage, availability and staged imports. Includes available musical metadata, file properties, scalar measurements and derived features with bands for every eligible complete loop. |
 | `audition-project-media` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 
 ## Library
@@ -81,11 +81,11 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
-| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Rhythm, Character, Filename or Tags independently within the effective Roll source. |
+| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Rhythm, Character, Filename, Family, Folder Name or Tags independently within the effective Roll source. |
 | `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
 | `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
-| `search-library` | `search_library_samples` | `search_library_samples` | Partial | Search the approved song/track pool or explicitly mentioned source. Scope is narrower than arbitrary native browsing. |
+| `search-library` | `search_library_samples` | `search_library_samples` | Partial | Search the approved song/track pool or explicitly mentioned source. Results separate metadata, measurements and derived features including family, folder and available loop accents up to 16 bars, with frequency bands for the first five eligible complete loops per page. Scope is narrower than arbitrary native browsing. Batch independent queries with separate pagination and scope. BPM falls back to Apple beat count and duration if explicit tempo is absent. |
 | `detect-metadata-sources` | `detect_metadata_sources` | `detect_metadata_sources` | Available | Discover compatible catalogs for a registered library without attaching them. |
 | `preview-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `attach-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
@@ -95,19 +95,19 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `get-library-sample-metadata` | `get_library_sample_metadata` | `get_library_sample_metadata` | Partial | Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. |
+| `get-library-sample-metadata` | `get_library_sample_metadata` | `get_library_sample_metadata` | Partial | Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. Agent requests can batch up to 64 independent reads in order. |
 | `get-library-analysis-capabilities` | `get_library_analysis_capabilities` | `get_library_analysis_capabilities` | Available | Native descriptor and scope inventory. |
 | `set-library-inspection` | — | — | Keep out | Drive inspection by source ID. Leave drawer selection with the user. |
 | `set-library-inspection-detail` | `inspect_library_sample_detail` | `inspect_library_sample_detail` | Partial | Read an approved library source range or one page of a named curve, including pitch, confidence and envelope. Leaves the inspection drawer unchanged. |
 | `audition-library-inspection` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
-| `find-library-matches` | `find_library_matches` | `find_library_matches` | Available | Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries. |
-| `get-library-matches` | `get_library_matches` | `get_library_matches` | Partial | Read ranked source identities, intervals and citations from a job started in this turn. |
-| `cancel-library-matches` | `cancel_library_matches` | `cancel_library_matches` | Partial | Cancel only a search started in this turn. |
+| `find-library-matches` | `find_library_matches` | `find_library_matches` | Available | Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries. Queue up to eight independent requests per Agent call and poll the returned job IDs. |
+| `get-library-matches` | `get_library_matches` | `get_library_matches` | Partial | Read ranked source identities, intervals and citations from a job started in this turn. Batch job IDs to poll in order. |
+| `cancel-library-matches` | `cancel_library_matches` | `cancel_library_matches` | Partial | Cancel only a search started in this turn. Batch job IDs to cancel in order. |
 | `audition-library-match` | — | `audition_library_match` | Available | Edit can audition a match on explicit request at original speed or tempo-aligned, and stop. |
 | `set-library-rhythm-timing` | — | `set_library_rhythm_timing` | Available | Save or clear a machine-local BPM and first beat correction for an indexed loop. |
-| `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. |
-| `analyze-mix` | `analyze_mix` | `analyze_mix` | Available | Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. |
-| `analyze-rhythm-grid` | `analyze_rhythm_grid` | `analyze_rhythm_grid` | Available | Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. |
+| `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order. |
+| `analyze-mix` | `analyze_mix` | `analyze_mix` | Available | Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. Agent requests can batch up to 64 independent reads in order. |
+| `analyze-rhythm-grid` | `analyze_rhythm_grid` | `analyze_rhythm_grid` | Available | Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order. |
 
 ## Audio_Processing
 
@@ -135,14 +135,14 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `add-audio-tracks` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
-| `add-audio-track` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
+| `add-audio-tracks` | — | `add_audio_tracks` | Available | Append tracks to the draft, optionally with one ordered name per track. |
+| `add-audio-track` | — | `add_audio_tracks` | Available | Append tracks to the draft, optionally with one ordered name per track. |
 | `select-tracks` | — | `select_tracks` | Available | Select track headers by ID independently of regions. Plan and Edit read selected_track_ids via get_session_state. |
 | `delete-selected-tracks` | — | `delete_tracks` | Available | Edit uses explicit track IDs. Confirm the full region count for populated tracks. Locked tracks reject the group. Project Media is retained. |
 | `move-selected-tracks` | — | `move_tracks` | Available | Move selected tracks up or down one row as a group. Edit passes the observed IDs explicitly to move_tracks. |
 | `move-track` | — | `move_track` | Available | Edit moves an unlocked track by stable ID to a final one-based position. Plan reads the order with get_song. |
 | `rename-track` | — | `rename_track` | Available | Rename by stable track ID. |
-| `set-track-mix` | — | `set_track_mix` | Available | Set track level or stereo balance. Plan reads track state with get_song. |
+| `set-track-mix` | — | `set_track_mix` | Available | Set one track or batch up to 64 fader and pan changes atomically via requests. Plan reads track state with get_song. |
 | `set-track-state` | — | `set_track_state` | Available | Set mute, solo and lock flags on one track or multiple track IDs in one edit. Use selected headers or drag over buttons in Arrange. Edit targets explicit IDs. |
 
 ## Regions
@@ -169,7 +169,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `select-track-regions` | — | `select_track_regions` | Available | Activate a track and select all regions that overlap the enabled Cycle, or all on the track when disabled. |
 | `select-regions` | — | `select_regions` | Available | Select exact stable IDs or clear selection with an empty array. No song undo. |
 | `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. Set copy to duplicate the group. |
-| `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. |
+| `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. Plan and Edit can read up to 64 ordered pages per call. |
 | `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
 | `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI. |
 | `set-region-gain` | — | `set_region_property` (`gain_db`) | Available | Absolute value on draft region IDs. |
@@ -178,7 +178,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `create-arrangement-section` | — | `create_arrangement_section` | Available | Create a named musical boundary in the draft. |
+| `create-arrangement-section` | — | `create_arrangement_section` | Available | Create a named musical boundary in the draft. Edit can create up to 64 sections atomically in request order. |
 | `rename-section` | — | `rename_arrangement_section` | Available | Rename a musical section by stable ID. |
 | `move-section-boundary` | — | `move_section_boundary` | Available | Move a shared musical section boundary without crossing its neighbors. |
 
@@ -276,7 +276,9 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Domain | Plan tool | Edit tool | Purpose |
 |---|---|---|---|
 | regions | — | `copy_time_range` | Capture an explicit seconds or musical range across tracks without moving Cycle. |
-| analysis | `get_project_asset_metadata` | `get_project_asset_metadata` | Read the indexed source by exact project asset ID, including staged imports. |
-| analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read measurements by project asset ID from the applied render itself or the indexed source of a library import. |
+| analysis | `get_project_asset_metadata` | `get_project_asset_metadata` | Read the indexed source by exact project asset ID, including staged imports. Agent requests can batch up to 64 independent reads in order. |
+| analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read measurements by project asset ID from the applied render itself or the indexed source of a library import. Agent requests can batch up to 64 independent reads in order. |
 | regions | — | `paste_time_range` | Paste the turn clipboard at explicit seconds or a bar without moving the playhead. |
 | regions | — | `batch_edit_regions` | Apply heterogeneous placements and Inspector edits atomically in one Edit draft. |
+| library | `find_compatible_sounds` | `find_compatible_sounds` | Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Handles are local to this turn. |
+| regions | — | `compose_arrangement` | Expand regular blocks, fractional ranges and optional repeating patterns with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |

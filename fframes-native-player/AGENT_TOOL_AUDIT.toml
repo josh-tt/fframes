@@ -21,7 +21,7 @@ history = "Global undo and redo."
 name = "get-agent-chat"
 domain = "agent"
 disposition = "Keep out"
-note = "The host supplies conversation context. Keep full history and queue management with the user."
+note = "The host supplies conversation context. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user."
 
 [[command]]
 name = "search-regions-by-sample-name"
@@ -143,8 +143,8 @@ both = { tool = "list_libraries", args = {} }
 name = "get-library-sample-metadata"
 domain = "analysis"
 disposition = "Partial"
-note = "Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read."
-both = { tool = "get_library_sample_metadata", args = { source = { library = "pack", path = "kick.wav" } } }
+note = "Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "get_library_sample_metadata", args = { requests = [ { source = { library = "pack", path = "kick.wav" } } ] } }
 
 [[command]]
 name = "get-library-analysis-capabilities"
@@ -278,22 +278,22 @@ note = "Audition produces sound immediately. Expose on explicit request with a s
 name = "find-library-matches"
 domain = "analysis"
 disposition = "Available"
-note = "Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries."
-both = { tool = "find_library_matches", args = { source = "pack/loop.wav", preset = "similar_rhythm", k = 2 } }
+note = "Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries. Queue up to eight independent requests per Agent call and poll the returned job IDs."
+both = { tool = "find_library_matches", args = { requests = [ { source = "pack/loop.wav", preset = "similar_rhythm", k = 2 } ] } }
 
 [[command]]
 name = "get-library-matches"
 domain = "analysis"
 disposition = "Partial"
-note = "Read ranked source identities, intervals and citations from a job started in this turn."
-both = { tool = "get_library_matches", args = { id = "job" } }
+note = "Read ranked source identities, intervals and citations from a job started in this turn. Batch job IDs to poll in order."
+both = { tool = "get_library_matches", args = { requests = [ { id = "job" } ] } }
 
 [[command]]
 name = "cancel-library-matches"
 domain = "analysis"
 disposition = "Partial"
-note = "Cancel only a search started in this turn."
-both = { tool = "cancel_library_matches", args = { id = "job" } }
+note = "Cancel only a search started in this turn. Batch job IDs to cancel in order."
+both = { tool = "cancel_library_matches", args = { requests = [ { id = "job" } ] } }
 
 [[command]]
 name = "set-library-match-search"
@@ -325,8 +325,8 @@ edit = { tool = "set_library_rhythm_timing", args = { source = "pack/loop.wav", 
 name = "get-library-sample-analysis"
 domain = "analysis"
 disposition = "Partial"
-note = "Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat."
-both = { tool = "get_library_sample_analysis", args = { source = { library = "pack", path = "kick.wav" }, slice = 0 } }
+note = "Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "get_library_sample_analysis", args = { requests = [ { source = { library = "pack", path = "kick.wav" }, slice = 0 } ] } }
 
 [[command]]
 name = "relocate-library"
@@ -410,8 +410,8 @@ both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 name = "set-track-roll-filter"
 domain = "library"
 disposition = "Available"
-note = "Toggle Rhythm, Character, Filename or Tags independently within the effective Roll source."
-edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "rhythm", enabled = true } }
+note = "Toggle Rhythm, Character, Filename, Family, Folder Name or Tags independently within the effective Roll source."
+edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "folder-name", enabled = true } }
 
 [[command]]
 name = "set-track-roll-source"
@@ -438,15 +438,15 @@ edit = { tool = "set_library_pool", args = { track_id = "track", inherit_song = 
 name = "search-library"
 domain = "library"
 disposition = "Partial"
-note = "Search the approved song/track pool or explicitly mentioned source. Scope is narrower than arbitrary native browsing."
-both = { tool = "search_library_samples", args = { query = "tag:kick tag:distorted", limit = 10 } }
+note = "Search the approved song/track pool or explicitly mentioned source. Results separate metadata, measurements and derived features including family, folder and available loop accents up to 16 bars, with frequency bands for the first five eligible complete loops per page. Scope is narrower than arbitrary native browsing. Batch independent queries with separate pagination and scope. BPM falls back to Apple beat count and duration if explicit tempo is absent."
+both = { tool = "search_library_samples", args = { requests = [ { query = "tag:kick tag:distorted", limit = 10 }, { query = "shaker", limit = 5 } ] } }
 
 [[command]]
 name = "import-library-sample"
 domain = "media"
 disposition = "Available"
-note = "Stage or reuse the exact approved source."
-edit = { tool = "import_library_sample", args = { source = { library = "pack", path = "Drums/kick.wav" } } }
+note = "Stage or reuse the exact approved source. Edit can stage up to 64 sources atomically in request order."
+edit = { tool = "import_library_sample", args = { requests = [ { source = { library = "pack", path = "Drums/kick.wav" } } ] } }
 
 [[command]]
 name = "set-library-browser"
@@ -500,14 +500,14 @@ note = "Keep arbitrary filesystem paths and relinking user-mediated. Approved li
 name = "add-audio-tracks"
 domain = "tracks"
 disposition = "Available"
-note = "Append one or more tracks to the draft."
-edit = { tool = "add_audio_tracks", args = { count = 2 } }
+note = "Append tracks to the draft, optionally with one ordered name per track."
+edit = { tool = "add_audio_tracks", args = { count = 2, names = ["Kick", "Bass"] } }
 
 [[command]]
 name = "add-audio-track"
 domain = "tracks"
 disposition = "Available"
-note = "Append one or more tracks to the draft."
+note = "Append tracks to the draft, optionally with one ordered name per track."
 edit = { tool = "add_audio_tracks", args = { count = 1 } }
 
 [[command]]
@@ -541,7 +541,7 @@ both = { tool = "get_track_string_info", args = { track_id = "track" } }
 name = "list-project-media"
 domain = "media"
 disposition = "Available"
-note = "Draft-aware asset list with stable IDs, source, disk availability, staged imports and track usage."
+note = "Draft-aware asset list with IDs, usage, availability and staged imports. Includes available musical metadata, file properties, scalar measurements and derived features with bands for every eligible complete loop."
 both = { tool = "list_project_assets", args = {} }
 
 [[command]]
@@ -688,8 +688,8 @@ note = "Transport changes are immediate. Offer deliberately outside draft commit
 name = "create-arrangement-section"
 domain = "sections"
 disposition = "Available"
-note = "Create a named musical boundary in the draft."
-edit = { tool = "create_arrangement_section", args = { name = "Drop", start_bar = 17 } }
+note = "Create a named musical boundary in the draft. Edit can create up to 64 sections atomically in request order."
+edit = { tool = "create_arrangement_section", args = { requests = [ { name = "Drop", start_bar = 17 } ] } }
 
 [[command]]
 name = "select-tracks"
@@ -949,8 +949,8 @@ edit = { tool = "move_regions", args = { regions = ["hit", "h3"], anchor = "hit"
 name = "list-regions"
 domain = "regions"
 disposition = "Available"
-note = "Paged draft read by track or exact IDs."
-both = { tool = "list_regions", args = { regions = ["hit"] } }
+note = "Paged draft read by track or exact IDs. Plan and Edit can read up to 64 ordered pages per call."
+both = { tool = "list_regions", args = { requests = [ { regions = ["hit"] } ] } }
 
 [[command]]
 name = "get-region-properties"
@@ -1085,8 +1085,8 @@ note = "Keep workspace presentation under user control. Use explicit reveal for 
 name = "set-track-mix"
 domain = "tracks"
 disposition = "Available"
-note = "Set track level or stereo balance. Plan reads track state with get_song."
-edit = { tool = "set_track_mix", args = { track_id = "track", gain_db = -3.0, pan = 0.0 } }
+note = "Set one track or batch up to 64 fader and pan changes atomically via requests. Plan reads track state with get_song."
+edit = { tool = "set_track_mix", args = { requests = [{ track_id = "drums", gain_db = -3.0 }, { track_id = "keys", pan = 0.25 }] } }
 
 [[command]]
 name = "set-master-level"
@@ -1111,14 +1111,14 @@ edit = { tool = "copy_time_range", args = { first_bar = 1, last_bar_inclusive = 
 [[provider_only]]
 name = "get_project_asset_metadata"
 domain = "analysis"
-note = "Read the indexed source by exact project asset ID, including staged imports."
-both = { tool = "get_project_asset_metadata", args = { asset_id = "asset" } }
+note = "Read the indexed source by exact project asset ID, including staged imports. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "get_project_asset_metadata", args = { requests = [ { asset_id = "asset" } ] } }
 
 [[provider_only]]
 name = "get_project_asset_analysis"
 domain = "analysis"
-note = "Read measurements by project asset ID from the applied render itself or the indexed source of a library import."
-both = { tool = "get_project_asset_analysis", args = { asset_id = "asset" } }
+note = "Read measurements by project asset ID from the applied render itself or the indexed source of a library import. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "get_project_asset_analysis", args = { requests = [ { asset_id = "asset" } ] } }
 
 [[provider_only]]
 name = "paste_time_range"
@@ -1164,18 +1164,30 @@ note = "The Sample Editor selector changes a local preview draft. Chat reads plu
 name = "analyze-mix"
 domain = "analysis"
 disposition = "Available"
-note = "Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly."
-both = { tool = "analyze_mix", args = { start_seconds = 0, end_seconds = 8 } }
+note = "Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "analyze_mix", args = { requests = [ { start_seconds = 0, end_seconds = 8 } ] } }
 
 [[command]]
 name = "analyze-rhythm-grid"
 domain = "analysis"
 disposition = "Available"
-note = "Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop."
-both = { tool = "analyze_rhythm_grid", args = { asset_id = "asset", bpm = 120, subdivision = 16 } }
+note = "Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "analyze_rhythm_grid", args = { requests = [ { asset_id = "asset", bpm = 120, subdivision = 16 } ] } }
 
 [[provider_only]]
 name = "batch_edit_regions"
 domain = "regions"
 note = "Apply heterogeneous placements and Inspector edits atomically in one Edit draft."
 edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ track_id = "drums", asset_id = "snare", start_quarters = 0, gain_db = -12 }] } }
+
+[[provider_only]]
+name = "find_compatible_sounds"
+domain = "library"
+note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Handles are local to this turn."
+both = { tool = "find_compatible_sounds", args = { bpm = 124, key = "A minor" } }
+
+[[provider_only]]
+name = "compose_arrangement"
+domain = "regions"
+note = "Expand regular blocks, fractional ranges and optional repeating patterns with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together."
+edit = { tool = "compose_arrangement", args = { tracks = [0, 1], duration_seconds = 16, blocks = [[0], { unit = "beats", start = 0.58, tracks = [1], repeat_every_beats = 2, pattern_beats = [0, {beat = 1.5, gain_db = -3}], variations = [{every = 4, pattern_beats = [0, 1, 1.75]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }

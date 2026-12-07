@@ -94,6 +94,7 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "list_audio_plugins",
             "inspect_audio_plugin",
             "get_plugin_clip",
+            "find_compatible_sounds",
         ]
     );
     assert!(d.call("adjust_region_gain", &a).is_err());
@@ -267,6 +268,25 @@ fn selected_regions_keep_whole_edges_and_tracks_are_an_atomic_structural_edit() 
     let copy = &d.song.tracks[0].regions[1];
     assert_eq!((copy.start, copy.duration, copy.mix.offset), (3., 0.4, 0.));
     let mut d = Draft::new(original.clone(), 5., false);
+    for bad in [
+        json!({"count":2,"names":["only"]}),
+        json!({"count":2,"names":["ok"," "]}),
+        json!({"count":1,"name":"duplicate","names":["x"]}),
+    ] {
+        let mut d = Draft::new(original.clone(), 5., false);
+        assert!(d.call("add_audio_tracks", &bad).is_err());
+        assert_eq!(d.song.tracks.len(), original.tracks.len());
+    }
+    let mut named = Draft::new(original.clone(), 5., false);
+    let created = named
+        .call(
+            "add_audio_tracks",
+            &json!({"count":2,"names":["鼓","Bass"]}),
+        )
+        .unwrap();
+    assert_eq!(named.song.tracks[2].name, "鼓");
+    assert_eq!(named.song.tracks[3].name, "Bass");
+    assert_eq!(created["created_track_ids"][1], named.song.tracks[3].id);
     d.call("add_audio_tracks", &json!({"count":2})).unwrap();
     assert!(d.structural_edit && d.changes(&original).unwrap().is_empty());
     assert_eq!(d.song.tracks[3].name, "Audio 4");
@@ -300,6 +320,42 @@ fn arrangement_sections_and_existing_track_names_round_trip_in_draft() {
         .is_err()
     );
     assert!(d.changes(&s).is_err());
+}
+
+#[test]
+fn batched_section_writes_are_atomic_and_region_reads_preserve_pages() {
+    let mut s = song();
+    s.music = Some(fframes::MusicalGrid::default());
+    for plan in [true, false] {
+        let mut d = Draft::new(s.clone(), 32., plan);
+        let pages = d
+            .call(
+                "list_regions",
+                &json!({"requests":[{"track":"k"},{"track":"k","offset":100}]}),
+            )
+            .unwrap();
+        assert_eq!(
+            pages["results"][0],
+            d.call("list_regions", &json!({"track":"k"})).unwrap()
+        );
+        assert_eq!(pages["results"][1], json!([]));
+        let good = json!({"requests":[{"name":"Intro","start_seconds":0.},{"name":"Verse","start_seconds":4.}]});
+        let mut bad = good.clone();
+        bad["requests"][1]["start_seconds"] = json!(99.);
+        assert!(d.call("create_arrangement_section", &bad).is_err());
+        assert!(d.song.sections.is_empty() && !d.structural_edit);
+        let wrote = d.call("create_arrangement_section", &good);
+        if plan {
+            assert!(wrote.is_err() && d.song.sections.is_empty());
+        } else {
+            assert_eq!(
+                wrote.unwrap()["results"][1]["section_id"],
+                d.song.sections[1].id
+            );
+            assert_eq!(d.song.sections.len(), 2);
+            d.changes(&s).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -827,4 +883,42 @@ fn delete_tracks_checks_scope_locks_and_confirmation() {
     d.call("delete_tracks", &json!({"track_ids":["k"]}))
         .unwrap();
     assert!(d.song.tracks.is_empty());
+}
+
+#[test]
+fn track_mix_batches_preserve_prior_edits_and_reject_partial_writes() {
+    let original = song();
+    let mut d = Draft::new(original.clone(), 5., false);
+    let batch = json!({"requests":[{"track_id":"d","gain_db":-3.0},{"track_id":"k","pan":0.5}]});
+    let mut plan = Draft::new(original.clone(), 5., true);
+    assert!(plan.call("set_track_mix", &batch).is_err());
+    for invalid in [
+        json!({"track_id":"k","pan":2}),
+        json!({"track_id":"gone","gain_db":0}),
+        json!({"track_id":"k"}),
+    ] {
+        let mut bad = batch.clone();
+        bad["requests"][1] = invalid;
+        assert!(d.call("set_track_mix", &bad).is_err());
+        assert_eq!(d.song.tracks[0].state.gain_db, 0.);
+        assert!(!d.mixer_changed);
+    }
+    d.call("set_track_mix", &json!({"track_id":"d","pan":-0.25}))
+        .unwrap();
+    let mut bad = batch.clone();
+    bad["requests"][1]["pan"] = json!(2.);
+    assert!(d.call("set_track_mix", &bad).is_err());
+    assert!(d.mixer_changed);
+    assert_eq!(d.song.tracks[0].state.pan, -0.25);
+    let result = d.call("set_track_mix", &batch).unwrap();
+    assert_eq!(result["results"][0]["track_id"], "d");
+    assert_eq!(result["results"][1]["track_id"], "k");
+    assert_eq!(d.song.tracks[0].state.gain_db, -3.);
+    assert_eq!(d.song.tracks[0].state.pan, -0.25);
+    assert_eq!(d.song.tracks[1].state.pan, 0.5);
+    assert_eq!(
+        d.call("set_track_mix", &batch).unwrap()["results"][0]["changed"],
+        false
+    );
+    d.changes(&original).unwrap();
 }

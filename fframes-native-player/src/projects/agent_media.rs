@@ -254,10 +254,24 @@ impl MediaDraft {
                     .push(json!({"track_id":track.id,"name":track.name,"region_count":count}));
             }
         }
-        Ok(json!(self.doc.assets.iter().map(|a|{
-            let staged=self.staged.iter().any(|(_,v,_)|v.id==a.id);
-            json!({"asset_id":a.id,"name":a.name,"origin":a.origin,"staged":staged,"missing":!staged && !self.root.join(&a.path).is_file(),"available":staged || media.get(&a.name).is_some(),"used_by":usage.remove(a.name.as_str()).unwrap_or_default()})
-        }).collect::<Vec<_>>()))
+        let db = super::derived_features::open(&w);
+        let mut rows = Vec::new();
+        for a in &self.doc.assets {
+            let staged = self.staged.iter().any(|(_, v, _)| v.id == a.id);
+            let mut row = json!({"asset_id":a.id,"name":a.name,"origin":a.origin,"staged":staged,"missing":!staged && !self.root.join(&a.path).is_file(),"available":staged || media.get(&a.name).is_some(),"used_by":usage.remove(a.name.as_str()).unwrap_or_default()});
+            if a.processing.is_some() {
+                if !staged
+                    && let Some(cache) = &w.render_analysis
+                    && let Ok(data) = cache.detail(&self.root.join(&a.path))
+                {
+                    super::derived_features::render(&data, &mut row);
+                }
+            } else if let Some(origin) = &a.origin {
+                super::derived_features::attach(&w, db.as_ref(), origin, &mut row, None);
+            }
+            rows.push(row);
+        }
+        Ok(Value::Array(rows))
     }
     /// Read the indexed library source recorded on this exact project asset (including staged imports).
     pub fn asset_details(&self, id: &str, analysis: bool, slice: Option<usize>) -> Result<Value> {
@@ -299,6 +313,15 @@ impl MediaDraft {
         v["name"] = json!(asset.name);
         v["origin"] = json!(origin);
         Ok(v)
+    }
+    /// Import only appends to these lists. Dropping newly staged files removes their temporary copies.
+    pub(crate) fn import_checkpoint(&self) -> (usize, usize, usize) {
+        (self.doc.assets.len(), self.staged.len(), self.used.len())
+    }
+    pub(crate) fn restore_imports(&mut self, (assets, staged, used): (usize, usize, usize)) {
+        self.doc.assets.truncate(assets);
+        self.staged.truncate(staged);
+        self.used.truncate(used);
     }
     pub fn import(&mut self, source: Source, track: Option<&str>) -> Result<Value> {
         let w = self.workspace.lock().unwrap();
@@ -343,6 +366,32 @@ impl MediaDraft {
         self.staged.push((tmp, asset.clone(), audio));
         self.doc.assets.push(asset.clone());
         Ok(json!({"asset_id":asset.id,"name":asset.name,"origin":asset.origin}))
+    }
+    /// Stereo RMS and peak of the imported source, before region gain.
+    pub(crate) fn source_levels(&self, name: &str) -> Result<(f64, f64)> {
+        let w = self.bound_workspace()?;
+        let audio = self
+            .staged
+            .iter()
+            .find(|(_, a, _)| a.name == name)
+            .map(|(_, _, d)| d)
+            .or_else(|| w.current.as_ref()?.media.get(name));
+        let Some(AudioData::Preloaded(data)) = audio else {
+            return Err("Missing loop audio".into());
+        };
+        let (l, r) = data.channels();
+        let mut sum = 0.;
+        let mut peak = 0_f64;
+        for &x in l.iter().chain(r) {
+            let x = f64::from(x);
+            sum += x * x;
+            peak = peak.max(x.abs());
+        }
+        let rms = (sum / (l.len() + r.len()) as f64).sqrt();
+        if !rms.is_finite() || rms <= 0. {
+            return Err(format!("Silent or invalid source: {name}"));
+        }
+        Ok((rms, peak))
     }
     pub fn place(
         &self,
@@ -817,6 +866,20 @@ fn draft_analysis_and_atomic_roll() {
         .is_err()
     );
     assert!(d.call("analyze_mix", &json!({"end_seconds":2})).unwrap()["integrated_lufs"].is_null());
+    let grids=d.call("analyze_rhythm_grid",&json!({"requests":[{"source":source,"bpm":120},{"source":{"library":lib,"path":"../snare.wav"},"bpm":120}]})).unwrap();
+    assert_eq!(grids["results"][0]["total_steps"], 8);
+    assert!(grids["results"][1]["error"].is_string());
+    for args in [
+        json!({"requests":[]}),
+        json!({"requests":[{"requests":[{}]}]}),
+        json!({"requests":[{}],"cycle":true}),
+        json!({"requests":vec![json!({});65]}),
+    ] {
+        assert!(d.call("analyze_mix", &args).is_err());
+    }
+    let mixes=d.call("analyze_mix",&json!({"requests":[{"track_ids":[track],"end_seconds":2},{"start_seconds":3,"end_seconds":4}]})).unwrap();
+    assert_eq!(mixes["results"][0]["duration_seconds"], 2.);
+    assert_eq!(mixes["results"][1]["duration_seconds"], 1.);
     d.plan = false;
     let asset = d
         .call("import_library_sample", &json!({"source":source}))
@@ -887,9 +950,9 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
     let pack = root.join("Pack");
     fs::create_dir_all(pack.join("Allowed")).unwrap();
     for (i, path) in [
-        "Allowed/Kick A 120bpm.wav",
-        "Allowed/Kick B 120bpm.wav",
-        "Kick C 120bpm.wav",
+        "Allowed/Digging Deep Kick 01 120bpm.wav",
+        "Allowed/Digging Deep Kick 02 120bpm.wav",
+        "Digging Deep Kick 03 120bpm.wav",
     ]
     .iter()
     .enumerate()
@@ -934,7 +997,149 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
     let song = w.song().unwrap().doc.arrangement.clone();
     let track = &song.tracks[0].id;
     let shared = Arc::new(Mutex::new(w));
-    for mask in 0..16 {
+    let result = shared
+        .lock()
+        .unwrap()
+        .search_pool(None, None, "", 0, 1)
+        .unwrap();
+    let summary = &result["results"][0]["derived"];
+    assert_eq!(summary["family"], "digging deep");
+    assert_eq!(summary["folder_name"], "allowed");
+    assert!(result["results"][0]["measurements"]["maximum_frame_loudness_db"].is_number());
+    assert_eq!(summary["dominant_band_hz"].as_array().unwrap().len(), 2);
+    assert_eq!(summary["rhythm"]["accents"][0].as_str().unwrap().len(), 16);
+    assert_eq!(summary["rhythm"]["complete"], true);
+    assert_eq!(
+        summary["rhythm"]["band_accents"]["low"][0]
+            .as_str()
+            .unwrap()
+            .len(),
+        16
+    );
+    {
+        let w = shared.lock().unwrap();
+        let source = Source {
+            library: lib.clone(),
+            path: "Allowed/Digging Deep Kick 01 120bpm.wav".into(),
+        };
+        let cached = || {
+            let db = super::derived_features::open(&w).unwrap();
+            let data: String = db
+                .query_row(
+                    "SELECT data FROM derived_features WHERE library=? AND path=?",
+                    rusqlite::params![source.library, source.path],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            serde_json::from_str::<Value>(&data).unwrap()
+        };
+        let original = cached();
+        assert_eq!(original["rhythm"], summary["rhythm"]);
+        assert_eq!(
+            w.analysis.names[&lib][&source.path].0.as_deref(),
+            Some("digging deep")
+        );
+        w.set_rhythm_timing(&source, Some(120.), Some(0.125))
+            .unwrap();
+        assert_eq!(cached()["rhythm"]["origin_seconds"], 0.125);
+        assert_ne!(cached()["rhythm"]["accents"], original["rhythm"]["accents"]);
+        w.set_rhythm_timing(&source, None, None).unwrap();
+        assert_eq!(cached(), original);
+        let db = rusqlite::Connection::open(w.prefs.join("audio-file-analysis.sqlite")).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        tx.execute(
+            "DELETE FROM records WHERE library=? AND path=?",
+            rusqlite::params![source.library, source.path],
+        )
+        .unwrap();
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM derived_features WHERE library=? AND path=?",
+                rusqlite::params![source.library, source.path],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+            0
+        );
+        tx.rollback().unwrap();
+    }
+    for plan in [true, false] {
+        let mut d = crate::agent::Draft::new(song.clone(), 32., plan);
+        d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+        let first = json!({"library":lib,"path":"Allowed/Digging Deep Kick 01 120bpm.wav"});
+        let second = json!({"library":lib,"path":"Allowed/Digging Deep Kick 02 120bpm.wav"});
+        let bad = json!({"requests":[{"source":first},{"source":{"library":lib,"path":"Digging Deep Kick 03 120bpm.wav"}}]});
+        assert!(d.call("import_library_sample", &bad).is_err());
+        assert_eq!(d.media.as_ref().unwrap().import_checkpoint(), (0, 0, 0));
+        assert!(!d.media_edit && !d.structural_edit);
+        let good = json!({"requests":[{"source":first},{"source":second},{"source":first}]});
+        let imported = d.call("import_library_sample", &good);
+        if plan {
+            assert!(imported.is_err());
+        } else {
+            let mut imported = imported.unwrap();
+            d.cite_result("import_library_sample", &mut imported);
+            let items = &imported["results"];
+            assert_eq!(items[0]["origin"], first);
+            assert_eq!(items[1]["origin"], second);
+            assert_eq!(items[0]["asset_id"], items[2]["asset_id"]);
+            assert!(items[1]["citation"].is_string());
+            assert_eq!(d.media.as_ref().unwrap().import_checkpoint(), (2, 2, 3));
+        }
+        let mut pages=d.call("search_library_samples",&json!({"requests":[{"query":"Kick 02","limit":1},{"track_id":"missing"},{"query":"Kick 03"},{"query":"Kick 01","track_id":track}]})).unwrap();
+        d.cite_result("search_library_samples", &mut pages);
+        let rows = &pages["results"];
+        assert_eq!(
+            rows[0]["results"][0]["path"],
+            "Allowed/Digging Deep Kick 02 120bpm.wav"
+        );
+        assert!(rows[1]["error"].is_string());
+        assert_eq!(rows[2]["total"], 0);
+        assert!(rows[3]["results"][0]["citation"].is_string());
+        assert_ne!(
+            rows[0]["results"][0]["citation"],
+            rows[3]["results"][0]["citation"]
+        );
+        let q = json!({"source":format!("{lib}/Allowed/Digging Deep Kick 01 120bpm.wav"),"preset":"similar_rhythm","k":1});
+        assert!(
+            d.call(
+                "find_library_matches",
+                &json!({"requests":vec![q.clone();9]})
+            )
+            .is_err()
+        );
+        let jobs=d.call("find_library_matches",&json!({"requests":[q,{"source":format!("{lib}/Digging Deep Kick 03 120bpm.wav")},q]})).unwrap();
+        let jobs = &jobs["results"];
+        assert!(jobs[1]["error"].is_string());
+        let ids = json!({"requests":[{"id":jobs[0]["id"]},{"id":jobs[2]["id"]}]});
+        let start = std::time::Instant::now();
+        let mut done = loop {
+            let reports = d.call("get_library_matches", &ids).unwrap();
+            if reports["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| !matches!(v["status"].as_str(), Some("queued" | "running")))
+            {
+                break reports;
+            }
+            assert!(start.elapsed().as_secs() < 10);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        d.cite_result("get_library_matches", &mut done);
+        for (i, report) in done["results"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(report["status"], "complete", "{report}");
+            assert_eq!(report["id"], ids["requests"][i]["id"]);
+            assert_eq!(
+                report["results"][0]["origin"]["path"],
+                "Allowed/Digging Deep Kick 02 120bpm.wav"
+            );
+            assert!(report["results"][0]["citation"].is_string());
+        }
+        let cancelled = d.call("cancel_library_matches", &ids).unwrap();
+        assert_eq!(cancelled["results"][0]["id"], jobs[0]["id"]);
+    }
+    for mask in 0..64 {
         let mut d = crate::agent::Draft::new(song.clone(), 32., true);
         d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
         assert_eq!(
@@ -957,14 +1162,37 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
         let asset = d
             .call(
                 "import_library_sample",
-                &json!({"source":{"library":lib,"path":"Allowed/Kick A 120bpm.wav"}}),
+                &json!({"source":{"library":lib,"path":"Allowed/Digging Deep Kick 01 120bpm.wav"}}),
             )
             .unwrap()["asset_id"]
             .clone();
+        if mask == 0 {
+            let rows = d.call("list_project_assets", &json!({})).unwrap();
+            assert_eq!(rows[0]["derived"]["family"], "digging deep");
+            assert!(rows[0]["measurements"]["sample_peak_dbfs"].is_number());
+            assert!(rows[0]["metadata"].is_object());
+            for tool in ["get_project_asset_analysis", "get_project_asset_metadata"] {
+                let batch = d
+                    .call(
+                        tool,
+                        &json!({"requests":[{"asset_id":asset},{"asset_id":"missing"}]}),
+                    )
+                    .unwrap();
+                assert_eq!(batch["results"][0]["asset_id"], asset);
+                assert!(batch["results"][1]["error"].is_string());
+            }
+        }
         d.call("batch_edit_regions",&json!({"batch_id":"loops","edits":[{"asset_id":asset,"track_id":track,"start_quarters":0},{"asset_id":asset,"track_id":track,"start_quarters":4}]})).unwrap();
-        for (i, filter) in ["rhythm", "filename", "tags", "character"]
-            .iter()
-            .enumerate()
+        for (i, filter) in [
+            "rhythm",
+            "filename",
+            "tags",
+            "character",
+            "family",
+            "folder-name",
+        ]
+        .iter()
+        .enumerate()
         {
             let enabled = mask & (1 << i) != 0;
             d.call(
@@ -987,7 +1215,7 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
             d.song.tracks[0]
                 .regions
                 .iter()
-                .all(|r| r.sample == "Kick B 120bpm.wav"),
+                .all(|r| r.sample == "Digging Deep Kick 02 120bpm.wav"),
             "mask {mask}"
         );
     }

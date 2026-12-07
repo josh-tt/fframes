@@ -49,6 +49,16 @@ impl Draft {
             );
             row["citation"] = json!(format!("{{{{ref:{token}}}}}"));
         }
+        if matches!(tool, "search_library_samples" | "get_library_matches")
+            && result["batched"] == true
+        {
+            for page in result["results"].as_array_mut().into_iter().flatten() {
+                if page["results"].is_array() {
+                    self.cite_result(tool, page);
+                }
+            }
+            return;
+        }
         match tool {
             "get_agent_activity" => {
                 for row in result["value"]["rows"].as_array_mut().into_iter().flatten() {
@@ -67,7 +77,15 @@ impl Draft {
             | "get_project_asset_metadata"
             | "get_library_sample_metadata"
             | "get_library_sample_analysis"
-            | "import_library_sample" => issue(self, result, false),
+            | "import_library_sample" => {
+                if let Some(rows) = result.get_mut("results").and_then(Value::as_array_mut) {
+                    for row in rows {
+                        issue(self, row, false);
+                    }
+                } else {
+                    issue(self, result, false);
+                }
+            }
             "get_library_matches" => {
                 for row in result["results"].as_array_mut().into_iter().flatten() {
                     row["origin"] = row["interval"]["source"].clone();

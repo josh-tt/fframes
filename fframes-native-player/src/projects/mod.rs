@@ -18,6 +18,7 @@ mod render_analysis;
 pub(crate) mod rhythm;
 mod roll;
 mod roll_filters;
+mod derived_features;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
 pub(crate) use roll::PreparedRoll;

@@ -114,7 +114,8 @@ impl Studio {
             if let Ok(song) = w.song() {
                 let filters = song.doc.pools.roll_filters(&t.id);
                 for filter in crate::projects::library::RollFilter::ALL {
-                    let checked = filters[filter.label().to_ascii_lowercase()] == true;
+                    let checked =
+                        filters[filter.label().to_ascii_lowercase().replace(' ', "-")] == true;
                     items.push((
                         TrackRollFilter(i, filter, !checked),
                         format!(

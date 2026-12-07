@@ -8,6 +8,7 @@ use super::{Workspace, document::Result, library::Source};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use worker::Jobs;
+pub(crate) const MAX_QUEUED: usize = 8;
 fn yes() -> bool {
     true
 }
@@ -155,7 +156,9 @@ impl Query {
                 || self.criteria.as_ref().is_some_and(|r| !r.is_empty())
                 || self.radius.is_some())
         {
-            return Err("Rhythm requires whole files, audio analysis and no custom criteria".into());
+            return Err(
+                "Rhythm requires whole files, audio analysis and no custom criteria".into(),
+            );
         }
         if self.brightness.is_some() || self.decay.is_some() {
             if self.preset != Preset::Layer

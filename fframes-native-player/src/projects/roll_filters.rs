@@ -11,6 +11,85 @@ use std::{collections::BTreeSet, path::Path};
 
 type Words = BTreeSet<String>;
 
+/// Remove trailing take numbers and instrument roles, preserving the ordered kit name.
+pub(super) fn family(name: &str) -> Option<String> {
+    let stem = Path::new(name).file_stem()?.to_str()?;
+    let mut words: Vec<_> = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let original = words.len();
+    while let Some(word) = words.last() {
+        if word.parse::<u32>().is_ok()
+            || word
+                .strip_suffix("bpm")
+                .is_some_and(|v| v.parse::<u32>().is_ok())
+            || matches!(
+                word.as_str(),
+                "beat"
+                    | "beats"
+                    | "bass"
+                    | "synth"
+                    | "chord"
+                    | "chords"
+                    | "stabs"
+                    | "stab"
+                    | "lead"
+                    | "pluck"
+                    | "arp"
+                    | "layers"
+                    | "layer"
+                    | "topper"
+                    | "kick"
+                    | "snare"
+                    | "clap"
+                    | "claps"
+                    | "hat"
+                    | "hats"
+                    | "hi"
+                    | "hihat"
+                    | "drum"
+                    | "drums"
+                    | "pad"
+                    | "pads"
+                    | "ambient"
+                    | "vocal"
+                    | "chop"
+                    | "loop"
+                    | "fx"
+                    | "fill"
+                    | "percussion"
+                    | "perc"
+                    | "shaker"
+                    | "piano"
+                    | "guitar"
+                    | "bells"
+                    | "sweep"
+            )
+        {
+            words.pop();
+        } else {
+            break;
+        }
+    }
+    (!words.is_empty() && words.len() < original).then(|| words.join(" "))
+}
+
+/// Match the leaf name, including files directly inside a registered root.
+pub(super) fn folder_name(catalog: &Catalog, source: &Source) -> Option<String> {
+    let folder = match source.path.rsplit_once('/') {
+        Some((parent, _)) => parent.rsplit('/').next()?,
+        None => catalog
+            .get(&source.library)
+            .ok()?
+            .root
+            .file_name()?
+            .to_str()?,
+    };
+    Some(folder.to_lowercase())
+}
+
 pub(super) fn filename_words(name: &str) -> Words {
     let stem = Path::new(name)
         .file_stem()
@@ -208,6 +287,30 @@ impl Tags {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn infer_family_and_leaf_folder_independently() {
+        assert_eq!(
+            family("A/Kicks/Digging Deep Kick 01.wav").as_deref(),
+            Some("digging deep")
+        );
+        assert_eq!(
+            family("B/Bass/DIGGING_DEEP_Synth_Bass_02_120bpm.wav").as_deref(),
+            Some("digging deep")
+        );
+        assert_eq!(family("Kick 01.wav"), None);
+        let leaf = |p: &str| {
+            folder_name(
+                &Catalog::default(),
+                &Source {
+                    library: "pack".into(),
+                    path: p.into(),
+                },
+            )
+        };
+        assert_eq!(leaf("A/Kicks/one.wav").as_deref(), Some("kicks"));
+        assert_eq!(leaf("A/Kicks/one.wav"), leaf("B/KICKS/two.wav"));
+        assert_ne!(leaf("A/Kicks/one.wav"), leaf("B/Kicks/Sub/two.wav"));
+    }
     use super::*;
 
     #[test]

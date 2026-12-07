@@ -98,15 +98,27 @@ pub enum RollFilter {
     Character,
     Rhythm,
     Filename,
+    Family,
+    #[serde(rename = "folder-name")]
+    FolderName,
     Tags,
 }
 impl RollFilter {
-    pub(crate) const ALL: [Self; 4] = [Self::Character, Self::Rhythm, Self::Filename, Self::Tags];
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Character,
+        Self::Rhythm,
+        Self::Filename,
+        Self::Family,
+        Self::FolderName,
+        Self::Tags,
+    ];
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Character => "Character",
             Self::Rhythm => "Rhythm",
             Self::Filename => "Filename",
+            Self::Family => "Family",
+            Self::FolderName => "Folder Name",
             Self::Tags => "Tags",
         }
     }
@@ -126,6 +138,10 @@ pub struct Pools {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub filename_roll_tracks: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub family_roll_tracks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub folder_name_roll_tracks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tag_roll_tracks: BTreeSet<String>,
 }
 impl Pools {
@@ -135,16 +151,27 @@ impl Pools {
         self.character_roll_tracks.remove(id);
         self.rhythm_roll_tracks.remove(id);
         self.filename_roll_tracks.remove(id);
+        self.family_roll_tracks.remove(id);
+        self.folder_name_roll_tracks.remove(id);
         self.tag_roll_tracks.remove(id);
     }
     pub(crate) fn roll_filters(&self, track: &str) -> Value {
-        json!({"rhythm":self.rhythm_roll_tracks.contains(track),"character":self.character_roll_tracks.contains(track),"filename":self.filename_roll_tracks.contains(track),"tags":self.tag_roll_tracks.contains(track)})
+        json!({
+            "rhythm": self.rhythm_roll_tracks.contains(track),
+            "character": self.character_roll_tracks.contains(track),
+            "filename": self.filename_roll_tracks.contains(track),
+            "family": self.family_roll_tracks.contains(track),
+            "folder-name": self.folder_name_roll_tracks.contains(track),
+            "tags": self.tag_roll_tracks.contains(track)
+        })
     }
     pub(super) fn set_filter(&mut self, track: &str, filter: RollFilter, enabled: bool) -> bool {
         let tracks = match filter {
             RollFilter::Rhythm => &mut self.rhythm_roll_tracks,
             RollFilter::Character => &mut self.character_roll_tracks,
             RollFilter::Filename => &mut self.filename_roll_tracks,
+            RollFilter::Family => &mut self.family_roll_tracks,
+            RollFilter::FolderName => &mut self.folder_name_roll_tracks,
             RollFilter::Tags => &mut self.tag_roll_tracks,
         };
         if enabled {
@@ -500,6 +527,9 @@ impl Workspace {
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2);
         let updated = self.analysis.poll(&self.catalog, deadline) || updated;
         let updated = self.metadata.poll(&self.catalog, deadline) || updated;
+        if self.metadata.jobs_pending == 0 {
+            self.analysis.derive_pending(&self.catalog);
+        }
         if updated {
             let _ = self.refresh_browser();
             if let Some(b) = &self.browser
@@ -933,6 +963,8 @@ impl Workspace {
         pool: Value,
     ) -> Result<Value> {
         let mut results = vec![];
+        let summary_db = std::cell::OnceCell::new();
+        let mut bands_left = 5;
         let (mut measured, mut analysis_failed) = (0, 0);
         let mut total = 0;
         let (mut eligible, mut ready, mut failed) = (0, 0, 0);
@@ -991,6 +1023,18 @@ impl Workspace {
                             if let Some(i) = hit {
                                 row["first_matching_slice_index"] = json!(i);
                             }
+                            let source = Source {
+                                library: l.id.clone(),
+                                path: f.clone(),
+                            };
+                            let db = summary_db.get_or_init(|| super::derived_features::open(self));
+                            super::derived_features::attach(
+                                self,
+                                db.as_ref(),
+                                &source,
+                                &mut row,
+                                Some(&mut bands_left),
+                            );
                             results.push(row);
                         }
                         total += 1;

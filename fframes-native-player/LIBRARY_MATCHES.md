@@ -2,6 +2,16 @@
 
 In Libraries, choose **Match…** beside a file. For a selected region, use the track menu to choose its original source file or the detected hit containing its source offset. Region processing does not change the reference. Choose **Similar**, **Contrast**, **Layer**, **Similar Rhythm** or **Interlocking Rhythm**, select a result, then audition the reference, candidate, or both together. Together aligns the two interval starts and applies the same preview gain to both. Back returns to the browser. Searching and auditioning leave the arrangement, playhead, assignments and undo history unchanged.
 
+## Derived library features
+
+The local analysis database uses stable table names. `library_filter` holds compact search facts such as duration, attack, tail, onset density and hit notes. Its row revision tracks the filter calculation independently of the audio analysis version. `derived_revision` tracks the derived calculations and their upstream versions. These are internal cache revisions, independent of any public API version. The old suffixed tables are renamed in place on opening the database.
+
+The local analysis database stores one rebuildable `derived_features` row per indexed sample. This combines family and folder, dominant frequency band, estimated key when available, and eligible loop timing, bar count, activity, strongest positions, accent strings, band patterns and full-precision Roll steps. Authored metadata and original measurements remain separate. Pairwise scores depend on the reference and are calculated on demand.
+
+After the metadata, analysis and rhythm workers finish, the analysis worker fills missing entries from existing database records without opening audio files. Search and project assets use the same derived record and can calculate missing details during backfill. Roll keeps family and folder in memory and reads indexed rhythm steps for candidates. Search limits the band patterns returned per page independently of what is stored.
+
+Local timing edits and resets replace the affected record in the same transaction. Refresh follows existing library ID, relative path and file stamp rules. Moving a file inside a library still counts as a removal and addition. Relocating a registered library preserves matching relative paths and updates the folder name for files at its root. Changes to the derived revision or upstream reader versions invalidate the derived cache.
+
 ## Layer and rhythm
 
 **Layer** starts at Brighter and Shorter. Click either preference to cycle through the opposite direction and Any. Keep at least one preference active. Centroid describes spectral brightness, and decay is the time from peak to the last crossing 20 dB below peak. Quiet tails can influence the whole-file centroid. These preferences affect ranking. A selected candidate shows how its values compare and which preferences it missed.

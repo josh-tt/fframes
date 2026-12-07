@@ -130,6 +130,7 @@ impl MediaDraft {
         let mut doc = self.doc.clone();
         doc.arrangement = doc.translate(song, true)?;
         let prefs = self.bound_workspace()?.prefs.clone();
+        let names = self.bound_workspace()?.analysis.names.clone();
         let input = RollInput::from_document(
             self.session.clone(),
             vec![],
@@ -139,6 +140,7 @@ impl MediaDraft {
             entire,
             ids,
             self.catalog.clone(),
+            names,
             self.bound_workspace()?.song()?.media.clone(),
             prefs,
             self.staged

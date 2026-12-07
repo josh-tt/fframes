@@ -442,6 +442,7 @@ impl App<'_, '_> {
                 match e {
                     Event::Activity(a) => chat.history.turns[i].activity.push(a),
                     Event::Answer(a) => chat.history.turns[i].answer = a,
+                    Event::Usage(usage) => chat.history.turns[i].token_usage = Some(usage),
                     Event::Done(result) => done = Some(result),
                 }
                 chat.dirty = true;

@@ -48,8 +48,11 @@ impl Facts {
         }
     }
 }
+// Independent of the source analysis version and any external API contract.
+const FILTER_REVISION: i32 = 1;
+
 pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS library_filter_v1(library TEXT,path TEXT,stamp TEXT,version INTEGER,facts TEXT,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS filter_retire AFTER DELETE ON records BEGIN DELETE FROM library_filter_v1 WHERE library=OLD.library AND path=OLD.path; END; CREATE TRIGGER IF NOT EXISTS filter_replace BEFORE INSERT ON records BEGIN DELETE FROM library_filter_v1 WHERE library=NEW.library AND path=NEW.path; END;")
+    db.execute_batch("CREATE TABLE IF NOT EXISTS library_filter(library TEXT,path TEXT,stamp TEXT,version INTEGER,facts TEXT,revision INTEGER NOT NULL,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS filter_retire AFTER DELETE ON records BEGIN DELETE FROM library_filter WHERE library=OLD.library AND path=OLD.path; END; CREATE TRIGGER IF NOT EXISTS filter_replace BEFORE INSERT ON records BEGIN DELETE FROM library_filter WHERE library=NEW.library AND path=NEW.path; END;")
 }
 pub(super) fn load(
     db: &Connection,
@@ -58,7 +61,7 @@ pub(super) fn load(
     stamp: &str,
     version: i32,
 ) -> rusqlite::Result<Facts> {
-    let cached:Option<String>=db.prepare_cached("SELECT facts FROM library_filter_v1 WHERE library=? AND path=? AND stamp=? AND version=?")?.query_row(params![lib,path,stamp,version],|r|r.get(0)).optional()?;
+    let cached:Option<String>=db.prepare_cached("SELECT facts FROM library_filter WHERE library=? AND path=? AND stamp=? AND version=? AND revision=?")?.query_row(params![lib,path,stamp,version,FILTER_REVISION],|r|r.get(0)).optional()?;
     let mut facts = if let Some(raw) = cached {
         serde_json::from_str(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?
     } else {
@@ -68,13 +71,13 @@ pub(super) fn load(
             .map(|a| Facts::from_analysis(&a))
             .unwrap_or_default();
         db.execute(
-            "INSERT OR REPLACE INTO library_filter_v1 VALUES(?,?,?,?,?)",
+            "INSERT OR REPLACE INTO library_filter(library,path,stamp,version,facts,revision) VALUES(?,?,?,?,?,?)",
             params![
                 lib,
                 path,
                 stamp,
                 version,
-                serde_json::to_string(&facts).unwrap()
+                serde_json::to_string(&facts).unwrap(), FILTER_REVISION
             ],
         )?;
         facts
@@ -174,6 +177,40 @@ fn tag_evidence<'a>(meta: Option<&'a Record>, term: &str) -> Option<(&'a str, &'
         .chain(&m.broadcast_wave)
         .find(|(_, v)| matches(v))
         .map(|(k, v)| (k.as_str(), v.as_str()))
+}
+
+/// Apple Loops often supply beat count without a BPM tag. Match the displayed
+/// hundredth of a BPM so a duration rounded to audio frames still matches 124.
+pub(super) fn beat_count_bpm(record: &Record) -> Option<f64> {
+    let meta = record.audio_file_metadata.as_ref()?;
+    if meta
+        .tags
+        .get("bpm")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .is_some_and(|v| v.is_finite() && v > 0.)
+    {
+        return None;
+    }
+    let apple = meta.apple.as_ref()?;
+    if apple.tag_groups.get("Content Type").is_some_and(|tags| {
+        tags.iter().any(|t| {
+            matches!(
+                t.label.as_str(),
+                "One Shot" | "One-shot" | "One Shot Sample"
+            )
+        })
+    }) {
+        return None;
+    }
+    let beats = apple
+        .loop_properties
+        .get("beat_count")?
+        .trim()
+        .parse::<f64>()
+        .ok()?;
+    let seconds = record.audio_file_properties.as_ref()?.duration_seconds?;
+    let bpm = 60. * beats / seconds;
+    (seconds > 0. && (20.0..=400.).contains(&bpm)).then(|| (bpm * 100.).round() / 100.)
 }
 
 pub(super) struct Query {
@@ -370,16 +407,24 @@ impl Query {
                 }
                 Filter::Number(q, lo, hi) => {
                     let x = match q {
-                        Quantity::Bpm => tag("bpm")
-                            .into_iter()
-                            .chain(
-                                extra
-                                    .into_iter()
-                                    .flat_map(|s| s.values())
-                                    .filter_map(|f| f.get("bpm").map(String::as_str)),
-                            )
-                            .filter_map(|v| v.trim().parse::<f64>().ok())
-                            .find(|v| (*lo..=*hi).contains(v)),
+                        Quantity::Bpm => {
+                            let mut tempos = tag("bpm")
+                                .into_iter()
+                                .chain(
+                                    extra
+                                        .into_iter()
+                                        .flat_map(|s| s.values())
+                                        .filter_map(|f| f.get("bpm").map(String::as_str)),
+                                )
+                                .filter_map(|v| v.trim().parse::<f64>().ok())
+                                .filter(|v| v.is_finite() && *v > 0.)
+                                .peekable();
+                            if tempos.peek().is_some() {
+                                tempos.find(|v| (*lo..=*hi).contains(v))
+                            } else {
+                                meta.and_then(beat_count_bpm)
+                            }
+                        }
                         Quantity::Duration => meta
                             .and_then(|r| r.audio_file_properties.as_ref()?.duration_seconds)
                             .or_else(|| a?.filter_facts.duration),
@@ -408,6 +453,27 @@ impl Query {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn bpm_filter_uses_apple_beats_only_without_explicit_tempo() {
+        let mut r:Record=serde_json::from_value(json!({"audio_file_properties":{"duration_seconds":7.741927,"container":"caf","sample_rate_hz":44100,"channels":2},"audio_file_metadata":{"tags":{},"broadcast_wave":{},"apple":{"loop_properties":{"beat_count":"16"},"descriptors":[],"tag_groups":{}}}})).unwrap();
+        let matches = |r: &Record, query: &str| {
+            Query::parse(query)
+                .unwrap()
+                .evaluate("loop.caf", Some(r), None)
+                .is_some()
+        };
+        assert!(matches(&r, "bpm:124") && matches(&r, "bpm:123..125"));
+        assert!(!matches(&r, "bpm:120"));
+        r.audio_file_metadata
+            .as_mut()
+            .unwrap()
+            .tags
+            .insert("bpm".into(), "120".into());
+        assert!(matches(&r, "bpm:120") && !matches(&r, "bpm:124"));
+        r.audio_file_metadata.as_mut().unwrap().tags.clear();
+        r.audio_file_properties.as_mut().unwrap().duration_seconds = Some(0.);
+        assert!(!matches(&r, "bpm:124"));
+    }
     #[test]
     fn combined_filters_keep_publisher_claims_separate_and_resolve_first_hit() {
         let mut r:Record=serde_json::from_value(json!({"audio_file_metadata":{"tags":{"bpm":"172","musical_key":"F minor"},"broadcast_wave":{}}})).unwrap();

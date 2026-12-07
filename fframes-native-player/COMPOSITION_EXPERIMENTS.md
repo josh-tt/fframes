@@ -102,3 +102,62 @@ The Edit turn completed in **125.003 s**. Its activity included two library sear
 The native result has 48 populated tracks with one distinct source each, 241 editable regions, ten named sections, and 360 seconds of audio at 124 BPM. The player repeats shorter loops with multiple regions. The native block count samples each block 0.1 s after its start. It shares 33 sources with the curated version and 36 with the automatic version. Liquid Flow Synth Pluck 01 and 02 carry the returning motif. The native mix analysis reported −17.08 LUFS and −0.91 dBTP with zero clipped samples. FFmpeg measured the encoded MP3 at −17.1 LUFS and −0.7 dB true peak.
 
 Listen to `House-48-native-124bpm.mp3` and open `Native 48/Project.json` in the same local Music folder. All 48 files are copied into the project. Export reported no missing files. The temporary test pool belongs to the isolated player profile. Future searches or rolls in another profile may require assigning a library. The native Agent used about four times the automatic Python planning time in this single comparison. It also built a persistent session and measured the mix. More boundary changes make continuity worth auditioning at 0:46, 1:17 and 2:50. A change in every track is a proxy for a possible abrupt transition, not a listening judgment.
+
+## Native compact composition, December 7
+
+Replayed the original full-library Edit request verbatim on separate blank projects, each with one default track and no Agent history. The approved pool contained 39,549 eligible files. All three Codex runs chose 124 BPM and A minor. The provider used its default model setting. These are individual observations across builds, not repeated controlled trials.
+
+| Full library workflow | Elapsed | Agent tools | Sum of tool timings | Regions |
+| --- | ---: | ---: | ---: | ---: |
+| Original native | 144.956 s | 414 | 8.566 s | 202 |
+| Batched native | 183.977 s | 15 | 8.094 s | 196 |
+| Compact native, batching available | 62.395 s | 10 | 5.473 s | 216 |
+
+The external high-level prototype saved an editable project at 36.583 s and finished rendering and measuring at 38.508 s. Native times include the entire Agent turn, including any refinements and final response. MP3 exports were separate. Tool counts do not count model round trips.
+
+The compact run inspected the song, queried A minor at 128, 120 and 124 BPM, then called compose_arrangement once (2.143 s inside the tool, including the first master measurement). It reread the song and regions, refined the outro, moved the master from −3 to −5 dB and remeasured. Integrated loudness changed from −13.99 to −16.09 LUFS. Final true peak was −0.86 dBTP. The full turn was 57% shorter than the original and 66% shorter than the batched run. No separate timestamp for first completed draft was recorded.
+
+Verified 48 populated tracks with 48 distinct sources, ten sections, 2–7 concurrent tracks and an exact 360-second endpoint. Thirty-three sources overlap the original and thirty overlap the batched song. At 12 of 46 four-bar boundaries no active track carried over, compared with 15 for the batched version and 11 in the external high-level project. This measures continuity of track identity, not perceived smoothness. Listen in the Music composition tests folder under `Full library - Native compact B0XKna/Compact.mp3`.
+
+## Fractional timing and one-shots
+
+The benchmark prompt itself asks for loops at one chosen tempo, one loop per track and consecutive four-bar blocks. These were benchmark choices. Neither the new compact tool nor the blank-song guidance requires those musical choices. The two runs below replayed the same saved text against a 39,549-file pool with new blank projects and the Codex provider default. The original 62.395-second compact turn predates token logging, so the comparison uses a fresh control on the previous build.
+
+| Measurement | Shorthand control | Flexible build |
+|---|---:|---:|
+| Full turn | 45.328 s | 102.414 s |
+| Native composition call | 2.172 s | 2.196 s |
+| Native sound search time | 0.155 s | 3.635 s |
+| Search calls | 1 | 18 |
+| All tool calls | 5 | 29 |
+| Input tokens including cached | 220,882 | 903,722 |
+| Cached input | 192,000 | 865,280 |
+| Uncached input | 28,882 | 38,442 |
+| Output tokens | 1,518 | 3,330 |
+| Tempo | 124 | 128 |
+| Editable regions | 221 | 185 |
+
+Both used shorthand, with 48 distinct sources on 48 tracks, 2–7 active tracks and a 360-second endpoint. The flexible run explored more tempos and keys and made follow-up edits. It retried a pad placement after using a filename as an asset ID. This is one pair of autonomous runs. Timings do not isolate the effect of adding range support. Token totals describe usage, not monetary cost. The final build also corrects active-track reporting for overlapping ranges and gaps.
+
+A separate four-second native Agent turn searched for short drum hits without BPM, using the same composition tool. The saved kick at bar 1.125 started at 0.250 s, the snare at beat 0.58 at 0.290 s and the clap at 0.312 s. All three played once at their natural lengths. Only the extra snare range repeated, from 1.123 s to 2.321 s. The final sixth hit was trimmed. All three MP3 renders had no missing files.
+
+## Major checkpoint — 8 December 2026, before parallel mix analysis
+
+This checkpoint includes derived library and rhythm features, family and folder filters, richer Agent search and project metadata, token reporting, optional request batching, compatible sound search and flexible composition. Repeating patterns expand into editable regions with fractional timing, hit gains, probability and variations. Existing detailed editing remains available.
+
+In the six-minute 48-track one-shot experiment, the earlier run placed 3,822 regions in 105.9 s. The pattern run placed 5,091 in 113.1 s and also made 21 individual track mix calls. These were different musical decisions. The comparison cannot isolate composition speed.
+
+### Mixer batching control
+
+Two empty-history copies of the same 3,822-region song used GPT-6.2 Sol, low reasoning, standard speed and the same request, “Mix this song using track levels, panning and master level. Keep the arrangement unchanged.” Only mixer request batching differed. Both analyzed all 48 tracks in one request, executed sequentially.
+
+| Measurement | Single mixer calls | Batched mixer calls |
+|---|---:|---:|
+| Full turn | 109.337 s | 126.204 s |
+| Individual track analysis | 65.481 s | 66.471 s |
+| Mixer tool calls | 47 | 1 |
+| Input / cached input | 462,810 / 419,456 | 586,954 / 547,712 |
+| Output | 1,264 | 1,483 |
+| Integrated LUFS | −17.14 | −17.11 |
+
+The 47 mixer calls arrived within 21 ms. The batched run made additional mix checks and master revisions. Neither changed any region. One pair establishes no reliable mixer batching speedup. Use the 48 individual reports as a separate performance benchmark and compare every returned field before changing measurement behavior.

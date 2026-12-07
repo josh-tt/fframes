@@ -19,6 +19,7 @@ pub(crate) struct RollInput {
     track: String,
     selected: Vec<(String, String)>,
     catalog: Arc<Catalog>,
+    names: super::derived_features::Names,
     pool_origin: Option<&'static str>,
     exclusions: Vec<Source>,
     scopes: Vec<Source>,
@@ -59,6 +60,7 @@ impl Workspace {
             entire,
             regions,
             self.catalog.clone(),
+            self.analysis.names.clone(),
             song.media.clone(),
             self.prefs.clone(),
             Default::default(),
@@ -84,6 +86,7 @@ impl RollInput {
         entire: bool,
         regions: &[String],
         catalog: Arc<Catalog>,
+        names: super::derived_features::Names,
         media: Arc<fframes::ProjectAudioBank>,
         prefs: PathBuf,
         pending: BTreeMap<String, PathBuf>,
@@ -142,6 +145,7 @@ impl RollInput {
             track: track.into(),
             selected,
             catalog,
+            names,
             pool_origin,
             scopes,
             exclusions,
@@ -160,6 +164,7 @@ impl RollInput {
             track,
             selected,
             catalog,
+            names,
             pool_origin,
             media,
             prefs,
@@ -256,12 +261,51 @@ impl RollInput {
                 .iter()
                 .filter(|c| a.origin.as_ref() != Some(*c))
                 .collect::<Vec<_>>();
-            if doc.pools.filename_roll_tracks.contains(&track) {
-                let name = a
+            let name = a
+                .origin
+                .as_ref()
+                .map_or(a.name.as_str(), |s| s.path.as_str());
+            if doc.pools.folder_name_roll_tracks.contains(&track) {
+                let folder = a
                     .origin
                     .as_ref()
-                    .map(|s| s.path.as_str())
-                    .unwrap_or(&a.name);
+                    .and_then(|s| super::roll_filters::folder_name(&catalog, s))
+                    .ok_or_else(|| format!("{} has no recorded library folder name", a.name))?;
+                choices.retain(|s| {
+                    names
+                        .get(&s.library)
+                        .and_then(|m| m.get(&s.path))
+                        .map_or_else(
+                            || {
+                                super::roll_filters::folder_name(&catalog, s).as_ref()
+                                    == Some(&folder)
+                            },
+                            |pair| pair.1.as_ref() == Some(&folder),
+                        )
+                });
+                if choices.is_empty() {
+                    return Err(format!(
+                        "No other samples in folders named {folder} in the Roll source"
+                    ));
+                }
+            }
+            if doc.pools.family_roll_tracks.contains(&track) {
+                let family = super::roll_filters::family(name)
+                    .ok_or_else(|| format!("Cannot infer a sample family for {}", a.name))?;
+                choices.retain(|s| {
+                    names
+                        .get(&s.library)
+                        .and_then(|m| m.get(&s.path))
+                        .map_or_else(
+                            || super::roll_filters::family(&s.path).as_ref() == Some(&family),
+                            |pair| pair.0.as_ref() == Some(&family),
+                        )
+                });
+                if choices.is_empty() {
+                    return Err(format!("No other members of {family} in the Roll source"));
+                }
+            }
+            if doc.pools.filename_roll_tracks.contains(&track) {
                 let words = super::roll_filters::filename_words(name);
                 choices
                     .retain(|s| !words.is_disjoint(&super::roll_filters::filename_words(&s.path)));
