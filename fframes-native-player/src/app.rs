@@ -852,6 +852,12 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
             return;
         }
+        if self.config.studio.header_sweep.is_some()
+            && event.logical_key == Key::Named(NamedKey::Escape)
+        {
+            self.set_drag(None);
+            return;
+        }
         if self.config.studio.mixer_drag.is_some()
             && event.logical_key == Key::Named(NamedKey::Escape)
         {
@@ -1160,6 +1166,14 @@ impl<'s, 'media> App<'s, 'media> {
         };
         if command && !self.modifiers.alt_key() {
             use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+            if event.key_without_modifiers().as_ref() == Key::Character("a")
+                && !self.modifiers.shift_key()
+            {
+                if !event.repeat && self.can_select_all_regions() {
+                    self.region_save_error = self.select_all_regions().err();
+                }
+                return;
+            }
             if event.key_without_modifiers().as_ref() == Key::Character("d") {
                 if !event.repeat
                     && self.modifiers
@@ -1540,6 +1554,12 @@ impl<'s, 'media> App<'s, 'media> {
             self.config.studio.trim_left = None;
             self.config.studio.duplicate_drag = false;
         }
+        if !matches!(drag, Some(Control::TrackButton(..)))
+            && self.config.studio.header_sweep.take().is_some()
+        {
+            self.config.studio.timeline_revision += 1;
+            self.needs_redraw = true;
+        }
         self.drag = drag;
         self.scheduler
             .set_scrubbing(matches!(drag, Some(Control::Seek | Control::Timeline)));
@@ -1719,6 +1739,21 @@ impl<'s, 'media> App<'s, 'media> {
         self.last_pointer_activity = Instant::now();
 
         let point = self.pointer();
+        if let Some(d) = &self.config.studio.header_sweep {
+            if let Some(layout) = self.studio_layout() {
+                let crossed = layout.swept_headers(&self.config.studio, d.last_y, point.y);
+                let studio = &mut self.config.studio;
+                let sweep = studio.header_sweep.as_mut().unwrap();
+                sweep.last_y = point.y;
+                let count = sweep.ids.len();
+                sweep.ids.extend(crossed);
+                if count != sweep.ids.len() {
+                    studio.timeline_revision += 1;
+                    self.needs_redraw = true;
+                }
+            }
+            return;
+        }
         if let Some(d) = &mut self.config.studio.mixer_drag {
             let dy = d.origin_y - point.y;
             d.moved |= dy.abs() >= 3.;
@@ -1959,7 +1994,8 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_pressed(&mut self) {
         self.toolbar_focus = None;
-        let control = self.control_under_cursor().map(|control| {
+        let hit = self.control_under_cursor();
+        let control = hit.map(|control| {
             string_press_control(control, self.modifiers, cfg!(target_os = "macos"))
         });
         if self.config.studio.roll_menu.take().is_some() {
@@ -2026,6 +2062,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Snap
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
+                    | Control::SelectAllRegions
                     | Control::SelectRegionsInCycle
                     | Control::CopySelectedRegions
                     | Control::DuplicateSelectedRegions
@@ -2061,6 +2098,9 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::CopySelectedRegions) => {
                 self.region_save_error = self.copy_selected_regions().err();
                 self.needs_redraw = true;
+            }
+            Some(Control::SelectAllRegions) => {
+                self.region_save_error = self.select_all_regions().err();
             }
             Some(Control::SelectRegionsInCycle) => {
                 self.region_save_error = self.select_regions_in_cycle().err();
@@ -2355,13 +2395,24 @@ impl<'s, 'media> App<'s, 'media> {
                 use crate::controls::TrackButton::*;
                 let track = &self.config.studio.arrangement.tracks[index];
                 let id = track.id.clone();
-                let mut patch = crate::session::TrackPatch::default();
-                match button {
-                    Mute => patch.muted = Some(!track.state.muted),
-                    Solo => patch.solo = Some(!track.state.solo),
-                    Lock => patch.locked = Some(!track.state.locked),
+                let enabled = !match button {
+                    Mute => track.state.muted,
+                    Solo => track.state.solo,
+                    Lock => track.state.locked,
+                };
+                if matches!(hit, Some(Control::TrackString(_))) {
+                    let _ = self.set_track_state(&id, button.patch(enabled));
+                } else {
+                    self.config.studio.header_sweep = Some(crate::studio::HeaderSweep {
+                        button,
+                        enabled,
+                        ids: [id].into(),
+                        last_y: self.pointer().y,
+                    });
+                    self.set_drag(control);
+                    self.config.studio.timeline_revision += 1;
+                    self.needs_redraw = true;
                 }
-                let _ = self.set_track_state(&id, patch);
             }
             Some(Control::TrackString(i)) => {
                 if let Some(id) = self
@@ -2593,6 +2644,32 @@ impl<'s, 'media> App<'s, 'media> {
             self.cycle_enabled,
         ));
     }
+    fn can_select_all_regions(&self) -> bool {
+        let s = &self.config.studio;
+        self.studio_open
+            && !self.media_focused
+            && !s.file_menu
+            && s.editable_arrangement
+            && !s.library_search_focused
+            && self.drag.is_none()
+            && s.metadata_input.is_none()
+            && s.property_input.is_none()
+            && s.gain_input.is_none()
+            && s.grid_edit.is_none()
+    }
+
+    fn select_all_regions(&mut self) -> Result<(), String> {
+        let s = &mut self.config.studio;
+        if !s.editable_arrangement {
+            return Err("No editable arrangement".into());
+        }
+        s.selected_section = None;
+        s.set_region_selection(crate::time_range::all_region_ids(&s.arrangement));
+        (self.config.on_selection)(&s.arrangement, &s.selection);
+        self.needs_redraw = true;
+        Ok(())
+    }
+
     fn select_regions_in_cycle(&mut self) -> Result<(), String> {
         let s = &mut self.config.studio;
         let ids = crate::time_range::TimeRangeCopy::intersecting(
@@ -3077,39 +3154,25 @@ impl<'s, 'media> App<'s, 'media> {
         id: &str,
         patch: crate::session::TrackPatch,
     ) -> Result<bool, String> {
-        if patch.muted.is_none() && patch.solo.is_none() && patch.locked.is_none() {
-            return Err("Specify muted, solo, or locked".into());
-        }
-        let studio = &self.config.studio;
-        let index = studio
-            .arrangement
-            .tracks
-            .iter()
-            .position(|t| t.id == id)
-            .ok_or_else(|| format!("Unknown track ID {id:?}"))?;
-        let before = studio.arrangement.tracks[index].state;
-        let after = fframes::SampleTrackState {
-            gain_db: before.gain_db,
-            pan: before.pan,
-            muted: patch.muted.unwrap_or(before.muted),
-            solo: patch.solo.unwrap_or(before.solo),
-            locked: patch.locked.unwrap_or(before.locked),
-        };
-        if after == before {
+        self.set_track_states(&[id.to_owned()].into(), patch)
+    }
+
+    fn set_track_states(
+        &mut self,
+        ids: &std::collections::BTreeSet<String>,
+        patch: crate::session::TrackPatch,
+    ) -> Result<bool, String> {
+        let mut project = self.config.studio.arrangement.clone();
+        let Some(edit) = ArrangementEdit::patch_tracks(&mut project, ids, patch)? else {
             return Ok(false);
-        }
-        let mut project = studio.arrangement.clone();
-        project.tracks[index].state = after;
+        };
         if !self.commit_arrangement(project, Vec::new()) {
             return Err(self
                 .region_save_error
                 .clone()
                 .unwrap_or_else(|| "Save failed".into()));
         }
-        self.config
-            .studio
-            .history
-            .record(ArrangementEdit::track_state(id.into(), before, after));
+        self.config.studio.history.record(edit);
         Ok(true)
     }
 
@@ -3213,6 +3276,15 @@ impl<'s, 'media> App<'s, 'media> {
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         let drag = self.drag;
+        if let Some(d) = self.config.studio.header_sweep.take() {
+            self.set_drag(None);
+            self.config.studio.timeline_revision += 1;
+            self.needs_redraw = true;
+            self.region_save_error = self
+                .set_track_states(&d.ids, d.button.patch(d.enabled))
+                .err();
+            return;
+        }
         if let Some(d) = self.config.studio.mixer_drag.take() {
             if d.moved {
                 self.region_save_error = self
@@ -3614,12 +3686,18 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     return;
                 }
                 #[cfg(target_os = "macos")]
-                if matches!(id.0.as_str(), "edit-copy" | "edit-paste") {
+                if matches!(
+                    id.0.as_str(),
+                    "edit-copy" | "edit-paste" | "edit-select-all"
+                ) {
                     let copy = id.0 == "edit-copy";
                     let app = objc2_app_kit::NSApplication::sharedApplication(
                         objc2::MainThreadMarker::new().unwrap(),
                     );
-                    let selector = if copy {
+                    let select_all = id.0 == "edit-select-all";
+                    let selector = if select_all {
+                        objc2::sel!(selectAll:)
+                    } else if copy {
                         objc2::sel!(copy:)
                     } else {
                         objc2::sel!(paste:)
@@ -3634,7 +3712,12 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                         && self.config.studio.gain_input.is_none()
                         && self.config.studio.grid_edit.is_none()
                     {
-                        self.region_save_error = if copy {
+                        self.region_save_error = if select_all {
+                            if !self.can_select_all_regions() {
+                                return;
+                            }
+                            self.select_all_regions()
+                        } else if copy {
                             self.copy_selected_regions()
                         } else {
                             self.paste_at_playhead()
@@ -4448,6 +4531,50 @@ mod tests {
         );
         app.begin_mixer_edit("track_level");
         assert_eq!(app.mixer_value("track_level", &id), Some(0.));
+    }
+
+    #[test]
+    fn header_sweep_releases_once_and_restores_mixed_states() {
+        use crate::controls::TrackButton::*;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        for id in ["kick", "snare", "hat"] {
+            app.config
+                .studio
+                .arrangement
+                .tracks
+                .push(fframes::SampleLane {
+                    id: id.into(),
+                    name: id.into(),
+                    regions: vec![],
+                    state: fframes::SampleTrackState {
+                        muted: id == "snare",
+                        ..Default::default()
+                    },
+                });
+        }
+        for button in [Mute, Solo, Lock] {
+            let before = app.config.studio.arrangement.clone();
+            app.config.studio.header_sweep = Some(crate::studio::HeaderSweep {
+                button,
+                enabled: true,
+                ids: before.tracks.iter().map(|t| t.id.clone()).collect(),
+                last_y: 0.,
+            });
+            app.on_pointer_released();
+            let after = app.config.studio.arrangement.clone();
+            assert!(after.tracks.iter().all(|t| match button {
+                Mute => t.state.muted,
+                Solo => t.state.solo,
+                Lock => t.state.locked,
+            }));
+            app.apply_history(Direction::Undo);
+            assert_eq!(
+                serde_json::json!(app.config.studio.arrangement),
+                serde_json::json!(before)
+            );
+            assert!(!app.config.studio.history.available(Direction::Undo));
+        }
     }
 
     #[test]

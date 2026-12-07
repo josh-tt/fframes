@@ -63,6 +63,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | Invocation | Result |
 | --- | --- |
 | `copy-cycle-range` | Capture regions intersecting the marked Cycle across tracks in the project clipboard, even when Cycle is disabled. Read `get-session-state.time_range_clipboard` for bounds and count. |
+| `select-all-regions` | Select the whole song across tracks regardless of Cycle. Edit chat uses `select_all_regions`. Read `selected_region_ids` with `get-session-state`. |
 | `select-regions-in-cycle` | Select whole regions that overlap the marked interval across all tracks, even with Cycle disabled. Read `selected_region_ids`. |
 | `copy-selected-regions` | Copy whole selected regions, preserving gaps. Paste aligns the earliest start to the destination. |
 | `delete-selected-regions` | Delete the selected placements. Agent Edit exposes `delete_selected_regions` with optional explicit region IDs. Project samples stay available. |
@@ -138,7 +139,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-region-fade-curve CURVE` | Set linear, equal_power, s_curve, or exponential. |
 | `set-track-mix [--track-id ID] [--gain-db DB] [--pan VALUE]` | Set track level or balance. Read tracks[].state in get-session-state. |
 | `set-master-level DB` | Set master gain before limiting. Read master_gain_db in get-session-state. |
-| `set-track-state [--track-id ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omitting the ID targets the active arrangement track. Returns the resolved ID, state and changed flag. |
+| `set-track-state [--track-id ID or --track-ids ID,ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omit both to target the active track. Drag vertically from M, S or lock to set the same flag across rows in one undo. Edit chat accepts track_id or track_ids. |
 | `create-arrangement-section NAME [--start-bar BAR] [--start-seconds SECONDS]` | Create a named musical section at exactly one of the two positions. Returns its stable ID. Also available in chat as `create_arrangement_section`. |
 | `move-track ID POSITION` | Move the track to its final one-based position. Also available in Edit chat as `move_track`. |
 | `rename-track ID NAME` | Rename an arrangement track. Also available in chat as `rename_track`. |
@@ -165,9 +166,9 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-scroll [--first-row N] [--inspector PX]` | Position the arrange list or scroll the open inspector independently. |
 | `set-follow BOOL` | Follow the playhead. |
 | `set-expand BOOL` | Expand the selected row’s display height. |
-| `set-mix-visualizer BOOL [--style STYLE]` | Switch the top picture between the overview and the live song mix. Read `get-session-state.mix_visualizer` for enabled, low/mid/high levels (0–1), track peaks keyed by track ID in Strings, and GPU status. |
+| `set-mix-visualizer BOOL [--style STYLE]` | Songs open with Strings. Switch the top picture between the overview and the live song mix. Read `get-session-state.mix_visualizer` for enabled, low/mid/high levels (0–1), track peaks keyed by track ID in Strings, and GPU status. |
 | `set-arrange-overview-visible BOOL` | Show or hide the Arrange filmstrip. Read `arrange_overview_visible` in session state. |
-| `set-arrange-overview-style STYLE` | Select `video-frames` or `strings`, including while hidden. Read `arrange_overview_style` in session state. Each entry in `arrange_overview_frame_sizes` gives the cached width and height in pixels, or null while that frame is unavailable. |
+| `set-arrange-overview-style STYLE` | Select `video-frames` or `strings` (song default), including while hidden. Read `arrange_overview_style` in session state. Each entry in `arrange_overview_frame_sizes` gives the cached width and height in pixels, or null while that frame is unavailable. |
 | `set-normalize-display BOOL` | Normalize waveform drawing across views. Audio gain is unchanged. |
 | `set-agent-pane BOOL` | Open or close the empty Agent sidebar. Read `get-session-state.agent_pane_open`. |
 | `set-inspector BOOL` | Show or hide the inspector. |

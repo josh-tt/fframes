@@ -697,6 +697,8 @@ pub enum SessionCommand {
     },
     /// Capture the marked Cycle range as editable regions on the project clipboard.
     CopyCycleRange,
+    /// Select all regions on every track regardless of Cycle or viewport.
+    SelectAllRegions,
     /// Select whole regions intersecting the marked Cycle on all tracks.
     SelectRegionsInCycle,
     /// Capture the current selection on the project clipboard without clipping.
@@ -889,6 +891,10 @@ pub enum SessionCommand {
         /// When omitted, resolve the active track when the window handles this command.
         #[arg(long)]
         track_id: Option<String>,
+        /// Apply to multiple tracks together, as comma-separated IDs.
+        #[arg(long, conflicts_with = "track_id", value_delimiter = ',')]
+        #[serde(default)]
+        track_ids: Vec<String>,
         #[command(flatten)]
         patch: TrackPatch,
     },

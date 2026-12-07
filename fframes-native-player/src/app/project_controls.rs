@@ -312,6 +312,12 @@ impl App<'_, '_> {
                         s.sample_stage.show(input);
                     }
                     seek = Some((r.seconds, r.playing));
+                } else {
+                    // Only fresh song windows start in Strings. Preserve the user's
+                    // view on edit reloads and the picture in standalone video previews.
+                    s.state.overview_style = crate::session::OverviewStyle::Strings;
+                    s.state.mix_visualizer = cfg!(feature = "audio");
+                    s.state.string_style = true;
                 }
                 if let Some(row) = ws
                     .track

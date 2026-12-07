@@ -676,6 +676,47 @@ fn delete_regions_is_atomic_and_only_available_in_edit() {
 }
 
 #[test]
+fn select_all_regions_ignores_cycle_and_includes_locked_tracks() {
+    let mut s = song();
+    s.tracks[1].state.locked = true;
+    let mut plan = Draft::new(s.clone(), 5., true);
+    assert!(plan.call("select_all_regions", &json!({})).is_err());
+    let mut d = Draft::new(s, 5., false);
+    d.cycle = Some(1.0..2.0);
+    d.call("select_all_regions", &json!({})).unwrap();
+    assert_eq!(d.selected, ["k1".to_owned(), "s".to_owned()].into());
+    assert!(d.selection_changed);
+    assert!(d.song.tracks[1].state.locked);
+}
+
+#[test]
+fn track_sweep_is_atomic_and_edit_only() {
+    let args = json!({"track_ids":["d","k"],"solo":true,"locked":true});
+    assert!(
+        Draft::new(song(), 5., true)
+            .call("set_track_state", &args)
+            .is_err()
+    );
+    let mut d = Draft::new(song(), 5., false);
+    assert!(
+        d.call(
+            "set_track_state",
+            &json!({"track_ids":["d","absent"],"muted":true})
+        )
+        .is_err()
+    );
+    assert!(!d.song.tracks[0].state.muted);
+    assert_eq!(d.call("set_track_state", &args).unwrap()["changed"], true);
+    assert!(
+        d.song
+            .tracks
+            .iter()
+            .all(|t| t.state.solo && t.state.locked && !t.state.muted)
+    );
+    assert_eq!(d.call("set_track_state", &args).unwrap()["changed"], false);
+}
+
+#[test]
 fn move_track_uses_final_position_and_preserves_whole_tracks() {
     let base = song();
     let a = json!({"track_id":"d","position":2});

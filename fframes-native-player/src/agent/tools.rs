@@ -142,6 +142,7 @@ impl Draft {
             v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
+            v.push(tool("select_all_regions","Select every region on every track, including locked tracks, regardless of Cycle or viewport.",json!({}),json!([])));
             v.push(tool("select_regions_in_cycle","Select every whole region overlapping the captured Cycle on all tracks, including when Cycle is disabled. Updates the Arrange selection on completion.",json!({}),json!([])));
             v.push(tool(
                 "copy_cycle_range",
@@ -456,6 +457,11 @@ impl Draft {
                 )?;
                 self.structural_edit = true;
                 return Ok(json!({"created_track_ids":added}));
+            }
+            "select_all_regions" => {
+                self.selected = crate::time_range::all_region_ids(&self.song);
+                self.selection_changed = true;
+                return Ok(json!({"selected_region_ids":self.selected}));
             }
             "select_regions_in_cycle" => {
                 self.selected = crate::time_range::TimeRangeCopy::intersecting(

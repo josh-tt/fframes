@@ -136,7 +136,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `move-track` | — | `move_track` | Available | Edit moves an unlocked track by stable ID to a final one-based position. Plan reads the order with get_song. |
 | `rename-track` | — | `rename_track` | Available | Rename by stable track ID. |
 | `set-track-mix` | — | `set_track_mix` | Available | Set track level or stereo balance. Plan reads track state with get_song. |
-| `set-track-state` | — | `set_track_state` | Available | Set explicit mute, solo and lock flags together. |
+| `set-track-state` | — | `set_track_state` | Available | Set mute, solo and lock flags on one track or multiple track IDs in one edit. Drag vertically over Arrange header buttons for the same operation. |
 
 ## Regions
 
@@ -153,6 +153,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-region-ducking` | — | `set_region_property` (`ducking`) | Available | Apply an explicit native inspector value to unlocked regions. |
 | `set-region-fade-curve` | — | `set_region_property` (`fade_curve`) | Available | Apply an explicit native inspector value to unlocked regions. |
 | `copy-cycle-range` | — | `copy_cycle_range` | Available | Clip to captured Cycle bounds using a private draft clipboard. |
+| `select-all-regions` | — | `select_all_regions` | Available | Select every region in the arrangement, including locked tracks, regardless of Cycle or zoom. |
 | `select-regions-in-cycle` | — | `select_regions_in_cycle` | Available | Stage selection of whole overlapping regions. |
 | `delete-selected-regions` | — | `delete_selected_regions` | Available | Delete region placements in one undo step. Project assets remain available. Any locked track in the selection rejects the whole action. |
 | `duplicate-selected-regions` | — | `duplicate_selected_regions` | Available | Duplicate whole selected regions immediately after the group, preserving tracks and spacing. Select the copies. One undo step. |
@@ -243,9 +244,9 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-follow` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-expand` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-sample-editor-view` | — | — | Keep out | User-controlled source waveform and recipe view. Chat reads the visible source and highlighted range through get_session_state. |
-| `set-mix-visualizer` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
+| `set-mix-visualizer` | — | — | Keep out | Songs open with Strings enabled. The user or a direct session command controls the visualizer. |
 | `set-arrange-overview-visible` | — | — | Keep out | Arrange overview presentation is controlled by the user or a direct session command. |
-| `set-arrange-overview-style` | — | — | Keep out | Video Frames or Strings presentation is controlled by the user or a direct session command. |
+| `set-arrange-overview-style` | — | — | Keep out | Songs open with Strings. The user or a direct session command can switch to Video Frames. |
 | `set-normalize-display` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-agent-pane` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-inspector` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |

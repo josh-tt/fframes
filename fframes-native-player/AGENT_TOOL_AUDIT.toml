@@ -781,6 +781,13 @@ note = "Clip to captured Cycle bounds using a private draft clipboard."
 edit = { tool = "copy_cycle_range", args = {} }
 
 [[command]]
+name = "select-all-regions"
+domain = "regions"
+disposition = "Available"
+note = "Select every region in the arrangement, including locked tracks, regardless of Cycle or zoom."
+edit = { tool = "select_all_regions", args = {} }
+
+[[command]]
 name = "select-regions-in-cycle"
 domain = "regions"
 disposition = "Available"
@@ -976,7 +983,7 @@ note = "User-controlled source waveform and recipe view. Chat reads the visible 
 name = "set-mix-visualizer"
 domain = "workspace"
 disposition = "Keep out"
-note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+note = "Songs open with Strings enabled. The user or a direct session command controls the visualizer."
 
 [[command]]
 name = "set-arrange-overview-visible"
@@ -988,7 +995,7 @@ note = "Arrange overview presentation is controlled by the user or a direct sess
 name = "set-arrange-overview-style"
 domain = "workspace"
 disposition = "Keep out"
-note = "Video Frames or Strings presentation is controlled by the user or a direct session command."
+note = "Songs open with Strings. The user or a direct session command can switch to Video Frames."
 
 [[command]]
 name = "set-normalize-display"
@@ -1056,8 +1063,8 @@ edit = { tool = "set_master_level", args = { db = -3.0 } }
 name = "set-track-state"
 domain = "tracks"
 disposition = "Available"
-note = "Set explicit mute, solo and lock flags together."
-edit = { tool = "set_track_state", args = { track_id = "track", muted = true } }
+note = "Set mute, solo and lock flags on one track or multiple track IDs in one edit. Drag vertically over Arrange header buttons for the same operation."
+edit = { tool = "set_track_state", args = { track_ids = ["kick", "snare"], muted = true } }
 
 [[provider_only]]
 name = "copy_time_range"

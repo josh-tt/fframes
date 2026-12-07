@@ -71,6 +71,9 @@ def run(exe, root):
 
     try:
         sid = until(lambda: call("get-project")["session_id"])
+        startup = call("get-session-state")
+        assert startup["arrange_overview_visible"] and startup["arrange_overview_style"] == "strings"
+        assert startup["mix_visualizer"]["enabled"] and startup["mix_visualizer"]["style"] == "strings"
         call("set-agent-pane", "false")
         call("set-viewport", "0", "0.25", "31")
         call("select-regions", "hit")
@@ -89,6 +92,10 @@ def run(exe, root):
         state = until(lambda: call("get-session-state"))
         assert state["selected_region_ids"] == [copies[1]["id"]] and state["viewport"] == before, state
         print("Ctrl-D created exactly one selected copy and did not pan.", flush=True)
+        press("A", ctrl=True)
+        until(lambda: set(call("get-session-state")["selected_region_ids"]) == {r["id"] for r in copies})
+        assert call("get-session-state")["viewport"] == before
+        print("Ctrl-A selected both regions without panning.", flush=True)
         press("D")
         until(lambda: call("get-session-state")["viewport"]["start"] > before["start"])
         assert placements() == copies

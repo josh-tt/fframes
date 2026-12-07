@@ -16,7 +16,7 @@ pub(crate) struct ArrangementEdit {
         Vec<fframes::ArrangementSection>,
     )>,
     metadata: Option<(String, String, String, String)>,
-    track_state: Option<(String, fframes::SampleTrackState, fframes::SampleTrackState)>,
+    track_states: Vec<(String, fframes::SampleTrackState, fframes::SampleTrackState)>,
     before: Vec<SavedPlacement>,
     after: Vec<SavedPlacement>,
 }
@@ -79,25 +79,46 @@ impl ArrangementEdit {
             sections: None,
             grid: None,
             metadata: None,
-            track_state: None,
+            track_states: Vec::new(),
             before: capture(before),
             after: capture(after),
         }
     }
 
-    pub fn track_state(
-        id: String,
-        before: fframes::SampleTrackState,
-        after: fframes::SampleTrackState,
-    ) -> Self {
-        Self {
-            sections: None,
-            grid: None,
-            metadata: None,
-            track_state: Some((id, before, after)),
-            before: Vec::new(),
-            after: Vec::new(),
+    pub fn patch_tracks(
+        song: &mut SampleArrangement,
+        ids: &BTreeSet<String>,
+        patch: crate::session::TrackPatch,
+    ) -> Result<Option<Self>, String> {
+        if ids.is_empty() {
+            return Err("Choose at least one track".into());
         }
+        if patch.muted.is_none() && patch.solo.is_none() && patch.locked.is_none() {
+            return Err("Specify muted, solo, or locked".into());
+        }
+        let mut tracks: Vec<_> = song
+            .tracks
+            .iter_mut()
+            .filter(|t| ids.contains(&t.id))
+            .collect();
+        if tracks.len() != ids.len() {
+            return Err("Unknown track ID".into());
+        }
+        let mut edit = Self::default();
+        for track in &mut tracks {
+            let before = track.state;
+            let after = fframes::SampleTrackState {
+                muted: patch.muted.unwrap_or(before.muted),
+                solo: patch.solo.unwrap_or(before.solo),
+                locked: patch.locked.unwrap_or(before.locked),
+                ..before
+            };
+            if before != after {
+                edit.track_states.push((track.id.clone(), before, after));
+                track.state = after;
+            }
+        }
+        Ok((!edit.track_states.is_empty()).then_some(edit))
     }
 
     pub fn grid(before: Option<fframes::MusicalGrid>, after: fframes::MusicalGrid) -> Self {
@@ -160,7 +181,7 @@ impl ArrangementEdit {
             sections: None,
             grid: None,
             metadata: Some((kind.into(), id.into(), before, after)),
-            track_state: None,
+            track_states: Vec::new(),
             before: Vec::new(),
             after: Vec::new(),
         }
@@ -229,12 +250,14 @@ impl ArrangementEdit {
             Self::apply_metadata(&mut project, kind, id, value).expect("committed metadata");
             return (project, Vec::new());
         }
-        if let Some((id, before, after)) = &self.track_state {
-            if let Some(track) = project.tracks.iter_mut().find(|t| t.id == *id) {
-                track.state = match direction {
-                    Direction::Undo => *before,
-                    Direction::Redo => *after,
-                };
+        if !self.track_states.is_empty() {
+            for (id, before, after) in &self.track_states {
+                if let Some(track) = project.tracks.iter_mut().find(|t| t.id == *id) {
+                    track.state = match direction {
+                        Direction::Undo => *before,
+                        Direction::Redo => *after,
+                    };
+                }
             }
             return (project, Vec::new());
         }

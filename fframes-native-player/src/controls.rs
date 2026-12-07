@@ -23,6 +23,17 @@ pub(crate) enum TrackButton {
     Solo,
     Lock,
 }
+impl TrackButton {
+    pub fn patch(self, enabled: bool) -> crate::session::TrackPatch {
+        let mut patch = crate::session::TrackPatch::default();
+        match self {
+            Self::Mute => patch.muted = Some(enabled),
+            Self::Solo => patch.solo = Some(enabled),
+            Self::Lock => patch.locked = Some(enabled),
+        }
+        patch
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
@@ -49,6 +60,7 @@ pub(crate) enum Control {
     MoveTrack,
     DuplicateSelectedRegions,
     DeleteSelectedRegions,
+    SelectAllRegions,
     SelectRegionsInCycle,
     PasteAtPlayhead,
     SetCycleToSelectedRegions,

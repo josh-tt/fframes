@@ -29,7 +29,7 @@ The landscape timeline provides the zoom toolbar, dividers and track-header inte
 
 In Regions view, each editable region’s waveform shows its own gain and fade envelope before track and master mixing. A thin curve traces each visible fade using the saved curve shape. Normalize scales the source peak before applying the region gain and fades. Hover or select a region to see gain at the lower left and pan at the lower right (C, L or R). A thin gain line joins the fades while those labels are visible. Its height uses a dB scale with room above unity for boosts. The line and both labels disappear when the visible area is too small. These indicators are read-only. Existing Inspector edits, selection and dragging work as before.
 
-Use **View → Show Overview** to hide or show the Arrange filmstrip. **View → Overview Style → Video Frames** is selected by default. Choose **Strings** for one snapshot per eight bars. During playback the tile under the playhead animates from the actual per-track audio peaks, independently of the upper preview. Pausing restores its snapshot. Each string represents a track. In the static snapshots its brightness is based on the strongest unmuted placement gain in that span, including track gain and solo state. Click a string to select its track just as in the upper Strings view. This leaves playback in place. Video frames are cached at the displayed tile size and screen scale, up to 384 × 216 pixels. Zooming or resizing can upgrade the cached frames after the layout settles. Hiding the overview pauses new thumbnail work. These window settings leave the upper preview, section markers, ruler, and playhead alone. The live commands are `set-arrange-overview-visible BOOL` and `set-arrange-overview-style STYLE` (`video-frames` or `strings`).
+Use **View → Show Overview** to hide or show the Arrange filmstrip. Songs open with **View → Overview Style → Strings**, showing one snapshot per eight bars. Choose **Video Frames** for picture thumbnails. During playback the tile under the playhead animates from the actual per-track audio peaks, independently of the upper preview. Pausing restores its snapshot. Each string represents a track. In the static snapshots its brightness is based on the strongest unmuted placement gain in that span, including track gain and solo state. Click a string to select its track just as in the upper Strings view. This leaves playback in place. Video frames are cached at the displayed tile size and screen scale, up to 384 × 216 pixels. Zooming or resizing can upgrade the cached frames after the layout settles. Hiding the overview pauses new thumbnail work. These window settings leave the upper preview, section markers, ruler, and playhead alone. The live commands are `set-arrange-overview-visible BOOL` and `set-arrange-overview-style STYLE` (`video-frames` or `strings`).
 
 ### Musical time
 
@@ -275,7 +275,7 @@ Click the track name in Regions or Tracks to select that track and replace the r
 
 ### Live mix visualizer
 
-Click **Mix Visualizer** at the lower right of the picture, then play. **Show Overview** restores the project picture. Bass expands the rings, mids bend them, and highs add ripples. Two first-order filters at 180 Hz and 2.5 kHz split the stereo output into three approximate bands. The player measures their RMS level per device buffer, with a 120 ms release. It taps the playing song after master processing and before separate sample auditions. The drawing uses a cached Skia shader on the active presenter, including its CPU fallback. This session-only view leaves the project and video export unchanged.
+Songs open with the **Strings** visualizer above Arrange. **Show Overview** restores the project picture and **Mix Visualizer** brings back the visualizer. Choose **Rings** for the master mix display. Bass expands the rings, mids bend them, and highs add ripples. Two first-order filters at 180 Hz and 2.5 kHz split the stereo output into three approximate bands. The player measures their RMS level per device buffer, with a 120 ms release. It taps the playing song after master processing and before separate sample auditions. The drawing uses a cached Skia shader on the active presenter, including its CPU fallback. This session-only view leaves the project and video export unchanged.
 
 Use `set-mix-visualizer true|false` on a live session and read `get-session-state.mix_visualizer` for the mode, current low/mid/high levels, and whether the presenter is GPU-backed.
 
@@ -302,6 +302,8 @@ In Arrange, mark the source with Cycle and click **Copy Cycle Range**. Cycle may
 **Delete Selected Regions** (Delete or Backspace in Arrange) removes the selected placements and leaves their samples in Project Media. A locked track in the selection prevents the entire deletion. One Undo restores all removed placements. Use `delete-selected-regions` in the live session.
 
 **Duplicate Selected Regions** (Command-D on macOS, Ctrl-D on Windows/Linux) repeats the selection immediately after its last region ends. The copies keep their tracks and spacing, become selected, and leave the clipboard unchanged. Undo removes the group in one step. Use `duplicate-selected-regions` in the live session.
+
+**Select All Regions** (Cmd+A on macOS, Ctrl+A on Windows/Linux) selects every region in Arrange, including offscreen and locked tracks. It leaves Cycle, playback and track locks alone. Text selection takes priority in chat. Use `select-all-regions` in the session or `select_all_regions` in Edit chat.
 
 **Select Regions in Cycle** selects any region touching the interior of the marked span across all tracks. **Copy Selected Regions** keeps those placements whole, including tails outside Cycle. Paste aligns the earliest selected start to the playhead. Use `select-regions-in-cycle` and `copy-selected-regions` in the live session. Selection and copy do not add undo entries.
 
@@ -385,3 +387,9 @@ In Project Media open the take in Sample Editor and choose **Edit saved plug-in 
 Use `set-plugin-interpolation feedback smooth --asset ID` to start a draft or change the open draft. Omit the asset to edit the current draft. Use `--stage 1` for the first effect. Read `get-session-state.plugin_automation_lanes` or the full draft in `get-project`.
 
 **File → Import Audio…** and dropping a supported audio file into a project copy the original into Project Media. **File → Import Audio as WAV…** decodes it to 32-bit float WAV, retaining the decoded sample rate and mono or stereo channels. The corresponding session command is `import-audio PATH [--as-wav]`. Use **… → Place on Selected Track at Playhead** to add a region.
+
+### Drag mute, solo or lock
+
+Press **M**, **S** or the padlock in an Arrange track header and drag vertically. Every crossed track takes the first button’s new state, even if you reverse direction. Release to apply the change to playback and save one undo step. Escape or loss of focus cancels the preview. Track and region selection stay intact.
+
+Use `set-track-state --track-ids kick,snare --muted true` for the same batch operation. Edit chat accepts `set_track_state` with `track_ids` or a single `track_id`. Read the resulting track flags with `get-session-state`.

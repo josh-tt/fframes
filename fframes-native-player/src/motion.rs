@@ -159,7 +159,7 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 40] = [
+const BUTTONS: [Control; 41] = [
     Control::Ruler,
     Control::Snap,
     Control::CopyCycleRange,
@@ -169,6 +169,7 @@ const BUTTONS: [Control; 40] = [
     Control::MoveTrack,
     Control::DuplicateSelectedRegions,
     Control::DeleteSelectedRegions,
+    Control::SelectAllRegions,
     Control::SelectRegionsInCycle,
     Control::PasteAtPlayhead,
     Control::SetCycleToSelectedRegions,

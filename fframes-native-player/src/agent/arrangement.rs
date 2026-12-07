@@ -27,9 +27,9 @@ pub(super) fn schemas() -> Vec<Value> {
         ),
         tool(
             "set_track_state",
-            "Set explicit mute, solo or lock flags on one arrangement track. Omitted flags are unchanged.",
-            json!({"track_id":id,"muted":flag,"solo":flag,"locked":flag}),
-            json!(["track_id"]),
+            "Set mute, solo or lock together on one track_id or a list of track_ids. Omitted flags are unchanged.",
+            json!({"track_id":id,"track_ids":{"type":"array","items":id,"uniqueItems":true,"minItems":1},"muted":flag,"solo":flag,"locked":flag}),
+            json!([]),
         ),
         tool(
             "set_musical_grid",
@@ -167,27 +167,32 @@ impl Draft {
                 json!({"master_gain_db":db,"changed":changed})
             }
             "set_track_state" => {
-                let id = text("track_id")?;
-                let (m, s, l) = (flag("muted")?, flag("solo")?, flag("locked")?);
-                if (m, s, l) == (None, None, None) {
-                    return Err("Specify muted, solo, or locked".into());
-                }
-                let track = self
+                let targets: BTreeSet<String> = match (a.get("track_id"), a.get("track_ids")) {
+                    (Some(_), None) => [text("track_id")?.to_owned()].into(),
+                    (None, Some(v)) => serde_json::from_value(v.clone())
+                        .map_err(|_| "Expected a list of track IDs")?,
+                    _ => return Err("Specify track_id or track_ids".into()),
+                };
+                let patch = crate::session::TrackPatch {
+                    muted: flag("muted")?,
+                    solo: flag("solo")?,
+                    locked: flag("locked")?,
+                };
+                let changed =
+                    ArrangementEdit::patch_tracks(&mut self.song, &targets, patch)?.is_some();
+                self.metadata_changed |= changed;
+                let tracks = self
                     .song
                     .tracks
-                    .iter_mut()
-                    .find(|t| t.id == id)
-                    .ok_or("Unknown track")?;
-                let old = track.state;
-                track.state = fframes::SampleTrackState {
-                    gain_db: old.gain_db,
-                    pan: old.pan,
-                    muted: m.unwrap_or(old.muted),
-                    solo: s.unwrap_or(old.solo),
-                    locked: l.unwrap_or(old.locked),
-                };
-                self.metadata_changed |= old != track.state;
-                json!({"track_id":id,"state":track.state,"changed":old!=track.state})
+                    .iter()
+                    .filter(|t| targets.contains(&t.id))
+                    .map(|t| json!({"track_id":t.id,"state":t.state}))
+                    .collect::<Vec<_>>();
+                if a.get("track_id").is_some() {
+                    json!({"track_id":a["track_id"],"state":tracks[0]["state"],"changed":changed})
+                } else {
+                    json!({"tracks":tracks,"changed":changed})
+                }
             }
             "set_musical_grid" => {
                 let mut g = self.song.music.unwrap_or_default();

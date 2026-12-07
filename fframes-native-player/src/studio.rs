@@ -83,6 +83,7 @@ pub(crate) struct Studio {
     pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
+    pub(crate) header_sweep: Option<HeaderSweep>,
     pub(crate) mixer_drag: Option<MixerDrag>,
     pub string_owners: std::cell::OnceCell<std::collections::HashMap<String, usize>>,
     packed_lane_tracks: std::cell::OnceCell<Vec<usize>>,
@@ -366,6 +367,7 @@ impl Studio {
             library_search_focused: false,
             media_scroll: 0.,
             available_sources,
+            header_sweep: None,
             mixer_drag: None,
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
@@ -1277,6 +1279,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             "Select Regions in Cycle",
             156.,
         ),
+        (Control::SelectAllRegions, "Select All Regions", 127.),
         (Control::CopySelectedRegions, "Copy Selected Regions", 150.),
         (
             Control::DuplicateSelectedRegions,
@@ -2083,6 +2086,13 @@ impl StudioLayout {
         })
     }
 
+    pub(crate) fn swept_headers(&self, model: &Studio, from: f32, to: f32) -> Vec<String> {
+        self.visible_rows(model, model.state.scroll.audio)
+            .filter(|&(_, y, h)| y <= from.max(to) && y + h > from.min(to))
+            .filter_map(|(i, _, _)| model.lanes()[i].track_id.as_ref().map(|id| id.0.clone()))
+            .collect()
+    }
+
     pub fn header_at(&self, point: Point, model: &Studio, scroll: usize) -> Option<Control> {
         if self.portrait || point.x >= self.track_header_width - 5. || point.x < 0. {
             return None;
@@ -2602,6 +2612,7 @@ impl StudioLayout {
             {
                 Disabled
             }
+            Control::SelectAllRegions if !model.editable_arrangement => Disabled,
             Control::CopyCycleRange | Control::SelectRegionsInCycle
                 if model.workspace.is_none()
                     || !model.editable_arrangement
@@ -4184,6 +4195,11 @@ impl StudioLayout {
                             Solo => ("S", t.state.solo),
                             Lock => ("L", t.state.locked),
                         };
+                        let on = model
+                            .header_sweep
+                            .as_ref()
+                            .filter(|d| d.button == button && d.ids.contains(&t.id))
+                            .map_or(on, |d| d.enabled);
                         ui.round(rect, if on { TEXT } else { AUDIO }, 4.);
                         if button == Lock {
                             let color = if on { CANVAS } else { QUIET };
@@ -4560,6 +4576,7 @@ mod tests {
             library_search_focused: false,
             media_scroll: 0.,
             available_sources: Vec::new(),
+            header_sweep: None,
             mixer_drag: None,
             inspector_scroll: 0.,
             packed_lane_tracks: Default::default(),
@@ -6225,6 +6242,13 @@ mod tests {
             [3..5, 5..7, 15..18]
         );
     }
+}
+
+pub(crate) struct HeaderSweep {
+    pub button: crate::controls::TrackButton,
+    pub enabled: bool,
+    pub ids: std::collections::BTreeSet<String>,
+    pub last_y: f32,
 }
 
 #[derive(Clone, Debug)]

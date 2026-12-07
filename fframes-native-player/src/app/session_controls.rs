@@ -32,6 +32,9 @@ impl App<'_, '_> {
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
         let interaction = || {
+            if let Some(d) = &studio.header_sweep {
+                return json!({"kind":"track_sweep","button":format!("{:?}",d.button),"enabled":d.enabled,"track_ids":d.ids});
+            }
             if let Some(d) = &studio.mixer_drag {
                 return json!({"kind":"mixer_drag","field":d.kind,"track_id":d.id,"value":d.value});
             }
@@ -694,6 +697,7 @@ impl App<'_, '_> {
             CopySelectedRegions => self.copy_selected_regions()?,
             DeleteSelectedRegions => self.delete_selected_regions()?,
             DuplicateSelectedRegions => self.duplicate_selection(None)?,
+            SelectAllRegions => self.select_all_regions()?,
             SelectRegionsInCycle => self.select_regions_in_cycle()?,
             CopyCycleRange => self.copy_marked_range()?,
             PasteAtPlayhead => self.paste_at_playhead()?,
@@ -1093,7 +1097,28 @@ impl App<'_, '_> {
                 }
                 return Ok(json!({"master_gain_db":db,"changed":changed}));
             }
-            SetTrackState { track_id, patch } => {
+            SetTrackState {
+                track_id,
+                track_ids,
+                patch,
+            } => {
+                if !track_ids.is_empty() {
+                    if track_id.is_some() {
+                        return Err("Specify track_id or track_ids".into());
+                    }
+                    let ids = track_ids.into_iter().collect();
+                    let changed = self.set_track_states(&ids, patch)?;
+                    let tracks = self
+                        .config
+                        .studio
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .filter(|t| ids.contains(&t.id))
+                        .map(|t| json!({"track_id":t.id,"state":t.state}))
+                        .collect::<Vec<_>>();
+                    return Ok(json!({"tracks":tracks,"changed":changed}));
+                }
                 let id = track_id
                     .or_else(|| active.map(str::to_owned))
                     .ok_or("No active arrangement track")?;

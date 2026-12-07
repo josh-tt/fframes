@@ -2,6 +2,13 @@
 use fframes::{SampleArrangement, SampleRegion};
 use std::ops::Range;
 
+pub(crate) fn all_region_ids(song: &SampleArrangement) -> std::collections::BTreeSet<String> {
+    song.tracks
+        .iter()
+        .flat_map(|track| track.regions.iter().map(|r| r.id.clone()))
+        .collect()
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct TimeRangeCopy {
     pub range: Range<f64>,

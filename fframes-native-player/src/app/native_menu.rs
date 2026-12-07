@@ -153,7 +153,7 @@ impl NativeMenu {
                 &copy,
                 &paste,
                 &Standard::separator(),
-                &Standard::select_all(None),
+                &shortcut("edit-select-all", "Select All", Code::KeyA),
             ])
             .unwrap();
             root.append(&edit).unwrap();
