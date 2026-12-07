@@ -130,6 +130,7 @@ pub(super) struct FileCache {
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     active_folder: Option<(String, String)>,
     jobs: Option<mpsc::Sender<Job>>,
+    pub(super) playback: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
     updates: mpsc::Receiver<Update>,
@@ -158,6 +159,7 @@ impl FileCache {
             rhythm_pending: Default::default(),
             running: Default::default(),
             jobs: None,
+            playback: Default::default(),
             stop: Default::default(),
             worker: None,
             updates: mpsc::channel().1,
@@ -186,6 +188,8 @@ impl FileCache {
         let current = running.clone();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
+        let playback = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let busy = playback.clone();
         let worker = std::thread::Builder::new()
             .name(
                 if analysis {
@@ -196,6 +200,7 @@ impl FileCache {
                 .into(),
             )
             .spawn(move || {
+                lower_priority();
                 // Hydrate ordinary catalog rows first. Missing profiles only run in idle
                 // slots between scan jobs, one file at a time, and resume by stamp.
                 let mut backlog =
@@ -210,6 +215,7 @@ impl FileCache {
                         if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             break;
                         }
+                        pace(&busy, &stopping);
                         let Some((lib, path, rel, sig)) = backlog.pop_front() else {
                             break;
                         };
@@ -241,6 +247,7 @@ impl FileCache {
                         analysis,
                         &current,
                         &stopping,
+                        &busy,
                         &mut backlog,
                     ) && tx.send(Update::Failure(key.clone(), e)).is_err()
                     {
@@ -267,6 +274,7 @@ impl FileCache {
             rhythm_pending: Default::default(),
             running,
             jobs: Some(jobs),
+            playback,
             stop,
             worker: Some(worker),
             updates,
@@ -286,7 +294,7 @@ impl FileCache {
             self.errors.insert(key, "Library worker unavailable".into());
         }
     }
-    pub fn poll(&mut self, c: &Catalog) -> bool {
+    pub fn poll(&mut self, c: &Catalog, deadline: std::time::Instant) -> bool {
         let active = self
             .running
             .lock()
@@ -295,7 +303,13 @@ impl FileCache {
             .map(|(k, p)| (k.clone(), p.rsplit_once('/').map_or("", |v| v.0).to_owned()));
         let mut changed = self.active_folder != active;
         self.active_folder = active;
-        for update in self.updates.try_iter().take(256) {
+        for _ in 0..256 {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            let Ok(update) = self.updates.try_recv() else {
+                break;
+            };
             changed = true;
             match update {
                 Update::Rows(k, rows) => {
@@ -433,6 +447,7 @@ fn process(
     analysis: bool,
     running: &std::sync::Mutex<Option<(String, String)>>,
     stopping: &std::sync::atomic::AtomicBool,
+    busy: &std::sync::atomic::AtomicBool,
     backlog: &mut std::collections::VecDeque<(String, PathBuf, String, String)>,
 ) -> Result<()> {
     let version = if analysis {
@@ -521,6 +536,7 @@ fn process(
             {
                 Err("File changed or is unavailable. Refresh the library.".into())
             } else {
+                pace(busy, stopping);
                 let v = if analysis {
                     super::file_analysis::measure_profile(&path).map(|(data, profile)| {
                         fresh = Some(profile);
@@ -568,7 +584,9 @@ fn process(
             if record.error.is_none() && l.root.is_dir() {
                 if let Some(profile) = fresh {
                     super::rhythm::store(conn, key, p.as_bytes(), &sig, &profile).map_err(err)?
-                } else if !super::rhythm::present(conn, key, p.as_bytes(), &sig)? {
+                } else if !super::rhythm::present(conn, key, p.as_bytes(), &sig)?
+                    || !super::matching::rhythm::indexed(conn, key, p.as_bytes(), &sig)?
+                {
                     backlog.push_back((key.to_owned(), l.root.join(p), p.clone(), sig.clone()));
                     tx.send(Update::RhythmQueued(key.to_owned()))
                         .map_err(|e| e.to_string())?;
@@ -604,4 +622,39 @@ fn process(
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+impl super::Workspace {
+    pub(crate) fn set_analysis_playback(&self, playing: bool) {
+        for cache in [&self.analysis, &self.metadata] {
+            cache
+                .playback
+                .store(playing, std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+}
+fn pace(playing: &std::sync::atomic::AtomicBool, stop: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if playing.load(Relaxed) && !stop.load(Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(3))
+    }
+}
+pub(super) fn lower_priority() {
+    // These APIs only affect the calling worker. Failure leaves its normal scheduling intact.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+        }
+        let _ = pthread_set_qos_class_self_np(0x11, 0); // QOS_CLASS_UTILITY
+    }
+    #[cfg(windows)]
+    unsafe {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+        }
+        let _ = SetThreadPriority(GetCurrentThread(), -1);
+    }
 }

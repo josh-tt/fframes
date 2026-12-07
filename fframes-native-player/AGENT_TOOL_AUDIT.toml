@@ -278,8 +278,8 @@ note = "Audition produces sound immediately. Expose on explicit request with a s
 name = "find-library-matches"
 domain = "analysis"
 disposition = "Available"
-note = "Rank candidates in the song pool, track pool or explicitly mentioned folders."
-both = { tool = "find_library_matches", args = { source = "pack/kick.wav", k = 2 } }
+note = "Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries."
+both = { tool = "find_library_matches", args = { source = "pack/loop.wav", preset = "similar_rhythm", k = 2 } }
 
 [[command]]
 name = "get-library-matches"
@@ -310,8 +310,16 @@ note = "Use the search operation and result IDs without changing the visible res
 [[command]]
 name = "audition-library-match"
 domain = "analysis"
-disposition = "Explicit live"
-note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+disposition = "Available"
+note = "Edit can audition a match on explicit request at original speed or tempo-aligned, and stop."
+edit = { tool = "audition_library_match", args = { mode = "stop" } }
+
+[[command]]
+name = "set-library-rhythm-timing"
+domain = "analysis"
+disposition = "Available"
+note = "Save or clear a machine-local BPM and first beat correction for an indexed loop."
+edit = { tool = "set_library_rhythm_timing", args = { source = "pack/loop.wav", bpm = 120, origin = 0 } }
 
 [[command]]
 name = "get-library-sample-analysis"
@@ -402,8 +410,8 @@ both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 name = "set-track-roll-filter"
 domain = "library"
 disposition = "Available"
-note = "Toggle Character, Filename or Tags independently within the effective Roll source."
-edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "filename", enabled = true } }
+note = "Toggle Rhythm, Character, Filename or Tags independently within the effective Roll source."
+edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "rhythm", enabled = true } }
 
 [[command]]
 name = "set-track-roll-source"

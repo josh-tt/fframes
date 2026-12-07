@@ -4925,6 +4925,44 @@ mod tests {
         assert!(m.sample_stage.info()["highlight_seconds"].is_null());
     }
     #[test]
+    fn match_controls_are_clickable_in_both_media_tabs() {
+        use crate::projects::{MenuAction::*, Workspace};
+        for editor in [false, true] {
+            for preset in ["layer", "similar_rhythm"] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut w = Workspace::new(dir.path().into()).unwrap();
+                if editor {
+                    w.select_editor().unwrap()
+                } else {
+                    w.browser = Some(Default::default())
+                }
+                let b = w.browser.as_mut().unwrap();
+                b.match_search = serde_json::json!({"query":{"preset":preset},"results":[{"interval":{"source":{"path":"test"}}}]});
+                b.match_selected = Some(0);
+                let mut m = studio();
+                m.state.media_open = true;
+                let mut layout = StudioLayout::new(1400., 1800., 3, 1.6).unwrap();
+                layout.apply_view_state(&m.state, 1800., 3);
+                let buttons = layout.library_widgets(&m, b);
+                m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+                let mut hits = vec![];
+                for (a, _, r) in buttons {
+                    if matches!(
+                        a,
+                        MatchPreset(3 | 4)
+                            | MatchToggle("brightness" | "decay" | "all_libraries")
+                            | MatchText("timing")
+                            | MatchPlay("aligned")
+                    ) {
+                        assert_eq!(layout.hit(r.center(), &m), Some(Control::ProjectAction(a)));
+                        hits.push(a);
+                    }
+                }
+                assert_eq!(hits.len(), 5, "{hits:?}")
+            }
+        }
+    }
+    #[test]
     fn lane_buttons_target_independent_source_and_effect_parameters() {
         use crate::projects::{
             MenuAction::LaneMode, Workspace, processing::plugins::set_lane_mode,

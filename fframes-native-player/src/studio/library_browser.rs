@@ -95,7 +95,7 @@ impl StudioLayout {
     }
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
-        let height = if b.processing_open {
+        let height = if b.processing_open && b.match_search.is_null() {
             (22 + automation_lanes(&b.plugin_draft).len()
                 + b.missing_take_plugins.len()
                 + usize::from(!b.missing_take_plugins.is_empty()) * 2
@@ -122,7 +122,8 @@ impl StudioLayout {
             })) as f32
                 * 27.
         } else if !b.match_search.is_null() {
-            (12 + b.match_search["criteria"].as_array().map_or(0, Vec::len) * 2
+            (18 + if b.match_selected.is_some() { 8 } else { 0 }
+                + b.match_search["criteria"].as_array().map_or(0, Vec::len) * 2
                 + b.match_search["results"].as_array().map_or(0, Vec::len)) as f32
                 * 27.
         } else if !b.inspection.is_null() {
@@ -307,7 +308,7 @@ impl StudioLayout {
                 out.push((a, t, r))
             }
         };
-        if b.processing_open {
+        if b.processing_open && b.match_search.is_null() {
             add(
                 ProcessView("back"),
                 "‹ Back".into(),
@@ -787,7 +788,7 @@ impl StudioLayout {
             }
             let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
             let mut line = |a, t: String| {
-                if y + 25. > Self::LIBRARY_ROWS_TOP {
+                if y >= Self::LIBRARY_ROWS_TOP {
                     add(a, t, 8., y, w - 16., 24.)
                 }
                 y += 27.;
@@ -802,6 +803,91 @@ impl StudioLayout {
                     state["coverage"]["matched"].as_u64().unwrap_or(0)
                 ),
             );
+            let rhythm = matches!(
+                text(&q["preset"]).as_str(),
+                "similar_rhythm" | "interlocking_rhythm"
+            );
+            for (i, k, label) in [
+                (3, "similar_rhythm", "Similar Rhythm"),
+                (4, "interlocking_rhythm", "Interlocking Rhythm"),
+            ] {
+                line(
+                    MatchPreset(i),
+                    format!("{}{label}", if q["preset"] == k { "✓ " } else { "" }),
+                );
+            }
+            if q["preset"] == "layer" && q["criteria"].is_null() {
+                for (key, label, default) in [
+                    ("brightness", "Brightness", "brighter"),
+                    ("decay", "Decay", "shorter"),
+                ] {
+                    line(
+                        MatchToggle(key),
+                        format!("{label} · {}", q[key].as_str().unwrap_or(default)),
+                    );
+                }
+            }
+            if q["all_libraries"] != true {
+                line(
+                    MatchToggle("all_libraries"),
+                    "Search all approved libraries".into(),
+                );
+            }
+            let grid = |v: &serde_json::Value| {
+                v["steps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(16)
+                    .enumerate()
+                    .map(|(i, x)| {
+                        format!(
+                            "{}{}",
+                            if i % 4 == 0 { " " } else { "" },
+                            match x.as_u64().unwrap_or(0) {
+                                0..=15 => "·",
+                                16..=40 => "▂",
+                                41..=70 => "▄",
+                                _ => "█",
+                            }
+                        )
+                    })
+                    .collect::<String>()
+            };
+            let timing = |v: &serde_json::Value| {
+                format!(
+                    "{:.2} BPM · {} · {} {:.3}s",
+                    v["bpm"].as_f64().unwrap_or_default(),
+                    text(&v["tempo_source"]),
+                    if v["alignment"] == "corrected" {
+                        "beat"
+                    } else {
+                        "inferred"
+                    },
+                    v["origin"].as_f64().unwrap_or_default()
+                )
+            };
+            if rhythm {
+                line(
+                    MatchText("timing"),
+                    edit(
+                        "timing",
+                        "Reference BPM and first beat (s) · blank resets".into(),
+                    ),
+                );
+                let c = &state["coverage"];
+                if !c.is_null() {
+                    line(
+                        MatchLabel,
+                        format!(
+                            "{} eligible · {} pending · {} skipped",
+                            c["eligible_files"], c["pending_files"], c["skipped_files"]
+                        ),
+                    );
+                    line(MatchLabel, text(&state["explanation"]).into());
+                    line(MatchLabel, timing(&state["reference"]["rhythm"]));
+                }
+            }
             if let Some(results) = state["results"].as_array() {
                 for (i, r) in results.iter().enumerate() {
                     let score = r["score"].as_f64().unwrap_or(0.);
@@ -833,6 +919,47 @@ impl StudioLayout {
                         ),
                     );
                     if b.match_selected == Some(i) {
+                        if rhythm {
+                            line(MatchLabel, timing(&it["rhythm"]));
+                            line(
+                                MatchLabel,
+                                format!("Bar 1 · Ref {}", grid(&state["reference"]["rhythm"])),
+                            );
+                            line(MatchLabel, format!("Bar 1 · Pick {}", grid(&it["rhythm"])));
+                            line(MatchLabel, "Together plays at original speeds".into());
+                            line(
+                                MatchPlay("aligned"),
+                                format!(
+                                    "Together aligned · pitch {:+.2} st",
+                                    r["pitch_change_semitones"].as_f64().unwrap_or(0.)
+                                ),
+                            );
+                            line(
+                                MatchText("candidate_timing"),
+                                edit(
+                                    "candidate_timing",
+                                    "Candidate BPM and first beat (s) · blank resets".into(),
+                                ),
+                            );
+                            continue;
+                        }
+                        if q["preset"] == "layer" && q["criteria"].is_null() {
+                            for c in r["contributions"].as_array().into_iter().flatten() {
+                                let bright = c["field"] == "mean_centroid_hz";
+                                line(
+                                    MatchLabel,
+                                    format!(
+                                        "{} {:.3} → {:.3} {} · {}",
+                                        if bright { "Centroid" } else { "Decay" },
+                                        c["reference"].as_f64().unwrap_or(0.),
+                                        c["candidate"].as_f64().unwrap_or(0.),
+                                        if bright { "Hz" } else { "s" },
+                                        if c["met"] == true { "met" } else { "missed" }
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
                         let why = r["contributions"]
                             .as_array()
                             .into_iter()
@@ -850,20 +977,22 @@ impl StudioLayout {
                     }
                 }
             }
-            line(
-                MatchToggle("hits"),
-                format!(
-                    "Candidates · {}",
-                    if q["hits"]
-                        .as_bool()
-                        .unwrap_or(!q["slice"].is_null() || q["source_hit"] == true)
-                    {
-                        "Hits"
-                    } else {
-                        "Files"
-                    }
-                ),
-            );
+            if !rhythm {
+                line(
+                    MatchToggle("hits"),
+                    format!(
+                        "Candidates · {}",
+                        if q["hits"]
+                            .as_bool()
+                            .unwrap_or(!q["slice"].is_null() || q["source_hit"] == true)
+                        {
+                            "Hits"
+                        } else {
+                            "Files"
+                        }
+                    ),
+                );
+            }
             for (k, label) in [
                 ("slice", "Source hit index (0-based)"),
                 ("scope", "Scope (folder, track ID, or song)"),
@@ -872,13 +1001,18 @@ impl StudioLayout {
                 ("tag", "Embedded tag contains"),
                 ("name", "Path contains"),
             ] {
+                if rhythm && matches!(k, "slice" | "radius") {
+                    continue;
+                }
                 line(
                     MatchText(k),
                     edit(
                         k,
                         format!(
                             "{label} · {}",
-                            if k == "scope" && q[k].is_null() {
+                            if k == "scope" && q["all_libraries"] == true {
+                                "All approved libraries".into()
+                            } else if k == "scope" && q[k].is_null() {
                                 q["track"].as_str().map_or_else(
                                     || "Song pool".to_owned(),
                                     |t| format!("Track {t}"),
@@ -899,6 +1033,9 @@ impl StudioLayout {
                 ("use_metadata", "Use embedded metadata"),
                 ("use_names", "Use path hints"),
             ] {
+                if rhythm && k == "use_analysis" {
+                    continue;
+                }
                 line(
                     MatchToggle(k),
                     format!("{label} · {}", if q[k] == true { "On" } else { "Off" }),
@@ -927,7 +1064,9 @@ impl StudioLayout {
                     );
                 }
             }
-            line(MatchAdd, edit("add", "Add criterion…".into()));
+            if !rhythm {
+                line(MatchAdd, edit("add", "Add criterion…".into()));
+            }
             return out;
         }
         if !b.inspection.is_null() {
@@ -1240,7 +1379,7 @@ impl StudioLayout {
         ui.fill(p, SURFACE);
         Self::draw_media_title(
             ui,
-            if b.processing_open {
+            if b.processing_open && b.match_search.is_null() {
                 "Sample Editor"
             } else if b.corpus_open {
                 "Corpus tools"

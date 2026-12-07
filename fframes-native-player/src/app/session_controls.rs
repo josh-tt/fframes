@@ -180,6 +180,7 @@ impl App<'_, '_> {
             | SelectLibraryMatchResult { .. }
             | CancelLibraryMatches { .. }
             | SetLibraryMatchSearch { .. }
+            | SetLibraryRhythmTiming { .. }
             | AuditionLibraryMatch { .. }
             | SetMediaTab { .. }
             | SetLibraryViewport { .. }

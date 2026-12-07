@@ -81,7 +81,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
-| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Character, Filename or Tags independently within the effective Roll source. |
+| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Rhythm, Character, Filename or Tags independently within the effective Roll source. |
 | `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
 | `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
@@ -100,10 +100,11 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-library-inspection` | — | — | Keep out | Drive inspection by source ID. Leave drawer selection with the user. |
 | `set-library-inspection-detail` | `inspect_library_sample_detail` | `inspect_library_sample_detail` | Partial | Read an approved library source range or one page of a named curve, including pitch, confidence and envelope. Leaves the inspection drawer unchanged. |
 | `audition-library-inspection` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
-| `find-library-matches` | `find_library_matches` | `find_library_matches` | Available | Rank candidates in the song pool, track pool or explicitly mentioned folders. |
+| `find-library-matches` | `find_library_matches` | `find_library_matches` | Available | Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries. |
 | `get-library-matches` | `get_library_matches` | `get_library_matches` | Partial | Read ranked source identities, intervals and citations from a job started in this turn. |
 | `cancel-library-matches` | `cancel_library_matches` | `cancel_library_matches` | Partial | Cancel only a search started in this turn. |
-| `audition-library-match` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
+| `audition-library-match` | — | `audition_library_match` | Available | Edit can audition a match on explicit request at original speed or tempo-aligned, and stop. |
+| `set-library-rhythm-timing` | — | `set_library_rhythm_timing` | Available | Save or clear a machine-local BPM and first beat correction for an indexed loop. |
 | `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. |
 | `analyze-mix` | `analyze_mix` | `analyze_mix` | Available | Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. |
 | `analyze-rhythm-grid` | `analyze_rhythm_grid` | `analyze_rhythm_grid` | Available | Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. |

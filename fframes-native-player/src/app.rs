@@ -692,6 +692,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         if let Some(host) = &self.config.studio.workspace {
             let mut w = host.lock().unwrap();
+            w.set_analysis_playback(self.clock.is_playing());
             if w.finish_scans()
                 || w.browser.as_ref().is_some_and(|b| {
                     !b.editor
@@ -3129,11 +3130,47 @@ impl<'s, 'media> App<'s, 'media> {
                     .ok_or("Open Libraries first")?
                     .match_search;
                 let mut q = s["query"].clone();
-                q["criteria"] = s["criteria"].clone();
+                if id == "add" || id.starts_with("rule-") {
+                    q["criteria"] = s["criteria"].clone();
+                    q["brightness"] = serde_json::Value::Null;
+                    q["decay"] = serde_json::Value::Null;
+                }
+                if id == "timing" || id == "candidate_timing" {
+                    let val = if id == "timing" {
+                        &s["reference"]
+                    } else {
+                        &s["results"][w
+                            .browser
+                            .as_ref()
+                            .unwrap()
+                            .match_selected
+                            .ok_or("Select a result")?]["interval"]
+                    };
+                    let source: crate::projects::library::Source =
+                        serde_json::from_value(val["source"].clone())
+                            .map_err(|_| "No reference")?;
+                    q["timing_source"] = serde_json::json!(source.spec());
+                }
                 q
             };
             let v = value.trim();
             match id {
+                "timing" | "candidate_timing" => {
+                    let src = q.as_object_mut().unwrap().remove("timing_source").unwrap();
+                    let nums = v
+                        .split_whitespace()
+                        .map(str::parse::<f64>)
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|_| "Enter BPM and first beat seconds")?;
+                    if nums.len() > 2 {
+                        return Err("Enter BPM and first beat seconds".into());
+                    }
+                    self.project_command(crate::session::SessionCommand::SetLibraryRhythmTiming {
+                        source: src.as_str().unwrap().into(),
+                        bpm: nums.first().copied(),
+                        origin: nums.get(1).copied(),
+                    })?;
+                }
                 "slice" | "radius" | "k" => {
                     q[id] = if v.is_empty() {
                         serde_json::Value::Null
@@ -3152,12 +3189,13 @@ impl<'s, 'media> App<'s, 'media> {
                     }
                 }
                 "scope" => {
+                    q["all_libraries"] = serde_json::json!(v == "all");
                     q["song_pool"] = serde_json::json!(v == "song");
                     q["track"] = serde_json::Value::Null;
                     q["scope"] = serde_json::Value::Null;
                     if let Some(track) = v.strip_prefix("track ") {
                         q["track"] = serde_json::json!(track)
-                    } else if !v.is_empty() && v != "song" {
+                    } else if !v.is_empty() && v != "song" && v != "all" {
                         q["scope"] = serde_json::json!(v)
                     }
                 }

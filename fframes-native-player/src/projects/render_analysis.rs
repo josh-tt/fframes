@@ -50,6 +50,7 @@ impl Cache {
         let worker = std::thread::Builder::new()
             .name("project-render-analysis".into())
             .spawn(move || {
+                super::file_metadata::lower_priority();
                 for path in rx {
                     if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                         break;

@@ -22,7 +22,7 @@ pub(crate) struct MediaDraft {
     used: Vec<(Source, Option<String>)>,
     catalog: std::sync::Arc<super::library::Catalog>,
     base_catalog: std::sync::Arc<super::library::Catalog>,
-    matches: super::matching::Jobs,
+
     detail: super::inspection::detail::Jobs,
     detail_key: Option<Value>,
     rolled_sources: Vec<Source>,
@@ -44,7 +44,7 @@ impl MediaDraft {
             used: vec![],
             catalog: w.catalog.clone(),
             base_catalog: w.catalog.clone(),
-            matches: Default::default(),
+
             detail: Default::default(),
             detail_key: None,
             rolled_sources: vec![],
@@ -872,4 +872,118 @@ fn draft_analysis_and_atomic_roll() {
         json!(document::Loaded::open(&root.join("Song")).unwrap().doc),
         after
     );
+}
+
+#[test]
+fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
+    use std::sync::{Arc, Mutex};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let pack = root.join("Pack");
+    fs::create_dir_all(pack.join("Allowed")).unwrap();
+    for (i, path) in [
+        "Allowed/Kick A 120bpm.wav",
+        "Allowed/Kick B 120bpm.wav",
+        "Kick C 120bpm.wav",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let x: Vec<_> = (0..88200)
+            .map(|n| {
+                let t = (n % 22050) as f32;
+                (t * (0.016 + i as f32 * 0.003)).sin() * (-t / 2200.).exp() * 0.5
+            })
+            .collect();
+        let mut wav = fframes::encode_wav(&x, &x, 44100, false);
+        let tags = include_bytes!("../../../fframes-media/tests/fixtures/apple-tags.bplist");
+        wav.extend(b"adLD");
+        wav.extend((tags.len() as u32).to_le_bytes());
+        wav.extend(tags);
+        if tags.len() % 2 != 0 {
+            wav.push(0)
+        }
+        let size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&size.to_le_bytes());
+        fs::write(pack.join(path), wav).unwrap();
+    }
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    let lib = w.register_library(&pack).unwrap();
+    w.set_pool(
+        None,
+        Some(vec![Source {
+            library: lib.clone(),
+            path: "Allowed".into(),
+        }]),
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    while w.library_work_pending() {
+        w.finish_scans();
+        assert!(start.elapsed().as_secs() < 30);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    w.begin_generation();
+    let song = w.song().unwrap().doc.arrangement.clone();
+    let track = &song.tracks[0].id;
+    let shared = Arc::new(Mutex::new(w));
+    for mask in 0..16 {
+        let mut d = crate::agent::Draft::new(song.clone(), 32., true);
+        d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+        assert_eq!(
+            d.call("get_track_roll_source", &json!({"track_id":track}))
+                .unwrap()["filters"]["rhythm"],
+            false
+        );
+        assert!(
+            d.call("audition_library_match", &json!({"mode":"stop"}))
+                .is_err()
+        );
+        assert!(
+            d.call(
+                "set_library_rhythm_timing",
+                &json!({"source":"fake","bpm":130})
+            )
+            .is_err()
+        );
+        d.plan = false;
+        let asset = d
+            .call(
+                "import_library_sample",
+                &json!({"source":{"library":lib,"path":"Allowed/Kick A 120bpm.wav"}}),
+            )
+            .unwrap()["asset_id"]
+            .clone();
+        d.call("batch_edit_regions",&json!({"batch_id":"loops","edits":[{"asset_id":asset,"track_id":track,"start_quarters":0},{"asset_id":asset,"track_id":track,"start_quarters":4}]})).unwrap();
+        for (i, filter) in ["rhythm", "filename", "tags", "character"]
+            .iter()
+            .enumerate()
+        {
+            let enabled = mask & (1 << i) != 0;
+            d.call(
+                "set_track_roll_filter",
+                &json!({"track_id":track,"filter":filter,"enabled":enabled}),
+            )
+            .unwrap();
+            assert_eq!(
+                d.call("get_track_roll_source", &json!({"track_id":track}))
+                    .unwrap()["filters"][*filter],
+                enabled
+            );
+        }
+        d.call(
+            "roll_regions",
+            &json!({"track_id":track,"entire_track":true}),
+        )
+        .unwrap_or_else(|e| panic!("mask {mask}: {e}"));
+        assert!(
+            d.song.tracks[0]
+                .regions
+                .iter()
+                .all(|r| r.sample == "Kick B 120bpm.wav"),
+            "mask {mask}"
+        );
+    }
 }

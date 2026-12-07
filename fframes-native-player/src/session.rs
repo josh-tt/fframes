@@ -299,10 +299,16 @@ pub enum SessionCommand {
         id: String,
         index: usize,
     },
-    /// Audition exact source intervals from a completed search.
+    /// Correct library loop BPM and first beat in seconds. Omit both to clear.
+    SetLibraryRhythmTiming {
+        source: String,
+        bpm: Option<f64>,
+        origin: Option<f64>,
+    },
+    /// Audition exact source intervals. Aligned shifts candidate pitch to match reference tempo.
     AuditionLibraryMatch {
         id: String,
-        #[arg(value_parser=["reference","candidate","together","stop"])]
+        #[arg(value_parser=["reference","candidate","together","aligned","stop"])]
         mode: String,
         #[arg(long)]
         result: Option<usize>,

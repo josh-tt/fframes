@@ -130,7 +130,7 @@ fn evaluate(
             sum += rule.weight * if pure { d * d } else { s }
         }
         if details {
-            out.push(json!({"field":rule.field,"unit":super::index::unit(&rule.field),"direction":rule.direction,"required":rule.required,"weight":rule.weight,"reference":values(&r[i..i+group]),"candidate":values(&v[i..i+group]),"standardized_distance":d,"preference_score":s,"constant":n==0}))
+            out.push(json!({"field":rule.field,"unit":super::index::unit(&rule.field),"direction":rule.direction,"required":rule.required,"weight":rule.weight,"reference":values(&r[i..i+group]),"candidate":values(&v[i..i+group]),"standardized_distance":d,"met":pass,"preference_score":s,"constant":n==0}))
         }
     }
     let x = if weight > 0. { sum / weight } else { 0. };
@@ -160,6 +160,9 @@ pub(super) fn run(
     stop: &AtomicBool,
     progress: &AtomicUsize,
 ) -> Result<Value> {
+    if input.q.preset.rhythmic() {
+        return super::rhythm::search(input, stop, progress);
+    }
     let Input {
         q,
         inc,
@@ -484,13 +487,13 @@ pub(super) fn run(
 }
 
 /// Score only the candidates already authorized by Roll, using the normal Similar preset.
-pub(in crate::projects) fn rank_roll_character<'a>(
+pub(super) fn character_scores<'a>(
     prefs: &std::path::Path,
     catalog: &Catalog,
     origin: Option<&Source>,
     project_file: &std::path::Path,
     candidates: Vec<&'a Source>,
-) -> Result<Vec<&'a Source>> {
+) -> Result<Vec<(&'a Source, f64)>> {
     let mut db = Connection::open_with_flags(
         prefs.join("audio-file-analysis.sqlite"),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -559,5 +562,5 @@ pub(in crate::projects) fn rank_roll_character<'a>(
         })
         .collect();
     scores.sort_by(|a, b| b.1.total_cmp(&a.1));
-    Ok(scores.into_iter().map(|(s, _)| s).collect())
+    Ok(scores)
 }

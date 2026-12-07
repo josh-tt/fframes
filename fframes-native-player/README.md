@@ -15,6 +15,8 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 
 ## Plans and deferred work
 
+- [Sample Editor matching, library search and Roll](RHYTHM_MATCHING_PLAN.md) covers independent Layer preferences, rhythm matching and indexed search.
+
 - [Release licensing checklist](licensing-check-todo.md) tracks Pedalboard, FFmpeg and x264 before distributing the player.
 
 - The [Agent access rollout](AGENT_ACCESS_PLAN.md) tracks the four batches for extending Plan and Edit.

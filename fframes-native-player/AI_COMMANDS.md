@@ -202,7 +202,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | Command | Result |
 | --- | --- |
 | `get-track-roll-source TRACK` | Read the persisted source and Character filter used by the dice and roll-regions. |
-| `set-track-roll-filter TRACK FILTER true\|false` | Toggle `character`, `filename` or `tags` within the Roll source. Chat Edit exposes `set_track_roll_filter`. Both modes read `filters` via `get_track_roll_source`. |
+| `set-track-roll-filter TRACK FILTER true\|false` | Toggle `rhythm`, `character`, `filename` or `tags` within the Roll source. Chat Edit exposes `set_track_roll_filter`. Both modes read `filters` via `get_track_roll_source`. |
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Request the specified track’s header menu in Regions or Tracks. On macOS and Windows the native popup takes pointer and keyboard input until dismissed. Use the direct Roll, Roll source and library commands for unattended actions. |
@@ -247,12 +247,13 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Plan and Edit report the effective assignment, inheritance, empty state, local approval, and each included folder’s status (`online`, `library_offline`, `folder_unavailable` or `unknown_library`). |
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | For a guided repair, inspect the effective pool first and agree on the target and replacement folders. An explicit track replacement leaves the song pool alone. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
+| `set-library-rhythm-timing LIBRARY/PATH [BPM] [ORIGIN]` | Set local loop timing in seconds. Omit both numbers to clear. Read back via `get-library-sample-analysis`. |
 | `find-library-matches QUERY_JSON` | Queue an independent cached search and return its request ID. |
 | `get-library-matches ID` | Read progress, effective criteria, coverage, results, and explanations. |
 | `cancel-library-matches ID` | Cancel this request. |
 | `set-library-match-search [QUERY_JSON]` | Start or replace the Libraries panel search. Omit the query to go back. |
 | `select-library-match-result` | Select a zero-based result from the visible search by request ID and index. Leaves audition unchanged. |
-| `audition-library-match ID MODE [--result INDEX]` | Play reference, candidate, together, or stop. Result indices start at zero. |
+| `audition-library-match ID MODE [--result INDEX]` | Play reference, candidate, together, aligned (rhythm matches with pitch shift), or stop. Result indices start at zero. |
 | `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible files by text and combined measurement or tag filters. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
 | `set-sample-editor-view ENABLED [--asset ID] [--editor]` | Show or hide the full waveform for the Arrange selection. Choose either a project asset or the current Sample Editor input to override the selection. |

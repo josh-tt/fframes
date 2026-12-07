@@ -80,6 +80,7 @@ pub struct Workspace {
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
     pub matches: matching::Jobs,
+    pub(crate) agent_matches: matching::Jobs,
     enrichment: metadata_sources::Store,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
@@ -237,6 +238,7 @@ impl Workspace {
             detail: Default::default(),
             match_audition: Value::Null,
             matches: Default::default(),
+            agent_matches: Default::default(),
             render_analysis: index_libraries
                 .then(|| render_analysis::Cache::new(&prefs))
                 .transpose()?,
@@ -329,6 +331,7 @@ impl Workspace {
         self.recent_list(list)?;
         self.match_audition = Value::Null;
         self.matches = Default::default();
+        self.agent_matches = Default::default();
         self.detail = Default::default();
         self.processing = Default::default();
         self.corpus = Default::default();

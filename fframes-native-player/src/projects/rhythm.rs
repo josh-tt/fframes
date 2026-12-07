@@ -24,6 +24,9 @@ pub(super) struct Profile {
     samples: usize,
 }
 impl Profile {
+    pub(super) fn seconds(&self) -> f64 {
+        self.samples as f64 / SR as f64
+    }
     pub fn new(x: &[f32]) -> Self {
         let frames = x
             .chunks(BLOCK)
@@ -148,6 +151,7 @@ impl Profile {
 }
 pub fn init(db: &Connection, library: bool) -> rusqlite::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS rhythm_profiles(library TEXT,path BLOB,stamp TEXT,version INTEGER,samples INTEGER,frames BLOB,PRIMARY KEY(library,path));")?;
+    super::matching::rhythm::init(db)?;
     if library {
         db.execute_batch("CREATE TRIGGER IF NOT EXISTS retire_rhythm AFTER DELETE ON records BEGIN DELETE FROM rhythm_profiles WHERE library=OLD.library AND path=CAST(OLD.path AS BLOB); END;")?
     }
@@ -170,6 +174,9 @@ pub(super) fn store(
         "INSERT OR REPLACE INTO rhythm_profiles VALUES(?,?,?,?,?,?)",
         params![lib, key, stamp, VERSION, p.samples, bytes],
     )?;
+    if !lib.is_empty() {
+        super::matching::rhythm::index(db, lib, key, stamp, p)?;
+    }
     Ok(())
 }
 fn load(db: &Connection, lib: &str, key: &[u8], stamp: &str) -> Option<Profile> {
@@ -205,6 +212,11 @@ pub fn ensure(
     stop: &AtomicBool,
 ) -> Result<()> {
     if present(db, lib, key, stamp)? {
+        if !super::matching::rhythm::indexed(db, lib, key, stamp)?
+            && let Some(p) = load(db, lib, key, stamp)
+        {
+            super::matching::rhythm::index(db, lib, key, stamp, &p).map_err(|e| e.to_string())?;
+        }
         return Ok(());
     }
     let valid = || {
