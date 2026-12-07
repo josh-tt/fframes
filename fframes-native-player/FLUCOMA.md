@@ -21,9 +21,15 @@ A supported field in the capability inventory means fframes can return it. Check
 
 ## How this relates to the Learn examples
 
-The [batch-processing segment example](https://learn.flucoma.org/learn/batch-processing/) separates slicing, measurement, statistical summary and storage. Our equivalent stores records in SQLite and runs a background worker. We do not call FluCoMa DataSet or BufStats. The same article's HPSS example produces audio files, a separate operation from descriptor indexing.
+The [batch-processing segment example](https://learn.flucoma.org/learn/batch-processing/) separates slicing, measurement, statistical summary and storage. Our equivalent stores records in SQLite and analyzes files in the background. We do not call FluCoMa DataSet or BufStats. The same article's HPSS example produces audio files, a separate operation from descriptor indexing.
 
 The [pitch tutorial](https://learn.flucoma.org/learn/refining-pitch-analysis/) illustrates how confidence weighting and outlier rejection affect the summary. Our confidence threshold and median are fframes decisions. The [similarity tutorial](https://learn.flucoma.org/learn/why-scale/) is relevant to future similarity search because descriptor scales affect distances between sounds.
+
+## Library scan scheduling
+
+New or changed files use up to four low-priority analysis workers, capped at the available parallelism minus one with a minimum of one. Playback limits new work to two workers and keeps the 3 ms pause per file. In-flight files finish normally. Files over 16 MiB run alone to limit peak memory during whole-file decoding. One writer checks file stamps again and updates SQLite. Metadata extraction and backfilling rhythm profiles for previously cached files remain serial.
+
+The ignored `library_worker_benchmark` test takes `FFRAMES_RHYTHM_BENCH`, a newline-separated list of audio paths. It copies the inputs into a disposable library, rotates the order of three scheduling configurations across three runs and compares the saved analysis JSON and rhythm frames for every file. It uses the playback flag without starting audio output.
 
 ## Every field in analysis version 4
 

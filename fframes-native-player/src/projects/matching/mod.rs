@@ -1,7 +1,8 @@
 //! Exact, background library search. Requests operate on an immutable catalog snapshot.
 pub(super) mod index;
+pub(super) mod rhythm;
 mod search;
-pub(super) use search::rank_roll_character;
+pub(super) use rhythm::rank_roll;
 mod worker;
 use super::{Workspace, document::Result, library::Source};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,10 @@ pub enum Preset {
     Similar,
     Contrast,
     Layer,
+    #[serde(rename = "similar_rhythm")]
+    SimilarRhythm,
+    #[serde(rename = "interlocking_rhythm")]
+    InterlockingRhythm,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +81,10 @@ pub struct Query {
     pub song_pool: bool,
     #[serde(default)]
     pub preset: Preset,
+    #[serde(default)]
+    pub all_libraries: bool,
+    pub brightness: Option<String>,
+    pub decay: Option<String>,
     pub criteria: Option<Vec<Rule>>,
     #[serde(default = "eight")]
     pub k: usize,
@@ -91,10 +100,33 @@ pub struct Query {
 }
 impl Query {
     pub fn rules(&self) -> Vec<Rule> {
-        self.criteria.clone().unwrap_or_else(|| self.preset.rules())
+        if let Some(r) = &self.criteria {
+            return r.clone();
+        }
+        let mut rules = self.preset.rules();
+        if self.preset == Preset::Layer {
+            rules.retain_mut(|r| {
+                let choice = if r.field == "mean_centroid_hz" {
+                    self.brightness.as_deref()
+                } else {
+                    self.decay.as_deref()
+                };
+                match choice {
+                    Some("any") => return false,
+                    Some("longer") => r.direction = Direction::Higher,
+                    Some("darker") => r.direction = Direction::Lower,
+                    _ => {}
+                }
+                true
+            })
+        }
+        rules
     }
 }
 impl Preset {
+    pub fn rhythmic(self) -> bool {
+        matches!(self, Self::SimilarRhythm | Self::InterlockingRhythm)
+    }
     fn rules(self) -> Vec<Rule> {
         use Direction::*;
         let pairs = match self {
@@ -104,6 +136,7 @@ impl Preset {
                 ("mean_mfcc", Match),
             ],
             Preset::Contrast => vec![("duration_seconds", Match), ("mean_mfcc", Contrast)],
+            Preset::SimilarRhythm | Preset::InterlockingRhythm => vec![],
             Preset::Layer => vec![
                 ("peak_to_last_minus20db_seconds", Lower),
                 ("mean_centroid_hz", Higher),
@@ -114,7 +147,38 @@ impl Preset {
 }
 impl Query {
     pub(super) fn validate(&self) -> Result<()> {
-        if self.song_pool as u8 + self.scope.is_some() as u8 + self.track.is_some() as u8 > 1 {
+        if self.preset.rhythmic()
+            && (self.slice.is_some()
+                || self.source_hit
+                || self.hits == Some(true)
+                || !self.use_analysis
+                || self.criteria.as_ref().is_some_and(|r| !r.is_empty())
+                || self.radius.is_some())
+        {
+            return Err("Rhythm requires whole files, audio analysis and no custom criteria".into());
+        }
+        if self.brightness.is_some() || self.decay.is_some() {
+            if self.preset != Preset::Layer
+                || self.criteria.is_some()
+                || !matches!(
+                    self.brightness.as_deref(),
+                    None | Some("any" | "brighter" | "darker")
+                )
+                || !matches!(
+                    self.decay.as_deref(),
+                    None | Some("any" | "shorter" | "longer")
+                )
+                || self.rules().is_empty()
+            {
+                return Err("Choose at least one Layer preference and omit custom criteria".into());
+            }
+        }
+        if self.all_libraries as u8
+            + self.song_pool as u8
+            + self.scope.is_some() as u8
+            + self.track.is_some() as u8
+            > 1
+        {
             return Err("Choose only one song, track or folder scope".into());
         }
         if !(1..=200).contains(&self.k) {
@@ -189,6 +253,15 @@ impl Jobs {
         Ok(json!({"id":id,"status":"queued"}))
     }
 }
+pub(super) fn roots(c: &super::library::Catalog) -> Vec<Source> {
+    c.libraries
+        .iter()
+        .map(|l| Source {
+            library: l.id.clone(),
+            path: String::new(),
+        })
+        .collect()
+}
 impl Workspace {
     pub fn start_match(&mut self, q: Query, browser: bool) -> Result<Value> {
         q.validate()?;
@@ -206,7 +279,7 @@ impl Workspace {
                 .iter()
                 .find_map(|t| t.regions.iter().find(|r| &r.id == id).map(|r| (t, r)))
                 .ok_or("Unknown region")?;
-            if !q.song_pool && q.scope.is_none() && q.track.is_none() {
+            if !q.all_libraries && !q.song_pool && q.scope.is_none() && q.track.is_none() {
                 q.track = Some(t.id.clone())
             }
             if q.source_hit {
@@ -227,13 +300,18 @@ impl Workspace {
         if !self.catalog.owns(lib, &source.path) || lib.files.binary_search(&source.path).is_err() {
             return Err("Unknown library source".into());
         }
-        let explicit = q
-            .scope
-            .as_deref()
-            .map(Source::parse)
-            .transpose()?
-            .map(|s| vec![s]);
-        if let Some(v) = &explicit {
+        let explicit = if q.all_libraries {
+            Some(roots(&self.catalog))
+        } else {
+            q.scope
+                .as_deref()
+                .map(Source::parse)
+                .transpose()?
+                .map(|s| vec![s])
+        };
+        if !q.all_libraries
+            && let Some(v) = &explicit
+        {
             let s = &v[0];
             let l = self.catalog.get(&s.library)?;
             if !s.path.is_empty() && !l.folders.contains(&s.path) {
@@ -255,11 +333,9 @@ impl Workspace {
             catalog: self.catalog.clone(),
             prefs: self.prefs.clone(),
         };
+        let req_source = req.source.clone();
         let id = self.matches.submit(req, browser)?;
         if browser {
-            if self.media_tab() == "editor" {
-                self.select_media_tab(true)?;
-            }
             if self.browser.is_none() {
                 self.library_browser(true, q.track.clone(), String::new())?
             }
@@ -269,7 +345,7 @@ impl Workspace {
                 b.match_saved_scroll = b.scroll;
                 b.scroll = 0.
             }
-            b.match_search = json!({"id":id,"status":"queued","query":q,"criteria":q.rules()});
+            b.match_search = json!({"reference":{"source":req_source},"id":id,"status":"queued","query":q,"criteria":q.rules()});
             b.match_selected = None;
         }
         Ok(json!({"id":id,"status":"queued"}))
@@ -326,24 +402,37 @@ impl Workspace {
 pub(crate) fn preview(
     ranges: &[(std::path::PathBuf, f64, f64, Source)],
 ) -> Result<fframes::media::PreloadedAudioData<'static>> {
+    aligned(ranges, 1., [0., 0.])
+}
+pub(crate) fn aligned(
+    ranges: &[(std::path::PathBuf, f64, f64, Source)],
+    ratio: f64,
+    origins: [f64; 2],
+) -> Result<fframes::media::PreloadedAudioData<'static>> {
     use fframes::media::PreloadedAudioData;
     let rate = 44100;
     let (mut left, mut right) = (Vec::<f32>::new(), Vec::<f32>::new());
-    for (p, start, end, _) in ranges {
+    for (j, (p, start, end, _)) in ranges.iter().enumerate() {
         let lo = (*start * rate as f64).round() as usize;
         let hi = (*end * rate as f64).round() as usize;
         let data = PreloadedAudioData::decode_stereo_interval(rate, p, lo..hi)
             .map_err(|e| format!("Cannot audition source: {e:?}"))?;
         let (a, b) = data.channels();
-        let len = a.len();
+        let speed = if j == 1 { ratio } else { 1. };
+        let offset = origins.get(j).copied().unwrap_or_default() * rate as f64;
+        let len = (a.len() as f64 / speed).round() as usize;
         if len == 0 {
             return Err("Audition interval is unavailable".into());
         }
         left.resize(left.len().max(len), 0.);
         right.resize(left.len(), 0.);
         for i in 0..len {
-            left[i] += 0.5 * a[i];
-            right[i] += 0.5 * b[i]
+            let pos = (offset + i as f64 * speed) % (a.len() as f64);
+            let k = pos as usize;
+            let f = pos.fract() as f32;
+            let next = (k + 1) % a.len();
+            left[i] += 0.5 * (a[k] * (1. - f) + a[next] * f);
+            right[i] += 0.5 * (b[k] * (1. - f) + b[next] * f)
         }
     }
     for x in left.iter_mut().chain(&mut right) {

@@ -161,6 +161,11 @@ impl Studio {
                 !t.state.locked,
             ));
         }
+        items.push((
+            DeleteSelectedTracks,
+            "Delete Selected Tracks".into(),
+            !t.state.locked,
+        ));
         items
     }
 }

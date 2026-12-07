@@ -196,7 +196,7 @@ the sounds and pool assignment unchanged. The dice and `roll-regions` use the sa
 In the track header menu, **Filter by Similar → Character** limits Roll to acoustically close
 alternatives in its current source. It starts off. Attack, decay and timbre determine the ranking.
 Roll picks from the closest quarter of analyzed alternatives, up to eight. Repeated placements
-of one asset share the same replacement. Filename requires a shared instrument word when recognized, otherwise a shared filename word. Tags requires a shared descriptive tag. Checking both applies both conditions before Character ranks the eligible sounds. Use `set-track-roll-filter TRACK character|filename|tags true|false`
+of one asset share the same replacement. Filename requires a shared instrument word when recognized, otherwise a shared filename word. Tags requires a shared descriptive tag. Checking both applies both conditions before ranking. **Filter by Similar → Rhythm** is off by default. It ranks indexed whole loops by sixteenth-note accents. With Character enabled too, each contributes half the score. Each Roll compares against the current sample and stays inside the selected source. A missing loop tempo or empty candidate set stops the operation. Use `set-track-roll-filter TRACK character|rhythm|filename|tags true|false`
 to toggle the filter and `get-track-roll-source TRACK` to read its state.
 
 While a Roll is being prepared, further clicks on the track dice are ignored. After 150 ms the active track shows a spinner in place of its dice. In live session readback, its visible row reports `roll.busy`. Concurrent `roll-regions` commands still return the existing busy warning.
@@ -303,7 +303,9 @@ Strings shows the selected track number and name on the left and its sample at t
 
 In Arrange, mark the source with Cycle and click **Copy Cycle Range**. Cycle may be off. Locate the playhead and click **Paste at Playhead** to add editable regions on their original tracks. Regions crossing an edge are trimmed. Existing destination material stays in place. Copy leaves history unchanged, and a single Undo removes the paste and restores the project length. Use `copy-cycle-range` and `paste-at-playhead` for the same controls through the live session.
 
-**Delete Selected Regions** (Delete or Backspace in Arrange) removes the selected placements and leaves their samples in Project Media. A locked track in the selection prevents the entire deletion. One Undo restores all removed placements. Use `delete-selected-regions` in the live session.
+**Delete Selected Tracks** is in Track, the track header … menu and the Arrange actions. Click a header and press Delete or Backspace to remove the selected tracks. Empty tracks go immediately. Otherwise confirm the total number of regions, including those outside Cycle. A locked track blocks the whole group. Project Media stays available and one Undo restores the tracks, regions, mixer settings and pool assignments. Live sessions use `select-tracks` followed by `delete-selected-tracks`, adding `--confirm-regions N` for populated tracks.
+
+**Delete Selected Regions** (Delete or Backspace with region focus in Arrange) removes the selected placements and leaves their samples in Project Media. A locked track in the selection prevents the entire deletion. One Undo restores all removed placements. Use `delete-selected-regions` in the live session.
 
 **Duplicate Selected Regions** (Command-D on macOS, Ctrl-D on Windows/Linux) repeats the selection immediately after its last region ends. The copies keep their tracks and spacing, become selected, and leave the clipboard unchanged. Undo removes the group in one step. Use `duplicate-selected-regions` in the live session.
 
@@ -405,3 +407,15 @@ Use `select-tracks kick hat`, `set-track-state --selected --solo true` and `move
 Press **M**, **S** or the padlock in an Arrange track header and drag vertically. Every crossed track takes the first button’s new state, even if you reverse direction. Release to apply the change to playback and save one undo step. Escape or loss of focus cancels the preview. Track and region selection stay intact.
 
 Use `set-track-state --track-ids kick,snare --muted true` for the same batch operation. Edit chat accepts `set_track_state` with `track_ids` or a single `track_id`. Read the resulting track flags with `get-session-state`.
+
+## Mix Analysis and Rhythm Grid
+
+Arrange → Analyze Mix… measures a read-only snapshot through the master bus. The Arrange menu also measures the marked cycle, selected section, selected tracks or time spanned by the selected regions. Selected tracks still obey mute and solo. Close or Escape dismisses the report. Cancel stops an active measurement. Neither measurement seeks or writes to the song.
+
+Select one region and choose Rhythm Grid… to inspect the edited sound before the track mixer, aligned to the song grid. The same action in Libraries and Project Media measures the original audio. The UI uses sixteenths at song tempo. Each block shows relative RMS strength, a dot means silence, and active steps are within 20 dB of the loudest step. The panel previews up to 128 steps. Chat and the session can page through longer material.
+
+Use `session analyze-mix` with optional JSON such as `'{"start_seconds":192,"end_seconds":200}'`, `'{"cycle":true}'`, `'{"section_id":"intro"}'` or `'{"track_ids":["kick"]}'`. Use `session analyze-rhythm-grid '{"asset_id":"asset","bpm":120,"subdivision":16,"bands":true}'`. Replace the JSON argument with `status` to poll, `show` to display the last matching report or `cancel` to stop. Only one window report runs at a time. Session state includes audio_report visibility and status.
+
+### Auditioning loop matches
+
+Choose Match from a library sample or the track's original source. In Sample Editor or Libraries, choose **Similar Rhythm** to replace a groove or **Interlocking Rhythm** to look for accents in gaps. Select a result to compare the first bar. **Together** plays both original speeds. **Together aligned** matches tempo and shows the pitch shift in semitones. Stop ends the audition and leaves transport alone. Enter BPM and first beat in seconds separated by a space to correct either loop locally. For example, `120 0.125` marks the first beat one sixteenth in. Submit a blank field to reset it. See [Library matches](LIBRARY_MATCHES.md) for scoring and scope.

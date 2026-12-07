@@ -278,8 +278,8 @@ note = "Audition produces sound immediately. Expose on explicit request with a s
 name = "find-library-matches"
 domain = "analysis"
 disposition = "Available"
-note = "Rank candidates in the song pool, track pool or explicitly mentioned folders."
-both = { tool = "find_library_matches", args = { source = "pack/kick.wav", k = 2 } }
+note = "Rank by character, Layer preferences or rhythm in a pool, mentioned folders or explicitly across approved libraries."
+both = { tool = "find_library_matches", args = { source = "pack/loop.wav", preset = "similar_rhythm", k = 2 } }
 
 [[command]]
 name = "get-library-matches"
@@ -310,8 +310,16 @@ note = "Use the search operation and result IDs without changing the visible res
 [[command]]
 name = "audition-library-match"
 domain = "analysis"
-disposition = "Explicit live"
-note = "Audition produces sound immediately. Expose on explicit request with a stop action."
+disposition = "Available"
+note = "Edit can audition a match on explicit request at original speed or tempo-aligned, and stop."
+edit = { tool = "audition_library_match", args = { mode = "stop" } }
+
+[[command]]
+name = "set-library-rhythm-timing"
+domain = "analysis"
+disposition = "Available"
+note = "Save or clear a machine-local BPM and first beat correction for an indexed loop."
+edit = { tool = "set_library_rhythm_timing", args = { source = "pack/loop.wav", bpm = 120, origin = 0 } }
 
 [[command]]
 name = "get-library-sample-analysis"
@@ -402,8 +410,8 @@ both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 name = "set-track-roll-filter"
 domain = "library"
 disposition = "Available"
-note = "Toggle Character, Filename or Tags independently within the effective Roll source."
-edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "filename", enabled = true } }
+note = "Toggle Rhythm, Character, Filename or Tags independently within the effective Roll source."
+edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "rhythm", enabled = true } }
 
 [[command]]
 name = "set-track-roll-source"
@@ -689,6 +697,13 @@ domain = "tracks"
 disposition = "Available"
 note = "Select track headers by ID independently of regions. Plan and Edit read selected_track_ids via get_session_state."
 edit = { tool = "select_tracks", args = { track_ids = ["kick", "hat"] } }
+
+[[command]]
+name = "delete-selected-tracks"
+domain = "tracks"
+disposition = "Available"
+note = "Edit uses explicit track IDs. Confirm the full region count for populated tracks. Locked tracks reject the group. Project Media is retained."
+edit = { tool = "delete_tracks", args = { track_ids = ["kick", "hat"], confirm_regions = 8 } }
 
 [[command]]
 name = "move-selected-tracks"
@@ -1144,3 +1159,23 @@ name = "set-plugin-interpolation"
 domain = "workspace"
 disposition = "Keep out"
 note = "The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin."
+
+[[command]]
+name = "analyze-mix"
+domain = "analysis"
+disposition = "Available"
+note = "Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly."
+both = { tool = "analyze_mix", args = { start_seconds = 0, end_seconds = 8 } }
+
+[[command]]
+name = "analyze-rhythm-grid"
+domain = "analysis"
+disposition = "Available"
+note = "Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop."
+both = { tool = "analyze_rhythm_grid", args = { asset_id = "asset", bpm = 120, subdivision = 16 } }
+
+[[provider_only]]
+name = "batch_edit_regions"
+domain = "regions"
+note = "Apply heterogeneous placements and Inspector edits atomically in one Edit draft."
+edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ track_id = "drums", asset_id = "snare", start_quarters = 0, gain_db = -12 }] } }

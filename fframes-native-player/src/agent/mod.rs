@@ -1,6 +1,7 @@
 //! Per-project conversation. Only the window thread can commit an agent draft.
 mod activity;
 mod arrangement;
+mod batch;
 mod citations;
 mod job_tools;
 mod library_tools;

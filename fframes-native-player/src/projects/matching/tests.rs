@@ -340,13 +340,119 @@ fn character_ranks_only_eligible_analyzed_files() {
         library: "root".into(),
         path,
     });
-    let ranked = rank_roll_character(
+    let ranked = rank_roll(
         dir,
         &cat,
         Some(&refs[0]),
         dir,
         vec![&refs[2], &refs[4], &refs[1]],
+        true,
+        false,
     )
     .unwrap();
     assert_eq!(ranked, [&refs[1], &refs[2]]);
+}
+
+#[test]
+fn independent_layer_choices() {
+    for brightness in ["brighter", "darker", "any"] {
+        for decay in ["shorter", "longer", "any"] {
+            let q: Query = serde_json::from_value(
+                json!({"preset":"layer","brightness":brightness,"decay":decay}),
+            )
+            .unwrap();
+            assert_eq!(q.validate().is_ok(), brightness != "any" || decay != "any");
+            let rules = q.rules();
+            assert_eq!(
+                rules.len(),
+                usize::from(brightness != "any") + usize::from(decay != "any")
+            );
+            for r in &rules {
+                let high = if r.field == "mean_centroid_hz" {
+                    brightness == "brighter"
+                } else {
+                    decay == "longer"
+                };
+                assert_eq!(
+                    r.direction,
+                    if high {
+                        Direction::Higher
+                    } else {
+                        Direction::Lower
+                    }
+                );
+            }
+            if brightness == "brighter" && decay == "shorter" {
+                assert_eq!(json!(rules), json!(Preset::Layer.rules()))
+            }
+        }
+    }
+}
+
+#[test]
+fn rhythm_index_scope_ranking_roll_and_invalidation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = database(dir);
+    super::super::rhythm::init(&db, true).unwrap();
+    Connection::open(dir.join("audio-file-metadata.sqlite"))
+        .unwrap()
+        .execute_batch("CREATE TABLE records(library TEXT,path TEXT,stamp TEXT,data TEXT);")
+        .unwrap();
+    let paths = ["a120bpm", "b120bpm", "c120bpm", "d120bpm", "skip/e120bpm"].map(String::from);
+    let cat = catalog(dir, &paths);
+    for (i, path) in paths.iter().enumerate() {
+        let mut data = vec![0.; 88200];
+        if i != 3 {
+            for j in 0..4 {
+                data[j * 22050 + if i == 2 { 11025 } else { 0 }] = 1.;
+            }
+        }
+        let profile = super::super::rhythm::Profile::new(&data);
+        super::super::rhythm::store(
+            &db,
+            "root",
+            path.as_bytes(),
+            r#"{"bytes":1,"modified_ns":1}"#,
+            &profile,
+        )
+        .unwrap();
+    }
+    let run = |preset: &str| {
+        let q = serde_json::from_value(json!({"source":"root/a120bpm","preset":preset})).unwrap();
+        let mut i = input(dir, q, cat.clone());
+        i.exc.push(Source::parse("root/skip").unwrap());
+        search(i, &mut Default::default())
+    };
+    let v = run("similar_rhythm");
+    assert_eq!(v["results"][0]["interval"]["source"]["path"], "b120bpm");
+    assert_eq!(v["coverage"]["matched"], 2);
+    assert_eq!(
+        run("interlocking_rhythm")["results"][0]["interval"]["source"]["path"],
+        "c120bpm"
+    );
+    let sources: Vec<_> = paths
+        .iter()
+        .map(|p| Source {
+            library: "root".into(),
+            path: p.clone(),
+        })
+        .collect();
+    let ranked = rank_roll(
+        dir,
+        &cat,
+        Some(&sources[0]),
+        dir,
+        vec![&sources[2], &sources[1]],
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(ranked[0], &sources[1]);
+    db.execute(
+        "UPDATE rhythm_index SET stamp='old' WHERE path='b120bpm'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(run("similar_rhythm")["coverage"]["pending_files"], 1);
 }

@@ -178,7 +178,9 @@ impl MediaDraft {
         let (source, offset) = match (&q.source, &q.region) {
             (Some(spec), None) if !q.source_hit => {
                 let s = Source::parse(spec)?;
-                self.check_scope(track.as_deref(), &s)?;
+                if !q.all_libraries || self.scopes().is_some() {
+                    self.check_scope(track.as_deref(), &s)?;
+                }
                 (s, None)
             }
             (None, Some(id)) if q.slice.is_none() => {
@@ -187,7 +189,7 @@ impl MediaDraft {
                     .iter()
                     .find_map(|t| t.regions.iter().find(|r| &r.id == id).map(|r| (t, r)))
                     .ok_or("Unknown region")?;
-                if !q.song_pool && q.track.is_none() {
+                if !q.all_libraries && !q.song_pool && q.track.is_none() {
                     q.track = Some(t.id.clone());
                 }
                 let s = self
@@ -201,7 +203,12 @@ impl MediaDraft {
             }
             _ => return Err("Choose one library source or region".into()),
         };
-        let (_, inc, exc, ok) = self.rules(q.track.as_deref(), true);
+        let all = matching::roots(&self.catalog);
+        let (_, inc, exc, ok) = if q.all_libraries && self.scopes().is_none() {
+            ("all", all.as_slice(), &[][..], true)
+        } else {
+            self.rules(q.track.as_deref(), true)
+        };
         if !ok {
             return Err("Pool needs local approval".into());
         }
@@ -211,14 +218,63 @@ impl MediaDraft {
             w.catalog.indexed_path(&source)?;
             (w.catalog.clone(), w.prefs.clone())
         };
-        self.matches.scoped(q, source, offset, inc, exc, cat, prefs)
+        self.bound_workspace()?
+            .agent_matches
+            .scoped(q, source, offset, inc, exc, cat, prefs)
+    }
+    pub fn match_command(&self, cmd: crate::session::SessionCommand) -> Result<Value> {
+        let prefs = {
+            let w = self.bound_workspace()?;
+            match &cmd {
+                crate::session::SessionCommand::AuditionLibraryMatch { id, mode, result }
+                    if mode != "stop" =>
+                {
+                    let v = w.agent_matches.status(id)?;
+                    for val in [
+                        Some(&v["reference"]),
+                        result
+                            .and_then(|i| v["results"].get(i))
+                            .map(|r| &r["interval"]),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        let s: Source = serde_json::from_value(val["source"].clone())
+                            .map_err(|_| "Search result unavailable")?;
+                        if let Some(scopes) = self.scopes()
+                            && !included(scopes, &[], &s.library, &s.path)
+                        {
+                            return Err("Outside mentioned folders".into());
+                        }
+                    }
+                }
+                crate::session::SessionCommand::SetLibraryRhythmTiming { source, .. } => {
+                    let s = Source::parse(source)?;
+                    if let Some(scopes) = self.scopes()
+                        && !included(scopes, &[], &s.library, &s.path)
+                    {
+                        return Err("Outside mentioned folders".into());
+                    }
+                }
+                crate::session::SessionCommand::AuditionLibraryMatch { .. } => {}
+                _ => return Err("Unsupported match command".into()),
+            }
+            w.prefs.clone()
+        };
+        crate::session::request_bound(
+            &prefs,
+            Some(std::process::id()),
+            Some(self.session.clone()),
+            cmd,
+        )
+        .map_err(|e| e.to_string())
     }
     pub fn match_result(&self, id: &str, cancel: bool) -> Result<Value> {
         let _w = self.bound_workspace()?;
         if cancel {
-            self.matches.cancel(id)?;
+            _w.agent_matches.cancel(id)?;
         }
-        self.matches.status(id)
+        _w.agent_matches.status(id)
     }
     pub fn inspect(
         &mut self,

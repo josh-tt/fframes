@@ -32,6 +32,12 @@ pub(super) fn schemas() -> Vec<Value> {
             json!(["track_ids"]),
         ),
         tool(
+            "delete_tracks",
+            "Delete unlocked tracks by ID, retaining Project Media. Check get_song first. For nonempty tracks ask the user to confirm removal of all their regions before supplying confirm_regions with the exact total, including outside the cycle.",
+            json!({"track_ids":{"type":"array","items":id,"minItems":1,"uniqueItems":true},"confirm_regions":{"type":"integer","minimum":1}}),
+            json!(["track_ids"]),
+        ),
+        tool(
             "move_tracks",
             "Move the specified unlocked tracks up or down one row together, preserving order and gaps. Read selected_track_ids with get_session_state.",
             json!({"track_ids":{"type":"array","items":id,"minItems":1,"uniqueItems":true},"direction":{"enum":["up","down"]}}),
@@ -125,6 +131,28 @@ impl Draft {
                 .transpose()
         };
         let result = match name {
+            "delete_tracks" => {
+                let group: BTreeSet<String> = serde_json::from_value(a["track_ids"].clone())
+                    .map_err(|_| "Expected track_ids")?;
+                let confirmed = a["confirm_regions"]
+                    .as_u64()
+                    .and_then(|v| usize::try_from(v).ok());
+                let removed = ArrangementEdit::delete_tracks(&mut self.song, &group, |n| {
+                    ArrangementEdit::confirm_track_regions(n, confirmed)
+                })?
+                .ok_or("Cancelled")?;
+                self.selected.retain(|id| !removed.contains(id));
+                self.affected.extend(removed.iter().cloned());
+                self.structural_edit = true;
+                self.selection_changed = true;
+                if let Some(ids) = &mut self.selected_tracks {
+                    ids.retain(|id| !group.contains(id));
+                    if ids.is_empty() {
+                        self.selected_tracks = None;
+                    }
+                }
+                json!({"removed_track_ids":group,"removed_region_ids":removed})
+            }
             "delete_selected_regions" => {
                 let targets = if a.get("regions").is_some() {
                     ids.clone()

@@ -299,13 +299,27 @@ pub enum SessionCommand {
         id: String,
         index: usize,
     },
-    /// Audition exact source intervals from a completed search.
+    /// Correct library loop BPM and first beat in seconds. Omit both to clear.
+    SetLibraryRhythmTiming {
+        source: String,
+        bpm: Option<f64>,
+        origin: Option<f64>,
+    },
+    /// Audition exact source intervals. Aligned shifts candidate pitch to match reference tempo.
     AuditionLibraryMatch {
         id: String,
-        #[arg(value_parser=["reference","candidate","together","stop"])]
+        #[arg(value_parser=["reference","candidate","together","aligned","stop"])]
         mode: String,
         #[arg(long)]
         result: Option<usize>,
+    },
+    /// Start a mix report with an optional JSON scope, or show, poll or cancel the active report.
+    AnalyzeMix {
+        request: Option<String>,
+    },
+    /// Start rhythm analysis with a JSON source and tempo, or show, poll or cancel the active report.
+    AnalyzeRhythmGrid {
+        request: String,
     },
     /// Read measured signal descriptors and onset times for one indexed file.
     GetLibrarySampleAnalysis {
@@ -647,6 +661,11 @@ pub enum SessionCommand {
     SelectTracks {
         #[arg(required = true)]
         ids: Vec<String>,
+    },
+    /// Delete selected tracks. For populated tracks confirm the total region count, including outside the cycle.
+    DeleteSelectedTracks {
+        #[arg(long)]
+        confirm_regions: Option<usize>,
     },
     /// Move the selected tracks one row together, preserving gaps.
     MoveSelectedTracks {
@@ -1013,7 +1032,7 @@ impl Server {
                         break;
                     }
                     let Ok(mut stream) = connection else { break };
-                    let reply = serve(&mut stream, &token, &proxy, generation)
+                    let reply = serve(&mut stream, &token, &proxy, generation, &stop)
                         .unwrap_or_else(|e| Err(e.to_string()));
                     let _ = serde_json::to_writer(&mut stream, &reply);
                 }
@@ -1043,6 +1062,7 @@ fn serve(
     token: &str,
     proxy: &EventLoopProxy<PlayerEvent>,
     generation: u64,
+    stopping: &AtomicBool,
 ) -> io::Result<Reply> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
@@ -1067,7 +1087,20 @@ fn serve(
             reply,
         ))
         .map_err(|_| io_error("Preview closed"))?;
-    response.recv_timeout(timeout).map_err(io_error)
+    // A structural edit can retire this server while the next request is queued.
+    // The UI joins this worker before it can pump the next generation of events.
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match response.recv_timeout(remaining.min(Duration::from_millis(25))) {
+            Ok(reply) => return Ok(reply),
+            Err(mpsc::RecvTimeoutError::Timeout) if stopping.load(Ordering::Acquire) => {
+                return Err(io_error("Project is reloading. Read get-project again."));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if !remaining.is_zero() => continue,
+            Err(e) => return Err(io_error(e)),
+        }
+    }
 }
 
 /// Send a command to an open preview for this project. Multiple previews require an explicit PID.

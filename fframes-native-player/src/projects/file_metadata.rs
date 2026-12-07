@@ -1,4 +1,4 @@
-//! Machine-local cache. A single worker probes files off the playback and UI threads.
+//! Machine-local cache. Bounded audio workers feed one cache writer off the playback and UI threads.
 use super::{
     document::Result,
     library::{Catalog, Library},
@@ -119,14 +119,18 @@ enum Update {
     Rows(String, Vec<Row>),
     Failure(String, String),
     Done(String),
+    RhythmQueued(String),
+    RhythmDone(String),
 }
 #[derive(Debug)]
 pub(super) struct FileCache {
     analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
+    rhythm_pending: BTreeMap<String, usize>,
     running: Arc<std::sync::Mutex<Option<(String, String)>>>,
     active_folder: Option<(String, String)>,
     jobs: Option<mpsc::Sender<Job>>,
+    pub(super) playback: std::sync::Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
     updates: mpsc::Receiver<Update>,
@@ -152,8 +156,10 @@ impl FileCache {
             analysis_reader: None,
             active_folder: None,
             jobs_pending: 0,
+            rhythm_pending: Default::default(),
             running: Default::default(),
             jobs: None,
+            playback: Default::default(),
             stop: Default::default(),
             worker: None,
             updates: mpsc::channel().1,
@@ -162,6 +168,18 @@ impl FileCache {
         }
     }
     pub fn new(prefs: &Path, analysis: bool) -> Result<Self> {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        Self::with_workers(
+            prefs,
+            analysis,
+            if analysis {
+                cores.saturating_sub(1).clamp(1, 4)
+            } else {
+                1
+            },
+        )
+    }
+    fn with_workers(prefs: &Path, analysis: bool, workers: usize) -> Result<Self> {
         let path = prefs.join(if analysis {
             "audio-file-analysis.sqlite"
         } else {
@@ -171,6 +189,7 @@ impl FileCache {
         conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records(library TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,version INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(library,path));").map_err(|e|e.to_string())?;
         if analysis {
             conn.execute_batch("CREATE TABLE IF NOT EXISTS file_note_lookup(library TEXT,path TEXT,stamp TEXT,version INTEGER,midi INTEGER,PRIMARY KEY(library,path)); CREATE TRIGGER IF NOT EXISTS replace_file_note BEFORE INSERT ON records BEGIN DELETE FROM file_note_lookup WHERE library=NEW.library AND path=NEW.path; END; CREATE TRIGGER IF NOT EXISTS retire_file_note AFTER DELETE ON records BEGIN DELETE FROM file_note_lookup WHERE library=OLD.library AND path=OLD.path; END;").map_err(|e|e.to_string())?;
+            super::rhythm::init(&conn, true).map_err(|e| e.to_string())?;
             super::library_filters::init(&conn).map_err(|e| e.to_string())?;
             super::key_estimate::init(&conn).map_err(|e| e.to_string())?;
             super::matching::index::init(&conn).map_err(|e| e.to_string())?;
@@ -181,6 +200,8 @@ impl FileCache {
         let current = running.clone();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = stop.clone();
+        let playback = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let busy = playback.clone();
         let worker = std::thread::Builder::new()
             .name(
                 if analysis {
@@ -191,12 +212,56 @@ impl FileCache {
                 .into(),
             )
             .spawn(move || {
-                for (catalog, key, retry) in rx {
+                lower_priority();
+                // Hydrate ordinary catalog rows first. Missing profiles only run in idle
+                // slots between scan jobs, one file at a time, and resume by stamp.
+                let mut backlog =
+                    std::collections::VecDeque::<(String, PathBuf, String, String)>::new();
+                loop {
+                    let job = if backlog.is_empty() {
+                        rx.recv().ok()
+                    } else {
+                        rx.try_recv().ok()
+                    };
+                    let Some((catalog, key, retry)) = job else {
+                        if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        pace(&busy, &stopping);
+                        let Some((lib, path, rel, sig)) = backlog.pop_front() else {
+                            break;
+                        };
+                        *current.lock().unwrap() = Some((lib.clone(), rel.clone()));
+                        if let Err(e) = super::rhythm::ensure(
+                            &conn,
+                            &lib,
+                            rel.as_bytes(),
+                            &sig,
+                            &path,
+                            &stopping,
+                        ) && !stopping.load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            eprintln!("Rhythm analysis {rel}: {e}")
+                        }
+                        *current.lock().unwrap() = None;
+                        let _ = tx.send(Update::RhythmDone(lib));
+                        continue;
+                    };
                     if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
                     if let Err(e) = process(
-                        &conn, &catalog, &key, retry, &tx, analysis, &current, &stopping,
+                        &conn,
+                        &catalog,
+                        &key,
+                        retry,
+                        &tx,
+                        analysis,
+                        &current,
+                        &stopping,
+                        &busy,
+                        &mut backlog,
+                        workers,
                     ) && tx.send(Update::Failure(key.clone(), e)).is_err()
                     {
                         break;
@@ -219,8 +284,10 @@ impl FileCache {
             },
             active_folder: None,
             jobs_pending: 0,
+            rhythm_pending: Default::default(),
             running,
             jobs: Some(jobs),
+            playback,
             stop,
             worker: Some(worker),
             updates,
@@ -240,7 +307,7 @@ impl FileCache {
             self.errors.insert(key, "Library worker unavailable".into());
         }
     }
-    pub fn poll(&mut self, c: &Catalog) -> bool {
+    pub fn poll(&mut self, c: &Catalog, deadline: std::time::Instant) -> bool {
         let active = self
             .running
             .lock()
@@ -249,7 +316,13 @@ impl FileCache {
             .map(|(k, p)| (k.clone(), p.rsplit_once('/').map_or("", |v| v.0).to_owned()));
         let mut changed = self.active_folder != active;
         self.active_folder = active;
-        for update in self.updates.try_iter().take(16) {
+        for _ in 0..256 {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            let Ok(update) = self.updates.try_recv() else {
+                break;
+            };
             changed = true;
             match update {
                 Update::Rows(k, rows) => {
@@ -269,6 +342,14 @@ impl FileCache {
                 }
                 Update::Failure(k, e) => {
                     self.errors.insert(k, e);
+                }
+                Update::RhythmQueued(k) => {
+                    self.jobs_pending += 1;
+                    *self.rhythm_pending.entry(k).or_default() += 1;
+                }
+                Update::RhythmDone(k) => {
+                    self.jobs_pending -= 1;
+                    *self.rhythm_pending.entry(k).or_default() -= 1;
                 }
                 Update::Done(k) => {
                     self.jobs_pending -= 1;
@@ -310,7 +391,7 @@ impl FileCache {
                 }
             }
         }
-        json!({"total":total,"ready":ready,"failed":failed,"pending":total-ready-failed,"stale":stale,"worker_error":self.errors.get(&l.id)})
+        json!({"rhythm_backfill_pending":self.rhythm_pending.get(&l.id).copied().unwrap_or(0),"total":total,"ready":ready,"failed":failed,"pending":total-ready-failed,"stale":stale,"worker_error":self.errors.get(&l.id)})
     }
     pub fn status(&self, l: &Library, p: &str) -> &'static str {
         if let Some(r) = self.get(l, p) {
@@ -370,6 +451,52 @@ impl FileCache {
         json!({"library":l.id,"path":p,"metadata_reader_version":READER_VERSION,"audio_file_metadata_status":match r{None=>"pending",Some(r) if r.error.is_some()=>"failed",_=>"ready"},"audio_file_metadata":r.and_then(|v|v.audio_file_metadata.as_ref()),"audio_file_properties":r.and_then(|v|v.audio_file_properties.as_ref()),"error":r.and_then(|v|v.error.as_ref())})
     }
 }
+enum Outcome {
+    Cached(Record),
+    Measured(Result<(Record, Option<super::rhythm::Profile>)>),
+}
+type Completed = (String, Option<FileStamp>, String, Outcome);
+
+fn concurrency(workers: usize, playing: bool, stamp: Option<FileStamp>) -> usize {
+    // Decode uses whole-file buffers. Avoid multiplying memory for large sources.
+    if stamp.is_none_or(|s| s.bytes > 16 * 1024 * 1024) {
+        1
+    } else if playing {
+        workers.min(2)
+    } else {
+        workers
+    }
+}
+
+fn measure(path: &Path, stamp: Option<FileStamp>, analysis: bool) -> Outcome {
+    if stamp.is_none()
+        || path.canonicalize().ok().as_deref() != Some(path)
+        || FileStamp::read(path) != stamp
+    {
+        return Outcome::Measured(Err(
+            "File changed or is unavailable. Refresh the library.".into()
+        ));
+    }
+    Outcome::Measured(if analysis {
+        super::file_analysis::measure_profile(path).map(|(data, profile)| {
+            (
+                Record {
+                    analysis: Some(data),
+                    stale_version: None,
+                    nearest_midi_note: None,
+                    filter_facts: Default::default(),
+                    audio_file_metadata: None,
+                    audio_file_properties: None,
+                    error: None,
+                },
+                Some(profile),
+            )
+        })
+    } else {
+        Ok((Record::from_result(read_audio_file_metadata(path)), None))
+    })
+}
+
 fn process(
     conn: &Connection,
     c: &Catalog,
@@ -379,6 +506,9 @@ fn process(
     analysis: bool,
     running: &std::sync::Mutex<Option<(String, String)>>,
     stopping: &std::sync::atomic::AtomicBool,
+    busy: &std::sync::atomic::AtomicBool,
+    backlog: &mut std::collections::VecDeque<(String, PathBuf, String, String)>,
+    workers: usize,
 ) -> Result<()> {
     let version = if analysis {
         super::file_analysis::VERSION
@@ -411,101 +541,54 @@ fn process(
     }
     let mut rows = vec![];
     let mut last = std::time::Instant::now();
-    for p in l.files.iter().filter(|p| c.owns(l, p)) {
-        if stopping.load(std::sync::atomic::Ordering::Relaxed) {
-            return Ok(());
-        }
-        *running.lock().unwrap() = Some((key.into(), p.clone()));
-        let stamp = stamps.get(p).copied();
-        let sig = serde_json::to_string(&stamp).unwrap();
-        let saved: Option<(i32, String)> = conn
-            .query_row(
-                if analysis { "SELECT r.version,CASE WHEN m.path IS NULL THEN r.data ELSE '{}' END FROM records r LEFT JOIN match_files m USING(library,path,stamp,version) WHERE r.library=? AND r.path=? AND r.stamp=?" } else { "SELECT version,data FROM records WHERE library=? AND path=? AND stamp=?" },
-                params![key, p, sig],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(err)?;
-        if analysis && let Some((v, raw)) = &saved {
-            conn.prepare_cached(
-                "INSERT OR IGNORE INTO match_status VALUES(?,?,?,?,json_extract(?, '$.error'))",
-            )
-            .map_err(err)?
-            .execute(params![key, p, sig, v, raw])
-            .map_err(err)?;
-        }
-        let cached = saved
-            .and_then(|(v, s)| {
-                serde_json::from_str::<Record>(&s).ok().map(|mut r| {
-                    r.stale_version = (v != version).then_some(v);
-                    r
-                })
-            })
-            .filter(|r| !retry || r.error.is_none());
-        if let Some(old) = cached.as_ref().filter(|r| r.stale_version.is_some()) {
-            tx.send(Update::Rows(
-                key.into(),
-                vec![(p.clone(), stamp, old.clone())],
-            ))
-            .map_err(|e| e.to_string())?;
-            if !l.root.is_dir() {
-                continue;
-            }
-        }
-        let mut record = if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
-            r
-        } else {
-            if !l.root.is_dir() {
-                continue;
-            }
-            let path: PathBuf = l.root.join(p);
-            let record = if stamp.is_none()
-                || path.canonicalize().ok().as_ref() != Some(&path)
-                || FileStamp::read(&path) != stamp
-            {
-                Err("File changed or is unavailable. Refresh the library.".into())
-            } else {
-                let v = if analysis {
-                    super::file_analysis::measure(&path).map(|data| Record {
-                        analysis: Some(data),
-                        stale_version: None,
-                        nearest_midi_note: None,
-                        filter_facts: Default::default(),
-                        audio_file_metadata: None,
-                        audio_file_properties: None,
-                        error: None,
-                    })
-                } else {
-                    Ok(Record::from_result(read_audio_file_metadata(&path)))
-                };
-                if FileStamp::read(&path) != stamp {
+    let mut publish = |p: &str,
+                       stamp: Option<FileStamp>,
+                       sig: String,
+                       outcome: Outcome|
+     -> Result<()> {
+        let (mut record, fresh) = match outcome {
+            Outcome::Cached(r) => (r, None),
+            Outcome::Measured(result) => {
+                if !l.root.is_dir() {
+                    return Ok(());
+                }
+                // The source can change while another file is being written.
+                let result = if FileStamp::read(&l.root.join(p)) != stamp {
                     Err("File changed during library read. Refresh the library.".into())
                 } else {
-                    v
-                }
-            };
-            if !l.root.is_dir() {
-                continue;
+                    result
+                };
+                let (r, profile) = result.unwrap_or_else(|e| (Record::from_result(Err(e)), None));
+                conn.execute(
+                    "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)",
+                    params![
+                        key,
+                        p,
+                        sig,
+                        version,
+                        serde_json::to_string(&r).map_err(|e| e.to_string())?
+                    ],
+                )
+                .map_err(err)?;
+                (r, profile)
             }
-            let r = record.unwrap_or_else(|e| Record::from_result(Err(e)));
-            conn.execute(
-                "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)",
-                params![
-                    key,
-                    p,
-                    sig,
-                    version,
-                    serde_json::to_string(&r).map_err(|e| e.to_string())?
-                ],
-            )
-            .map_err(err)?;
-            r
         };
         // Keep progress in memory. Slice vectors stay in SQLite until explicitly requested.
         if analysis && let Some(data) = record.analysis.take() {
             super::matching::index::store(conn, key, p, &sig, version, &data).map_err(err)?;
         }
         if analysis {
+            if record.error.is_none() && l.root.is_dir() {
+                if let Some(profile) = fresh {
+                    super::rhythm::store(conn, key, p.as_bytes(), &sig, &profile).map_err(err)?
+                } else if !super::rhythm::present(conn, key, p.as_bytes(), &sig)?
+                    || !super::matching::rhythm::indexed(conn, key, p.as_bytes(), &sig)?
+                {
+                    backlog.push_back((key.to_owned(), l.root.join(p), p.to_owned(), sig.clone()));
+                    tx.send(Update::RhythmQueued(key.to_owned()))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
             // Hydrate the lightweight browser rows on the existing background worker. Read
             // the exact f64 measurement once per revision, even for a pre-feature cache.
             let cached:Option<Option<i32>>=conn.prepare_cached("SELECT midi FROM file_note_lookup WHERE library=? AND path=? AND stamp=? AND version=?").map_err(err)?.query_row(params![key,p,sig,version],|r|r.get(0)).optional().map_err(err)?;
@@ -524,16 +607,298 @@ fn process(
             record.filter_facts =
                 super::library_filters::load(conn, key, p, &sig, version).map_err(err)?;
         }
-        rows.push((p.clone(), stamp, record));
+        rows.push((p.to_owned(), stamp, record));
         if rows.len() >= 64 || last.elapsed() > Duration::from_millis(150) {
             tx.send(Update::Rows(key.into(), std::mem::take(&mut rows)))
                 .map_err(|e| e.to_string())?;
             last = std::time::Instant::now();
         }
-    }
+        Ok(())
+    };
+    std::thread::scope(|scope| -> Result<()> {
+        // Only cache misses enter the queue. Limit submitted work as well as threads
+        // so playback changes take effect as soon as outstanding files finish.
+        let (done, results) = mpsc::channel();
+        let mut senders = Vec::new();
+        let mut idle = Vec::new();
+        let mut active = 0;
+        let receive = |idle: &mut Vec<usize>| -> Result<Completed> {
+            let (index, result) = results.recv().map_err(|e| e.to_string())?;
+            idle.push(index);
+            Ok(result)
+        };
+        for p in l.files.iter().filter(|p| c.owns(l, p)) {
+            if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(());
+            }
+            *running.lock().unwrap() = Some((key.into(), p.clone()));
+            let stamp = stamps.get(p).copied();
+            let sig = serde_json::to_string(&stamp).unwrap();
+            let saved: Option<(i32, String)> = conn
+            .query_row(
+                if analysis { "SELECT r.version,CASE WHEN m.path IS NULL THEN r.data ELSE '{}' END FROM records r LEFT JOIN match_files m USING(library,path,stamp,version) WHERE r.library=? AND r.path=? AND r.stamp=?" } else { "SELECT version,data FROM records WHERE library=? AND path=? AND stamp=?" },
+                params![key, p, sig],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(err)?;
+            if analysis && let Some((v, raw)) = &saved {
+                conn.prepare_cached(
+                    "INSERT OR IGNORE INTO match_status VALUES(?,?,?,?,json_extract(?, '$.error'))",
+                )
+                .map_err(err)?
+                .execute(params![key, p, sig, v, raw])
+                .map_err(err)?;
+            }
+            let cached = saved
+                .and_then(|(v, s)| {
+                    serde_json::from_str::<Record>(&s).ok().map(|mut r| {
+                        r.stale_version = (v != version).then_some(v);
+                        r
+                    })
+                })
+                .filter(|r| !retry || r.error.is_none());
+            if let Some(old) = cached.as_ref().filter(|r| r.stale_version.is_some()) {
+                tx.send(Update::Rows(
+                    key.into(),
+                    vec![(p.clone(), stamp, old.clone())],
+                ))
+                .map_err(|e| e.to_string())?;
+                if !l.root.is_dir() {
+                    continue;
+                }
+            }
+            if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
+                publish(p, stamp, sig, Outcome::Cached(r))?;
+                continue;
+            }
+            if !l.root.is_dir() {
+                continue;
+            }
+            let limit = concurrency(
+                workers,
+                busy.load(std::sync::atomic::Ordering::Relaxed),
+                stamp,
+            );
+            while active >= limit {
+                let (name, old_stamp, old_sig, outcome) = receive(&mut idle)?;
+                active -= 1;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Ok(());
+                }
+                publish(&name, old_stamp, old_sig, outcome)?;
+            }
+            let path = l.root.join(p);
+            if limit == 1 {
+                pace(busy, stopping);
+                publish(p, stamp, sig, measure(&path, stamp, analysis))?;
+                continue;
+            }
+            let index = if let Some(i) = idle.pop() {
+                i
+            } else {
+                let i = senders.len();
+                let (sender, work) =
+                    mpsc::channel::<(String, PathBuf, Option<FileStamp>, String)>();
+                let reply = done.clone();
+                std::thread::Builder::new()
+                    .name(format!("library-audio-{i}"))
+                    .spawn_scoped(scope, move || {
+                        lower_priority();
+                        while let Ok((name, path, stamp, sig)) = work.recv() {
+                            // Always answer a submitted request, even during shutdown.
+                            if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                                let _ = reply.send((
+                                    i,
+                                    (name, stamp, sig, Outcome::Measured(Err("Stopped".into()))),
+                                ));
+                                break;
+                            }
+                            pace(busy, stopping);
+                            let outcome = std::panic::catch_unwind(|| measure(&path, stamp, true))
+                                .unwrap_or_else(|_| {
+                                    Outcome::Measured(Err("Audio analysis panicked".into()))
+                                });
+                            if reply.send((i, (name, stamp, sig, outcome))).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .map_err(|e| e.to_string())?;
+                senders.push(sender);
+                i
+            };
+            senders[index]
+                .send((p.clone(), path, stamp, sig))
+                .map_err(|e| e.to_string())?;
+            active += 1;
+        }
+        drop(senders);
+        drop(done);
+        for _ in 0..active {
+            let (p, stamp, sig, outcome) = receive(&mut idle)?;
+            if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(());
+            }
+            publish(&p, stamp, sig, outcome)?;
+        }
+        Ok(())
+    })?;
     if !rows.is_empty() {
         tx.send(Update::Rows(key.into(), rows))
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+impl super::Workspace {
+    pub(crate) fn set_analysis_playback(&self, playing: bool) {
+        for cache in [&self.analysis, &self.metadata] {
+            cache
+                .playback
+                .store(playing, std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+}
+fn pace(playing: &std::sync::atomic::AtomicBool, stop: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if playing.load(Relaxed) && !stop.load(Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(3))
+    }
+}
+pub(super) fn lower_priority() {
+    // These APIs only affect the calling worker. Failure leaves its normal scheduling intact.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+        }
+        let _ = pthread_set_qos_class_self_np(0x11, 0); // QOS_CLASS_UTILITY
+    }
+    #[cfg(windows)]
+    unsafe {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
+        }
+        let _ = SetThreadPriority(GetCurrentThread(), -1);
+    }
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn scan(
+        dir: &Path,
+        workers: usize,
+        playing: bool,
+    ) -> (Duration, Vec<(String, String, Vec<u8>)>) {
+        let mut files: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        let stamps = files
+            .iter()
+            .map(|name| (name.clone(), FileStamp::read(&dir.join(name)).unwrap()))
+            .collect();
+        let mut catalog = Catalog::default();
+        catalog.libraries.push(Library {
+            id: "bench".into(),
+            name: "Bench".into(),
+            root: dir.into(),
+            files,
+            file_stamps: Some(stamps),
+            folders: vec![],
+            midi_folders: vec![],
+        });
+        let catalog = Arc::new(catalog);
+        let prefs = tempfile::tempdir().unwrap();
+        let mut cache = FileCache::with_workers(prefs.path(), true, workers).unwrap();
+        cache
+            .playback
+            .store(playing, std::sync::atomic::Ordering::Relaxed);
+        let start = Instant::now();
+        cache.schedule(catalog.clone(), "bench".into(), false);
+        while cache.jobs_pending > 0 {
+            assert!(start.elapsed() < Duration::from_secs(120));
+            cache.poll(&catalog, Instant::now() + Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let elapsed = start.elapsed();
+        let lib = &catalog.libraries[0];
+        assert_eq!(cache.progress(&catalog, lib)["ready"], lib.files.len());
+        let conn = cache.analysis_reader.as_ref().unwrap();
+        let data=conn.prepare("SELECT r.path,r.data,p.frames FROM records r JOIN rhythm_profiles p ON r.library=p.library AND r.path=CAST(p.path AS TEXT) AND r.stamp=p.stamp ORDER BY r.path").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(data.len(), lib.files.len());
+        (elapsed, data)
+    }
+
+    #[test]
+    fn parallel_analysis_matches_serial_and_limits_playback() {
+        let stamp = Some(FileStamp {
+            bytes: 4096,
+            modified_ns: 1,
+        });
+        assert_eq!(concurrency(4, true, stamp), 2);
+        assert_eq!(concurrency(4, false, stamp), 4);
+        assert_eq!(concurrency(1, true, stamp), 1);
+        assert_eq!(
+            concurrency(
+                4,
+                false,
+                Some(FileStamp {
+                    bytes: 32 << 20,
+                    modified_ns: 1
+                })
+            ),
+            1
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for i in 1..=7u32 {
+            let size = 4096 * i;
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + size).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+            wav.extend(44100u32.to_le_bytes());
+            wav.extend(88200u32.to_le_bytes());
+            wav.extend(b"\x02\0\x10\0data");
+            wav.extend(size.to_le_bytes());
+            for j in 0..size / 2 {
+                wav.extend(((j * i * 37) as i16).to_le_bytes());
+            }
+            fs::write(root.join(format!("{i}.wav")), wav).unwrap();
+        }
+        let expected = scan(&root, 1, false).1;
+        assert!(scan(&root, 4, false).1 == expected);
+        assert!(scan(&root, 4, true).1 == expected);
+    }
+
+    #[test]
+    #[ignore = "Set FFRAMES_RHYTHM_BENCH to a newline-separated fixture list"]
+    fn library_worker_benchmark() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let files = fs::read_to_string(std::env::var("FFRAMES_RHYTHM_BENCH").unwrap()).unwrap();
+        for (i, path) in files.lines().enumerate() {
+            let ext = Path::new(path).extension().unwrap().to_str().unwrap();
+            fs::copy(path, root.join(format!("{i:04}.{ext}"))).unwrap();
+        }
+        let mut reference = None;
+        for round in 0..3 {
+            for i in 0..3 {
+                let (workers, playing) = [(1, false), (4, false), (4, true)][(round + i) % 3];
+                let (elapsed, data) = scan(&root, workers, playing);
+                println!(
+                    "{} files, {workers} workers, playing={playing}, {elapsed:?}",
+                    data.len()
+                );
+                assert!(&data == reference.get_or_insert_with(|| data.clone()));
+            }
+        }
+    }
 }

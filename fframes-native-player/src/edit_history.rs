@@ -38,6 +38,35 @@ impl ArrangementEdit {
         Ok(())
     }
 
+    pub fn delete_tracks(
+        song: &mut SampleArrangement,
+        ids: &BTreeSet<String>,
+        confirm: impl FnOnce(usize) -> Result<bool, String>,
+    ) -> Result<Option<BTreeSet<String>>, String> {
+        Self::validate_tracks(song, ids)?;
+        let mut regions = BTreeSet::new();
+        for track in song.tracks.iter().filter(|t| ids.contains(&t.id)) {
+            if track.state.locked {
+                return Err(format!("Unlock {} before deleting tracks", track.name));
+            }
+            regions.extend(track.regions.iter().map(|r| r.id.clone()));
+        }
+        if !regions.is_empty() && !confirm(regions.len())? {
+            return Ok(None);
+        }
+        song.tracks.retain(|t| !ids.contains(&t.id));
+        Ok(Some(regions))
+    }
+
+    pub fn confirm_track_regions(count: usize, confirmed: Option<usize>) -> Result<bool, String> {
+        if confirmed != Some(count) {
+            return Err(format!(
+                "Deleting these tracks removes {count} regions, including any outside the cycle. Confirm the region count before deleting."
+            ));
+        }
+        Ok(true)
+    }
+
     pub fn can_shift(
         song: &SampleArrangement,
         selected: impl Fn(&str) -> bool,

@@ -60,6 +60,7 @@ pub(crate) struct Studio {
     pub workspace: Option<crate::projects::Shared>,
     pub file_menu: bool,
     pub roll_menu: Option<usize>,
+    pub report: crate::projects::measurements::Job,
     pub roll_in_progress: Option<(String, Instant)>,
     pub dice_hover: Option<usize>,
     pub history: EditHistory,
@@ -83,6 +84,7 @@ pub(crate) struct Studio {
     pub media_scroll: f32,
     available_sources: Vec<String>,
     pub inspector_scroll: f32,
+    pub(crate) headers_focused: bool,
     pub(crate) header_sweep: Option<HeaderSweep>,
     pub(crate) mixer_drag: Option<MixerDrag>,
     pub string_owners: std::cell::OnceCell<std::collections::HashMap<String, usize>>,
@@ -354,6 +356,7 @@ impl Studio {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            report: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
             project_media,
@@ -371,6 +374,7 @@ impl Studio {
             library_search_focused: false,
             media_scroll: 0.,
             available_sources,
+            headers_focused: false,
             header_sweep: None,
             mixer_drag: None,
             inspector_scroll: 0.,
@@ -740,6 +744,7 @@ impl Studio {
     }
 
     pub fn select_region(&mut self, row: usize, col: usize, toggle: bool) {
+        self.headers_focused = false;
         let Some(id) = self.lanes()[row].clips[col]
             .region
             .as_ref()
@@ -766,6 +771,7 @@ impl Studio {
     }
 
     pub fn set_region_selection(&mut self, ids: std::collections::BTreeSet<String>) {
+        self.headers_focused = false;
         self.media_selection_anchor = None;
         if self.sample_stage.open {
             self.sample_stage.show(None);
@@ -1033,6 +1039,7 @@ impl Studio {
         true
     }
     pub fn select_track(&mut self, row: usize) {
+        self.headers_focused = false;
         if self.view().kind == TimelineViewMode::PackedLanes {
             if row < self.lanes().len() && self.state.selected_packed_lane != Some(row) {
                 self.packed_lane_tracks.take();
@@ -1074,6 +1081,7 @@ impl Studio {
         let group = ids.iter().cloned().collect();
         crate::edit_history::ArrangementEdit::validate_tracks(&self.arrangement, &group)?;
         self.state.selected_track_id = Some(fframes::PreviewTrackId(ids[0].clone()));
+        self.headers_focused = true;
         self.state.header_anchor = Some(ids[0].clone());
         self.state.selected_headers = group;
         self.selected_section = None;
@@ -1122,6 +1130,7 @@ impl Studio {
             self.state.header_anchor = Some(active.clone());
         }
         self.state.selected_track_id = (!ids.is_empty()).then_some(fframes::PreviewTrackId(active));
+        self.headers_focused = true;
         self.state.selected_headers = ids;
         self.timeline_revision += 1;
     }
@@ -1146,6 +1155,7 @@ impl Studio {
     }
 
     pub fn select_lane_view(&mut self, kind: TimelineViewMode) {
+        self.headers_focused = false;
         if let Some(index) = self.views.iter().position(|view| view.kind == kind) {
             self.inspector_scroll = 0.;
             self.state.active_view = index;
@@ -1153,6 +1163,7 @@ impl Studio {
     }
 
     pub fn cycle_lane_view(&mut self) {
+        self.headers_focused = false;
         self.inspector_scroll = 0.;
         self.state.active_view = (self.state.active_view + 1) % self.views.len();
     }
@@ -1419,6 +1430,16 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::TrimEdge(false), "Trim End…", 82.),
         (Control::MoveTrack, "Move Track…", 95.),
         (
+            Control::ProjectAction(crate::projects::MenuAction::Measure("song")),
+            "Analyze Mix…",
+            98.,
+        ),
+        (
+            Control::ProjectAction(crate::projects::MenuAction::Measure("region")),
+            "Rhythm Grid…",
+            104.,
+        ),
+        (
             Control::SelectedTrackFlag(crate::controls::TrackButton::Mute),
             "Mute Selected Tracks",
             145.,
@@ -1432,6 +1453,11 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             Control::SelectedTrackFlag(crate::controls::TrackButton::Lock),
             "Lock Selected Tracks",
             145.,
+        ),
+        (
+            Control::DeleteSelectedTracks,
+            "Delete Selected Tracks",
+            161.,
         ),
         (
             Control::MoveSelectedTracks(crate::session::TrackDirection::Up),
@@ -2699,7 +2725,9 @@ impl StudioLayout {
             {
                 Disabled
             }
-            Control::SelectedTrackFlag(_) | Control::MoveSelectedTracks(_)
+            Control::DeleteSelectedTracks
+            | Control::SelectedTrackFlag(_)
+            | Control::MoveSelectedTracks(_)
                 if !model.editable_arrangement
                     || model.active_arrangement_track().is_none()
                     || model.view_mode() == TimelineViewMode::PackedLanes =>
@@ -2715,6 +2743,12 @@ impl StudioLayout {
                         direction,
                     )
                     .is_err() =>
+            {
+                Disabled
+            }
+            Control::ProjectAction(crate::projects::MenuAction::Measure(kind))
+                if model.workspace.is_none()
+                    || (kind == "region" && model.selection.len() != 1) =>
             {
                 Disabled
             }
@@ -3073,7 +3107,26 @@ impl StudioLayout {
         ids
     }
 
+    fn report_panel(&self, body: &str) -> Rect {
+        let width = self.stage.right.min(self.timeline.right).max(180.);
+        let w = (width - 20.).min(460.);
+        let h = (body.lines().count() as f32 * 19. + 60.).min(self.timeline.bottom - 24.);
+        Rect::from_xywh((width - w) / 2., 12., w, h)
+    }
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
+        if model.report.show {
+            let (_, body) = crate::projects::measurements::display(&model.report.state);
+            let panel = self.report_panel(&body);
+            if panel.contains(point) {
+                return Some(
+                    if point.y < panel.top + 40. && point.x > panel.right - 80. {
+                        Control::ProjectAction(crate::projects::MenuAction::Measure("cancel"))
+                    } else {
+                        Control::Bar
+                    },
+                );
+            }
+        }
         if let Some(control) = self.project_hit(point, model) {
             return Some(control);
         }
@@ -3493,6 +3546,54 @@ impl StudioLayout {
             canvas.draw_rect(rect, &border);
         }
         self.draw_project_menu(&ui, model, state.hovered);
+        if model.report.show {
+            let (title, body) = crate::projects::measurements::display(&model.report.state);
+            let panel = self.report_panel(&body);
+            ui.round(panel, LINE, 10.);
+            ui.round(panel.with_inset((1., 1.)), SURFACE, 9.);
+            ui.text(title, panel.left + 14., panel.top + 25., 14., TEXT, true);
+            ui.text(
+                if model.report.busy() {
+                    "Cancel"
+                } else {
+                    "Close"
+                },
+                panel.right - 61.,
+                panel.top + 25.,
+                12.,
+                TEXT,
+                true,
+            );
+            canvas.save();
+            canvas.clip_rect(panel.with_inset((14., 6.)), None, false);
+            for (i, line) in body.lines().enumerate() {
+                ui.text(
+                    line,
+                    panel.left + 14.,
+                    panel.top + 50. + 19. * i as f32,
+                    13.,
+                    QUIET,
+                    false,
+                )
+            }
+            // Draw fixed columns so that quiet steps and accents stay aligned on every font.
+            if let Some(steps) = model.report.state["report"]["accent"].as_array() {
+                let stride = (panel.width() - 80.) / 17.5;
+                for (i, step) in steps.iter().enumerate() {
+                    let col = i % 16;
+                    let x = panel.left + 60. + (col as f32 + (col / 4) as f32 * 0.5) * stride;
+                    let y = panel.top + 107. + (i / 16) as f32 * 19.;
+                    let v = step.as_f64().unwrap_or_default().clamp(0., 1.) as f32;
+                    if v > 0. {
+                        let h = (v * 14.).max(2.);
+                        ui.fill(Rect::from_xywh(x, y - h, stride * 0.8, h), TEXT);
+                    } else {
+                        ui.fill(Rect::from_xywh(x + stride * 0.4, y - 2., 2., 2.), QUIET);
+                    }
+                }
+            }
+            canvas.restore();
+        }
     }
 
     pub fn thumbnail_tier(&self, studio: &Studio, scale: f32) -> u8 {
@@ -4695,6 +4796,7 @@ mod tests {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            report: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
             project_media: Default::default(),
@@ -4712,6 +4814,7 @@ mod tests {
             library_search_focused: false,
             media_scroll: 0.,
             available_sources: Vec::new(),
+            headers_focused: false,
             header_sweep: None,
             mixer_drag: None,
             inspector_scroll: 0.,
@@ -4837,6 +4940,44 @@ mod tests {
         m.sample_stage.show(Some(serde_json::json!({"asset":id})));
         m.update_sample_stage(Some(media.as_ref()));
         assert!(m.sample_stage.info()["highlight_seconds"].is_null());
+    }
+    #[test]
+    fn match_controls_are_clickable_in_both_media_tabs() {
+        use crate::projects::{MenuAction::*, Workspace};
+        for editor in [false, true] {
+            for preset in ["layer", "similar_rhythm"] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut w = Workspace::new(dir.path().into()).unwrap();
+                if editor {
+                    w.select_editor().unwrap()
+                } else {
+                    w.browser = Some(Default::default())
+                }
+                let b = w.browser.as_mut().unwrap();
+                b.match_search = serde_json::json!({"query":{"preset":preset},"results":[{"interval":{"source":{"path":"test"}}}]});
+                b.match_selected = Some(0);
+                let mut m = studio();
+                m.state.media_open = true;
+                let mut layout = StudioLayout::new(1400., 1800., 3, 1.6).unwrap();
+                layout.apply_view_state(&m.state, 1800., 3);
+                let buttons = layout.library_widgets(&m, b);
+                m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+                let mut hits = vec![];
+                for (a, _, r) in buttons {
+                    if matches!(
+                        a,
+                        MatchPreset(3 | 4)
+                            | MatchToggle("brightness" | "decay" | "all_libraries")
+                            | MatchText("timing")
+                            | MatchPlay("aligned")
+                    ) {
+                        assert_eq!(layout.hit(r.center(), &m), Some(Control::ProjectAction(a)));
+                        hits.push(a);
+                    }
+                }
+                assert_eq!(hits.len(), 5, "{hits:?}")
+            }
+        }
     }
     #[test]
     fn lane_buttons_target_independent_source_and_effect_parameters() {
@@ -5017,8 +5158,10 @@ mod tests {
         m.selection.insert("hit".into());
         assert!(enabled(&m, InspectRegion));
         assert!(enabled(&m, RollSelected(0)));
+        assert!(enabled(&m, DeleteSelectedTracks));
         m.arrangement.tracks[0].state.locked = true;
         assert!(!enabled(&m, RollAll(0)));
+        assert!(!enabled(&m, DeleteSelectedTracks));
         assert!(!enabled(
             &m,
             TrackRollSource(0, Source::OriginalLibraryFolder)
@@ -5288,6 +5431,18 @@ mod tests {
                 .map(String::from)
                 .into()
         );
+        let ids = m.selected_track_ids();
+        let cancelled = crate::edit_history::ArrangementEdit::delete_tracks(
+            &mut m.arrangement,
+            &ids,
+            |count| {
+                assert_eq!(count, 6);
+                Ok(false)
+            },
+        )
+        .unwrap();
+        assert!(cancelled.is_none());
+        assert_eq!(m.arrangement.tracks[0].regions.len(), 6);
         assert!(m.select_header_regions(0, false));
         assert_eq!(m.selection.len(), 6);
         m.cycle_range = Some(4.0..5.0);

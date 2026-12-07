@@ -30,6 +30,7 @@ pub struct Draft {
     pub failed: bool,
     rejected_applies: std::collections::BTreeMap<(String, String), String>,
     rejected_pools: std::collections::BTreeMap<Option<String>, String>,
+    rejected_batches: std::collections::BTreeMap<String, String>,
     rejected_sections: std::collections::BTreeMap<String, String>,
     pub structural_edit: bool,
 }
@@ -62,6 +63,7 @@ impl Draft {
             failed: false,
             rejected_applies: Default::default(),
             rejected_pools: Default::default(),
+            rejected_batches: Default::default(),
             rejected_sections: Default::default(),
             structural_edit: false,
         }
@@ -78,6 +80,18 @@ impl Draft {
         let ids = json!({"type":"array","items":string,"minItems":1});
         let tool = |name: &str, description: &str, properties: Value, required: Value| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}});
         let mut v = vec![
+            tool(
+                "analyze_mix",
+                "Measure the current draft through the master limiter. Whole song by default. Choose a cycle, section ID or second range, optionally restrict to track IDs. Reports LUFS, true peak, clipping, silence, stereo correlation and band energy shares.",
+                json!({"track_ids":ids,"cycle":{"type":"boolean"},"section_id":string,"start_seconds":{"type":"number"},"end_seconds":{"type":"number"}}),
+                json!([]),
+            ),
+            tool(
+                "analyze_rhythm_grid",
+                "Measure accents, RMS and density per subdivision (default 16). Choose a library source with the search track scope, project asset_id or edited region_id. Sources use explicit bpm or tags and optional beat-one origin_seconds. Regions follow the song. Request bands for band levels. Page via next_offset.",
+                json!({"source":{"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false},"track_id":string,"asset_id":string,"region_id":string,"bpm":{"type":"number"},"origin_seconds":{"type":"number"},"subdivision":{"type":"integer","enum":[4,8,16,32]},"offset":{"type":"integer","minimum":0},"bands":{"type":"boolean"}}),
+                json!([]),
+            ),
             tool(
                 "get_song",
                 "Read project identity, draft duration, track IDs, section starts, tempo and track flags",
@@ -142,6 +156,7 @@ impl Draft {
         if !read_only {
             v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
+            v.push(super::batch::schema());
             v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
@@ -170,7 +185,26 @@ impl Draft {
         }
         v
     }
+    #[cfg(test)]
     pub fn call(&mut self, name: &str, a: &Value) -> Result<Value, String> {
+        self.call_cancellable(name, a, &std::sync::atomic::AtomicBool::new(false))
+    }
+    pub(super) fn call_cancellable(
+        &mut self,
+        name: &str,
+        a: &Value,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Value, String> {
+        if matches!(name, "analyze_mix" | "analyze_rhythm_grid") {
+            return self.media.as_ref().ok_or("Open a project")?.measure(
+                &self.song,
+                self.duration,
+                self.cycle.clone(),
+                name,
+                a,
+                stop,
+            );
+        }
         if matches!(
             name,
             "search_library_samples"
@@ -295,6 +329,23 @@ impl Draft {
         }
         if self.plan {
             return Err("Plan is read-only".into());
+        }
+        if name == "batch_edit_regions" {
+            let id = a["batch_id"]
+                .as_str()
+                .filter(|v| !v.trim().is_empty())
+                .ok_or("Supply batch_id")?
+                .to_owned();
+            let result = self.batch(a);
+            match &result {
+                Ok(_) => {
+                    self.rejected_batches.remove(&id);
+                }
+                Err(e) => {
+                    self.rejected_batches.insert(id, e.clone());
+                }
+            }
+            return result;
         }
         let result = self.edit(name, a, &ids);
         // Section validation is atomic. A successful retry of the same named
@@ -691,6 +742,9 @@ impl Draft {
     }
 
     pub fn changes(&self, live: &SampleArrangement) -> Result<Vec<RegionPosition>, String> {
+        if let Some((id, e)) = self.rejected_batches.iter().next() {
+            return Err(format!("Batch {id} rejected. {e}. Draft discarded."));
+        }
         if let Some((name, reason)) = self.rejected_sections.iter().next() {
             return Err(format!(
                 "Could not create arrangement section ‘{name}’. {reason}. Draft discarded."

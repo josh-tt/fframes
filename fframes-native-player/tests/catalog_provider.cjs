@@ -194,7 +194,10 @@ async function main() {
     const rows=await get("list_regions",{track:"dest"});
     const ids=rows.filter(r=>r.region.start<1).map(r=>r.region.id);assert.equal(ids.length,2);
     for(const filter of ["filename","tags","character"]) await get("set_track_roll_filter",{track_id:"dest",filter,enabled:true});
-    assert.deepEqual((await get("get_track_roll_source",{track_id:"dest"})).filters,{filename:true,tags:true,character:true});
+    assert.deepEqual((await get("get_track_roll_source",{track_id:"dest"})).filters,{filename:true,tags:true,character:true,rhythm:false});
+    await get("set_track_roll_filter",{track_id:"dest",filter:"rhythm",enabled:true});
+    assert.equal((await get("get_track_roll_source",{track_id:"dest"})).filters.rhythm,true);
+    await get("set_track_roll_filter",{track_id:"dest",filter:"rhythm",enabled:false});
     assert.equal((await get("get_track_roll_source",{track_id:"dest"})).character,true);
     const out=await get("roll_regions",{track_id:"dest",regions:ids});
     assert.equal(out.changes.length,2);assert.equal(out.changes[0].new_asset_id,out.changes[1].new_asset_id);

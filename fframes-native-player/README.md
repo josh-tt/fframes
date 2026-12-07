@@ -11,6 +11,7 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 | Which of those commands can the in-app Agent call? | [Plan and Edit access by command](AGENT_TOOL_AUDIT.md). The mode columns show current tools. The disposition and notes also record proposed changes. |
 | What can I learn about a sample? | [Analysis measurements](FLUCOMA.md) and [inspecting a library sound](LIBRARY_INSPECTION.md) |
 | How can I find related sounds or work with a dataset? | [Library matches](LIBRARY_MATCHES.md) and [corpus tools](CORPUS_TOOLS.md) |
+| How do I layer sounds or replace loops by rhythm? | [Layer preferences, rhythm matching and Roll](RHYTHM_MATCHING_PLAN.md) |
 | What can the Sample Editor do to audio? | [Audio processing jobs](AUDIO_PROCESSING.md) |
 
 ## Plans and deferred work

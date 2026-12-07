@@ -276,13 +276,17 @@ impl RollInput {
                 choices = tags.narrow(&catalog, a.origin.as_ref(), &reference_path, choices)?;
             }
             let character = doc.pools.character_roll_tracks.contains(&track);
-            if character {
-                choices = super::matching::rank_roll_character(
+            let rhythm = doc.pools.rhythm_roll_tracks.contains(&track);
+            let ranked = character || rhythm;
+            if ranked {
+                choices = super::matching::rank_roll(
                     &prefs,
                     &catalog,
                     a.origin.as_ref(),
                     &reference_path,
                     choices,
+                    character,
+                    rhythm,
                 )?;
             }
             let (source, path) = loop {
@@ -291,13 +295,13 @@ impl RollInput {
                 }
                 let mut rand = [0; 8];
                 getrandom::fill(&mut rand).map_err(|e| e.to_string())?;
-                let count = if character {
+                let count = if ranked {
                     choices.len().div_ceil(4).min(8)
                 } else {
                     choices.len()
                 };
                 let n = (u64::from_le_bytes(rand) % count as u64) as usize;
-                let source = if character {
+                let source = if ranked {
                     choices.remove(n)
                 } else {
                     choices.swap_remove(n)

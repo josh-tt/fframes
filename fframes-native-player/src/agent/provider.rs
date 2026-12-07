@@ -84,10 +84,12 @@ fn serve(
                 let n = m["params"]["name"].as_str().unwrap_or("");
                 let mut draft = draft.lock().unwrap();
                 let started = std::time::Instant::now();
-                let r = draft.call(n, &m["params"]["arguments"]).map(|mut v| {
-                    draft.cite_result(n, &mut v);
-                    v
-                });
+                let r = draft
+                    .call_cancellable(n, &m["params"]["arguments"], &closed)
+                    .map(|mut v| {
+                        draft.cite_result(n, &mut v);
+                        v
+                    });
                 draft.record.push(
                     n,
                     &m["params"]["arguments"],

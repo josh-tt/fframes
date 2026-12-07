@@ -63,6 +63,7 @@ impl NativeMenu {
         add(&file, "Import Audio as WAV…", open, ImportWav);
         add(&track, "Add Audio Track", open, AddSingleAudioTrack);
         add(&track, "Add Audio Tracks…", open, PromptAudioTrackCount);
+        add(&track, "Delete Selected Tracks", open, DeleteSelectedTracks);
         let libraries = Submenu::new("Libraries", true);
         add(
             &libraries,
@@ -85,6 +86,17 @@ impl NativeMenu {
             open,
             CreateArrangementSectionAtPlayhead,
         );
+        for (key, label) in [
+            ("song", "Analyze Mix…"),
+            ("cycle", "Analyze Cycle…"),
+            ("selected", "Analyze Selected Tracks…"),
+            ("section", "Analyze Selected Section…"),
+            ("range", "Analyze Selection Range…"),
+            ("region", "Rhythm Grid…"),
+            ("cancel", "Cancel Analysis"),
+        ] {
+            add(&arrange, label, open, Measure(key));
+        }
         let view = Submenu::new("View", true);
         use crate::studio::TimelineViewMode::*;
         let mut view_items = Vec::new();
@@ -231,6 +243,7 @@ impl NativeMenu {
             .or_else(|| self.popup_actions.get(id))
             .copied()
             .or(match id.0.as_str() {
+                "sample-rhythm" => Some(MenuAction::Measure("asset")),
                 "sample-editor" => Some(MenuAction::ProjectEditor),
                 "sample-place" => Some(MenuAction::Place),
                 "sample-relink" => Some(MenuAction::Relink),
@@ -238,6 +251,7 @@ impl NativeMenu {
                     let i = index.parse().ok()?;
                     Some(match action {
                         "library-editor" => MenuAction::LibraryEditor(i),
+                        "library-rhythm" => MenuAction::RhythmFile(i),
                         "library-inspect" => MenuAction::InspectFile(i),
                         "library-matches" => MenuAction::MatchFile(i),
                         "library-import" => MenuAction::LibraryImport(i),
@@ -250,6 +264,7 @@ impl NativeMenu {
         let menu = Menu::new();
         for (key, label) in [
             ("library-editor", "Open in Sample Editor"),
+            ("library-rhythm", "Rhythm Grid…"),
             ("library-inspect", "Inspect Analysis"),
             ("library-matches", "Find Matches…"),
             ("library-import", "Import into Project Media"),
@@ -478,7 +493,8 @@ impl NativeMenu {
         );
         let b = MenuItem::with_id("sample-relink", "Relink File…", true, None);
         let editor = MenuItem::with_id("sample-editor", "Open in Sample Editor", available, None);
-        menu.append_items(&[&editor, &a, &b]).unwrap();
+        let rhythm = MenuItem::with_id("sample-rhythm", "Rhythm Grid…", available, None);
+        menu.append_items(&[&editor, &rhythm, &a, &b]).unwrap();
         Self::popup(window, &menu);
     }
     fn popup(window: &Window, menu: &Menu) {

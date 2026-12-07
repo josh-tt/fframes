@@ -96,14 +96,16 @@ impl TrackRollSource {
 #[serde(rename_all = "lowercase")]
 pub enum RollFilter {
     Character,
+    Rhythm,
     Filename,
     Tags,
 }
 impl RollFilter {
-    pub(crate) const ALL: [Self; 3] = [Self::Character, Self::Filename, Self::Tags];
+    pub(crate) const ALL: [Self; 4] = [Self::Character, Self::Rhythm, Self::Filename, Self::Tags];
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Character => "Character",
+            Self::Rhythm => "Rhythm",
             Self::Filename => "Filename",
             Self::Tags => "Tags",
         }
@@ -120,16 +122,27 @@ pub struct Pools {
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub character_roll_tracks: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub rhythm_roll_tracks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub filename_roll_tracks: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tag_roll_tracks: BTreeSet<String>,
 }
 impl Pools {
+    pub(crate) fn remove_track(&mut self, id: &str) {
+        self.tracks.remove(id);
+        self.track_roll_sources.remove(id);
+        self.character_roll_tracks.remove(id);
+        self.rhythm_roll_tracks.remove(id);
+        self.filename_roll_tracks.remove(id);
+        self.tag_roll_tracks.remove(id);
+    }
     pub(crate) fn roll_filters(&self, track: &str) -> Value {
-        json!({"character":self.character_roll_tracks.contains(track),"filename":self.filename_roll_tracks.contains(track),"tags":self.tag_roll_tracks.contains(track)})
+        json!({"rhythm":self.rhythm_roll_tracks.contains(track),"character":self.character_roll_tracks.contains(track),"filename":self.filename_roll_tracks.contains(track),"tags":self.tag_roll_tracks.contains(track)})
     }
     pub(super) fn set_filter(&mut self, track: &str, filter: RollFilter, enabled: bool) -> bool {
         let tracks = match filter {
+            RollFilter::Rhythm => &mut self.rhythm_roll_tracks,
             RollFilter::Character => &mut self.character_roll_tracks,
             RollFilter::Filename => &mut self.filename_roll_tracks,
             RollFilter::Tags => &mut self.tag_roll_tracks,
@@ -454,7 +467,9 @@ impl Workspace {
         slice: Option<usize>,
         summary_only: bool,
     ) -> Result<Value> {
-        analysis_view(self.library_sample_analysis(source)?, slice, summary_only)
+        let mut v = analysis_view(self.library_sample_analysis(source)?, slice, summary_only)?;
+        v["rhythm_timing"] = self.rhythm_timing(source);
+        Ok(v)
     }
     fn indexed_sample(&self, s: &Source) -> Result<&Library> {
         let l = self.catalog.get(&s.library)?;
@@ -482,8 +497,9 @@ impl Workspace {
                 .and_then(|data| self.publish_library(root.clone(), key.clone(), data));
             self.scan_status.insert(key,json!({"state":if result.is_ok(){"ready"}else{"failed"},"error":result.err(),"root":root}));
         }
-        let updated = self.analysis.poll(&self.catalog) || updated;
-        let updated = self.metadata.poll(&self.catalog) || updated;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2);
+        let updated = self.analysis.poll(&self.catalog, deadline) || updated;
+        let updated = self.metadata.poll(&self.catalog, deadline) || updated;
         if updated {
             let _ = self.refresh_browser();
             if let Some(b) = &self.browser

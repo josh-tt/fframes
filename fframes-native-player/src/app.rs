@@ -678,6 +678,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
+        self.needs_redraw |= self.config.studio.report.poll();
         self.finish_ready_roll();
         self.needs_redraw |= self.config.studio.sample_stage.poll();
         if self
@@ -691,6 +692,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         if let Some(host) = &self.config.studio.workspace {
             let mut w = host.lock().unwrap();
+            w.set_analysis_playback(self.clock.is_playing());
             if w.finish_scans()
                 || w.browser.as_ref().is_some_and(|b| {
                     !b.editor
@@ -845,6 +847,11 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        if self.config.studio.report.show && event.logical_key == Key::Named(NamedKey::Escape) {
+            self.config.studio.report.cancel();
+            self.needs_redraw = true;
+            return;
+        }
         if self.config.studio.roll_menu.is_some()
             && matches!(event.logical_key.as_ref(), Key::Named(NamedKey::Escape))
         {
@@ -1151,10 +1158,14 @@ impl<'s, 'media> App<'s, 'media> {
             && self.config.studio.editable_arrangement
             && !self.config.studio.file_menu
             && self.toolbar_focus.is_none()
-            && !self.config.studio.selection.is_empty()
+            && (self.config.studio.headers_focused || !self.config.studio.selection.is_empty())
         {
             if !event.repeat {
-                self.region_save_error = self.delete_selected_regions().err();
+                if self.config.studio.headers_focused {
+                    self.prompt_delete_tracks();
+                } else {
+                    self.region_save_error = self.delete_selected_regions().err();
+                }
                 self.needs_redraw = true;
             }
             return;
@@ -1320,7 +1331,9 @@ impl<'s, 'media> App<'s, 'media> {
                 } else {
                     (row + 1).min(self.config.studio.audio_rows() - 1)
                 };
+                let headers = self.config.studio.headers_focused;
                 self.select_track(next);
+                self.config.studio.headers_focused = headers;
             }
             Key::Named(NamedKey::ArrowDown) | Key::Character("j" | ",") => {
                 let _ = self.navigate("previous_frame");
@@ -2042,6 +2055,7 @@ impl<'s, 'media> App<'s, 'media> {
                 crate::projects::MenuAction::LibrarySearch
             ))
         );
+        self.config.studio.headers_focused = false;
         self.track_list_focused = matches!(
             control,
             Some(
@@ -2067,6 +2081,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
                     | Control::SelectedTrackFlag(_)
+                    | Control::DeleteSelectedTracks
                     | Control::MoveSelectedTracks(_)
                     | Control::SelectAllRegions
                     | Control::SelectRegionsInCycle
@@ -2093,6 +2108,7 @@ impl<'s, 'media> App<'s, 'media> {
                     control == Control::PlayFromCycleStart || self.clock.is_playing(),
                 );
             }
+            Some(Control::DeleteSelectedTracks) => self.prompt_delete_tracks(),
             Some(Control::DeleteSelectedRegions) => {
                 self.region_save_error = self.delete_selected_regions().err();
                 self.needs_redraw = true;
@@ -2457,6 +2473,8 @@ impl<'s, 'media> App<'s, 'media> {
                     self.needs_redraw = true;
                 } else {
                     self.select_track_header(row);
+                    self.config.studio.headers_focused = self.config.studio.view_mode()
+                        != crate::studio::TimelineViewMode::PackedLanes;
                 }
             }
             Some(Control::FollowPlayhead) => {
@@ -2589,6 +2607,55 @@ impl<'s, 'media> App<'s, 'media> {
             project.adjust_selected_gain(&studio.selection, db)
         };
         self.record_region_edit(project, changes);
+    }
+
+    fn prompt_delete_tracks(&mut self) {
+        let count = self.config.studio.selected_track_ids().len();
+        let tracks = if count == 1 { "track" } else { "tracks" };
+        self.region_save_error = self
+            .delete_tracks(|n| {
+                let regions = if n == 1 { "region" } else { "regions" };
+                Ok(rfd::MessageDialog::new()
+                    .set_title(format!("Delete {count} {tracks} and {n} {regions}?"))
+                    .set_description(
+                        "This includes regions outside the cycle. Samples stay in Project Media.",
+                    )
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                        "Delete".into(),
+                        "Cancel".into(),
+                    ))
+                    .show()
+                    == rfd::MessageDialogResult::Custom("Delete".into()))
+            })
+            .err();
+        self.needs_redraw = true;
+    }
+
+    fn delete_tracks(
+        &mut self,
+        confirm: impl FnOnce(usize) -> Result<bool, String>,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        let s = &self.config.studio;
+        let ids = s.selected_track_ids();
+        let mut next = s.arrangement.clone();
+        let Some(removed) = ArrangementEdit::delete_tracks(&mut next, &ids, confirm)? else {
+            return Ok(Default::default());
+        };
+        let mut w = s
+            .workspace
+            .as_ref()
+            .ok_or("Open an editable project")?
+            .lock()
+            .unwrap();
+        if w.reload {
+            return Err("Project is reloading".into());
+        }
+        let duration = w.song()?.doc.duration_seconds;
+        w.save_structural_edit(&next, duration)?;
+        w.restored_region_selection = Some(s.selection.difference(&removed).cloned().collect());
+        self.remember_transport(&mut w);
+        Ok(removed)
     }
 
     fn delete_selected_regions(&mut self) -> Result<(), String> {
@@ -3123,11 +3190,47 @@ impl<'s, 'media> App<'s, 'media> {
                     .ok_or("Open Libraries first")?
                     .match_search;
                 let mut q = s["query"].clone();
-                q["criteria"] = s["criteria"].clone();
+                if id == "add" || id.starts_with("rule-") {
+                    q["criteria"] = s["criteria"].clone();
+                    q["brightness"] = serde_json::Value::Null;
+                    q["decay"] = serde_json::Value::Null;
+                }
+                if id == "timing" || id == "candidate_timing" {
+                    let val = if id == "timing" {
+                        &s["reference"]
+                    } else {
+                        &s["results"][w
+                            .browser
+                            .as_ref()
+                            .unwrap()
+                            .match_selected
+                            .ok_or("Select a result")?]["interval"]
+                    };
+                    let source: crate::projects::library::Source =
+                        serde_json::from_value(val["source"].clone())
+                            .map_err(|_| "No reference")?;
+                    q["timing_source"] = serde_json::json!(source.spec());
+                }
                 q
             };
             let v = value.trim();
             match id {
+                "timing" | "candidate_timing" => {
+                    let src = q.as_object_mut().unwrap().remove("timing_source").unwrap();
+                    let nums = v
+                        .split_whitespace()
+                        .map(str::parse::<f64>)
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|_| "Enter BPM and first beat seconds")?;
+                    if nums.len() > 2 {
+                        return Err("Enter BPM and first beat seconds".into());
+                    }
+                    self.project_command(crate::session::SessionCommand::SetLibraryRhythmTiming {
+                        source: src.as_str().unwrap().into(),
+                        bpm: nums.first().copied(),
+                        origin: nums.get(1).copied(),
+                    })?;
+                }
                 "slice" | "radius" | "k" => {
                     q[id] = if v.is_empty() {
                         serde_json::Value::Null
@@ -3146,12 +3249,13 @@ impl<'s, 'media> App<'s, 'media> {
                     }
                 }
                 "scope" => {
+                    q["all_libraries"] = serde_json::json!(v == "all");
                     q["song_pool"] = serde_json::json!(v == "song");
                     q["track"] = serde_json::Value::Null;
                     q["scope"] = serde_json::Value::Null;
                     if let Some(track) = v.strip_prefix("track ") {
                         q["track"] = serde_json::json!(track)
-                    } else if !v.is_empty() && v != "song" {
+                    } else if !v.is_empty() && v != "song" && v != "all" {
                         q["scope"] = serde_json::json!(v)
                     }
                 }
@@ -4052,6 +4156,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         let now = Instant::now();
         let next_motion_frame = if self.is_animating(now)
             || self.pending_roll.is_some()
+            || self.config.studio.report.busy()
             || self.config.studio.sample_stage.pending()
         {
             Some(now + MOTION_FRAME)
@@ -4564,6 +4669,41 @@ mod tests {
             app.session_command(cmd).unwrap();
             assert_eq!(app.config.studio.arrangement.music.map(values), expected);
         }
+    }
+
+    #[test]
+    fn track_menu_deletes_empty_last_track_and_undo_restores_it() {
+        use crate::projects::{Workspace, document};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::for_export(dir.path().join("prefs")).unwrap();
+        let loaded = document::new_project(&dir.path().join("Song")).unwrap();
+        let a = loaded
+            .doc
+            .translate(&loaded.doc.arrangement, false)
+            .unwrap();
+        let id = a.tracks[0].id.clone();
+        w.open(loaded).unwrap();
+        w.reload = false;
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.config.studio.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+        app.config.studio.arrangement = a;
+        app.config.studio.state.selected_track_id = Some(fframes::PreviewTrackId(id.clone()));
+        app.project_menu_action(crate::projects::MenuAction::DeleteSelectedTracks);
+        assert_eq!(app.region_save_error, None);
+        let mut w = app
+            .config
+            .studio
+            .workspace
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap();
+        assert!(w.song().unwrap().doc.arrangement.tracks.is_empty());
+        w.replay(false).unwrap();
+        assert_eq!(w.song().unwrap().doc.arrangement.tracks[0].id, id);
+        assert!(!w.history().0);
     }
 
     #[test]

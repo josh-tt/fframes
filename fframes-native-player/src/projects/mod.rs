@@ -10,10 +10,12 @@ mod key_estimate;
 pub mod library;
 mod library_filters;
 pub mod matching;
+pub(crate) mod measurements;
 pub(crate) mod metadata_sources;
 pub(crate) mod note;
 pub(crate) mod processing;
 mod render_analysis;
+pub(crate) mod rhythm;
 mod roll;
 mod roll_filters;
 use document::{Loaded, Result, id};
@@ -78,6 +80,7 @@ pub struct Workspace {
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
     pub matches: matching::Jobs,
+    pub(crate) agent_matches: matching::Jobs,
     enrichment: metadata_sources::Store,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
@@ -235,6 +238,7 @@ impl Workspace {
             detail: Default::default(),
             match_audition: Value::Null,
             matches: Default::default(),
+            agent_matches: Default::default(),
             render_analysis: index_libraries
                 .then(|| render_analysis::Cache::new(&prefs))
                 .transpose()?,
@@ -327,6 +331,7 @@ impl Workspace {
         self.recent_list(list)?;
         self.match_audition = Value::Null;
         self.matches = Default::default();
+        self.agent_matches = Default::default();
         self.detail = Default::default();
         self.processing = Default::default();
         self.corpus = Default::default();
@@ -440,6 +445,11 @@ impl Workspace {
             .master_gain_db
             .unwrap_or(revision.master_gain_db);
         revision.arrangement = self.song()?.doc.translate(arrangement, true)?;
+        for t in &self.song()?.doc.arrangement.tracks {
+            if !arrangement.tracks.iter().any(|kept| kept.id == t.id) {
+                revision.pools.remove_track(&t.id);
+            }
+        }
         revision.duration = duration;
         self.edit(revision)?;
         // A structural edit changes the playback schedule and possibly the transport end.
@@ -584,6 +594,8 @@ pub(crate) enum MenuAction {
     ReplaceTrackPool,
     LibraryListen(usize),
     InspectFile(usize),
+    Measure(&'static str),
+    RhythmFile(usize),
     InspectRegion,
     InspectBack,
     InspectHit(Option<usize>),
@@ -636,6 +648,7 @@ pub(crate) enum MenuAction {
     SampleActions,
     Relink,
     CreateArrangementSectionAtPlayhead,
+    DeleteSelectedTracks,
     AddSingleAudioTrack,
     PromptAudioTrackCount,
     Place,

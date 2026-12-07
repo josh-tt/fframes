@@ -1,6 +1,7 @@
 {
   "schema_version": 4,
   "scope": "library sample analysis",
+  "rhythm_grid": {"tool":"analyze_rhythm_grid","resolution_ms":10,"subdivisions":[4,8,16,32],"band_edges_hz":[0,60,160,500,4000,22050],"density":"Fraction of cells within 20 dB of peak RMS. Silence has zero density."},
   "record_status": [
     "pending",
     "running",

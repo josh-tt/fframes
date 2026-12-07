@@ -381,6 +381,8 @@ impl App<'_, '_> {
                     | InspectAudioPlugin { .. }
                     | GetPluginClip { .. }
                     | GetLibraryAnalysisCapabilities
+                    | AnalyzeMix { .. }
+                    | AnalyzeRhythmGrid { .. }
                     | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
                     | GetLibraryBrowser
@@ -483,6 +485,47 @@ impl App<'_, '_> {
         let mut created_tracks = Vec::new();
         use crate::projects::library::{Source, parse};
         match cmd {
+            AnalyzeMix { .. } | AnalyzeRhythmGrid { .. } => {
+                use crate::projects::{measurements::Snapshot, rhythm::Input};
+                let s = &mut self.config.studio;
+                let (kind, request) = match cmd {
+                    AnalyzeMix { request } => ("mix", request.unwrap_or("{}".into())),
+                    AnalyzeRhythmGrid { request } => ("rhythm", request),
+                    _ => unreachable!(),
+                };
+                if request == "status" || request == "cancel" || request == "show" {
+                    if s.report.state["kind"] != kind {
+                        return Err("No matching analysis".into());
+                    }
+                    if request == "cancel" {
+                        s.report.cancel()
+                    } else if request == "show" && s.report.state["status"] != "cancelled" {
+                        s.report.show = true
+                    }
+                    self.needs_redraw = true;
+                    return Ok(s.report.state.clone());
+                }
+                let args = serde_json::from_str(&request)
+                    .map_err(|e| format!("Invalid analysis request: {e}"))?;
+                let loaded = w.song()?;
+                let snap = Snapshot {
+                    song: s.arrangement.clone(),
+                    bank: loaded.media.clone(),
+                    duration: s.duration_seconds(),
+                    cycle: s.cycle_range.clone(),
+                    staged: Default::default(),
+                };
+                if kind == "mix" {
+                    return s.report.start(kind, move |stop| snap.mix(args, stop));
+                }
+                let input = Input::prepare(
+                    serde_json::from_value(args).map_err(|e| e.to_string())?,
+                    &w,
+                    &loaded.doc,
+                    &w.catalog,
+                )?;
+                return s.report.start(kind, move |stop| input.run(&snap, stop));
+            }
             RollRegions {
                 track,
                 entire_track,
@@ -590,6 +633,16 @@ impl App<'_, '_> {
                     return Ok(json!({"auditioning":w.auditioning}));
                 }
             }
+            SetLibraryRhythmTiming {
+                source,
+                bpm,
+                origin,
+            } => {
+                let s = Source::parse(&source)?;
+                let timing = w.set_rhythm_timing(&s, bpm, origin)?;
+                self.needs_redraw = true;
+                return Ok(timing);
+            }
             GetLibraryMatches { id } => return w.match_status(&id),
             CancelLibraryMatches { id } => {
                 w.matches.cancel(&id)?;
@@ -643,7 +696,13 @@ impl App<'_, '_> {
                         w.auditioning = None;
                         w.match_audition = serde_json::Value::Null;
                     } else {
-                        let v = w.match_status(&id)?;
+                        let agent = w.agent_matches.status(&id).ok();
+                        let is_agent = agent.is_some();
+                        let v = if let Some(v) = agent {
+                            v
+                        } else {
+                            w.match_status(&id)?
+                        };
                         if v["status"] != "complete" {
                             return Err("Search is not complete".into());
                         }
@@ -659,7 +718,9 @@ impl App<'_, '_> {
                         let inputs = match mode.as_str() {
                             "reference" => vec![reference],
                             "candidate" => vec![candidate.ok_or("Select one result")?],
-                            "together" => vec![reference, candidate.ok_or("Select one result")?],
+                            "together" | "aligned" => {
+                                vec![reference, candidate.ok_or("Select one result")?]
+                            }
                             _ => return Err("Unknown audition mode".into()),
                         };
                         let query: crate::projects::matching::Query =
@@ -676,7 +737,7 @@ impl App<'_, '_> {
                             } else {
                                 &v["results"][ix.unwrap()]["source_stamp"]
                             };
-                            let scopes = if is_ref {
+                            let scopes = if is_ref || query.all_libraries || is_agent {
                                 Some(vec![Source {
                                     library: l.id.clone(),
                                     path: String::new(),
@@ -706,11 +767,28 @@ impl App<'_, '_> {
                                 s,
                             ));
                         }
-                        let buffer = crate::projects::matching::preview(&ranges)?;
+                        let mut pitch = 0.;
+                        let buffer = if mode == "aligned" {
+                            let r = &v["results"][ix.unwrap()];
+                            pitch = r["pitch_change_semitones"]
+                                .as_f64()
+                                .ok_or("Select a rhythm match")?;
+                            crate::projects::matching::aligned(
+                                &ranges,
+                                r["aligned_rate"].as_f64().ok_or("No tempo")?,
+                                [
+                                    reference["rhythm"]["origin"].as_f64().unwrap_or(0.),
+                                    r["interval"]["rhythm"]["origin"].as_f64().unwrap_or(0.),
+                                ],
+                            )?
+                        } else {
+                            crate::projects::matching::preview(&ranges)?
+                        };
                         audio.audition(Some(&buffer));
                         w.auditioning_default_slice = None;
                         w.auditioning = Some(ranges[0].3.clone());
-                        w.match_audition = json!({"id":id,"mode":mode,"result":ix});
+                        w.match_audition =
+                            json!({"id":id,"mode":mode,"result":ix,"pitch_change_semitones":pitch});
                         if let Some(b) = &mut w.browser
                             && b.match_search["id"] == id
                             && ix.is_some()
@@ -1249,7 +1327,9 @@ impl App<'_, '_> {
                         .iter()
                         .position(|t| t.id == id)
                         .ok_or("Unknown track")?;
-                    self.select_track(row);
+                    if !s.header_selected(&id) {
+                        self.select_track(row);
+                    }
                     self.config.studio.roll_menu = Some(index);
                 } else {
                     self.config.studio.roll_menu = None;
@@ -1438,6 +1518,84 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            Measure("cancel") => {
+                self.config.studio.report.cancel();
+                self.needs_redraw = true;
+                return;
+            }
+            Measure(_) | RhythmFile(_) => {
+                let s = &self.config.studio;
+                let command = (|| -> Result<C, String> {
+                    let w = host.lock().unwrap();
+                    let mut q = match a {
+                        Measure("song") => json!({}),
+                        Measure("selected") => {
+                            let ids = s.selected_track_ids();
+                            if ids.is_empty() {
+                                return Err("Select tracks first".into());
+                            }
+                            json!({"track_ids":ids})
+                        }
+                        Measure("section") => {
+                            json!({"section_id":s.selected_section.as_ref().ok_or("Select a section first")?})
+                        }
+                        Measure("cycle") => json!({"cycle":true}),
+                        Measure("range") => {
+                            let span = s.selected_region_cycle().ok_or("Select regions first")?;
+                            json!({"start_seconds":span.start,"end_seconds":span.end})
+                        }
+                        Measure("region") => {
+                            if s.selection.len() != 1 {
+                                return Err("Select one region".into());
+                            }
+                            json!({"region_id":s.selection.first()})
+                        }
+                        Measure("asset") => {
+                            let key = s.media_detail.as_ref().or(s.media_highlight.as_ref());
+                            let asset = w
+                                .song()?
+                                .doc
+                                .assets
+                                .iter()
+                                .find(|a| Some(&a.name) == key)
+                                .ok_or("Select project audio")?;
+                            json!({"asset_id":asset.id})
+                        }
+                        RhythmFile(i) => {
+                            json!({"source":w.browser.as_ref().and_then(|b|b.entries.get(i)).ok_or("Select a library sample")?.source})
+                        }
+                        _ => unreachable!(),
+                    };
+                    if q.get("asset_id").is_some()
+                        || q.get("source").is_some()
+                        || q.get("region_id").is_some()
+                    {
+                        if let Some(m) = s.arrangement.music {
+                            q["bpm"] = json!(m.bpm)
+                        }
+                        Ok(C::AnalyzeRhythmGrid {
+                            request: q.to_string(),
+                        })
+                    } else {
+                        Ok(C::AnalyzeMix {
+                            request: Some(q.to_string()),
+                        })
+                    }
+                })();
+                match command.and_then(|c| self.project_command(c)) {
+                    Ok(_) => {
+                        self.config.studio.report.show = true;
+                        self.needs_redraw = true
+                    }
+                    Err(e) => {
+                        rfd::MessageDialog::new()
+                            .set_title("Analysis")
+                            .set_description(e)
+                            .show();
+                    }
+                }
+                return;
+            }
             RegionStage => Some(C::SetSampleEditorView {
                 enabled: true,
                 asset: None,
@@ -2225,9 +2383,53 @@ impl App<'_, '_> {
                         index: i,
                     }),
                     MatchPreset(i) => {
-                        q["preset"] = json!(["similar", "contrast", "layer"][i]);
+                        q["preset"] = json!(
+                            [
+                                "similar",
+                                "contrast",
+                                "layer",
+                                "similar_rhythm",
+                                "interlocking_rhythm"
+                            ][i]
+                        );
+                        q["brightness"] = json!(null);
+                        q["decay"] = json!(null);
+                        q["use_analysis"] = json!(true);
+                        if i >= 3 {
+                            q["hits"] = json!(false);
+                            q["slice"] = json!(null);
+                            q["source_hit"] = json!(false);
+                        }
                         q["criteria"] = serde_json::Value::Null;
                         q["radius"] = serde_json::Value::Null;
+                        Some(C::SetLibraryMatchSearch {
+                            query: Some(q.to_string()),
+                        })
+                    }
+                    MatchToggle(k @ ("brightness" | "decay")) => {
+                        let (seq, other) = if k == "brightness" {
+                            (["brighter", "darker", "any"], "decay")
+                        } else {
+                            (["shorter", "longer", "any"], "brightness")
+                        };
+                        let ix = seq.iter().position(|v| q[k] == *v).unwrap_or(0);
+                        let next = if ix == 1 && q[other] == "any" {
+                            0
+                        } else {
+                            (ix + 1) % 3
+                        };
+                        q[k] = json!(seq[next]);
+                        q["criteria"] = json!(null);
+                        q["use_analysis"] = json!(true);
+                        Some(C::SetLibraryMatchSearch {
+                            query: Some(q.to_string()),
+                        })
+                    }
+                    MatchToggle("all_libraries") => {
+                        q["all_libraries"] = json!(true);
+                        q["scope"] = json!(null);
+                        q["track"] = json!(null);
+                        q["song_pool"] = json!(false);
                         Some(C::SetLibraryMatchSearch {
                             query: Some(q.to_string()),
                         })
@@ -2239,6 +2441,8 @@ impl App<'_, '_> {
                                 .unwrap_or(!q["slice"].is_null() || q["source_hit"] == true)
                         );
                         if k == "use_analysis" && q[k] == false {
+                            q["brightness"] = json!(null);
+                            q["decay"] = json!(null);
                             q["criteria"] = json!([]);
                             q["radius"] = serde_json::Value::Null
                         } else if k == "use_analysis" && q[k] == true {
@@ -2261,6 +2465,8 @@ impl App<'_, '_> {
                         };
                         let ix = seq.iter().position(|s| r["direction"] == *s).unwrap_or(0);
                         r["direction"] = json!(seq[(ix + 1) % seq.len()]);
+                        q["brightness"] = json!(null);
+                        q["decay"] = json!(null);
                         q["criteria"] = rules;
                         q["radius"] = serde_json::Value::Null;
                         Some(C::SetLibraryMatchSearch {
@@ -2532,6 +2738,10 @@ impl App<'_, '_> {
                     Some(("create_section".into(), seconds.to_string(), String::new()));
                 self.studio_open = true;
                 self.needs_redraw = true;
+                return;
+            }
+            DeleteSelectedTracks => {
+                self.prompt_delete_tracks();
                 return;
             }
             AddSingleAudioTrack => Some(C::AddAudioTrack { name: None }),

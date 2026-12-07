@@ -68,6 +68,7 @@ pub(crate) enum Control {
     SelectedTrackFlag(TrackButton),
     MoveSelectedTracks(crate::session::TrackDirection),
     DuplicateSelectedRegions,
+    DeleteSelectedTracks,
     DeleteSelectedRegions,
     SelectAllRegions,
     SelectRegionsInCycle,

@@ -41,7 +41,7 @@ During pre-release development, replace renamed live commands and arguments outr
 
 For Agent sidebar UI, consult the official shadcn Base demo before implementing a pattern. Reuse the shared Rhea components in `ui-lab` and add custom interactions only where the editor needs them.
 
-After player changes, keep the latest successfully built player open on the current test project copy for the user. When a rebuild replaces the running binary, reopen the updated build and verify the project through the live session. Keep temporary automated test windows separate.
+After player changes, leave exactly one player open on the user's normal profile with their current project. The user authorizes closing and reopening the player after a successful rebuild, including interruption of playback and loss of window undo history. Capture the current project, playhead, cycle and playback state before quitting normally. Reopen the latest build, restore that state and verify it through the live session. Preserve unsaved work. Run automated tests on disposable copies, name concurrent test instances `fframes-test` where possible and close them before finishing. Verify only the user's player remains.
 
 ## Native preview input across platforms
 

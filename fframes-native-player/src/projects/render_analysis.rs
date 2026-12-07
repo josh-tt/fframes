@@ -41,6 +41,7 @@ impl Cache {
         let path = prefs.join("project-render-analysis.sqlite");
         let db = Connection::open(&path).map_err(|e| e.to_string())?;
         db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS renders(path BLOB PRIMARY KEY, stamp TEXT NOT NULL, version INTEGER NOT NULL, result TEXT NOT NULL);").map_err(|e| e.to_string())?;
+        super::rhythm::init(&db, false).map_err(|e| e.to_string())?;
         let reader = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
         let (jobs, rx) = mpsc::channel::<PathBuf>();
@@ -49,11 +50,12 @@ impl Cache {
         let worker = std::thread::Builder::new()
             .name("project-render-analysis".into())
             .spawn(move || {
+                super::file_metadata::lower_priority();
                 for path in rx {
                     if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
-                    if let Err(e) = measure_if_needed(&db, &path) {
+                    if let Err(e) = measure_if_needed(&db, &path, &stopping) {
                         eprintln!("Project render analysis: {e}");
                     }
                 }
@@ -116,7 +118,11 @@ impl Cache {
         Ok(v)
     }
 }
-fn measure_if_needed(db: &Connection, path: &Path) -> Result<()> {
+fn measure_if_needed(
+    db: &Connection,
+    path: &Path,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
     let s = stamp(path)?;
     let key = path.as_os_str().as_encoded_bytes();
     let cached: bool = db
@@ -127,10 +133,13 @@ fn measure_if_needed(db: &Connection, path: &Path) -> Result<()> {
         )
         .map_err(|e| e.to_string())?;
     if cached {
-        return Ok(());
+        return super::rhythm::ensure(db, "", key, &s, path, stop);
     }
-    let result = match file_analysis::measure(path) {
-        Ok(data) => json!({"audio_file_analysis_status":"ready","audio_file_analysis":data}),
+    let result = match file_analysis::measure_profile(path) {
+        Ok((data, profile)) => {
+            super::rhythm::store(db, "", key, &s, &profile).map_err(|e| e.to_string())?;
+            json!({"audio_file_analysis_status":"ready","audio_file_analysis":data})
+        }
         Err(e) => json!({"audio_file_analysis_status":"failed","error":e}),
     };
     if stamp(path)? == s {

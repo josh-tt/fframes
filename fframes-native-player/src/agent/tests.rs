@@ -60,6 +60,8 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>(),
         [
+            "analyze_mix",
+            "analyze_rhythm_grid",
             "get_song",
             "list_regions",
             "search_regions_by_sample_name",
@@ -784,4 +786,45 @@ fn move_track_uses_final_position_and_preserves_whole_tracks() {
         edit.call("move_track", &json!({"track_id":"d","position":1}))
             .is_err()
     );
+}
+
+#[test]
+fn delete_tracks_checks_scope_locks_and_confirmation() {
+    let both = json!({"track_ids":["d","k"],"confirm_regions":2});
+    assert!(
+        Draft::new(song(), 8., true)
+            .call("delete_tracks", &both)
+            .is_err()
+    );
+    let mut d = Draft::new(song(), 8., false);
+    d.selected = ["s".to_string(), "k1".to_string()].into();
+    d.song.tracks[1].state.locked = true;
+    assert!(d.call("delete_tracks", &both).is_err());
+    d.song.tracks[1].state.locked = false;
+    for args in [
+        json!({"track_ids":["d"]}),
+        json!({"track_ids":["d","k"],"confirm_regions":1}),
+        json!({"track_ids":["d","missing"],"confirm_regions":1}),
+    ] {
+        assert!(d.call("delete_tracks", &args).is_err());
+        assert_eq!(d.song.tracks.len(), 2);
+        assert_eq!(d.selected.len(), 2);
+    }
+    let result = d
+        .call(
+            "delete_tracks",
+            &json!({"track_ids":["d"],"confirm_regions":1}),
+        )
+        .unwrap();
+    assert_eq!(result["removed_region_ids"], json!(["s"]));
+    assert!(
+        d.structural_edit
+            && d.selection_changed
+            && d.selected.contains("k1")
+            && !d.selected.contains("s")
+    );
+    d.song.tracks[0].regions.clear();
+    d.call("delete_tracks", &json!({"track_ids":["k"]}))
+        .unwrap();
+    assert!(d.song.tracks.is_empty());
 }
