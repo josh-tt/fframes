@@ -36,7 +36,59 @@ impl Snapshot {
     pub fn provider(&self) -> CombinedMediaProvider<'_, 2> {
         CombinedMediaProvider::from([&self.staged as &dyn MediaProvider, self.bank.as_ref()])
     }
-    pub fn mix(mut self, args: Value, stop: &AtomicBool) -> Result<Value> {
+    /// Share decoded sources, but keep all DSP state private to each request.
+    pub(super) fn mix_batch(&self, rows: &[Value], stop: &AtomicBool) -> Result<Value> {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        let requested = std::env::var("FFRAMES_MIX_ANALYSIS_WORKERS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(4);
+        let workers = mix_workers(requested, cores, rows.len(), self.duration);
+        self.run_mixes(rows, stop, workers)
+    }
+
+    fn run_mixes(&self, rows: &[Value], stop: &AtomicBool, workers: usize) -> Result<Value> {
+        use std::sync::atomic::AtomicUsize;
+        check(stop)?;
+        let next = AtomicUsize::new(0);
+        let (tx, rx) = mpsc::channel();
+        let work = || {
+            while !stop.load(Ordering::Relaxed) {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(row) = rows.get(index) else { break };
+                let result = self
+                    .mix(row.clone(), stop)
+                    .unwrap_or_else(|error| json!({"error":error}));
+                if tx.send((index, result)).is_err() {
+                    break;
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            // The caller is already a background worker. Fall back to fewer
+            // workers if the OS cannot start another thread.
+            for _ in 1..workers {
+                if std::thread::Builder::new()
+                    .name("mix-analysis".into())
+                    .spawn_scoped(scope, work)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            work();
+        });
+        drop(tx);
+        check(stop)?;
+        let mut results = vec![Value::Null; rows.len()];
+        for (index, value) in rx {
+            results[index] = value;
+        }
+        Ok(json!({"results":results}))
+    }
+
+    pub fn mix(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
+        let mut song = std::borrow::Cow::Borrowed(&self.song);
         let q: MixRequest = serde_json::from_value(args).map_err(|e| e.to_string())?;
         let seconds = q.start_seconds.is_some() || q.end_seconds.is_some();
         if seconds as usize + q.cycle as usize + q.section_id.is_some() as usize > 1 {
@@ -64,7 +116,7 @@ impl Snapshot {
                 }
             }
             // Keep all lanes so that a solo outside the requested set is respected.
-            for t in &mut self.song.tracks {
+            for t in &mut song.to_mut().tracks {
                 if !q.track_ids.contains(&t.id) {
                     t.regions.clear()
                 }
@@ -76,7 +128,7 @@ impl Snapshot {
             return Err("Select a nonempty range up to 30 minutes".into());
         }
         let bank = self.provider();
-        let map = self.song.append_to(fframes::AudioMap(None));
+        let map = song.append_to(fframes::AudioMap(None));
         let resolved = map
             .resolve_with_scenes::<AudioTimelineSamples>(
                 None,
@@ -171,6 +223,18 @@ impl Snapshot {
         Ok(v)
     }
 }
+fn mix_workers(requested: usize, cores: usize, rows: usize, duration: f64) -> usize {
+    // Bound concurrent stereo f32 buffers to 1 GiB, even for 30-minute scopes.
+    let bytes = duration.clamp(1., 1800.) * SR as f64 * 8.;
+    let budget = ((1_u64 << 30) as f64 / bytes) as usize;
+    requested
+        .min(8)
+        .min(cores.saturating_sub(1))
+        .min(rows)
+        .min(budget)
+        .max(1)
+}
+
 pub(super) fn check(stop: &AtomicBool) -> Result<()> {
     if stop.load(Ordering::Relaxed) {
         Err("Analysis cancelled".into())
@@ -311,4 +375,48 @@ pub fn display(state: &Value) -> (&'static str, String) {
         }
     }
     ("Mix Analysis", text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrency_respects_cores_requests_and_buffer_budget() {
+        assert_eq!(mix_workers(4, 14, 48, 360.), 4);
+        assert_eq!(mix_workers(100, 14, 48, 360.), 8);
+        assert_eq!(mix_workers(8, 14, 48, 1800.), 1);
+        assert_eq!(mix_workers(4, 14, 2, 360.), 2);
+        assert_eq!(mix_workers(4, 4, 48, 360.), 3);
+        assert_eq!(mix_workers(4, 1, 48, 360.), 1);
+        assert_eq!(mix_workers(1, 14, 48, 360.), 1);
+    }
+
+    #[test]
+    fn concurrent_reports_match_serial_and_honor_cancellation() {
+        let snapshot = Snapshot {
+            song: serde_json::from_value(json!({"tracks":[{"id":"k","name":"Kick","regions":[]}]}))
+                .unwrap(),
+            duration: 1.,
+            cycle: Some(0.1..0.5),
+            bank: Default::default(),
+            staged: Default::default(),
+        };
+        let stop = AtomicBool::new(false);
+        let rows = [
+            json!({}),
+            json!({"cycle":true}),
+            json!({"track_ids":["missing"]}),
+            json!({"track_ids":["k"],"end_seconds":0.3}),
+        ];
+        let serial = snapshot.run_mixes(&rows, &stop, 1).unwrap();
+        assert_eq!(serial["results"][0]["duration_seconds"], 1.);
+        assert_eq!(serial["results"][2]["error"], "Unknown track missing");
+        assert_eq!(snapshot.run_mixes(&rows, &stop, 4).unwrap(), serial);
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(
+            snapshot.run_mixes(&rows, &stop, 4).unwrap_err(),
+            "Analysis cancelled"
+        );
+    }
 }

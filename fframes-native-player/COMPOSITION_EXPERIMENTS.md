@@ -161,3 +161,19 @@ Two empty-history copies of the same 3,822-region song used GPT-6.2 Sol, low rea
 | Integrated LUFS | −17.14 | −17.11 |
 
 The 47 mixer calls arrived within 21 ms. The batched run made additional mix checks and master revisions. Neither changed any region. One pair establishes no reliable mixer batching speedup. Use the 48 individual reports as a separate performance benchmark and compare every returned field before changing measurement behavior.
+
+### Parallel track analysis — 8 December 2026
+
+The release-mode Agent benchmark called `analyze_mix` directly on a disposable copy of the same six-minute, 3,822-region project. Each of 48 requests isolated one track for the full 360 seconds. No model, prompt, media import time or disk export was included in the timer. Each run used a fresh test process on the same 14-core Mac.
+
+| Worker limit | Time for 48 reports | Speedup | Peak test process memory |
+|---|---:|---:|---:|
+| 1 | 67.57 s | 1.00× | 183 MiB |
+| 4 (default) | 17.55 s | 3.85× | 558 MiB |
+| 8 | 9.50 s | 7.12× | 1,054 MiB |
+
+All three sets of 48 ordered reports matched byte for byte (100,712 bytes each). The one-worker run uses the new shared snapshot. The pre-change Agent turns above provide separate historical timings. This single trial per configuration measured analysis speed only.
+
+The mixer still processes silence, effects and limiter history. Integrated LUFS gates quiet windows, while timing within partly active windows still matters. Four workers leave more memory and CPU available for playback than eight. The worker limit applies per batch.
+
+To reproduce, set `FFRAMES_MIX_BENCH_PROJECT` to a disposable project with 2–64 tracks, `FFRAMES_MIX_ANALYSIS_WORKERS` to 1, 4 or 8, and optionally `FFRAMES_MIX_BENCH_REPORT` to a fresh output path for each run. Run `cargo test --release -p fframes_native_player --lib --no-default-features --features metal,audio benchmark_track_mix_reports -- --ignored --nocapture` on macOS. Compare the report files using `cmp`.

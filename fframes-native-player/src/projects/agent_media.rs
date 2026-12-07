@@ -104,6 +104,9 @@ impl MediaDraft {
         }
         if name == "analyze_mix" {
             drop(w);
+            if let Some(rows) = a.get("requests").and_then(Value::as_array) {
+                return snap.mix_batch(rows, stop);
+            }
             return snap.mix(a.clone(), stop);
         }
         let q: super::rhythm::Grid =
@@ -902,6 +905,22 @@ fn draft_analysis_and_atomic_roll() {
     let ids = d.call("batch_edit_regions", &batch).unwrap()["region_ids"].clone();
     assert_eq!(ids.as_array().unwrap().len(), 16);
     let a = d.call("analyze_mix", &json!({"end_seconds":2})).unwrap();
+    // Staged audio must be audible to every worker. A bad scope cannot
+    // discard other reports or change their order.
+    let scoped = json!({"track_ids":[track],"start_seconds":0.25,"end_seconds":1.5});
+    let expected = d.call("analyze_mix", &scoped).unwrap();
+    let reports = d
+        .call(
+            "analyze_mix",
+            &json!({"requests":[
+                scoped, {"track_ids":["missing"]}, {"end_seconds":2}, scoped
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(
+        reports["results"],
+        json!([expected, {"error":"Unknown track missing"}, a, expected])
+    );
     let grid = d
         .call("analyze_rhythm_grid", &json!({"region_id":ids[0]}))
         .unwrap();
@@ -1218,5 +1237,42 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
                 .all(|r| r.sample == "Digging Deep Kick 02 120bpm.wav"),
             "mask {mask}"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires FFRAMES_MIX_BENCH_PROJECT pointing to a disposable song copy"]
+fn benchmark_track_mix_reports() {
+    let root = tempfile::tempdir().unwrap();
+    let mut w = Workspace::new(root.path().join("prefs")).unwrap();
+    let path = PathBuf::from(std::env::var_os("FFRAMES_MIX_BENCH_PROJECT").unwrap());
+    let loaded = document::Loaded::open(&path).unwrap();
+    let song = loaded
+        .doc
+        .translate(&loaded.doc.arrangement, false)
+        .unwrap();
+    let duration = loaded.doc.duration_seconds;
+    w.open(loaded).unwrap();
+    w.begin_generation();
+    let rows: Vec<_> = song
+        .tracks
+        .iter()
+        .map(|t| json!({"track_ids":[t.id]}))
+        .collect();
+    let mut draft = crate::agent::Draft::new(song, duration, true);
+    draft.media =
+        Some(MediaDraft::new(std::sync::Arc::new(std::sync::Mutex::new(w)), vec![]).unwrap());
+    let args = json!({"requests":rows});
+    let start = std::time::Instant::now();
+    let result = draft.call("analyze_mix", &args).unwrap();
+    eprintln!("{} tracks in {:?}", rows.len(), start.elapsed());
+    assert_eq!(result["results"].as_array().unwrap().len(), rows.len());
+    for (report, row) in result["results"].as_array().unwrap().iter().zip(&rows) {
+        assert_eq!(report["scope"]["track_ids"], row["track_ids"]);
+        assert_eq!(report["duration_seconds"], duration);
+    }
+    if let Some(file) = std::env::var_os("FFRAMES_MIX_BENCH_REPORT") {
+        fs::write(file, serde_json::to_vec(&result).unwrap()).unwrap();
     }
 }

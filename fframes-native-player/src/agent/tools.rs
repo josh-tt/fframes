@@ -305,6 +305,12 @@ impl Draft {
                 }
                 return Ok(json!({"results":results}));
             }
+            if name == "analyze_mix"
+                && rows.len() > 1
+                && let Some(media) = &self.media
+            {
+                return media.measure(&self.song, self.duration, self.cycle.clone(), name, a, stop);
+            }
             let mut results = Vec::with_capacity(rows.len());
             for q in rows {
                 if stop.load(std::sync::atomic::Ordering::Relaxed) {
