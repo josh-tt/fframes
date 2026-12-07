@@ -248,6 +248,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `audition-library-match ID MODE [--result INDEX]` | Play reference, candidate, together, or stop. Result indices start at zero. |
 | `search-library [--track ID] [--scope ID/SUBFOLDER] [--query TEXT] [--offset N] [--limit N]` | Search eligible files by text and combined measurement or tag filters. Returns metadata coverage within the eligible scope. Explicit scopes apply only to this call. |
 | `import-library-sample LIBRARY PATH [--track ID] [--scope ID/SUBFOLDER]` | Revalidate scope and indexed relative path, copy into Project Media or reuse the project asset. |
+| `set-sample-editor-view ENABLED [--asset ID] [--editor]` | Show or hide the full waveform for the Arrange selection. Choose either a project asset or the current Sample Editor input to override the selection. |
 | `set-media-tab TAB` | Open libraries, project or editor. Switching tabs preserves the editor source and the browsing location. |
 | `set-library-viewport [--scroll PX] [--search-focus BOOL]` | Scroll the Libraries tab or focus its search field. Read back through get-project.media_pane. |
 | `set-library-browser BOOL [--track ID] [--query TEXT]` | Open or close Libraries, choose a pool target, and search beneath the current location. Browsing and search are independent of pool assignments. |
