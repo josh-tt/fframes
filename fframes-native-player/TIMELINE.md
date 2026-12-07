@@ -287,6 +287,10 @@ The native transport groups **Regions**, **Tracks** and **Lanes** as icon tabs o
 
 **Agent** opens the chat sidebar to the right of the picture. The arrangement retains its full width. Agent is independent of Media and Inspector. It starts closed and does not change the project or undo history. Use `set-agent-pane true|false` and read `get-session-state.agent_pane_open`.
 
+Expand **Worked for…** in Agent to inspect earlier searches, metadata checks and edits. Expand a group for ten results at a time, click a sample for its current audition options, or follow a placed region to its current location. **View JSON** shows the saved fields. The command `get-agent-activity` and the Plan and Edit tool `get_agent_activity` read the same evidence on demand. Search rank is the original result order. It doesn’t establish a preference or listening check.
+
+New turns store bounded, sanitized details beside the transcript in `AgentActivity/` (2 MiB per turn, 25 MiB per project, oldest details expire first). Copying the project directory includes sample names, relative library paths and tags. Earlier conversations and missing records retain the basic tool list. Active turns show live tool names until the worker finishes writing the details.
+
 In **Strings**, click a string or its base to select its track with the same Cycle rules as the track header. A dot below the active track follows arrangement selection, including while paused. Clicking a string in packed Lanes opens Regions to reveal the actual track. The existing `select-track-regions TRACK` command follows the same rule; `get-session-state.active_track_id` identifies the highlighted string.
 
 In Strings, **⌘-click** toggles track solo and **Option-click** toggles track mute on macOS. On Windows and Linux use **Ctrl-click** and **Alt-click**. These use the track header controls, keep the active track and region selection, and support undo. Live clients can use `set-track-state --track-id ID --solo BOOL` or `--muted BOOL`.

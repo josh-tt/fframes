@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub struct Draft {
+    pub(super) record: super::activity::Record,
     pub(super) citation_turn: usize,
     pub citations: std::collections::BTreeMap<String, super::Citation>,
     pub(crate) media: Option<crate::projects::agent_media::MediaDraft>,
@@ -35,6 +36,7 @@ pub struct Draft {
 impl Draft {
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
         Self {
+            record: Default::default(),
             citation_turn: 1,
             citations: Default::default(),
             media: None,
@@ -133,6 +135,7 @@ impl Draft {
             json!(["track_id"]),
         ));
         v.push(tool("list_lanes","Read packed display lanes and clips. Filter by one-based lane, point at, or half-open start/end in seconds.",json!({"lane":{"type":"integer","minimum":1},"at":{"type":"number","minimum":0},"start":{"type":"number","minimum":0},"end":{"type":"number","minimum":0}}),json!([])));
+        v.push(tool("get_agent_activity","Recall prior tool evidence, not intent. Latest matching turn by default. Use group or details for rows, offset for next 10.",json!({"turn_id":string,"tool":string,"category":{"enum":["search","inspection","import","placement","read","other"]},"sample":string,"group":{"type":"integer","minimum":0},"details":{"type":"boolean"},"offset":{"type":"integer","minimum":0}}),json!([])));
         v.push(tool("list_agent_turn_regions","Read exact changed region IDs and groups from a completed turn, including deleted IDs. Defaults to the most recent completed edit with changed regions.",json!({"turn_id":string}),json!([])));
         v.extend(super::library_tools::schemas(read_only));
         v.extend(super::job_tools::schemas(read_only));

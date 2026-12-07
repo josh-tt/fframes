@@ -277,6 +277,11 @@ async function main() {
     console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Read the project."}}));
     return;
   }
+  // Evidence is opt-in per tool call, never appended to the conversation.
+  assert(input.conversation.every(t=>!("activity" in t) && !("recorded" in t)));
+  const evidence=await observed("get_agent_activity",{tool:"get_library_sample_metadata",details:true});
+  assert(evidence.rows.some(r=>!r.failed && r.result.citation && r.available));
+  assert(evidence.rows.some(r=>r.failed && r.result.error));
   const read = async () => {
     const r = await call("list_regions", {regions:args.regions});
     assert(!r.isError, r.content[0].text);

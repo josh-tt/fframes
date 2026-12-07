@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from "react";
+import {ActivityPage} from "./activity";
 import {copyChatText} from "./clipboard";
 import {CitationContext, CitationText, plainCitationText} from "./media-citation";
 import { createRoot } from "react-dom/client";
@@ -498,7 +499,7 @@ function App() {
                         : `Activity · ${t.activity.length}`}
                     >
                       {!t.activity.length && <div>No tool calls yet.</div>}
-                      {t.activity.map((v, i) => (
+                      {t.recorded && t.status!=="running" && t.activity.length>0 ? <ActivityPage turn={t}/> : t.activity.map((v, i) => (
                         <div key={i}>{v}</div>
                       ))}
                     </TraceSection>

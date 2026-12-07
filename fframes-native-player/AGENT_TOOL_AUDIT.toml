@@ -31,6 +31,13 @@ note = "Search draft placements by sample name. Chat renders live results on dem
 both = { tool = "search_regions_by_sample_name", args = { query = "kick" } }
 
 [[command]]
+name = "get-agent-activity"
+domain = "agent"
+disposition = "Available"
+note = "Bounded, read-only tool evidence for earlier turns in this project. No transcript or queue access."
+both = { tool = "get_agent_activity", args = { category = "search", offset = 0 } }
+
+[[command]]
 name = "list-agent-turn-regions"
 domain = "agent"
 disposition = "Available"

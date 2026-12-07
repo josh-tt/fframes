@@ -32,6 +32,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Keep full history and queue management with the user. |
+| `get-agent-activity` | `get_agent_activity` | `get_agent_activity` | Available | Bounded, read-only tool evidence for earlier turns in this project. No transcript or queue access. |
 | `list-agent-turn-regions` | `list_agent_turn_regions` | `list_agent_turn_regions` | Available | Reads the same completed-edit rows as the sidebar, with live availability, change groups and stable region IDs. |
 | `agent-media-citation` | — | — | Keep out | The host resolves issued citation tokens. Keep reveal and audition gestures in the citation UI. |
 | `set-agent-composer` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |

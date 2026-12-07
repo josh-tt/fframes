@@ -2770,8 +2770,20 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(w) = self.config.studio.workspace.clone() {
             let result = (|| {
                 let mut ws = w.lock().unwrap();
+                let redo = matches!(direction, Direction::Redo);
+                let turn = if redo {
+                    ws.agent_redo()
+                } else {
+                    ws.agent_undo()
+                }
+                .map(str::to_owned);
                 let mixer = ws.mixer_replay(matches!(direction, Direction::Redo));
-                let swapped = ws.replay(matches!(direction, Direction::Redo))?;
+                let swapped = ws.replay(redo)?;
+                if let Some(id) = turn {
+                    drop(ws);
+                    self.replay_agent_activity(&id, redo);
+                    ws = w.lock().unwrap();
+                }
                 if mixer {
                     let doc = &ws.song()?.doc;
                     self.config.studio.arrangement = doc.translate(&doc.arrangement, false)?;

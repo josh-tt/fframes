@@ -90,6 +90,25 @@ pub enum SessionCommand {
         #[serde(default)]
         offset: usize,
     },
+    /// Read a page of recorded Agent tool groups or call details.
+    GetAgentActivity {
+        #[arg(long)]
+        turn_id: Option<String>,
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(long)]
+        category: Option<String>,
+        #[arg(long)]
+        sample: Option<String>,
+        #[arg(long)]
+        group: Option<usize>,
+        #[arg(long, default_value_t = 0)]
+        #[serde(default)]
+        offset: usize,
+        #[arg(long)]
+        #[serde(default)]
+        details: bool,
+    },
     /// List regions affected by a completed Agent turn, with their current locations.
     ListAgentTurnRegions {
         turn: String,

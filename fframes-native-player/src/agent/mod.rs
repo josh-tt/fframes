@@ -1,4 +1,5 @@
 //! Per-project conversation. Only the window thread can commit an agent draft.
+mod activity;
 mod arrangement;
 mod citations;
 mod job_tools;
@@ -112,6 +113,10 @@ pub struct Turn {
     pub plan_base: Option<String>,
     pub answer: String,
     pub activity: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recorded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed: Option<bool>,
     pub affected: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub region_changes: BTreeMap<String, String>,
@@ -285,6 +290,8 @@ impl Chat {
             status: "queued".into(),
             answer: String::new(),
             activity: vec![],
+            recorded: false,
+            committed: None,
             affected: Default::default(),
         });
         if let Err(e) = self.save() {
@@ -395,11 +402,18 @@ impl Chat {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|d| d.as_millis() as u64);
+        let activity_dir = self.path.with_file_name("AgentActivity");
+        let turn_id = run.id.clone();
+        self.history.turns[i].recorded = true;
         self.history.turns[i].status = "running".into();
         self.save()?;
         self.run = Some(run);
         std::thread::spawn(move || {
-            let result = provider::run(&p, &m, input, draft, cancel, tx.clone());
+            let result = provider::run(&p, &m, input, draft.clone(), cancel, tx.clone());
+            let record = std::mem::take(&mut draft.lock().unwrap().record);
+            if let Err(e) = record.save(&activity_dir, &turn_id) {
+                eprintln!("Agent activity unavailable: {e}");
+            }
             let _ = tx.send(Event::Done(result));
         });
         Ok(())

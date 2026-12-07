@@ -446,6 +446,9 @@ impl Workspace {
         self.reload = true;
         Ok(())
     }
+    pub(crate) fn agent_redo(&self) -> Option<&str> {
+        self.redo.last()?.agent_turn.as_deref()
+    }
     pub(crate) fn agent_undo(&self) -> Option<&str> {
         self.undo.last()?.agent_turn.as_deref()
     }

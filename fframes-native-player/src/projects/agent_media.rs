@@ -128,6 +128,7 @@ impl MediaDraft {
                 | GetVisibleArrangement
                 | GetTrackStringInfo { .. }
                 | ListLanes { .. }
+                | GetAgentActivity { .. }
                 | ListAgentTurnRegions { .. }
         ) {
             return Err("Not a supported Agent window read".into());

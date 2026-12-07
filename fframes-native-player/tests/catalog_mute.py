@@ -139,6 +139,8 @@ def run(exe, root):
         assert states()==before and project.read_bytes()==baseline
         (root/"finish").touch()
         edit = until(completed)
+        log = call("get-agent-activity","--turn-id",edit["id"],"--tool","set_region_property","--details")
+        assert log["outcome"]=="committed" and log["rows"][0]["args"]==mute["edit"]["args"]
         assert edit["affected"]==["hit"] and call("get-agent-chat")["undo"]==edit["id"]
         assert states()=={"hit":True,"untouched":False}
         saved=json.loads(project.read_bytes())["arrangement"]["tracks"][0]["regions"]
@@ -153,6 +155,7 @@ def run(exe, root):
             return info["session_id"]
         session_id = until(restored_session)
         call("select-regions","hit","untouched")
+        assert call("get-agent-activity","--turn-id",edit["id"])["outcome"]=="undone"
         assert states()==before and call("get-agent-chat")["undo"] is None
         history=call("get-session-state")
         assert not history["can_undo"] and history["can_redo"]
@@ -296,6 +299,8 @@ def run(exe, root):
             return t["status"]=="failed"
         until(failed)
         assert any("No alternative" in a for a in call("get-agent-chat")["history"]["turns"][-1]["activity"])
+        failure=call("get-agent-activity","--details")
+        assert failure["outcome"]=="discarded" and any(row["failed"] for row in failure["rows"])
         assert doc()==before_failure
         print("Ranked follow-up used the exact second cited source. A track exclusion and repeated-hit Roll shared one undo. Redo restored identical IDs and PCM.")
 

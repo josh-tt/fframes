@@ -95,6 +95,14 @@ impl Draft {
                         start: a["start"].as_f64(),
                         end: a["end"].as_f64(),
                     },
+                    "get_agent_activity" => {
+                        let mut params = a.clone();
+                        params
+                            .as_object_mut()
+                            .ok_or("Expected activity filters")?
+                            .insert("command".into(), json!("get_agent_activity"));
+                        serde_json::from_value(params).map_err(|e| e.to_string())?
+                    }
                     "list_agent_turn_regions" => SessionCommand::ListAgentTurnRegions {
                         turn: a["turn_id"]
                             .as_str()

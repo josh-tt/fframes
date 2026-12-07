@@ -501,3 +501,43 @@ test("each Show in Sample Editor button opens its own retained render without au
   expect(await page.evaluate(()=>window.calls.filter(x=>x.command!=="get_agent_chat"))).toEqual([
     {command:"show_audio_processing_result",id:"a"},{command:"show_audio_processing_result",id:"b"}]);
 });
+
+test("recorded activity is lazy, paginated, and preserves sample and region identity",async({page})=>{
+  await page.setViewportSize({width:300,height:720});
+  await page.addInitScript(()=>{
+    window.calls=[];
+    window.ipc={postMessage(raw){
+      const c=JSON.parse(raw);window.calls.push(c);
+      if(c.command==="get_agent_chat") window.agentState({history:{turns:[{
+        id:"activity",text:"loops",provider:"codex",status:"complete",answer:"Done.",
+        recorded:true,committed:true,activity:["get_library_sample_metadata"],elapsed_ms:9000,
+        refs:{tracks:{},selected:[]},affected:[]
+      }]}});
+      if(c.command==="get_agent_activity"){
+        const data=c.group===null?{total:1,groups:[{tool:"get_library_sample_metadata",group:0,items:161}],rows:[]}:
+          {total:161,groups:[],rows:c.offset?[{tool:"place_sample_regions",region_id:"exact",region_available:true,track_name:"Bass",start:4,unit:"s",args:{},result:"exact"}]:[
+            {tool:"get_library_sample_metadata",token:"act0_0",reference:{label:"Loop 07.wav"},args:{},result:{audio_file_properties:{duration_seconds:8}},ms:3}
+          ]};
+        queueMicrotask(()=>window.dispatchEvent(new CustomEvent("agent-activity",{detail:[[c.turn_id,c.group,c.offset],data]})));
+      }
+      if(c.command==="agent_media_citation" && c.action==="details")
+        queueMicrotask(()=>window.dispatchEvent(new CustomEvent("citation-detail",{detail:[[c.turn,c.token],{can_audition:true,library_available:true}]})));
+    }};
+  });
+  await page.goto(pathToFileURL(resolve("bundle.html")).href);
+  const worked=page.getByRole("button",{name:"Worked for 9s"});
+  await expect(worked).toBeVisible();
+  expect(await page.evaluate(()=>window.calls.some(c=>c.command==="get_agent_activity"))).toBeFalsy();
+  await worked.click();
+  await page.getByText("Inspected sample metadata · 161").click();
+  await page.getByText("View JSON · 3 ms").click();
+  await expect(page.locator("pre")).toContainText("duration_seconds");
+  await page.getByText("Loop 07.wav").click();
+  await page.getByRole("button",{name:"Audition sample"}).click();
+  await page.keyboard.press("Escape");
+  await page.getByText("Next 10").click();
+  await page.getByText("Bass · 4 s").click();
+  const calls=await page.evaluate(()=>window.calls);
+  expect(calls).toContainEqual({command:"agent_media_citation",turn:"activity",token:"act0_0",action:"audition"});
+  expect(calls).toContainEqual({command:"reveal_region",id:"exact",locate:true});
+});

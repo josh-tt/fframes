@@ -42,6 +42,21 @@ impl App<'_, '_> {
             }
         }
     }
+    pub(super) fn replay_agent_activity(&mut self, id: &str, redo: bool) {
+        if self.init_chat().is_ok()
+            && let Some(chat) = self.agent.chat.as_mut()
+            && let Some(t) = chat
+                .history
+                .turns
+                .iter_mut()
+                .find(|t| t.id == id && t.recorded)
+        {
+            t.committed = Some(redo);
+            if let Err(e) = chat.save() {
+                self.agent.error = Some(e)
+            }
+        }
+    }
     fn init_chat(&mut self) -> Result<(), String> {
         if self.agent.chat.is_none() {
             let mut w = self
@@ -123,6 +138,40 @@ impl App<'_, '_> {
         );
         let chat = self.agent.chat.as_mut().unwrap();
         match cmd {
+            GetAgentActivity { .. } => {
+                let mut page = chat.activity(&cmd)?;
+                let w = studio
+                    .workspace
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .lock()
+                    .unwrap();
+                for row in page["rows"].as_array_mut().into_iter().flatten() {
+                    if let Ok(c) =
+                        serde_json::from_value::<crate::agent::Citation>(row["reference"].clone())
+                    {
+                        row["available"] = json!(if let Some(id) = c.asset_id {
+                            let song = w.song()?;
+                            song.doc
+                                .assets
+                                .iter()
+                                .any(|a| a.id == id && song.media.get(&a.name).is_some())
+                        } else {
+                            c.source.is_some_and(|s| w.catalog.indexed_path(&s).is_ok())
+                        });
+                    }
+                    if let Some(id) = row["region_id"].as_str() {
+                        let track = studio
+                            .arrangement
+                            .tracks
+                            .iter()
+                            .find(|t| t.regions.iter().any(|r| r.id == id));
+                        row["region_available"] = json!(track.is_some());
+                        row["track_name"] = json!(track.map(|t| &t.name));
+                    }
+                }
+                return Ok(page);
+            }
             AgentMediaCitation {
                 turn,
                 token,
@@ -132,10 +181,14 @@ impl App<'_, '_> {
                     .history
                     .turns
                     .iter()
-                    .find(|t| t.id == turn && t.status == "complete")
-                    .and_then(|t| t.citations.get(&token))
-                    .ok_or("Unknown citation in this turn")?
-                    .clone();
+                    .find(|t| t.id == turn)
+                    .and_then(|t| {
+                        t.citations
+                            .get(&token)
+                            .cloned()
+                            .or_else(|| chat.activity_citation(&turn, &token))
+                    })
+                    .ok_or("Unknown citation in this turn")?;
                 let (details, key) = studio
                     .workspace
                     .as_ref()
@@ -465,6 +518,7 @@ impl App<'_, '_> {
                             .lock()
                             .unwrap()
                             .mark_agent_edit(run.id.clone());
+                        chat.history.turns[i].committed = Some(true);
                         let groups = draft.region_change_groups();
                         chat.history.turns[i].affected = groups.keys().cloned().collect();
                         chat.history.turns[i].region_changes = groups;
@@ -681,6 +735,21 @@ impl App<'_, '_> {
                         #[cfg(any(target_os = "macos", windows))]
                         if let Some(web) = &self.agent.web {
                             let _=web.evaluate_script(&format!("window.dispatchEvent(new CustomEvent('region-search',{{detail:[{key},{result}]}}))"));
+                        }
+                        continue;
+                    }
+                    if let SessionCommand::GetAgentActivity {
+                        ref turn_id,
+                        group,
+                        offset,
+                        ..
+                    } = c
+                    {
+                        let key = json!([turn_id, group, offset]);
+                        let result = self.agent_command(c).unwrap_or_else(|e| json!({"error":e}));
+                        #[cfg(any(target_os = "macos", windows))]
+                        if let Some(web) = &self.agent.web {
+                            let _=web.evaluate_script(&format!("window.dispatchEvent(new CustomEvent('agent-activity',{{detail:[{key},{result}]}}))"));
                         }
                         continue;
                     }

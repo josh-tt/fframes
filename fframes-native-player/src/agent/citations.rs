@@ -50,6 +50,19 @@ impl Draft {
             row["citation"] = json!(format!("{{{{ref:{token}}}}}"));
         }
         match tool {
+            "get_agent_activity" => {
+                for row in result["value"]["rows"].as_array_mut().into_iter().flatten() {
+                    let Some(fields) = row.as_object_mut() else {
+                        continue;
+                    };
+                    fields.remove("token");
+                    let referenced = fields.remove("reference").is_some();
+                    if referenced {
+                        issue(self, &mut row["result"], false);
+                    }
+                    super::activity::compact_for_agent(row);
+                }
+            }
             "get_project_asset_analysis"
             | "get_project_asset_metadata"
             | "get_library_sample_metadata"

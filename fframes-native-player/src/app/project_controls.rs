@@ -368,6 +368,7 @@ impl App<'_, '_> {
                 cmd,
                 GetAgentChat
                     | SearchRegionsBySampleName { .. }
+                    | GetAgentActivity { .. }
                     | ListAgentTurnRegions { .. }
                     | SearchAgentLibraryFolders { .. }
                     | GetProject

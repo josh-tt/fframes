@@ -11,6 +11,7 @@ impl App<'_, '_> {
             command,
             GetAgentChat
                 | SearchRegionsBySampleName { .. }
+                | GetAgentActivity { .. }
                 | ListAgentTurnRegions { .. }
                 | AgentMediaCitation { .. }
                 | SearchAgentLibraryFolders { .. }
@@ -127,6 +128,7 @@ impl App<'_, '_> {
         match command {
             GetAgentChat
             | SearchRegionsBySampleName { .. }
+            | GetAgentActivity { .. }
             | ListAgentTurnRegions { .. }
             | AgentMediaCitation { .. }
             | SearchAgentLibraryFolders { .. }

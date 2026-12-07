@@ -83,17 +83,24 @@ fn serve(
             Some("tools/call") => {
                 let n = m["params"]["name"].as_str().unwrap_or("");
                 let mut draft = draft.lock().unwrap();
+                let started = std::time::Instant::now();
                 let r = draft.call(n, &m["params"]["arguments"]).map(|mut v| {
                     draft.cite_result(n, &mut v);
                     v
                 });
+                draft.record.push(
+                    n,
+                    &m["params"]["arguments"],
+                    &r,
+                    started.elapsed().as_millis() as u64,
+                );
                 let error = r.is_err();
                 let text = match r {
                     Ok(v) => v.to_string(),
                     Err(e) => e,
                 };
                 let _ = tx.send(Event::Activity(if error {
-                    format!("{n} · failed · {text}")
+                    format!("{n} · failed · {}", super::activity::failure(&text))
                 } else {
                     n.to_owned()
                 }));
