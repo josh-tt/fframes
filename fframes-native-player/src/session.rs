@@ -60,6 +60,13 @@ pub enum RegionSelectionMode {
     AddRange,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackDirection {
+    Up,
+    Down,
+}
+
 /// Source drawn in the Arrange overview, independent of the main preview.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -617,6 +624,15 @@ pub enum SessionCommand {
         #[arg(long)]
         start_seconds: Option<f64>,
     },
+    /// Select track headers by ID without changing the region selection.
+    SelectTracks {
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
+    /// Move the selected tracks one row together, preserving gaps.
+    MoveSelectedTracks {
+        direction: TrackDirection,
+    },
     /// Move an audio track by stable ID to its final one-based position.
     MoveTrack {
         id: String,
@@ -895,6 +911,10 @@ pub enum SessionCommand {
         #[arg(long, conflicts_with = "track_id", value_delimiter = ',')]
         #[serde(default)]
         track_ids: Vec<String>,
+        /// Target the selected Arrange headers together.
+        #[arg(long,conflicts_with_all=["track_id","track_ids"])]
+        #[serde(default)]
+        selected: bool,
         #[command(flatten)]
         patch: TrackPatch,
     },

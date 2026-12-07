@@ -109,6 +109,7 @@ impl Draft {
                     let mut summary = json!({});
                     for key in [
                         "active_track_id",
+                        "selected_track_ids",
                         "selected_region_ids",
                         "playing",
                         "playhead_seconds",

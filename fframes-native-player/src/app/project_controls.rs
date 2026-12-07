@@ -342,8 +342,8 @@ impl App<'_, '_> {
         s.workspace = w;
         // A structural edit can request new copies to be selected after the old view resumes.
         if let Some((track, regions)) = requested {
-            if let Some(id) = track {
-                let _ = self.select_track_by_id_with_regions(&id);
+            if let Some(ids) = track {
+                let _ = self.select_tracks(&ids);
             }
             if let Some(ids) = regions {
                 self.config.studio.set_region_selection(ids);

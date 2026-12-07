@@ -12,7 +12,7 @@ pub struct Draft {
     clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub selected: BTreeSet<String>,
     pub cycle: Option<std::ops::Range<f64>>,
-    pub selected_track: Option<String>,
+    pub selected_tracks: Option<Vec<String>>,
     pub(super) snap: fframes::SnapDivision,
     pub(super) playhead_seconds: Option<f64>,
     pub(super) cycle_enabled: bool,
@@ -43,7 +43,7 @@ impl Draft {
             clipboard: None,
             selected: Default::default(),
             cycle: None,
-            selected_track: None,
+            selected_tracks: None,
             snap: Default::default(),
             playhead_seconds: None,
             cycle_enabled: false,
@@ -711,6 +711,7 @@ impl Draft {
             && !self.structural_edit
             && !self.mixer_changed
             && !self.metadata_changed
+            && self.selected_tracks.is_none()
             && !self.selection_changed
         {
             return Ok(vec![]);

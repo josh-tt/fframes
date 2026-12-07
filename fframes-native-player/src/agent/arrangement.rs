@@ -26,6 +26,18 @@ pub(super) fn schemas() -> Vec<Value> {
             json!(["db"]),
         ),
         tool(
+            "select_tracks",
+            "Select Arrange track headers by ID, first active. Preserve the region selection.",
+            json!({"track_ids":{"type":"array","items":id,"minItems":1,"uniqueItems":true}}),
+            json!(["track_ids"]),
+        ),
+        tool(
+            "move_tracks",
+            "Move the specified unlocked tracks up or down one row together, preserving order and gaps. Read selected_track_ids with get_session_state.",
+            json!({"track_ids":{"type":"array","items":id,"minItems":1,"uniqueItems":true},"direction":{"enum":["up","down"]}}),
+            json!(["track_ids", "direction"]),
+        ),
+        tool(
             "set_track_state",
             "Set mute, solo or lock together on one track_id or a list of track_ids. Omitted flags are unchanged.",
             json!({"track_id":id,"track_ids":{"type":"array","items":id,"uniqueItems":true,"minItems":1},"muted":flag,"solo":flag,"locked":flag}),
@@ -166,6 +178,22 @@ impl Draft {
                 }
                 json!({"master_gain_db":db,"changed":changed})
             }
+            "select_tracks" | "move_tracks" => {
+                let tracks: Vec<String> = serde_json::from_value(a["track_ids"].clone())
+                    .map_err(|_| "Expected track_ids")?;
+                let group: BTreeSet<_> = tracks.iter().cloned().collect();
+                if name == "select_tracks" {
+                    ArrangementEdit::validate_tracks(&self.song, &group)?;
+                    self.selected_tracks = Some(tracks.clone());
+                    json!({"selected_track_ids":tracks,"active_track_id":tracks[0]})
+                } else {
+                    let direction = serde_json::from_value(a["direction"].clone())
+                        .map_err(|_| "Expected up or down")?;
+                    ArrangementEdit::shift_tracks(&mut self.song, &group, direction)?;
+                    self.structural_edit = true;
+                    json!({"track_ids":tracks,"direction":direction,"changed":true})
+                }
+            }
             "set_track_state" => {
                 let targets: BTreeSet<String> = match (a.get("track_id"), a.get("track_ids")) {
                     (Some(_), None) => [text("track_id")?.to_owned()].into(),
@@ -252,7 +280,7 @@ impl Draft {
                     })
                     .map(|r| r.id.clone())
                     .collect();
-                self.selected_track = Some(id.into());
+                self.selected_tracks = Some(vec![id.into()]);
                 self.selection_changed = true;
                 json!({"track_id":id,"selected_region_ids":self.selected})
             }

@@ -28,6 +28,66 @@ struct SavedPlacement {
 }
 
 impl ArrangementEdit {
+    pub fn validate_tracks(song: &SampleArrangement, ids: &BTreeSet<String>) -> Result<(), String> {
+        if ids.is_empty() {
+            return Err("Select at least one track".into());
+        }
+        if song.tracks.iter().filter(|t| ids.contains(&t.id)).count() != ids.len() {
+            return Err("Unknown track ID".into());
+        }
+        Ok(())
+    }
+
+    pub fn can_shift(
+        song: &SampleArrangement,
+        selected: impl Fn(&str) -> bool,
+        direction: crate::session::TrackDirection,
+    ) -> Result<(), String> {
+        if song
+            .tracks
+            .iter()
+            .any(|t| selected(&t.id) && t.state.locked)
+        {
+            return Err("Unlock selected tracks before moving them".into());
+        }
+        let edge = match direction {
+            crate::session::TrackDirection::Up => song.tracks.first(),
+            crate::session::TrackDirection::Down => song.tracks.last(),
+        };
+        if edge.is_some_and(|t| selected(&t.id)) {
+            return Err("Selected tracks are already at the edge".into());
+        }
+        Ok(())
+    }
+
+    pub fn shift_tracks(
+        song: &mut SampleArrangement,
+        ids: &BTreeSet<String>,
+        direction: crate::session::TrackDirection,
+    ) -> Result<(), String> {
+        Self::validate_tracks(song, ids)?;
+        Self::can_shift(song, |id| ids.contains(id), direction)?;
+        // Visit the leading edge first so contiguous runs move exactly once.
+        let tracks = &mut song.tracks;
+        match direction {
+            crate::session::TrackDirection::Up => {
+                for i in 1..tracks.len() {
+                    if ids.contains(&tracks[i].id) {
+                        tracks.swap(i, i - 1);
+                    }
+                }
+            }
+            crate::session::TrackDirection::Down => {
+                for i in (0..tracks.len() - 1).rev() {
+                    if ids.contains(&tracks[i].id) {
+                        tracks.swap(i, i + 1);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Move the entire track to its final one-based position, keeping every track ID stable.
     pub fn move_track(
         song: &mut SampleArrangement,

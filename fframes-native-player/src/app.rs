@@ -1414,6 +1414,10 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn select_track(&mut self, row: usize) {
         self.config.studio.select_track(row);
+        self.reveal_track_row(row);
+    }
+
+    fn reveal_track_row(&mut self, row: usize) {
         if let Some(layout) = self
             .presenter
             .as_ref()
@@ -2062,6 +2066,8 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Snap
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
+                    | Control::SelectedTrackFlag(_)
+                    | Control::MoveSelectedTracks(_)
                     | Control::SelectAllRegions
                     | Control::SelectRegionsInCycle
                     | Control::CopySelectedRegions
@@ -2276,6 +2282,18 @@ impl<'s, 'media> App<'s, 'media> {
                     self.needs_redraw = true;
                 }
             }
+            Some(Control::SelectedTrackFlag(button)) => {
+                let s = &self.config.studio;
+                self.region_save_error = self
+                    .set_track_states(
+                        &s.selected_track_ids(),
+                        button.patch(!s.all_flagged(button)),
+                    )
+                    .err();
+            }
+            Some(Control::MoveSelectedTracks(direction)) => {
+                self.region_save_error = self.move_selected_tracks(direction).err();
+            }
             Some(Control::MoveTrack) | Some(Control::MixerField("track_position")) => {
                 if let Some(t) = self.config.studio.active_arrangement_track()
                     && !t.state.locked
@@ -2392,14 +2410,9 @@ impl<'s, 'media> App<'s, 'media> {
                 self.set_drag(Some(control));
             }
             Some(Control::TrackButton(index, button)) => {
-                use crate::controls::TrackButton::*;
                 let track = &self.config.studio.arrangement.tracks[index];
                 let id = track.id.clone();
-                let enabled = !match button {
-                    Mute => track.state.muted,
-                    Solo => track.state.solo,
-                    Lock => track.state.locked,
-                };
+                let enabled = !button.enabled(track.state);
                 if matches!(hit, Some(Control::TrackString(_))) {
                     let _ = self.set_track_state(&id, button.patch(enabled));
                 } else {
@@ -2426,7 +2439,26 @@ impl<'s, 'media> App<'s, 'media> {
                     let _ = self.select_track_by_id_with_regions(&id);
                 }
             }
-            Some(Control::TrackHeader(row)) => self.select_track_header(row),
+            Some(Control::TrackHeader(row)) => {
+                let add = if cfg!(target_os = "macos") {
+                    self.modifiers.super_key()
+                } else {
+                    self.modifiers.control_key()
+                };
+                let range = self.modifiers.shift_key();
+                if (range || add)
+                    && matches!(
+                        self.config.studio.view_mode(),
+                        crate::studio::TimelineViewMode::Regions
+                            | crate::studio::TimelineViewMode::Tracks
+                    )
+                {
+                    self.config.studio.extend_headers(row, range, add);
+                    self.needs_redraw = true;
+                } else {
+                    self.select_track_header(row);
+                }
+            }
             Some(Control::FollowPlayhead) => {
                 self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
             }
@@ -2442,7 +2474,7 @@ impl<'s, 'media> App<'s, 'media> {
             {
                 self.config.studio.state.selected_track_height_expanded =
                     !self.config.studio.state.selected_track_height_expanded;
-                self.select_track(self.config.studio.selected_row().unwrap());
+                self.reveal_track_row(self.config.studio.selected_row().unwrap());
             }
             Some(Control::ToggleSelectedTrackHeight) => {}
             Some(Control::History(direction)) => self.apply_history(direction),
@@ -2837,7 +2869,37 @@ impl<'s, 'media> App<'s, 'media> {
             s.gain_db
         })
     }
+    fn select_tracks(&mut self, ids: &[String]) -> Result<(), String> {
+        self.config.studio.set_headers(ids)?;
+        if self.config.studio.selected_row().is_none() {
+            self.config
+                .studio
+                .select_lane_view(crate::studio::TimelineViewMode::Regions);
+            self.refresh_lane_view();
+        }
+        if let Some(row) = self.config.studio.selected_row() {
+            self.reveal_track_row(row);
+        }
+        Ok(())
+    }
+
+    fn move_selected_tracks(
+        &mut self,
+        direction: crate::session::TrackDirection,
+    ) -> Result<bool, String> {
+        let ids = self.config.studio.selected_track_ids();
+        self.reorder_tracks(|song| {
+            ArrangementEdit::shift_tracks(song, &ids, direction)?;
+            Ok(true)
+        })
+    }
     fn move_track(&mut self, id: &str, position: usize) -> Result<bool, String> {
+        self.reorder_tracks(|song| ArrangementEdit::move_track(song, id, position))
+    }
+    fn reorder_tracks(
+        &mut self,
+        mutate: impl FnOnce(&mut fframes::SampleArrangement) -> Result<bool, String>,
+    ) -> Result<bool, String> {
         let studio = &self.config.studio;
         let mut w = studio
             .workspace
@@ -2849,7 +2911,7 @@ impl<'s, 'media> App<'s, 'media> {
             return Err("Project is reloading".into());
         }
         let mut next = studio.arrangement.clone();
-        if !ArrangementEdit::move_track(&mut next, id, position)? {
+        if !mutate(&mut next)? {
             return Ok(false);
         }
         let duration = w.song()?.doc.duration_seconds;

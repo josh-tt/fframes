@@ -388,6 +388,14 @@ Use `set-plugin-interpolation feedback smooth --asset ID` to start a draft or ch
 
 **File → Import Audio…** and dropping a supported audio file into a project copy the original into Project Media. **File → Import Audio as WAV…** decodes it to 32-bit float WAV, retaining the decoded sample rate and mono or stereo channels. The corresponding session command is `import-audio PATH [--as-wav]`. Use **… → Place on Selected Track at Playhead** to add a region.
 
+### Select and move tracks
+
+In Regions or Tracks, click a header to select that track and its regions within the current Cycle, or all its regions when Cycle is off. Shift-click selects a range from the anchor. Cmd-click on macOS or Ctrl-click on Windows/Linux toggles individual headers. Cmd-Shift-click or Ctrl-Shift-click adds a range. These modified clicks leave region selection alone and include empty tracks.
+
+**Mute Selected Tracks**, **Solo Selected Tracks** and **Lock Selected Tracks** turn the flag on for the group, or off when all are on. The individual header buttons still work independently. **Move Selected Tracks Up** and **Move Selected Tracks Down** shift all selected tracks by one row, preserving gaps and order. The entire move is blocked if any selected track is locked or would pass the first or last row. Each group edit takes one Undo. **Move Track…** still sets the active track’s absolute position.
+
+Use `select-tracks kick hat`, `set-track-state --selected --solo true` and `move-selected-tracks down`. Read `selected_track_ids` with `get-session-state`. Edit chat uses `select_tracks`, `set_track_state` and `move_tracks` with explicit track IDs.
+
 ### Drag mute, solo or lock
 
 Press **M**, **S** or the padlock in an Arrange track header and drag vertically. Every crossed track takes the first button’s new state, even if you reverse direction. Release to apply the change to playback and save one undo step. Escape or loss of focus cancels the preview. Track and region selection stay intact.

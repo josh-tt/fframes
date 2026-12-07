@@ -441,8 +441,8 @@ impl App<'_, '_> {
                             } else {
                                 workspace.save_structural_edit(&draft.song, draft.duration)?;
                             }
+                            workspace.restored_track_selection = draft.selected_tracks.clone();
                             if draft.selection_changed {
-                                workspace.restored_track_selection = draft.selected_track.clone();
                                 workspace.restored_region_selection = Some(draft.selected.clone());
                             }
                             self.remember_transport(&mut workspace);
@@ -469,10 +469,12 @@ impl App<'_, '_> {
                         chat.history.turns[i].affected = groups.keys().cloned().collect();
                         chat.history.turns[i].region_changes = groups;
                     }
+                    if !draft.structural_edit
+                        && let Some(ids) = &draft.selected_tracks
+                    {
+                        self.select_tracks(ids)?;
+                    }
                     if draft.selection_changed && !draft.structural_edit {
-                        if let Some(id) = &draft.selected_track {
-                            self.select_track_by_id_with_regions(id)?;
-                        }
                         let s = &mut self.config.studio;
                         s.selected_section = None;
                         s.set_region_selection(draft.selected.clone());

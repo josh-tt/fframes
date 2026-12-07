@@ -717,6 +717,48 @@ fn track_sweep_is_atomic_and_edit_only() {
 }
 
 #[test]
+fn group_track_commands_move_whole_tracks_and_reject_invalid_groups() {
+    let mut s = song();
+    for id in ["a", "b", "c", "e"] {
+        s.tracks.push(fframes::SampleLane {
+            id: id.into(),
+            name: id.into(),
+            regions: vec![],
+            state: Default::default(),
+        });
+    }
+    let ids = json!({"track_ids":["k","a","c"]});
+    let up = json!({"track_ids":["k","a","c"],"direction":"up"});
+    let mut plan = Draft::new(s.clone(), 5., true);
+    assert!(plan.call("select_tracks", &ids).is_err());
+    assert!(plan.call("move_tracks", &up).is_err());
+    let mut d = Draft::new(s.clone(), 5., false);
+    d.selected.insert("s".into());
+    d.call("select_tracks", &ids).unwrap();
+    assert_eq!(d.selected_tracks.as_ref().unwrap()[0], "k");
+    assert!(d.selected.contains("s") && !d.selection_changed);
+    d.call("move_tracks", &up).unwrap();
+    assert_eq!(
+        d.song
+            .tracks
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        ["k", "a", "d", "c", "b", "e"]
+    );
+    let moved = json!(d.song);
+    assert!(d.call("move_tracks", &up).is_err());
+    assert_eq!(json!(d.song), moved);
+    let down = json!({"track_ids":["k","a","c"],"direction":"down"});
+    d.call("move_tracks", &down).unwrap();
+    assert_eq!(json!(d.song), json!(s));
+    d.song.tracks[2].state.locked = true;
+    let before = json!(d.song);
+    assert!(d.call("move_tracks", &up).is_err());
+    assert_eq!(before, json!(d.song));
+}
+
+#[test]
 fn move_track_uses_final_position_and_preserves_whole_tracks() {
     let base = song();
     let a = json!({"track_id":"d","position":2});

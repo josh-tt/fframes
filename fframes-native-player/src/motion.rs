@@ -159,7 +159,7 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 41] = [
+const BUTTONS: [Control; 46] = [
     Control::Ruler,
     Control::Snap,
     Control::CopyCycleRange,
@@ -167,6 +167,11 @@ const BUTTONS: [Control; 41] = [
     Control::TrimEdge(true),
     Control::TrimEdge(false),
     Control::MoveTrack,
+    Control::SelectedTrackFlag(crate::controls::TrackButton::Mute),
+    Control::SelectedTrackFlag(crate::controls::TrackButton::Solo),
+    Control::SelectedTrackFlag(crate::controls::TrackButton::Lock),
+    Control::MoveSelectedTracks(crate::session::TrackDirection::Up),
+    Control::MoveSelectedTracks(crate::session::TrackDirection::Down),
     Control::DuplicateSelectedRegions,
     Control::DeleteSelectedRegions,
     Control::SelectAllRegions,

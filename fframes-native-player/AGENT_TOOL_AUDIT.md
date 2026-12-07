@@ -133,10 +133,12 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|---|
 | `add-audio-tracks` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
 | `add-audio-track` | — | `add_audio_tracks` | Available | Append one or more tracks to the draft. |
+| `select-tracks` | — | `select_tracks` | Available | Select track headers by ID independently of regions. Plan and Edit read selected_track_ids via get_session_state. |
+| `move-selected-tracks` | — | `move_tracks` | Available | Move selected tracks up or down one row as a group. Edit passes the observed IDs explicitly to move_tracks. |
 | `move-track` | — | `move_track` | Available | Edit moves an unlocked track by stable ID to a final one-based position. Plan reads the order with get_song. |
 | `rename-track` | — | `rename_track` | Available | Rename by stable track ID. |
 | `set-track-mix` | — | `set_track_mix` | Available | Set track level or stereo balance. Plan reads track state with get_song. |
-| `set-track-state` | — | `set_track_state` | Available | Set mute, solo and lock flags on one track or multiple track IDs in one edit. Drag vertically over Arrange header buttons for the same operation. |
+| `set-track-state` | — | `set_track_state` | Available | Set mute, solo and lock flags on one track or multiple track IDs in one edit. Use selected headers or drag over buttons in Arrange. Edit targets explicit IDs. |
 
 ## Regions
 

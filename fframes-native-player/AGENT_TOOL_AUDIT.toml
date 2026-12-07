@@ -677,6 +677,20 @@ note = "Create a named musical boundary in the draft."
 edit = { tool = "create_arrangement_section", args = { name = "Drop", start_bar = 17 } }
 
 [[command]]
+name = "select-tracks"
+domain = "tracks"
+disposition = "Available"
+note = "Select track headers by ID independently of regions. Plan and Edit read selected_track_ids via get_session_state."
+edit = { tool = "select_tracks", args = { track_ids = ["kick", "hat"] } }
+
+[[command]]
+name = "move-selected-tracks"
+domain = "tracks"
+disposition = "Available"
+note = "Move selected tracks up or down one row as a group. Edit passes the observed IDs explicitly to move_tracks."
+edit = { tool = "move_tracks", args = { track_ids = ["kick", "hat"], direction = "down" } }
+
+[[command]]
 name = "move-track"
 domain = "tracks"
 disposition = "Available"
@@ -1063,7 +1077,7 @@ edit = { tool = "set_master_level", args = { db = -3.0 } }
 name = "set-track-state"
 domain = "tracks"
 disposition = "Available"
-note = "Set mute, solo and lock flags on one track or multiple track IDs in one edit. Drag vertically over Arrange header buttons for the same operation."
+note = "Set mute, solo and lock flags on one track or multiple track IDs in one edit. Use selected headers or drag over buttons in Arrange. Edit targets explicit IDs."
 edit = { tool = "set_track_state", args = { track_ids = ["kick", "snare"], muted = true } }
 
 [[provider_only]]

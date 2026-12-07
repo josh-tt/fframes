@@ -68,7 +68,7 @@ pub(crate) struct LibraryDialog {
 pub struct Workspace {
     /// First queued turn carried through a successful Agent edit reload, in memory only.
     pub(crate) agent_queue_handoff: Option<String>,
-    pub(crate) restored_track_selection: Option<String>,
+    pub(crate) restored_track_selection: Option<Vec<String>>,
     pub(crate) restored_region_selection: Option<std::collections::BTreeSet<String>>,
     pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
     pub(crate) resume_transport: Option<(f64, bool, Option<std::ops::Range<f64>>, bool)>,

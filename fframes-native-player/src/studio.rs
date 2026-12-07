@@ -128,6 +128,8 @@ pub(crate) struct PendingSectionLaunch {
 pub(crate) struct TimelineViewState {
     selected_packed_lane: Option<usize>,
     pub(crate) selected_track_id: Option<fframes::PreviewTrackId>,
+    selected_headers: std::collections::BTreeSet<String>,
+    header_anchor: Option<String>,
     pub overview_visible: bool,
     pub overview_style: crate::session::OverviewStyle,
     pub mix_visualizer: bool,
@@ -154,6 +156,8 @@ impl Default for TimelineViewState {
         Self {
             selected_packed_lane: None,
             selected_track_id: None,
+            selected_headers: Default::default(),
+            header_anchor: None,
             media_open: false,
             agent_open: false,
             inspector_open: false,
@@ -1043,7 +1047,90 @@ impl Studio {
             .and_then(|lane| lane.track_id.as_ref())
         {
             self.state.selected_track_id = Some(id.clone());
+            if !self.state.selected_headers.is_empty() {
+                self.state.selected_headers.clear();
+                self.timeline_revision += 1;
+            }
+            self.state.header_anchor = None;
         }
+    }
+
+    pub(crate) fn header_selected(&self, id: &str) -> bool {
+        self.state
+            .selected_track_id
+            .as_ref()
+            .is_some_and(|t| t.0 == id)
+            || self.state.selected_headers.contains(id)
+    }
+    pub(crate) fn selected_track_ids(&self) -> std::collections::BTreeSet<String> {
+        self.arrangement
+            .tracks
+            .iter()
+            .filter(|t| self.header_selected(&t.id))
+            .map(|t| t.id.clone())
+            .collect()
+    }
+    pub(crate) fn set_headers(&mut self, ids: &[String]) -> Result<(), String> {
+        let group = ids.iter().cloned().collect();
+        crate::edit_history::ArrangementEdit::validate_tracks(&self.arrangement, &group)?;
+        self.state.selected_track_id = Some(fframes::PreviewTrackId(ids[0].clone()));
+        self.state.header_anchor = Some(ids[0].clone());
+        self.state.selected_headers = group;
+        self.selected_section = None;
+        self.timeline_revision += 1;
+        Ok(())
+    }
+    pub(crate) fn extend_headers(&mut self, row: usize, range: bool, add: bool) {
+        let Some(id) = self
+            .lanes()
+            .get(row)
+            .and_then(|l| l.track_id.as_ref())
+            .map(|t| t.0.clone())
+        else {
+            return;
+        };
+        let mut ids = self.selected_track_ids();
+        let anchor = self
+            .state
+            .header_anchor
+            .clone()
+            .or_else(|| self.state.selected_track_id.as_ref().map(|t| t.0.clone()))
+            .unwrap_or_else(|| id.clone());
+        let mut active = id.clone();
+        if range {
+            let start = self.row_for_track(&anchor).unwrap_or(row);
+            if !add {
+                ids.clear();
+            }
+            ids.extend(
+                self.lanes()[start.min(row)..=start.max(row)]
+                    .iter()
+                    .filter_map(|l| l.track_id.as_ref().map(|t| t.0.clone())),
+            );
+            self.state.header_anchor = Some(anchor);
+        } else {
+            if !ids.insert(id.clone()) {
+                ids.remove(&id);
+                if let Some(t) = self
+                    .active_arrangement_track()
+                    .filter(|t| ids.contains(&t.id))
+                    .or_else(|| self.arrangement.tracks.iter().find(|t| ids.contains(&t.id)))
+                {
+                    active = t.id.clone();
+                }
+            }
+            self.state.header_anchor = Some(active.clone());
+        }
+        self.state.selected_track_id = (!ids.is_empty()).then_some(fframes::PreviewTrackId(active));
+        self.state.selected_headers = ids;
+        self.timeline_revision += 1;
+    }
+    pub(crate) fn all_flagged(&self, button: crate::controls::TrackButton) -> bool {
+        self.arrangement
+            .tracks
+            .iter()
+            .filter(|t| self.header_selected(&t.id))
+            .all(|t| button.enabled(t.state))
     }
 
     pub fn selected_lane_summary(&self) -> Option<serde_json::Value> {
@@ -1266,7 +1353,6 @@ const SCENE_COLORS: [Color; 6] = [
     Color::from_rgb(250, 66, 62),
 ];
 const AUDIO: Color = Color::from_rgb(45, 45, 45);
-const ZOOM_BAR: f32 = 28.;
 fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'static str, Rect)> {
     use ViewportAction::*;
     let items = [
@@ -1332,15 +1418,41 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::TrimEdge(true), "Trim Start…", 88.),
         (Control::TrimEdge(false), "Trim End…", 82.),
         (Control::MoveTrack, "Move Track…", 95.),
+        (
+            Control::SelectedTrackFlag(crate::controls::TrackButton::Mute),
+            "Mute Selected Tracks",
+            145.,
+        ),
+        (
+            Control::SelectedTrackFlag(crate::controls::TrackButton::Solo),
+            "Solo Selected Tracks",
+            145.,
+        ),
+        (
+            Control::SelectedTrackFlag(crate::controls::TrackButton::Lock),
+            "Lock Selected Tracks",
+            145.,
+        ),
+        (
+            Control::MoveSelectedTracks(crate::session::TrackDirection::Up),
+            "Move Selected Tracks Up",
+            169.,
+        ),
+        (
+            Control::MoveSelectedTracks(crate::session::TrackDirection::Down),
+            "Move Selected Tracks Down",
+            190.,
+        ),
     ];
+    let row_height = if width < 600. { 24. } else { 28. };
     let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
     items.into_iter().map(move |(control, label, w)| {
         if x > 4. && x + w > width - 4. {
             x = 4.;
-            y += ZOOM_BAR;
+            y += row_height;
         }
         let button_width = w - 1.;
-        let rect = Rect::from_xywh(x, y, button_width, ZOOM_BAR - 2.);
+        let rect = Rect::from_xywh(x, y, button_width, row_height - 2.);
         x += w;
         (control, label, rect)
     })
@@ -2584,6 +2696,25 @@ impl StudioLayout {
             }
             Control::GoToCycleStart | Control::PlayFromCycleStart
                 if model.cycle_range.is_none() =>
+            {
+                Disabled
+            }
+            Control::SelectedTrackFlag(_) | Control::MoveSelectedTracks(_)
+                if !model.editable_arrangement
+                    || model.active_arrangement_track().is_none()
+                    || model.view_mode() == TimelineViewMode::PackedLanes =>
+            {
+                Disabled
+            }
+            Control::SelectedTrackFlag(button) if model.all_flagged(button) => Active,
+            Control::MoveSelectedTracks(direction)
+                if model.workspace.is_none()
+                    || crate::edit_history::ArrangementEdit::can_shift(
+                        &model.arrangement,
+                        |id| model.header_selected(id),
+                        direction,
+                    )
+                    .is_err() =>
             {
                 Disabled
             }
@@ -4170,7 +4301,12 @@ impl StudioLayout {
         }
         for (row, top, height) in self.visible_rows(model, scroll.audio) {
             let lane = &model.lanes()[row];
-            if model.selected_row() == Some(row) {
+            if model.selected_row() == Some(row)
+                || lane
+                    .track_id
+                    .as_ref()
+                    .is_some_and(|id| model.header_selected(&id.0))
+            {
                 ui.fill(
                     Rect::from_ltrb(0., top, track.right, top + height - 2.),
                     TEXT.with_a(27),
@@ -5158,6 +5294,51 @@ mod tests {
         assert!(m.select_header_regions(0, true));
         assert!(m.selection.is_empty());
     }
+    #[test]
+    fn header_ranges_keep_anchor_and_leave_region_selection_intact() {
+        let song = fframes::SampleArrangement {
+            tracks: ["a", "b", "c", "d", "e"]
+                .map(|id| fframes::SampleLane {
+                    id: id.into(),
+                    name: id.into(),
+                    state: Default::default(),
+                    regions: vec![],
+                })
+                .into(),
+            music: None,
+            master_gain_db: None,
+            sections: vec![],
+        };
+        let mut m = studio().with_arrangement(Some(&song)).unwrap();
+        m.selection.insert("hit".into());
+        m.select_track(1);
+        m.extend_headers(3, true, false);
+        assert_eq!(
+            m.selected_track_ids(),
+            ["b", "c", "d"].map(String::from).into()
+        );
+        m.extend_headers(2, true, false);
+        assert_eq!(m.selected_track_ids(), ["b", "c"].map(String::from).into());
+        m.extend_headers(4, false, true);
+        m.extend_headers(3, true, true);
+        assert_eq!(
+            m.selected_track_ids(),
+            ["b", "c", "d", "e"].map(String::from).into()
+        );
+        m.extend_headers(2, false, true);
+        assert_eq!(
+            m.selected_track_ids(),
+            ["b", "d", "e"].map(String::from).into()
+        );
+        assert_eq!(m.selection, ["hit".to_string()].into());
+        let revision = m.timeline_revision;
+        m.select_track(m.selected_row().unwrap());
+        assert!(m.timeline_revision > revision);
+        assert_eq!(m.selected_track_ids().len(), 1);
+        m.select_track(0);
+        assert_eq!(m.selected_track_ids(), ["a".to_string()].into());
+    }
+
     #[test]
     fn active_track_is_independent_of_marquee_selection_and_lane_view() {
         let lane = |id: &str| fframes::SampleLane {

@@ -139,8 +139,10 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-region-fade-curve CURVE` | Set linear, equal_power, s_curve, or exponential. |
 | `set-track-mix [--track-id ID] [--gain-db DB] [--pan VALUE]` | Set track level or balance. Read tracks[].state in get-session-state. |
 | `set-master-level DB` | Set master gain before limiting. Read master_gain_db in get-session-state. |
-| `set-track-state [--track-id ID or --track-ids ID,ID] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omit both to target the active track. Drag vertically from M, S or lock to set the same flag across rows in one undo. Edit chat accepts track_id or track_ids. |
+| `set-track-state [--track-id ID or --track-ids ID,ID or --selected] [--muted BOOL] [--solo BOOL] [--locked BOOL]` | Apply one or more flags together. Omit the target to use the active track. Use --selected for all highlighted headers. Drag vertically from M, S or lock to set the same flag across rows in one undo. Edit chat accepts track_id or track_ids. |
 | `create-arrangement-section NAME [--start-bar BAR] [--start-seconds SECONDS]` | Create a named musical section at exactly one of the two positions. Returns its stable ID. Also available in chat as `create_arrangement_section`. |
+| `select-tracks ID…` | Select headers independently of regions. First ID is active. Read `selected_track_ids` and `active_track_id` in session state. Edit uses `select_tracks` with `track_ids`. |
+| `move-selected-tracks up/down` | Move the selection one row, preserving gaps. Edit uses `move_tracks` with explicit `track_ids` and `direction`. |
 | `move-track ID POSITION` | Move the track to its final one-based position. Also available in Edit chat as `move_track`. |
 | `rename-track ID NAME` | Rename an arrangement track. Also available in chat as `rename_track`. |
 | `rename-section ID NAME` | Rename a song section. |

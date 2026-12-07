@@ -105,6 +105,7 @@ impl StudioLayout {
                         height < self.zoom.lane * self.track_height_in_slots(model, index) as f32,
                     );
                     if model.view_mode()!=TimelineViewMode::PackedLanes && let Some((index,t))=entry["track_id"].as_str().and_then(|id|model.numbered_track(id)) {
+                        entry["selected"]=json!(model.header_selected(&t.id));
                         entry["track_number"]=json!(audio_track_number(index));
                         entry["header_label"]=json!(audio_header_label(index,&t.name,self.header_label_width(model.workspace.is_some())));
                     }

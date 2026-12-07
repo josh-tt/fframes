@@ -24,6 +24,13 @@ pub(crate) enum TrackButton {
     Lock,
 }
 impl TrackButton {
+    pub fn enabled(self, state: fframes::SampleTrackState) -> bool {
+        match self {
+            Self::Mute => state.muted,
+            Self::Solo => state.solo,
+            Self::Lock => state.locked,
+        }
+    }
     pub fn patch(self, enabled: bool) -> crate::session::TrackPatch {
         let mut patch = crate::session::TrackPatch::default();
         match self {
@@ -58,6 +65,8 @@ pub(crate) enum Control {
     CopySelectedRegions,
     TrimEdge(bool),
     MoveTrack,
+    SelectedTrackFlag(TrackButton),
+    MoveSelectedTracks(crate::session::TrackDirection),
     DuplicateSelectedRegions,
     DeleteSelectedRegions,
     SelectAllRegions,
