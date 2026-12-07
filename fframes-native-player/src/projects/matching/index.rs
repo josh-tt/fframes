@@ -98,24 +98,10 @@ pub(crate) fn store_rows(
     {
         let mut sql = tx.prepare_cached("INSERT OR REPLACE INTO match_rows VALUES(?,?,?,?,?,?)")?;
         let mut row = |slice: i64, start: f64, end: f64, f: &Value| -> rusqlite::Result<()> {
-            let mut bytes = Vec::with_capacity(4 * DIM);
-            for &(k, w) in FIELDS {
-                let v = ["timing", "level", "pitch", "timbre"]
-                    .iter()
-                    .find_map(|g| f[*g].get(k));
-                for j in 0..w {
-                    let n = v
-                        .and_then(|v| {
-                            if w == 1 {
-                                v.as_f64()
-                            } else {
-                                v.get(j)?.as_f64()
-                            }
-                        })
-                        .unwrap_or(f64::NAN);
-                    bytes.extend_from_slice(&(n as f32).to_le_bytes());
-                }
-            }
+            let bytes: Vec<u8> = feature_values(f)
+                .into_iter()
+                .flat_map(|v| (v as f32).to_le_bytes())
+                .collect();
             sql.execute(params![lib, path, slice, start, end, bytes])?;
             Ok(())
         };
@@ -151,4 +137,28 @@ pub(crate) fn unpack(b: &[u8]) -> Result<[f64; DIM], String> {
         out[i] = f32::from_le_bytes(c.try_into().unwrap()) as f64
     }
     Ok(out)
+}
+
+pub(super) fn feature_values(f: &Value) -> [f64; DIM] {
+    let mut values = [f64::NAN; DIM];
+    let mut i = 0;
+    for &(k, w) in FIELDS {
+        let v = ["timing", "level", "pitch", "timbre"]
+            .iter()
+            .find_map(|g| f[*g].get(k));
+        for j in 0..w {
+            let n = v
+                .and_then(|v| {
+                    if w == 1 {
+                        v.as_f64()
+                    } else {
+                        v.get(j)?.as_f64()
+                    }
+                })
+                .unwrap_or(f64::NAN);
+            values[i] = n;
+            i += 1;
+        }
+    }
+    values
 }

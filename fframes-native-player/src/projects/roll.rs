@@ -23,6 +23,7 @@ pub(crate) struct RollInput {
     exclusions: Vec<Source>,
     scopes: Vec<Source>,
     roll_source: TrackRollSource,
+    prefs: PathBuf,
     pending: BTreeMap<String, PathBuf>,
     media: Arc<fframes::ProjectAudioBank>,
 }
@@ -59,6 +60,7 @@ impl Workspace {
             regions,
             self.catalog.clone(),
             song.media.clone(),
+            self.prefs.clone(),
             Default::default(),
         )
     }
@@ -83,6 +85,7 @@ impl RollInput {
         regions: &[String],
         catalog: Arc<Catalog>,
         media: Arc<fframes::ProjectAudioBank>,
+        prefs: PathBuf,
         pending: BTreeMap<String, PathBuf>,
     ) -> document::Result<Self> {
         if entire && !regions.is_empty() {
@@ -144,6 +147,7 @@ impl RollInput {
             exclusions,
             roll_source,
             media,
+            prefs,
             pending,
         })
     }
@@ -158,6 +162,7 @@ impl RollInput {
             catalog,
             pool_origin,
             media,
+            prefs,
             pending,
             exclusions,
             scopes,
@@ -188,6 +193,12 @@ impl RollInput {
         if samples.canonicalize().ok().as_ref() != Some(&samples) {
             return Err("Missing or invalid project Samples folder".into());
         }
+        let tags = doc
+            .pools
+            .tag_roll_tracks
+            .contains(&track)
+            .then(|| super::roll_filters::Tags::open(&prefs))
+            .transpose()?;
         let mut staged = Vec::new();
         let mut chosen = vec![];
         let mut replacements = BTreeMap::new();
@@ -197,12 +208,13 @@ impl RollInput {
                 .iter()
                 .find(|a| a.id == *old)
                 .ok_or("Missing original asset")?;
-            let original = fs::read(if let Some(p) = pending.get(&a.id) {
+            let reference_path = if let Some(p) = pending.get(&a.id) {
                 p.clone()
             } else {
                 document::checked_file(&root, a)?
-            })
-            .map_err(|e| format!("Original sample unavailable: {e}"))?;
+            };
+            let original = fs::read(&reference_path)
+                .map_err(|e| format!("Original sample unavailable: {e}"))?;
             let siblings;
             let candidates = if roll_source == TrackRollSource::OriginalLibraryFolder {
                 let origin = a
@@ -244,14 +256,52 @@ impl RollInput {
                 .iter()
                 .filter(|c| a.origin.as_ref() != Some(*c))
                 .collect::<Vec<_>>();
+            if doc.pools.filename_roll_tracks.contains(&track) {
+                let name = a
+                    .origin
+                    .as_ref()
+                    .map(|s| s.path.as_str())
+                    .unwrap_or(&a.name);
+                let words = super::roll_filters::filename_words(name);
+                choices
+                    .retain(|s| !words.is_disjoint(&super::roll_filters::filename_words(&s.path)));
+                if choices.is_empty() {
+                    return Err(format!(
+                        "No filename matches for {} in the Roll source",
+                        a.name
+                    ));
+                }
+            }
+            if let Some(tags) = &tags {
+                choices = tags.narrow(&catalog, a.origin.as_ref(), &reference_path, choices)?;
+            }
+            let character = doc.pools.character_roll_tracks.contains(&track);
+            if character {
+                choices = super::matching::rank_roll_character(
+                    &prefs,
+                    &catalog,
+                    a.origin.as_ref(),
+                    &reference_path,
+                    choices,
+                )?;
+            }
             let (source, path) = loop {
                 if choices.is_empty() {
                     return Err(format!("No alternative for {}", a.name));
                 }
                 let mut rand = [0; 8];
                 getrandom::fill(&mut rand).map_err(|e| e.to_string())?;
-                let n = (u64::from_le_bytes(rand) % choices.len() as u64) as usize;
-                let source = choices.swap_remove(n);
+                let count = if character {
+                    choices.len().div_ceil(4).min(8)
+                } else {
+                    choices.len()
+                };
+                let n = (u64::from_le_bytes(rand) % count as u64) as usize;
+                let source = if character {
+                    choices.remove(n)
+                } else {
+                    choices.swap_remove(n)
+                };
                 let Ok(path) = catalog.indexed_path(source) else {
                     continue;
                 };

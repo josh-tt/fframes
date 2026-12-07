@@ -368,6 +368,13 @@ pub enum SessionCommand {
     GetTrackRollSource {
         track: String,
     },
+    /// Toggle an independent similarity filter within the active Roll source.
+    SetTrackRollFilter {
+        track: String,
+        filter: crate::projects::library::RollFilter,
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
     /// Choose candidates for future Rolls without replacing samples or changing pool assignments.
     SetTrackRollSource {
         track: String,
@@ -782,6 +789,17 @@ pub enum SessionCommand {
     SetExpand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
+    },
+    /// Show the whole project sample and its saved recipe, or return to the overview.
+    SetSampleEditorView {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+        /// Project asset ID. Omit to follow the Arrange selection.
+        #[arg(long)]
+        asset: Option<String>,
+        /// Follow the current Sample Editor input.
+        #[arg(long, conflicts_with = "asset")]
+        editor: bool,
     },
     SetMixVisualizer {
         #[arg(long,value_parser=["strings","rings"])]

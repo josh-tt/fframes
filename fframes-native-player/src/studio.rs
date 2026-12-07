@@ -21,6 +21,7 @@ use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
 mod library_browser;
 mod region_display;
+mod sample_stage;
 mod strings_overview;
 use region_display::RegionDisplay;
 mod project_media;
@@ -53,10 +54,13 @@ pub(crate) struct RegionMarquee {
     pub pressed_region: Option<(usize, usize)>,
 }
 
+pub(super) const ROLL_SPINNER_DELAY: Duration = Duration::from_millis(150);
+
 pub(crate) struct Studio {
     pub workspace: Option<crate::projects::Shared>,
     pub file_menu: bool,
     pub roll_menu: Option<usize>,
+    pub roll_in_progress: Option<(String, Instant)>,
     pub dice_hover: Option<usize>,
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
@@ -65,6 +69,7 @@ pub(crate) struct Studio {
     pub choosing_source: bool,
     pub project_media: ProjectMedia,
     pub media_grid: bool,
+    pub sample_stage: sample_stage::SampleStage,
     pub media_detail: Option<String>,
     pub media_selection_anchor: Option<String>,
     pub media_highlight: Option<String>,
@@ -84,6 +89,7 @@ pub(crate) struct Studio {
     inspector_rows: std::cell::OnceCell<Vec<crate::region_inspector::Row>>,
     pub gain_input: Option<String>,
     pub marquee: Option<RegionMarquee>,
+    pub trim_left: Option<bool>,
     pub duplicate_drag: bool,
     pub drag_seconds: f64,
     pub drag_tracks: isize,
@@ -343,9 +349,11 @@ impl Studio {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            roll_in_progress: None,
             dice_hover: None,
             project_media,
             media_grid: false,
+            sample_stage: Default::default(),
             media_detail: None,
             media_selection_anchor: None,
             media_highlight: None,
@@ -365,6 +373,7 @@ impl Studio {
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
+            trim_left: None,
             duplicate_drag: false,
             drag_seconds: 0.,
             drag_tracks: 0,
@@ -643,6 +652,17 @@ impl Studio {
             .map_or(seconds, |grid| grid.snap(seconds, division))
     }
 
+    pub fn edge_time(&self, row: usize, col: usize, left: bool) -> Option<f64> {
+        let times = &self
+            .lanes()
+            .get(row)?
+            .clips
+            .get(col)?
+            .region
+            .as_ref()?
+            .seconds;
+        Some(if left { times.start } else { times.end })
+    }
     pub fn drag_delta(
         &self,
         row: usize,
@@ -721,6 +741,9 @@ impl Studio {
         else {
             return;
         };
+        if self.sample_stage.open {
+            self.sample_stage.show(None);
+        }
         self.media_selection_anchor = None;
         if toggle {
             if !self.selection.remove(&id) {
@@ -738,6 +761,9 @@ impl Studio {
 
     pub fn set_region_selection(&mut self, ids: std::collections::BTreeSet<String>) {
         self.media_selection_anchor = None;
+        if self.sample_stage.open {
+            self.sample_stage.show(None);
+        }
         if self.selection != ids {
             self.inspector_rows.take();
             self.inspector_scroll = 0.;
@@ -1300,6 +1326,8 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
         (Control::SectionLaunch, "Section Launch", 164.),
+        (Control::TrimEdge(true), "Trim Start…", 88.),
+        (Control::TrimEdge(false), "Trim End…", 82.),
         (Control::MoveTrack, "Move Track…", 95.),
     ];
     let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
@@ -2267,6 +2295,9 @@ impl StudioLayout {
         ]
     }
 
+    fn editor_button(panel: Rect) -> Rect {
+        Rect::from_xywh(panel.right - MARGIN - 88., panel.top + 31., 88., 20.)
+    }
     fn draw_inspector(&self, ui: &Ink<'_>, model: &Studio, panel: Rect) {
         ui.fill(panel, SURFACE);
         ui.fill(
@@ -2471,6 +2502,11 @@ impl StudioLayout {
             }
         }
         ui.text("Source", x, panel.top + 46., 11., QUIET, false);
+        if model.workspace.is_some() && model.selection.len() == 1 {
+            let r = Self::editor_button(panel);
+            ui.round(r, LINE, 4.);
+            ui.clipped_text("Sample Editor", r, r.top + 15., 11., TEXT, false);
+        }
         ui.clipped_text(source, text_box, panel.top + 64., 12., TEXT, false);
         ui.text("Gain", x, panel.top + 96., 11., QUIET, false);
         let value = Self::gain_controls(panel)[1].1;
@@ -2550,7 +2586,10 @@ impl StudioLayout {
             {
                 Disabled
             }
-            Control::DuplicateSelectedRegions | Control::DeleteSelectedRegions
+            Control::TrimEdge(_) if model.selection.is_empty() => Disabled,
+            Control::TrimEdge(_)
+            | Control::DuplicateSelectedRegions
+            | Control::DeleteSelectedRegions
                 if !model.editable_arrangement
                     || model.arrangement.selection_locked(&model.selection, 0) =>
             {
@@ -2707,6 +2746,22 @@ impl StudioLayout {
         f64::from(dx / self.time_bounds().1 * self.zoom.span)
             * model.index.duration_in_frames as f64
             / model.index.fps as f64
+    }
+
+    pub(crate) fn trim_edge(&self, model: &Studio, row: usize, col: usize, x: f32) -> Option<bool> {
+        let bounds = self.clip_bounds(model.lanes().get(row)?.clips.get(col)?, model, 0.);
+        let width = bounds.end - bounds.start;
+        if width < 8. || !model.editable_arrangement {
+            return None;
+        }
+        let edge = (width / 4.).min(7.);
+        if x - bounds.start <= edge {
+            Some(true)
+        } else if bounds.end - x <= edge {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     fn clip_bounds(&self, clip: &Clip, model: &Studio, shift: f64) -> Range<f32> {
@@ -2953,12 +3008,21 @@ impl StudioLayout {
                         Control::Bar
                     });
                 }
+                let content = self.inspector_content(model, panel);
+                if model.workspace.is_some()
+                    && model.selection.len() == 1
+                    && model.view().kind != TimelineViewMode::PackedLanes
+                    && Self::editor_button(content).contains(point)
+                {
+                    return Some(Control::ProjectAction(
+                        crate::projects::MenuAction::RegionStage,
+                    ));
+                }
                 if model.view().kind == TimelineViewMode::PackedLanes
                     || model.arrangement.selection_locked(&model.selection, 0)
                 {
                     return Some(Control::Bar);
                 }
-                let content = self.inspector_content(model, panel);
                 if !model.selection.is_empty() {
                     let y = point.y - content.top - Self::PROPERTY_TOP;
                     if y >= 0. {
@@ -3158,6 +3222,9 @@ impl StudioLayout {
         if model.file_menu && model.workspace.is_some() {
             self.draw_project_menu(&ui, model, state.hovered);
             return;
+        }
+        if model.sample_stage.open {
+            self.draw_sample_stage(&ui, &model.sample_stage);
         }
         self.draw_cached_timeline(&ui, state, model, scroll);
         self.draw_live_strings(
@@ -4217,7 +4284,15 @@ impl StudioLayout {
                 .map(|c| (c, is_selected(c)));
             for (clip, selected) in originals.chain(moving) {
                 let shift = if selected { model.drag_seconds } else { 0. };
-                let bounds = self.clip_bounds(clip, model, shift);
+                let mut bounds = self.clip_bounds(clip, model, shift);
+                if selected && let Some(left) = model.trim_left {
+                    let original = self.clip_bounds(clip, model, 0.);
+                    if left {
+                        bounds.end = original.end;
+                    } else {
+                        bounds.start = original.start;
+                    }
+                }
                 let r = Rect::from_ltrb(bounds.start, top, bounds.end, top + height - 3.);
                 if r.right <= track.left || r.left >= track.right {
                     continue;
@@ -4240,9 +4315,22 @@ impl StudioLayout {
                     .as_ref()
                     .filter(|_| model.view().kind == TimelineViewMode::Regions);
                 if let Some(region) = display {
-                    region
-                        .mix
-                        .draw(ui, r, clip, model.state.track_waveform_display_normalized);
+                    if selected && model.trim_left.is_some() {
+                        let original = self.clip_bounds(clip, model, 0.);
+                        canvas.save();
+                        canvas.clip_rect(r, None, false);
+                        region.mix.draw(
+                            ui,
+                            Rect::from_ltrb(original.start, r.top, original.end, r.bottom),
+                            clip,
+                            model.state.track_waveform_display_normalized,
+                        );
+                        canvas.restore();
+                    } else {
+                        region
+                            .mix
+                            .draw(ui, r, clip, model.state.track_waveform_display_normalized);
+                    }
                     if selected && let Some(visible) = visible_part(r, track) {
                         region.mix.readout(ui, r, visible, false);
                     }
@@ -4455,9 +4543,11 @@ mod tests {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            roll_in_progress: None,
             dice_hover: None,
             project_media: Default::default(),
             media_grid: false,
+            sample_stage: Default::default(),
             media_detail: None,
             media_selection_anchor: None,
             media_highlight: None,
@@ -4477,6 +4567,7 @@ mod tests {
             inspector_rows: Default::default(),
             gain_input: None,
             marquee: None,
+            trim_left: None,
             duplicate_drag: false,
             drag_seconds: 0.,
             drag_tracks: 0,
@@ -4507,6 +4598,89 @@ mod tests {
         }
         b.show_pool_menu(false);
         assert_eq!(b.scroll, 37.);
+    }
+    #[test]
+    #[ignore = "requires a project with a placed instrument render"]
+    fn sample_editor_stage_on_render() {
+        use crate::projects::{MenuAction, Workspace, document};
+        let path = std::env::var("FFRAMES_PLUGIN_TEST_PROJECT").unwrap();
+        let song = document::Loaded::open(std::path::Path::new(&path)).unwrap();
+        let media = song.media.clone();
+        let mut m = studio();
+        m.views[0].kind = TimelineViewMode::Regions;
+        m.arrangement = song.doc.translate(&song.doc.arrangement, false).unwrap();
+        let asset = song
+            .doc
+            .assets
+            .iter()
+            .find(|a| {
+                a.processing.as_ref().is_some_and(|p| {
+                    p["recipe"]["notes"]
+                        .as_array()
+                        .is_some_and(|v| !v.is_empty())
+                }) && m
+                    .arrangement
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.regions)
+                    .any(|r| r.sample == a.name)
+            })
+            .unwrap();
+        let id = asset.id.clone();
+        let r = m
+            .arrangement
+            .tracks
+            .iter_mut()
+            .flat_map(|t| &mut t.regions)
+            .find(|r| r.sample == asset.name)
+            .unwrap();
+        r.mix.offset = 0.5;
+        r.mix.rate = 2.;
+        r.mix.reverse = true;
+        r.duration = 1.;
+        m.selection.insert(r.id.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path().into()).unwrap();
+        w.open(song).unwrap();
+        m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+        m.state.inspector_open = true;
+        m.state.media_open = true;
+        let mut layout = StudioLayout::new(1200., 900., 3, 1.6).unwrap();
+        layout.apply_view_state(&m.state, 900., 3);
+        let panel = StudioLayout::inspector_body(&m, layout.inspector().unwrap());
+        assert_eq!(
+            layout.hit(StudioLayout::editor_button(panel).center(), &m),
+            Some(Control::ProjectAction(MenuAction::RegionStage))
+        );
+        let stage = layout.stage;
+        assert_eq!(
+            layout.hit(Point::new(stage.right - 160., stage.bottom - 20.), &m),
+            Some(Control::ProjectAction(MenuAction::SampleStage))
+        );
+        m.sample_stage.show(None);
+        m.update_sample_stage(Some(media.as_ref()));
+        let info = m.sample_stage.info();
+        assert_eq!(info["highlight_seconds"], serde_json::json!([0.5, 2.5]));
+        assert!(info["notes"].as_u64().unwrap() > 0);
+        let controls = Controls::new();
+        let mut surface = surfaces::raster_n32_premul((1200, 900)).unwrap();
+        let ui = Ink::new(surface.canvas(), &controls);
+        layout.draw_sample_stage(&ui, &m.sample_stage);
+        layout.draw_project_menu(&ui, &m, None);
+        if let Ok(output) = std::env::var("FFRAMES_STAGE_SNAPSHOT") {
+            let bytes = surface
+                .image_snapshot()
+                .encode(
+                    None,
+                    fframes_skia_renderer::skia_safe::EncodedImageFormat::PNG,
+                    None,
+                )
+                .unwrap();
+            std::fs::write(output, bytes.as_bytes()).unwrap();
+        }
+        m.sample_stage.show(Some(serde_json::json!({"asset":id})));
+        m.update_sample_stage(Some(media.as_ref()));
+        assert!(m.sample_stage.info()["highlight_seconds"].is_null());
     }
     #[test]
     fn library_tab_leaves_transport_live_and_keeps_project_import_separate() {
@@ -4770,6 +4944,17 @@ mod tests {
         let mut model = model.with_arrangement(Some(&project)).unwrap();
         model.snap = fframes::SnapDivision::Sixteenth;
         model.set_region_selection(["first".into(), "grabbed".into()].into());
+        let layout = StudioLayout::new(1600., 900., model.audio_rows(), 1.78).unwrap();
+        let bounds = layout.clip_bounds(&model.lanes()[1].clips[0], &model, 0.);
+        assert_eq!(
+            layout.trim_edge(&model, 1, 0, bounds.start + 1.),
+            Some(true)
+        );
+        assert_eq!(layout.trim_edge(&model, 1, 0, bounds.end - 1.), Some(false));
+        assert_eq!(
+            layout.trim_edge(&model, 1, 0, (bounds.start + bounds.end) * 0.5),
+            None
+        );
         assert_eq!(model.drag_delta(1, 0, 0., model.snap), 0.);
         let delta = model.drag_delta(1, 0, 0.24, model.snap);
         let mut moved = project.clone();

@@ -87,11 +87,29 @@ impl TrackRollSource {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::AssignedPool => "Assigned pool",
-            Self::OriginalLibraryFolder => "Original library folder",
+            Self::OriginalLibraryFolder => "Each sample’s library folder",
         }
     }
     pub(crate) const CHOICES: [Self; 2] = [Self::AssignedPool, Self::OriginalLibraryFolder];
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum RollFilter {
+    Character,
+    Filename,
+    Tags,
+}
+impl RollFilter {
+    pub(crate) const ALL: [Self; 3] = [Self::Character, Self::Filename, Self::Tags];
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Character => "Character",
+            Self::Filename => "Filename",
+            Self::Tags => "Tags",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pools {
     pub song: Assignment,
@@ -99,6 +117,29 @@ pub struct Pools {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde(deserialize_with = "read_saved_track_roll_sources")]
     pub track_roll_sources: BTreeMap<String, TrackRollSource>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub character_roll_tracks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub filename_roll_tracks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub tag_roll_tracks: BTreeSet<String>,
+}
+impl Pools {
+    pub(crate) fn roll_filters(&self, track: &str) -> Value {
+        json!({"character":self.character_roll_tracks.contains(track),"filename":self.filename_roll_tracks.contains(track),"tags":self.tag_roll_tracks.contains(track)})
+    }
+    pub(super) fn set_filter(&mut self, track: &str, filter: RollFilter, enabled: bool) -> bool {
+        let tracks = match filter {
+            RollFilter::Character => &mut self.character_roll_tracks,
+            RollFilter::Filename => &mut self.filename_roll_tracks,
+            RollFilter::Tags => &mut self.tag_roll_tracks,
+        };
+        if enabled {
+            tracks.insert(track.to_owned())
+        } else {
+            tracks.remove(track)
+        }
+    }
 }
 // Migrate the old project-file spelling on load. Live command values stay strict.
 fn read_saved_track_roll_sources<'de, D: serde::Deserializer<'de>>(
@@ -643,6 +684,30 @@ impl Workspace {
             .get(track)
             .copied()
             .unwrap_or_default())
+    }
+    pub fn set_track_roll_filter(
+        &mut self,
+        track: &str,
+        filter: RollFilter,
+        enabled: bool,
+    ) -> Result<()> {
+        self.track_exists(Some(track))?;
+        let song = self.song()?;
+        if song
+            .doc
+            .arrangement
+            .tracks
+            .iter()
+            .any(|t| t.id == track && t.state.locked)
+        {
+            return Err("Track is locked".into());
+        }
+        let mut next = self.revision()?;
+        next.kind = super::RevisionKind::LibrarySettings;
+        if !next.pools.set_filter(track, filter, enabled) {
+            return Ok(());
+        }
+        self.edit(next)
     }
     pub fn set_track_roll_source(&mut self, track: &str, source: TrackRollSource) -> Result<()> {
         let current = self.track_roll_source(track)?;

@@ -71,7 +71,7 @@ pub(super) fn supported(p: &Path) -> bool {
             .any(|ext| e.eq_ignore_ascii_case(ext))
     })
 }
-pub(super) fn decode(p: &Path) -> Result<AudioData<'static>> {
+pub(crate) fn decode(p: &Path) -> Result<AudioData<'static>> {
     if !supported(p) {
         return Err("Unsupported audio file".into());
     }

@@ -80,6 +80,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
+| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Character, Filename or Tags independently within the effective Roll source. |
 | `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
 | `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
@@ -162,7 +163,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. Set copy to duplicate the group. |
 | `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. |
 | `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
-| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including effect edits. Source changes use the project sample key. The picker itself remains in the UI. |
+| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI. |
 | `set-region-gain` | — | `set_region_property` (`gain_db`) | Available | Absolute value on draft region IDs. |
 
 ## Sections
@@ -241,6 +242,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `select-row` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-follow` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-expand` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
+| `set-sample-editor-view` | — | — | Keep out | User-controlled source waveform and recipe view. Chat reads the visible source and highlighted range through get_session_state. |
 | `set-mix-visualizer` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-arrange-overview-visible` | — | — | Keep out | Arrange overview presentation is controlled by the user or a direct session command. |
 | `set-arrange-overview-style` | — | — | Keep out | Video Frames or Strings presentation is controlled by the user or a direct session command. |

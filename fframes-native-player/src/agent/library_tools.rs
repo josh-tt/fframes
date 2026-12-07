@@ -50,6 +50,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         tool("refresh_library","Refresh one registered library by ID when requested. Starts a live background rescan on this machine. Check list_libraries for completion. Does not approve or repair a saved pool. Finish the refresh before making project edits in a later turn.",json!({"library_id":s}),json!(["library_id"])),
         tool("set_library_pool","To repair a pool, diagnose with get_library_pool and identify registered folders with list_library_folders. If the user has not specified the replacement and target, explain the proposed change and ask first. For explicit pool assignment requests only. Replace the song pool or a specific track pool with folders (empty clears). Supply inherit_song=true instead of folders to restore track inheritance.",json!({"track_id":s,"folders":{"type":"array","items":src},"inherit_song":b}),json!([])),
         tool("set_pool_folder_included","Explicitly include or exclude a folder subtree on the song pool or a track. An effective change on an inherited track first copies the song rules.",json!({"track_id":s,"folder":src,"included":b}),json!(["folder","included"])),
+        tool("set_track_roll_filter","Toggle one track Roll filter. Filename and Tags narrow eligible samples, then Character ranks acoustic matches. Filters combine within the current folder or pool.",json!({"track_id":s,"filter":{"enum":["character","filename","tags"]},"enabled":b}),json!(["track_id","filter","enabled"])),
         tool("set_track_roll_source","Choose the source for future Roll on a track. Does not roll its regions.",json!({"track_id":s,"source":{"enum":["assigned-pool","original-library-folder"]}}),json!(["track_id","source"])),
         tool("roll_regions","Replace the samples on one track. Supply entire_track=true or specific region IDs. Repeated hits using one asset share its replacement.",json!({"track_id":s,"entire_track":b,"regions":{"type":"array","minItems":1,"items":s}}),json!(["track_id"]))
     ])
@@ -119,6 +120,7 @@ impl Draft {
             name,
             "set_library_pool"
                 | "set_pool_folder_included"
+                | "set_track_roll_filter"
                 | "set_track_roll_source"
                 | "roll_regions"
         ) {
@@ -149,6 +151,12 @@ impl Draft {
                 t,
                 serde_json::from_value(a["folder"].clone()).map_err(|e| e.to_string())?,
                 a["included"].as_bool().ok_or("Expected included boolean")?,
+            )?,
+            "set_track_roll_filter" => m.set_roll_filter(
+                &self.song,
+                t.ok_or("Missing track ID")?,
+                serde_json::from_value(a["filter"].clone()).map_err(|e| e.to_string())?,
+                a["enabled"].as_bool().ok_or("Expected enabled boolean")?,
             )?,
             "set_track_roll_source" => m.set_roll_source(
                 &self.song,

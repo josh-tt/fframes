@@ -85,6 +85,16 @@ impl MediaDraft {
             PoolEdit::Folder(folder, on),
         )
     }
+    pub fn set_roll_filter(
+        &mut self,
+        song: &SampleArrangement,
+        track: &str,
+        filter: crate::projects::library::RollFilter,
+        enabled: bool,
+    ) -> Result<bool> {
+        Self::unlocked(song, Some(track))?;
+        Ok(self.doc.pools.set_filter(track, filter, enabled))
+    }
     pub fn set_roll_source(
         &mut self,
         song: &SampleArrangement,
@@ -119,6 +129,7 @@ impl MediaDraft {
     ) -> Result<Value> {
         let mut doc = self.doc.clone();
         doc.arrangement = doc.translate(song, true)?;
+        let prefs = self.bound_workspace()?.prefs.clone();
         let input = RollInput::from_document(
             self.session.clone(),
             vec![],
@@ -129,6 +140,7 @@ impl MediaDraft {
             ids,
             self.catalog.clone(),
             self.bound_workspace()?.song()?.media.clone(),
+            prefs,
             self.staged
                 .iter()
                 .map(|(tmp, a, _)| (a.id.clone(), tmp.path().into()))

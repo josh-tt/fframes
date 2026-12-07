@@ -15,6 +15,7 @@ pub(crate) mod note;
 pub(crate) mod processing;
 mod render_analysis;
 mod roll;
+mod roll_filters;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
 pub(crate) use roll::PreparedRoll;
@@ -549,9 +550,12 @@ pub(crate) enum MenuAction {
     HeaderRollMenu(usize),
     HeaderDice(usize),
     RollSelected(usize),
+    TrackRollFilter(usize, library::RollFilter, bool),
     TrackRollSource(usize, library::TrackRollSource),
     RollAll(usize),
     HeaderLibraries(usize),
+    HeaderInheritPool(usize),
+    HeaderLibraryIncluded(usize, usize, bool),
     LibraryRegister,
     LibraryRefresh,
     LibraryLocate,
@@ -598,6 +602,8 @@ pub(crate) enum MenuAction {
     InheritSongPool,
     ClearLibraryPool,
     MixVisualizer,
+    SampleStage,
+    RegionStage,
     VisualizerStyle,
     EditorTab,
     ProjectEditor,

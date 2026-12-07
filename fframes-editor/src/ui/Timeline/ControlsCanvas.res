@@ -9,7 +9,7 @@ let pinPath = "M12.8636 3.26026C13.9444 1.74705 16.1254 1.56655 17.4403 2.88148L
 let makePinImage = color => {
   let image = Image.make(~width=imageSize, ~height=imageSize)
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="${color}" d="${pinPath}"/></svg>`
-  image->Image.setSrc(svg->Image.btoa |> Js.String.concat("data:image/svg+xml;base64,"))
+  image->Image.setSrc(Image.svgDataUrl(svg))
   image
 }
 

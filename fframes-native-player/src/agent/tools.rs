@@ -114,7 +114,7 @@ impl Draft {
         v.push(tool("get_library_browser","Read timestamped library location, layout and assignment target. Browsing does not grant access.",json!({}),json!([])));
         v.push(tool(
             "get_track_roll_source",
-            "Read the effective Roll source of a track by ID.",
+            "Read the effective Roll source and enabled similarity filters of a track by ID.",
             json!({"track_id":string}),
             json!(["track_id"]),
         ));

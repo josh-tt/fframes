@@ -2,6 +2,10 @@
 
 This file provides guidelines for AI coding agents working on the fframes codebase.
 
+## Project skill preferences
+
+Do not use the Juice skill, plug-in, or MCP tools in this project. Follow the existing UI patterns and project references.
+
 ## Project Overview
 
 fframes is a Rust-based video generation framework that renders videos from SVG-based scene descriptions.

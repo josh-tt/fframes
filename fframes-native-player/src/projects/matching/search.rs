@@ -482,3 +482,82 @@ pub(super) fn run(
         json!({"status":"complete","query":q,"criteria":rules,"reference":reference,"reference_stamp":stamp,"analysis_version":version,"reused_scaling":reused,"results":results,"evidence_used":{"measurements":!rules.is_empty(),"metadata":tag.is_some(),"names":name.is_some()},"coverage":{"eligible_files":files,"indexed_files":indexed_files,"pending_index_files":ready_files-indexed_files,"missing_measurement_rows":missing,"required_filter_rejections":required_filtered,"text_filter_rejections":text_filtered,"radius_rejections":usable-matched,"ready_files":ready_files,"stale_files":stale,"failed_files":failed,"pending_files":files-ready_files-stale-failed,"ready_rows":ready_rows,"passed_criteria":usable,"matched":matched}}),
     )
 }
+
+/// Score only the candidates already authorized by Roll, using the normal Similar preset.
+pub(in crate::projects) fn rank_roll_character<'a>(
+    prefs: &std::path::Path,
+    catalog: &Catalog,
+    origin: Option<&Source>,
+    project_file: &std::path::Path,
+    candidates: Vec<&'a Source>,
+) -> Result<Vec<&'a Source>> {
+    let mut db = Connection::open_with_flags(
+        prefs.join("audio-file-analysis.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(err)?;
+    let transaction = db.transaction().map_err(err)?;
+    let mut lookup = transaction.prepare_cached("SELECT r.features FROM match_files m JOIN match_rows r USING(library,path) WHERE m.library=? AND m.path=? AND m.version=? AND m.stamp=? AND r.slice=-1").map_err(err)?;
+    let mut vector = |s: &Source| -> Result<Option<[f64; DIM]>> {
+        let lib = catalog.get(&s.library)?;
+        let Some(stamp) = lib.file_stamps.as_ref().and_then(|m| m.get(&s.path)) else {
+            return Ok(None);
+        };
+        let blob: Option<Vec<u8>> = lookup
+            .query_row(
+                params![
+                    s.library,
+                    s.path,
+                    super::super::file_analysis::VERSION,
+                    serde_json::to_string(stamp).map_err(err)?
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        blob.as_deref().map(unpack).transpose()
+    };
+    let reference = match origin
+        .filter(|s| catalog.get(&s.library).is_ok())
+        .map(&mut vector)
+        .transpose()?
+        .flatten()
+    {
+        Some(v) => v,
+        None => {
+            index::feature_values(&super::super::file_analysis::measure(project_file)?["families"])
+        }
+    };
+    let rules = Preset::Similar.rules();
+    let usable = |v: &[f64; DIM]| {
+        rules
+            .iter()
+            .all(|rule| v[field(&rule.field).unwrap()].iter().all(|x| x.is_finite()))
+    };
+    if !usable(&reference) {
+        return Err("Source has insufficient audio analysis for Character".into());
+    }
+    let mut stats = Moments::default();
+    stats.add(&reference);
+    let mut measured = Vec::new();
+    for source in candidates {
+        if let Some(v) = vector(source)?
+            && usable(&v)
+        {
+            stats.add(&v);
+            measured.push((source, v));
+        }
+    }
+    if measured.is_empty() {
+        return Err("No analyzed alternatives in the Roll source".into());
+    }
+    let scale = stats.inv();
+    let mut scores: Vec<_> = measured
+        .into_iter()
+        .filter_map(|(source, v)| {
+            evaluate(&rules, &reference, &v, &scale, false).map(|(score, _, _)| (source, score))
+        })
+        .collect();
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok(scores.into_iter().map(|(s, _)| s).collect())
+}

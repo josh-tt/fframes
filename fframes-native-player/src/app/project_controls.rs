@@ -134,6 +134,7 @@ pub(super) struct PendingRoll {
 pub(crate) struct Resume {
     session: String,
     state: crate::studio::TimelineViewState,
+    sample_view: Option<Option<serde_json::Value>>,
     view: crate::studio::TimelineViewMode,
     selection: std::collections::BTreeSet<String>,
     seconds: f64,
@@ -170,6 +171,7 @@ impl App<'_, '_> {
             .as_ref()
             .ok_or("Open a song first")?;
         let job = ws.lock().unwrap().roll_input(&track, entire, &regions)?;
+        self.config.studio.roll_in_progress = Some((track, std::time::Instant::now()));
         self.pending_roll = Some(PendingRoll {
             worker: std::thread::spawn(move || job.prepare()),
             reply,
@@ -185,6 +187,7 @@ impl App<'_, '_> {
             return;
         }
         let pending = self.pending_roll.take().unwrap();
+        self.config.studio.roll_in_progress = None;
         let result = (|| {
             let prepared = pending.worker.join().map_err(|_| "Roll worker stopped")??;
             let host = self
@@ -242,6 +245,7 @@ impl App<'_, '_> {
         Resume {
             session,
             state: s.state.clone(),
+            sample_view: s.sample_stage.open.then(|| s.sample_stage.input.clone()),
             view: s.view_mode(),
             selection: s.selection.clone(),
             seconds: self.transport_seconds(),
@@ -304,6 +308,9 @@ impl App<'_, '_> {
                         })
                         .collect();
                     s.set_region_selection(selected);
+                    if let Some(input) = r.sample_view {
+                        s.sample_stage.show(input);
+                    }
                     seek = Some((r.seconds, r.playing));
                 }
                 if let Some(row) = ws
@@ -508,6 +515,8 @@ impl App<'_, '_> {
                 slice,
                 slice_set,
             } => {
+                let from_region = region.is_some();
+                let opened = from_region || source.is_some();
                 w.inspect_source(
                     source,
                     region,
@@ -518,6 +527,14 @@ impl App<'_, '_> {
                         .map_err(|e| e.to_string())?
                         .unwrap_or_default(),
                 )?;
+                if opened {
+                    self.config.studio.state.mix_visualizer = false;
+                    self.config.studio.sample_stage.show(if from_region {
+                        None
+                    } else {
+                        w.sample_editor().map(|b| b.processing_input.clone())
+                    });
+                }
                 self.config.studio.state.media_open = true;
                 self.config.studio.roll_menu = None;
                 self.needs_redraw = true;
@@ -758,6 +775,11 @@ impl App<'_, '_> {
                         b.inspection = serde_json::Value::Null;
                     }
                     b.processing_input = json!(i);
+                    self.config.studio.state.mix_visualizer = false;
+                    self.config
+                        .studio
+                        .sample_stage
+                        .show(Some(b.processing_input.clone()));
                     b.processing_other = json!(second)
                 } else if let Some(i) = second {
                     b.processing_other = json!(i)
@@ -1020,7 +1042,20 @@ impl App<'_, '_> {
             }
             ListLibraries => return Ok(w.list_libraries()),
             GetTrackRollSource { track } => {
-                return Ok(json!({"track_id":track, "roll_source":w.track_roll_source(&track)?}));
+                return Ok(
+                    json!({"track_id":track, "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
+                );
+            }
+            SetTrackRollFilter {
+                track,
+                filter,
+                enabled,
+            } => {
+                w.set_track_roll_filter(&track, filter, enabled)?;
+                self.needs_redraw = true;
+                return Ok(
+                    json!({"track_id":track, "filters":w.song()?.doc.pools.roll_filters(&track)}),
+                );
             }
             SetTrackRollSource { track, source } => {
                 w.set_track_roll_source(&track, source)?;
@@ -1031,7 +1066,9 @@ impl App<'_, '_> {
                 }
                 self.needs_redraw = true;
                 self.config.studio.timeline_revision += 1;
-                return Ok(json!({"track_id":track, "roll_source":w.track_roll_source(&track)?}));
+                return Ok(
+                    json!({"track_id":track, "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
+                );
             }
             GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
             SearchLibrary {
@@ -1088,6 +1125,15 @@ impl App<'_, '_> {
                     _ => return Err("Unknown media tab".into()),
                 };
 
+                if tab == "editor" {
+                    let s = &mut self.config.studio;
+                    s.state.mix_visualizer = false;
+                    s.sample_stage.show(
+                        w.sample_editor()
+                            .map(|b| b.processing_input.clone())
+                            .filter(|v| !v.is_null()),
+                    );
+                }
                 self.config.studio.library_search_focused = false;
                 self.config.studio.file_menu = false;
                 if !self.config.studio.state.media_open {
@@ -1261,7 +1307,10 @@ impl App<'_, '_> {
             .unwrap_or_default();
         let items = studio.track_header_actions(i, source);
         if let (Some(win), Some(menu)) = (&self.window, &mut self.native_menu) {
-            menu.actions_popup(win, items, x, y);
+            let track = &studio.arrangement.tracks[i];
+            let folders =
+                menu.track_folder_menus(&host.lock().unwrap(), &track.id, !track.state.locked);
+            menu.actions_popup(win, items, folders, x, y);
         }
         self.needs_redraw = true;
     }
@@ -1289,6 +1338,7 @@ impl App<'_, '_> {
             menu.actions_popup(
                 win,
                 items.into_iter().map(|(a, l)| (a, l, true)).collect(),
+                Default::default(),
                 x,
                 y,
             );
@@ -1314,6 +1364,29 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            RegionStage => Some(C::SetSampleEditorView {
+                enabled: true,
+                asset: None,
+                editor: false,
+            }),
+            SampleStage => {
+                let s = &self.config.studio;
+                let tab = host.lock().unwrap().media_tab();
+                let asset = if tab == "project" && s.selection.is_empty() {
+                    s.project_media
+                        .entries(&s.arrangement)
+                        .iter()
+                        .find(|e| Some(&e.key) == s.media_detail.as_ref())
+                        .and_then(|e| e.asset_id.clone())
+                } else {
+                    None
+                };
+                Some(C::SetSampleEditorView {
+                    enabled: !s.sample_stage.open,
+                    asset,
+                    editor: tab == "editor" && s.selection.is_empty(),
+                })
+            }
             VisualizerStyle => Some(C::SetMixVisualizer {
                 enabled: true,
                 style: Some(
@@ -1772,6 +1845,43 @@ impl App<'_, '_> {
                     }
                 }
             }
+            HeaderLibraryIncluded(i, index, included) => {
+                let w = host.lock().unwrap();
+                self.config
+                    .studio
+                    .arrangement
+                    .tracks
+                    .get(i)
+                    .zip(w.catalog.libraries.get(index))
+                    .map(|(track, lib)| C::SetPoolFolderIncluded {
+                        track: Some(track.id.clone()),
+                        folder: lib.id.clone(),
+                        included,
+                    })
+            }
+            HeaderInheritPool(i) => {
+                self.config
+                    .studio
+                    .arrangement
+                    .tracks
+                    .get(i)
+                    .map(|t| C::SetLibraryPool {
+                        track: Some(t.id.clone()),
+                        scope: vec![],
+                        inherit: true,
+                    })
+            }
+            TrackRollFilter(i, filter, enabled) => self
+                .config
+                .studio
+                .arrangement
+                .tracks
+                .get(i)
+                .map(|t| C::SetTrackRollFilter {
+                    filter,
+                    track: t.id.clone(),
+                    enabled,
+                }),
             TrackRollSource(i, source) => {
                 self.config
                     .studio
@@ -1783,6 +1893,7 @@ impl App<'_, '_> {
                         source,
                     })
             }
+            HeaderDice(_) | RollAll(_) | RollSelected(_) if self.pending_roll.is_some() => return,
             HeaderDice(i) | RollAll(i) | RollSelected(i) | HeaderLibraries(i)
             | HeaderRollMenu(i) => {
                 let s = &self.config.studio;
@@ -2446,7 +2557,9 @@ impl App<'_, '_> {
         if let Some(cmd) = cmd {
             let result = if matches!(
                 cmd,
-                C::AuditionProjectMedia { .. } | C::SetMixVisualizer { .. }
+                C::AuditionProjectMedia { .. }
+                    | C::SetMixVisualizer { .. }
+                    | C::SetSampleEditorView { .. }
             ) {
                 self.session_command(cmd)
             } else {

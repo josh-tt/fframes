@@ -116,6 +116,7 @@ impl Draft {
                         "cycle",
                         "view",
                         "viewport",
+                        "sample_editor_view",
                         "focus_view",
                         "inspector",
                         "media_pane",

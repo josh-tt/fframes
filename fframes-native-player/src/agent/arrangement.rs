@@ -341,6 +341,21 @@ impl Draft {
                     {
                         return Err("Unknown or unavailable project sample".into());
                     }
+                    let trim = if let Property::Trim(left) = p {
+                        let delta = region_inspector::trim_delta(
+                            &self.song,
+                            ids,
+                            left,
+                            value
+                                .parse()
+                                .map_err(|_| "Enter a signed delta in seconds")?,
+                            self.duration,
+                            |name| self.media.as_ref()?.source_seconds(name),
+                        )?;
+                        Some((left, delta))
+                    } else {
+                        None
+                    };
                     let mut next = self.song.clone();
                     for r in next
                         .tracks
@@ -348,7 +363,11 @@ impl Draft {
                         .flat_map(|t| &mut t.regions)
                         .filter(|r| ids.contains(&r.id))
                     {
-                        p.apply(r, value, &row.value, self.duration)?;
+                        if let Some((left, delta)) = trim {
+                            region_inspector::trim(r, left, delta)
+                        } else {
+                            p.apply(r, value, &row.value, self.duration)?;
+                        }
                     }
                     next.validate()?;
                     self.song = next;

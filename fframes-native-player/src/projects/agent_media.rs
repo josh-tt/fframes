@@ -89,6 +89,19 @@ impl MediaDraft {
             .map(|a| (a.id.as_str(), a.name.as_str()))
             .collect()
     }
+    pub fn source_seconds(&self, name: &str) -> Option<f64> {
+        let w = self.bound_workspace().ok()?;
+        let data = self
+            .staged
+            .iter()
+            .find(|(_, a, _)| a.name == name)
+            .map(|(_, _, d)| d)
+            .or_else(|| w.song().ok()?.media.get(name))?;
+        match data {
+            AudioData::Preloaded(d) => Some(d.samples.len() as f64 / d.sample_rate as f64),
+            _ => None,
+        }
+    }
     pub fn source_available(&self, name: &str) -> Result<bool> {
         let w = self.bound_workspace()?;
         Ok(self
@@ -170,7 +183,7 @@ impl MediaDraft {
             return Err("Unknown track".into());
         }
         Ok(
-            json!({"track_id":track,"roll_source":self.doc.pools.track_roll_sources.get(track).copied().unwrap_or_default()}),
+            json!({"track_id":track,"filters":self.doc.pools.roll_filters(track),"character":self.doc.pools.character_roll_tracks.contains(track),"roll_source":self.doc.pools.track_roll_sources.get(track).copied().unwrap_or_default()}),
         )
     }
     pub fn candidate_details(

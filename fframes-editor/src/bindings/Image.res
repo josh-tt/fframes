@@ -11,5 +11,6 @@ external onError: (t, unit => unit) => unit = "onerror"
 @set
 external setSrc: (t, string) => unit = "src"
 
-@scope("window") @val
-external btoa: string => string = "btoa"
+@val external encodeURIComponent: string => string = "encodeURIComponent"
+
+let svgDataUrl = svg => "data:image/svg+xml," ++ encodeURIComponent(svg)

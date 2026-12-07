@@ -679,6 +679,16 @@ impl<'s, 'media> App<'s, 'media> {
             }
         }
         self.finish_ready_roll();
+        self.needs_redraw |= self.config.studio.sample_stage.poll();
+        if self
+            .config
+            .studio
+            .roll_in_progress
+            .as_ref()
+            .is_some_and(|(_, start)| start.elapsed() >= crate::studio::ROLL_SPINNER_DELAY)
+        {
+            self.needs_redraw = true;
+        }
         if let Some(host) = &self.config.studio.workspace {
             let mut w = host.lock().unwrap();
             if w.finish_scans()
@@ -1527,6 +1537,7 @@ impl<'s, 'media> App<'s, 'media> {
             self.config.studio.marquee = None;
         }
         if !matches!(drag, Some(Control::Region(..))) {
+            self.config.studio.trim_left = None;
             self.config.studio.duplicate_drag = false;
         }
         self.drag = drag;
@@ -1794,6 +1805,22 @@ impl<'s, 'media> App<'s, 'media> {
             && let Some(layout) = self.studio_layout()
         {
             let dx = self.pointer().x - self.scene_press_axis;
+            if let Some(left) = self.config.studio.trim_left {
+                let s = &self.config.studio;
+                let Some(edge) = s.edge_time(row, col, left) else {
+                    return;
+                };
+                let delta = if dx.abs() < 3. {
+                    0.
+                } else {
+                    let target = edge + layout.seconds_delta(dx, s);
+                    s.snap_time(target, layout.effective_snap(s)) - edge
+                };
+                let bounded = self.bounded_trim(left, delta).unwrap_or(0.);
+                self.config.studio.preview_move(bounded);
+                self.needs_redraw = true;
+                return;
+            }
             let delta = if dx.abs() >= 3. {
                 self.config.studio.drag_delta(
                     row,
@@ -1861,7 +1888,7 @@ impl<'s, 'media> App<'s, 'media> {
         if hovered == Some(Control::Timeline) && self.studio_layout().is_some_and(|l| l.portrait) {
             self.needs_redraw = true;
         }
-        if hovered != self.hovered {
+        if hovered != self.hovered || matches!(hovered, Some(Control::Region(..))) {
             self.config.studio.dice_hover = match hovered {
                 Some(Control::ProjectAction(crate::projects::MenuAction::HeaderDice(i))) => Some(i),
                 _ => None,
@@ -1889,6 +1916,15 @@ impl<'s, 'media> App<'s, 'media> {
                         if self.studio_layout().is_some_and(|ui| ui.portrait) =>
                     {
                         CursorIcon::NsResize
+                    }
+                    Some(Control::Region(row, col))
+                        if !self.modifiers.alt_key()
+                            && self.studio_layout().is_some_and(|ui| {
+                                ui.trim_edge(&self.config.studio, row, col, self.pointer().x)
+                                    .is_some()
+                            }) =>
+                    {
+                        CursorIcon::EwResize
                     }
                     Some(Control::Timeline) => CursorIcon::EwResize,
                     Some(_) => CursorIcon::Pointer,
@@ -2187,6 +2223,19 @@ impl<'s, 'media> App<'s, 'media> {
                 }
                 self.needs_redraw = true;
             }
+            Some(Control::TrimEdge(left)) => {
+                let s = &mut self.config.studio;
+                if let Some(i) = s
+                    .property_rows()
+                    .iter()
+                    .position(|r| r.property == Some(crate::region_inspector::Property::Trim(left)))
+                {
+                    s.state.inspector_open = true;
+                    s.inspector_scroll = i as f32 * 26.;
+                    s.property_input = Some((i, String::new()));
+                    self.needs_redraw = true;
+                }
+            }
             Some(Control::MoveTrack) | Some(Control::MixerField("track_position")) => {
                 if let Some(t) = self.config.studio.active_arrangement_track()
                     && !t.state.locked
@@ -2207,6 +2256,13 @@ impl<'s, 'media> App<'s, 'media> {
             }
             Some(c @ Control::Region(row, col)) => {
                 self.config.studio.duplicate_drag = self.modifiers.alt_key();
+                self.config.studio.trim_left = if self.modifiers.is_empty() {
+                    self.studio_layout().and_then(|ui| {
+                        ui.trim_edge(&self.config.studio, row, col, self.pointer().x)
+                    })
+                } else {
+                    None
+                };
                 let toggle = self.modifiers.shift_key()
                     || self.modifiers.super_key()
                     || self.modifiers.control_key();
@@ -2354,6 +2410,23 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw = true;
     }
 
+    fn bounded_trim(&self, left: bool, delta: f64) -> Result<f64, String> {
+        let s = &self.config.studio;
+        crate::region_inspector::trim_delta(
+            &s.arrangement,
+            &s.selection,
+            left,
+            delta,
+            s.duration_seconds(),
+            |key| match self.config.media?.resolve_audio(key)? {
+                fframes::AudioData::Preloaded(d) => {
+                    Some(d.samples.len() as f64 / d.sample_rate as f64)
+                }
+                _ => None,
+            },
+        )
+    }
+
     fn apply_property(&mut self, index: usize, input: &str) -> bool {
         let studio = &self.config.studio;
         if studio.arrangement.selection_locked(&studio.selection, 0) {
@@ -2379,6 +2452,21 @@ impl<'s, 'media> App<'s, 'media> {
         }
         let duration = self.config.duration_in_frames as f64 / self.config.fps as f64;
         let mut project = studio.arrangement.clone();
+        let trim = if let crate::region_inspector::Property::Trim(left) = property {
+            match input
+                .parse()
+                .map_err(|_| "Enter a signed delta in seconds".to_owned())
+                .and_then(|delta| self.bounded_trim(left, delta))
+            {
+                Ok(d) => Some((left, d)),
+                Err(e) => {
+                    self.region_save_error = Some(e);
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         let mut changes = Vec::new();
         for r in project
             .tracks
@@ -2387,7 +2475,9 @@ impl<'s, 'media> App<'s, 'media> {
             .filter(|r| studio.selection.contains(&r.id))
         {
             let before = r.clone();
-            if let Err(error) = property.apply(r, input, &row.value, duration) {
+            if let Some((left, delta)) = trim {
+                crate::region_inspector::trim(r, left, delta)
+            } else if let Err(error) = property.apply(r, input, &row.value, duration) {
                 self.region_save_error = Some(error);
                 return false;
             }
@@ -3225,7 +3315,14 @@ impl<'s, 'media> App<'s, 'media> {
                 let delta = studio.drag_seconds;
                 let shift = studio.drag_tracks;
                 studio.preview_move(0.);
-                if self.config.studio.duplicate_drag {
+                if let Some(left) = self.config.studio.trim_left {
+                    let index = self.config.studio.property_rows().iter().position(|r| {
+                        r.property == Some(crate::region_inspector::Property::Trim(left))
+                    });
+                    if let Some(i) = index {
+                        self.apply_property(i, &delta.to_string());
+                    }
+                } else if self.config.studio.duplicate_drag {
                     self.region_save_error = self.duplicate_selected(delta, shift).err();
                 } else {
                     self.move_selected_regions(delta, shift);
@@ -3316,6 +3413,7 @@ impl<'s, 'media> App<'s, 'media> {
     }
     fn redraw(&mut self) -> Result<(), PlayerError> {
         self.redraw_pending = false;
+        self.config.studio.update_sample_stage(self.config.media);
         let tier = self
             .studio_layout()
             .filter(|_| self.studio_open)
@@ -3546,7 +3644,14 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     }
                     return;
                 }
-                if let Some(c) = self.native_menu.as_mut().and_then(|m| m.view_action(&id)) {
+                if let Some(cmd) = self
+                    .native_menu
+                    .as_mut()
+                    .and_then(|m| m.take_folder_command(&id))
+                {
+                    self.region_save_error = self.project_command(cmd).err();
+                    self.needs_redraw = true;
+                } else if let Some(c) = self.native_menu.as_mut().and_then(|m| m.view_action(&id)) {
                     self.toolbar_action(c);
                 } else if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {
                     self.project_menu_action(a);
@@ -3776,7 +3881,10 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         self.tick_agent();
 
         let now = Instant::now();
-        let next_motion_frame = if self.is_animating(now) || self.pending_roll.is_some() {
+        let next_motion_frame = if self.is_animating(now)
+            || self.pending_roll.is_some()
+            || self.config.studio.sample_stage.pending()
+        {
             Some(now + MOTION_FRAME)
         } else {
             self.config

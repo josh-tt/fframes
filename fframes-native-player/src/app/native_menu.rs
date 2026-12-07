@@ -10,6 +10,7 @@ pub(crate) struct NativeMenu {
     root: Menu,
     recent: Submenu,
     actions: HashMap<muda::MenuId, MenuAction>,
+    folder_commands: HashMap<muda::MenuId, crate::session::SessionCommand>,
     recent_ids: Vec<muda::MenuId>,
     popup_actions: HashMap<muda::MenuId, MenuAction>,
     #[cfg(windows)]
@@ -177,6 +178,7 @@ impl NativeMenu {
             root,
             recent,
             actions,
+            folder_commands: Default::default(),
             recent_ids: Vec::new(),
             popup_actions: HashMap::new(),
             #[cfg(windows)]
@@ -256,16 +258,192 @@ impl NativeMenu {
         }
         Self::popup(window, &menu);
     }
+    pub(super) fn take_folder_command(
+        &mut self,
+        id: &muda::MenuId,
+    ) -> Option<crate::session::SessionCommand> {
+        self.folder_commands.remove(id)
+    }
+
+    /// Build from indexed paths only, once on opening the menu. Don't hold the
+    /// workspace lock while the platform tracks the popup.
+    pub(super) fn track_folder_menus(
+        &mut self,
+        w: &crate::projects::Workspace,
+        track: &str,
+        unlocked: bool,
+    ) -> HashMap<usize, Submenu> {
+        use crate::projects::library::{Assignment, Source};
+        use crate::session::SessionCommand;
+        use std::collections::BTreeMap;
+
+        #[derive(Default)]
+        struct Folder(BTreeMap<String, Folder>);
+        fn branch(
+            menu: &mut NativeMenu,
+            title: &str,
+            source: Source,
+            node: &Folder,
+            track: &str,
+            assignment: &Assignment,
+            approved: bool,
+            unlocked: bool,
+        ) -> Submenu {
+            let state = assignment.folder_state(&source);
+            let mark = match state {
+                "full" => "  ✓",
+                "partial" => "  ◐",
+                _ => "",
+            };
+            let sub = Submenu::new(format!("{title}{mark}"), true);
+            let root = source.path.is_empty();
+            let toggle = muda::CheckMenuItem::new(
+                if root {
+                    "Entire library"
+                } else {
+                    "Use this folder"
+                },
+                unlocked && approved,
+                state == "full",
+                None,
+            );
+            menu.folder_commands.insert(
+                toggle.id().clone(),
+                SessionCommand::SetPoolFolderIncluded {
+                    track: Some(track.into()),
+                    folder: source.spec(),
+                    included: state != "full",
+                },
+            );
+            sub.append(&toggle).unwrap();
+            let only = MenuItem::new(
+                if root {
+                    "Use only this library"
+                } else {
+                    "Use only this folder"
+                },
+                unlocked,
+                None,
+            );
+            menu.folder_commands.insert(
+                only.id().clone(),
+                SessionCommand::SetLibraryPool {
+                    track: Some(track.into()),
+                    scope: vec![source.spec()],
+                    inherit: false,
+                },
+            );
+            sub.append(&only).unwrap();
+            if !node.0.is_empty() {
+                sub.append(&Standard::separator()).unwrap();
+            }
+            for (name, child) in &node.0 {
+                let path = if root {
+                    name.clone()
+                } else {
+                    format!("{}/{name}", source.path)
+                };
+                let nested = branch(
+                    menu,
+                    name,
+                    Source {
+                        library: source.library.clone(),
+                        path,
+                    },
+                    child,
+                    track,
+                    assignment,
+                    approved,
+                    unlocked,
+                );
+                sub.append(&nested).unwrap();
+            }
+            sub
+        }
+        self.folder_commands.clear();
+        let Ok(song) = w.song() else {
+            return Default::default();
+        };
+        let pools = &song.doc.pools;
+        let assignment = pools.tracks.get(track).unwrap_or(&pools.song);
+        let approved = w.resolved(Some(track), None).is_ok_and(|(_, _, ok)| ok);
+        let mut roots = HashMap::<String, Folder>::new();
+        for source in w.media_tree() {
+            let mut node = roots.entry(source.library).or_default();
+            for part in source.path.split('/').filter(|s| !s.is_empty()) {
+                node = node.0.entry(part.into()).or_default();
+            }
+        }
+        w.catalog
+            .libraries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, lib)| {
+                let root = roots.get(&lib.id)?;
+                Some((
+                    i,
+                    branch(
+                        self,
+                        &lib.name,
+                        Source {
+                            library: lib.id.clone(),
+                            path: String::new(),
+                        },
+                        root,
+                        track,
+                        assignment,
+                        approved,
+                        unlocked,
+                    ),
+                ))
+            })
+            .collect()
+    }
     pub(super) fn actions_popup(
         &mut self,
         window: &Window,
         items: Vec<(MenuAction, String, bool)>,
+        mut folders: HashMap<usize, Submenu>,
         x: f32,
         y: f32,
     ) {
         let menu = Menu::new();
         self.popup_actions.clear();
+        let filters = Submenu::new("Filter by Similar", true);
+        let libraries = Submenu::new("Track libraries", true);
         for (action, label, enabled) in items {
+            if let MenuAction::HeaderLibraryIncluded(_, index, _) = action
+                && let Some(sub) = folders.remove(&index)
+            {
+                libraries.append(&sub).unwrap();
+                continue;
+            }
+            if matches!(
+                action,
+                MenuAction::HeaderInheritPool(_) | MenuAction::HeaderLibraryIncluded(..)
+            ) {
+                if matches!(action, MenuAction::HeaderInheritPool(_)) {
+                    menu.append(&libraries).unwrap();
+                }
+                let item = muda::CheckMenuItem::new(
+                    label.trim_start_matches("✓ "),
+                    enabled,
+                    label.starts_with("✓ "),
+                    None,
+                );
+                libraries.append(&item).unwrap();
+                self.popup_actions.insert(item.id().clone(), action);
+                continue;
+            }
+            if let MenuAction::TrackRollFilter(_, filter, enable) = action {
+                if filter == crate::projects::library::RollFilter::Character {
+                    menu.append(&filters).unwrap();
+                }
+                let item = muda::CheckMenuItem::new(filter.label(), enabled, !enable, None);
+                filters.append(&item).unwrap();
+                self.popup_actions.insert(item.id().clone(), action);
+                continue;
+            }
             let id = if matches!(action, MenuAction::TrackRollSource(..)) {
                 let checked = label.starts_with("✓ ");
                 let item = muda::CheckMenuItem::new(

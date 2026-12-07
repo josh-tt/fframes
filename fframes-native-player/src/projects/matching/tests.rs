@@ -311,3 +311,42 @@ fn timbre_direction_changes_ranking_but_preserves_required_shorter_tail() {
         assert_eq!(result["coverage"]["missing_measurement_rows"], 1);
     }
 }
+
+#[test]
+fn character_ranks_only_eligible_analyzed_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = database(dir);
+    let paths = ["kick", "near", "far", "outside", "pending"].map(str::to_owned);
+    let cat = catalog(dir, &paths);
+    for (path, value) in [
+        ("kick", 0.1),
+        ("near", 0.11),
+        ("far", 0.9),
+        ("outside", 0.1),
+    ] {
+        let analysis = json!({"families":{"timing":{"time_to_peak_seconds":value,"peak_to_last_minus20db_seconds":value},"timbre":{"mean_mfcc":vec![value;13]}}});
+        index::store(
+            &db,
+            "root",
+            path,
+            r#"{"bytes":1,"modified_ns":1}"#,
+            super::super::file_analysis::VERSION,
+            &analysis,
+        )
+        .unwrap();
+    }
+    let refs = paths.map(|path| Source {
+        library: "root".into(),
+        path,
+    });
+    let ranked = rank_roll_character(
+        dir,
+        &cat,
+        Some(&refs[0]),
+        dir,
+        vec![&refs[2], &refs[4], &refs[1]],
+    )
+    .unwrap();
+    assert_eq!(ranked, [&refs[1], &refs[2]]);
+}

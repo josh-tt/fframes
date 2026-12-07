@@ -12,7 +12,7 @@ pub(crate) struct ProjectMedia {
 #[derive(Serialize)]
 pub(crate) struct MediaEntry {
     pub key: String,
-    asset_id: Option<String>,
+    pub(crate) asset_id: Option<String>,
     pub(crate) missing: bool,
     duration_seconds: Option<f32>,
     sample_rate: Option<u32>,

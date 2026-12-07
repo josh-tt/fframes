@@ -26,6 +26,9 @@ impl App<'_, '_> {
             return self.agent_command(command);
         }
         self.advance_section_launch();
+        if matches!(command, GetSessionState) {
+            self.config.studio.update_sample_stage(self.config.media);
+        }
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
         let interaction = || {
@@ -58,6 +61,9 @@ impl App<'_, '_> {
                 return json!({"kind":"marquee","origin":[m.origin.x,m.origin.y],"end":[m.end.x,m.end.y],"additive":m.additive});
             }
             if let Some(Control::Region(row, col)) = self.drag {
+                if let Some(left) = studio.trim_left {
+                    return json!({"kind":"trim","left":left,"delta_seconds":studio.drag_seconds,"selected_region_ids":studio.selection});
+                }
                 return studio.drag_destination(row, col);
             }
             if let Some(control) = self.drag {
@@ -182,6 +188,7 @@ impl App<'_, '_> {
             | RelocateLibrary { .. }
             | RequestLibraryAction { .. }
             | RegisterLibrary { .. }
+            | SetTrackRollFilter { .. }
             | SetTrackRollSource { .. }
             | SetLibraryPool { .. }
             | ImportLibrarySample { .. }
@@ -295,6 +302,17 @@ impl App<'_, '_> {
                     s.media_scroll = s.media_list_scroll;
                 }
                 s.media_selection_anchor = None;
+                if s.sample_stage.open
+                    && let Some(k) = &key
+                    && let Some(id) = s
+                        .project_media
+                        .entries(&s.arrangement)
+                        .iter()
+                        .find(|e| &e.key == k)
+                        .and_then(|e| e.asset_id.clone())
+                {
+                    s.sample_stage.show(Some(json!({"asset":id})));
+                }
                 s.media_detail = key.clone();
                 s.media_expanded = s
                     .project_media
@@ -544,7 +562,7 @@ impl App<'_, '_> {
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
                     "start_musical":musical(r.start),"end_musical":musical(r.end),
                         "start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled})),
-                    "viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
+                    "sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
@@ -927,6 +945,45 @@ impl App<'_, '_> {
                 self.config.studio.state.selected_track_height_expanded = enabled;
                 self.select_track(row);
             }
+            SetSampleEditorView {
+                enabled,
+                asset,
+                editor,
+            } => {
+                let input = if let Some(id) = asset {
+                    if !studio
+                        .project_media
+                        .entries(&studio.arrangement)
+                        .iter()
+                        .any(|e| e.asset_id.as_ref() == Some(&id))
+                    {
+                        return Err("Unknown project asset".into());
+                    }
+                    Some(json!({"asset":id}))
+                } else if editor {
+                    studio
+                        .workspace
+                        .as_ref()
+                        .and_then(|w| {
+                            w.lock()
+                                .unwrap()
+                                .sample_editor()
+                                .map(|b| b.processing_input.clone())
+                        })
+                        .filter(|v| !v.is_null())
+                } else {
+                    None
+                };
+                let s = &mut self.config.studio;
+                if enabled {
+                    s.state.mix_visualizer = false;
+                    s.sample_stage.show(input);
+                    s.update_sample_stage(self.config.media);
+                } else {
+                    s.sample_stage = Default::default();
+                }
+                self.needs_redraw = true;
+            }
             SetMixVisualizer { enabled, style } => {
                 #[cfg(feature = "audio")]
                 let available = self.audio.is_some();
@@ -942,6 +999,7 @@ impl App<'_, '_> {
                         _ => return Err("Expected strings or rings".into()),
                     };
                 }
+                self.config.studio.sample_stage = Default::default();
                 self.config.studio.state.mix_visualizer = enabled;
                 self.config.studio.state.mix_levels = [0.; 3];
                 self.needs_redraw = true;

@@ -1,6 +1,7 @@
 //! Exact, background library search. Requests operate on an immutable catalog snapshot.
 pub(super) mod index;
 mod search;
+pub(super) use search::rank_roll_character;
 mod worker;
 use super::{Workspace, document::Result, library::Source};
 use serde::{Deserialize, Serialize};
@@ -90,23 +91,28 @@ pub struct Query {
 }
 impl Query {
     pub fn rules(&self) -> Vec<Rule> {
-        use Direction::*;
-        self.criteria.clone().unwrap_or_else(|| {
-            let pairs = match self.preset {
-                Preset::Similar => vec![
-                    ("time_to_peak_seconds", Match),
-                    ("peak_to_last_minus20db_seconds", Match),
-                    ("mean_mfcc", Match),
-                ],
-                Preset::Contrast => vec![("duration_seconds", Match), ("mean_mfcc", Contrast)],
-                Preset::Layer => vec![
-                    ("peak_to_last_minus20db_seconds", Lower),
-                    ("mean_centroid_hz", Higher),
-                ],
-            };
-            pairs.into_iter().map(|(f, d)| Rule::new(f, d)).collect()
-        })
+        self.criteria.clone().unwrap_or_else(|| self.preset.rules())
     }
+}
+impl Preset {
+    fn rules(self) -> Vec<Rule> {
+        use Direction::*;
+        let pairs = match self {
+            Preset::Similar => vec![
+                ("time_to_peak_seconds", Match),
+                ("peak_to_last_minus20db_seconds", Match),
+                ("mean_mfcc", Match),
+            ],
+            Preset::Contrast => vec![("duration_seconds", Match), ("mean_mfcc", Contrast)],
+            Preset::Layer => vec![
+                ("peak_to_last_minus20db_seconds", Lower),
+                ("mean_centroid_hz", Higher),
+            ],
+        };
+        pairs.into_iter().map(|(f, d)| Rule::new(f, d)).collect()
+    }
+}
+impl Query {
     pub(super) fn validate(&self) -> Result<()> {
         if self.song_pool as u8 + self.scope.is_some() as u8 + self.track.is_some() as u8 > 1 {
             return Err("Choose only one song, track or folder scope".into());

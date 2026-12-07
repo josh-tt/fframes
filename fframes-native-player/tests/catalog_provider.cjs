@@ -149,6 +149,8 @@ async function main() {
   }
   if(input.request==="Find two matches"){
     assert((await call("set_track_roll_source",{track_id:"dest",source:"assigned-pool"})).isError);
+    assert.equal((await get("get_track_roll_source",{track_id:"dest"})).character,false);
+    assert((await call("set_track_roll_filter",{track_id:"dest",filter:"character",enabled:true})).isError);
     const q={source:pack+"/"+source.path,preset:"similar",criteria:[{field:"duration_seconds",direction:"match"}],k:2};
     const job=await get("find_library_matches",q);
     assert((await call("get_library_matches",{id:"not-my-job"})).isError);
@@ -191,6 +193,9 @@ async function main() {
     const eligible=await get("search_library_samples",{track_id:"dest"});assert.equal(eligible.total,2);
     const rows=await get("list_regions",{track:"dest"});
     const ids=rows.filter(r=>r.region.start<1).map(r=>r.region.id);assert.equal(ids.length,2);
+    for(const filter of ["filename","tags","character"]) await get("set_track_roll_filter",{track_id:"dest",filter,enabled:true});
+    assert.deepEqual((await get("get_track_roll_source",{track_id:"dest"})).filters,{filename:true,tags:true,character:true});
+    assert.equal((await get("get_track_roll_source",{track_id:"dest"})).character,true);
     const out=await get("roll_regions",{track_id:"dest",regions:ids});
     assert.equal(out.changes.length,2);assert.equal(out.changes[0].new_asset_id,out.changes[1].new_asset_id);
     assert.notEqual(out.changes[0].old_asset_id,out.changes[0].new_asset_id);
@@ -203,6 +208,7 @@ async function main() {
     assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");say("Restored.");return;
   }
   if(input.request==="Try a roll without alternatives"){
+    for(const filter of ["filename","tags","character"]) await get("set_track_roll_filter",{track_id:"dest",filter,enabled:false});
     await get("set_library_pool",{track_id:"dest",folders:[{library:pack,path:"Private"}]});
     await get("set_track_roll_source",{track_id:"dest",source:"assigned-pool"});
     const asset=await get("import_library_sample",{source,track_id:"dest"});

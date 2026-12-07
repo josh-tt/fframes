@@ -392,6 +392,13 @@ note = "Reads the effective Roll source independently of the pool assignment."
 both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 
 [[command]]
+name = "set-track-roll-filter"
+domain = "library"
+disposition = "Available"
+note = "Toggle Character, Filename or Tags independently within the effective Roll source."
+edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "filename", enabled = true } }
+
+[[command]]
 name = "set-track-roll-source"
 domain = "library"
 disposition = "Available"
@@ -913,7 +920,7 @@ both = { tool = "get_region_properties", args = { regions = ["hit"] } }
 name = "set-region-property"
 domain = "regions"
 disposition = "Available"
-note = "Apply a current inspector row and label, including effect edits. Source changes use the project sample key. The picker itself remains in the UI."
+note = "Apply a current inspector row and label, including effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI."
 edit = { tool = "apply_region_inspector_row", args = { regions = ["hit"], index = 1, label = "Sample key", value = "Kick.wav" } }
 
 [[command]]
@@ -958,6 +965,12 @@ name = "set-expand"
 domain = "workspace"
 disposition = "Keep out"
 note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+
+[[command]]
+name = "set-sample-editor-view"
+domain = "workspace"
+disposition = "Keep out"
+note = "User-controlled source waveform and recipe view. Chat reads the visible source and highlighted range through get_session_state."
 
 [[command]]
 name = "set-mix-visualizer"

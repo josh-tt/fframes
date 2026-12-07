@@ -15,10 +15,13 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 
 ## Plans and deferred work
 
+- [Release licensing checklist](licensing-check-todo.md) tracks Pedalboard, FFmpeg and x264 before distributing the player.
+
 - The [Agent access rollout](AGENT_ACCESS_PLAN.md) tracks the four batches for extending Plan and Edit.
 
 - [Automatic library analysis](LIBRARY_ANALYSIS_PLAN.md) is a completed plan with verification evidence.
 - The [FluCoMa access plan](FLUCOMA_ACCESS_PLAN.md) records the phased design. Use the feature guides above to check which operations shipped.
+- [Native plug-in host plan](NATIVE_PLUGIN_HOST_PLAN.md) builds on the separate [track mixer plan](TRACK_MIXER_PLAN.md) and covers track plug-in chains, region automation and latency compensation.
 - [Offline plug-in hosting](OFFLINE_PLUGIN_HOST_PLAN.md) covers effect and synth previews, editable MIDI and automation, and the Absynth acceptance test.
 - [Library search TODO](LIBRARY_TODO.md) tracks deferred scale and long-file work. [Audio ideas](AUDIO_IDEAS.md) collects possibilities for later discussion.
 

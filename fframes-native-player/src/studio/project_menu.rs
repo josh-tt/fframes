@@ -109,6 +109,47 @@ impl Studio {
                 one,
             ),
         ];
+        if let Some(host) = &self.workspace {
+            let w = host.lock().unwrap();
+            if let Ok(song) = w.song() {
+                let filters = song.doc.pools.roll_filters(&t.id);
+                for filter in crate::projects::library::RollFilter::ALL {
+                    let checked = filters[filter.label().to_ascii_lowercase()] == true;
+                    items.push((
+                        TrackRollFilter(i, filter, !checked),
+                        format!(
+                            "{}Filter by Similar › {}",
+                            if checked { "✓ " } else { "" },
+                            filter.label()
+                        ),
+                        !t.state.locked,
+                    ));
+                }
+                let own = song.doc.pools.tracks.get(&t.id);
+                let effective = own.unwrap_or(&song.doc.pools.song);
+                items.push((
+                    HeaderInheritPool(i),
+                    format!("{}Use song pool", if own.is_none() { "✓ " } else { "" }),
+                    !t.state.locked,
+                ));
+                for (index, lib) in w.catalog.libraries.iter().enumerate() {
+                    let state = effective.folder_state(&crate::projects::library::Source {
+                        library: lib.id.clone(),
+                        path: String::new(),
+                    });
+                    let mark = match state {
+                        "full" => "✓ ",
+                        "partial" => "◐ ",
+                        _ => "",
+                    };
+                    items.push((
+                        HeaderLibraryIncluded(i, index, state != "full"),
+                        format!("{mark}{}", lib.name),
+                        !t.state.locked,
+                    ));
+                }
+            }
+        }
         for v in crate::projects::library::TrackRollSource::CHOICES {
             items.push((
                 TrackRollSource(i, v),
@@ -142,7 +183,31 @@ impl StudioLayout {
         let mut out = Vec::new();
         let library = host.lock().unwrap().browser.is_some();
         if !m.file_menu {
-            if cfg!(feature = "audio") && self.stage.width() > 145. {
+            if m.sample_stage.open || self.stage.width() > 235. {
+                let gap = if m.sample_stage.open {
+                    6.
+                } else if m.state.mix_visualizer {
+                    187.
+                } else {
+                    116.
+                };
+                out.push((
+                    SampleStage,
+                    if m.sample_stage.open {
+                        "Show Overview"
+                    } else {
+                        "Sample Editor"
+                    }
+                    .into(),
+                    Rect::from_xywh(
+                        self.stage.right - gap - 106.,
+                        self.stage.bottom - 34.,
+                        106.,
+                        26.,
+                    ),
+                ));
+            }
+            if !m.sample_stage.open && cfg!(feature = "audio") && self.stage.width() > 145. {
                 out.push((
                     MixVisualizer,
                     if m.state.mix_visualizer {
@@ -493,7 +558,12 @@ impl StudioLayout {
             if let HeaderDice(i) = a {
                 let track = &m.arrangement.tracks[i];
                 ui.round(r, AUDIO, 4.);
-                let color = if track.state.locked || track.regions.is_empty() {
+                let busy = m.roll_in_progress.as_ref();
+                let active = busy.filter(|(id, _)| id == &track.id);
+                let color = if busy.is_some() && active.is_none()
+                    || track.state.locked
+                    || track.regions.is_empty()
+                {
                     LINE
                 } else {
                     QUIET
@@ -501,24 +571,41 @@ impl StudioLayout {
                 let size = (r.width().min(r.height()) - 4.).clamp(4., 14.);
                 let x = r.center_x();
                 let y = r.center_y();
-                ui.round(
-                    Rect::from_xywh(x - size / 2., y - size / 2., size, size),
-                    color,
-                    2.,
-                );
-                for (dx, dy) in [
-                    (-0.25, -0.25),
-                    (0.25, -0.25),
-                    (0., 0.),
-                    (-0.25, 0.25),
-                    (0.25, 0.25),
-                ] {
-                    let k = (size * 0.18).max(1.);
-                    ui.round(
-                        Rect::from_xywh(x + size * dx - k / 2., y + size * dy - k / 2., k, k),
-                        CANVAS,
-                        1.,
+                if let Some((_, start)) =
+                    active.filter(|(_, start)| start.elapsed() >= ROLL_SPINNER_DELAY)
+                {
+                    let mut pen = Paint::default();
+                    pen.set_anti_alias(true)
+                        .set_color(TEXT)
+                        .set_style(fframes_skia_renderer::skia_safe::paint::Style::Stroke)
+                        .set_stroke_width(1.5);
+                    ui.canvas.draw_arc(
+                        Rect::from_xywh(x - size / 2., y - size / 2., size, size),
+                        (start.elapsed().as_secs_f32() * 300.) % 360.,
+                        255.,
+                        false,
+                        &pen,
                     );
+                } else {
+                    ui.round(
+                        Rect::from_xywh(x - size / 2., y - size / 2., size, size),
+                        color,
+                        2.,
+                    );
+                    for (dx, dy) in [
+                        (-0.25, -0.25),
+                        (0.25, -0.25),
+                        (0., 0.),
+                        (-0.25, 0.25),
+                        (0.25, 0.25),
+                    ] {
+                        let k = (size * 0.18).max(1.);
+                        ui.round(
+                            Rect::from_xywh(x + size * dx - k / 2., y + size * dy - k / 2., k, k),
+                            CANVAS,
+                            1.,
+                        );
+                    }
                 }
                 if m.dice_hover == Some(i) && m.roll_menu.is_none() {
                     let n = track
@@ -526,7 +613,11 @@ impl StudioLayout {
                         .iter()
                         .filter(|r| m.selection.contains(&r.id))
                         .count();
-                    let msg = if track.state.locked {
+                    let msg = if active.is_some() {
+                        format!("Rolling {}…", track.name)
+                    } else if busy.is_some() {
+                        "Another track is rolling…".into()
+                    } else if track.state.locked {
                         "Track is locked".into()
                     } else if track.regions.is_empty() {
                         "Track has no regions".into()

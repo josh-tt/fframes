@@ -197,7 +197,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 
 | Command | Result |
 | --- | --- |
-| `get-track-roll-source TRACK` | Read the persisted source used by the dice and roll-regions. |
+| `get-track-roll-source TRACK` | Read the persisted source and Character filter used by the dice and roll-regions. |
+| `set-track-roll-filter TRACK FILTER true\|false` | Toggle `character`, `filename` or `tags` within the Roll source. Chat Edit exposes `set_track_roll_filter`. Both modes read `filters` via `get_track_roll_source`. |
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Request the specified track’s header menu in Regions or Tracks. On macOS and Windows the native popup takes pointer and keyboard input until dismissed. Use the direct Roll, Roll source and library commands for unattended actions. |
@@ -341,3 +342,17 @@ For guided library actions, `list-libraries` returns `last_library_action` with 
 Chat folder suggestions omit unavailable directories. Use `list_libraries` to diagnose an offline registration. If a pool assignment fails during an Edit turn, a successful `set_library_pool` for the same track (or the same song pool) resolves that rejection. Unresolved pool assignments still prevent the draft from being applied.
 
 **Move Track…** in Arrange opens the selected track’s **Track position** field in the Inspector. Enter its final position (1 is the top) and press Enter, or Escape to cancel. The live command is `move-track TRACK_ID POSITION`; Edit chat uses `move_track` and both modes can read ordered tracks with `get_song`. Moving a locked track is rejected. Track IDs, regions, mix settings, and pool assignments remain attached. A move is one undo step.
+
+### Trim Start and Trim End
+
+In Regions, drag the left or right edge to trim the selection with Arrange snap. Drag the centre to move. Zoom in for clips narrower than eight points. Escape cancels. Trim Start and Trim End in Arrange open the corresponding inspector field. Enter a signed change in seconds (positive moves right). The other edge stays fixed. Source limits, playback rate, reverse and locks apply across the group. One undo restores the edit.
+
+Read the current “Trim start Δ s” or “Trim end Δ s” row with `get-region-properties` and use `set-region-property` with its index and label. Chat Edit uses `apply_region_inspector_row` with the same delta.
+
+### Sample Editor view
+
+Choose Sample Editor beside the visualizers or in a single region’s Inspector. Selecting another region follows its source. From Project Media open a file’s … menu and choose Open in Sample Editor for the entire asset. The Sample Editor sidebar also opens the main display. Show Overview returns to the song.
+
+The display uses source time. Highlighting covers offset through offset plus region duration times playback rate, bounded by the file. Reverse plays that interval backwards. Applied plug-in recipes show saved notes, step automation and parameter values when present.
+
+Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an entire project file or `--editor` for the current Sample Editor input. Use `set-sample-editor-view false` to close. Read `get-session-state.sample_editor_view` for source, highlight in seconds, note and lane counts. Agent Plan and Edit can read this through `get_session_state`.

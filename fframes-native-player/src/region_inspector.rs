@@ -8,6 +8,7 @@ pub(crate) enum Property {
     UseSource,
     Start,
     Duration,
+    Trim(bool),
     Offset,
     Pan,
     FadeIn,
@@ -134,6 +135,7 @@ impl Property {
             Source
                 | Start
                 | Duration
+                | Trim(_)
                 | Offset
                 | Pan
                 | FadeIn
@@ -152,6 +154,7 @@ impl Property {
             UseSource => "Use".into(),
             Start => r.start.to_string(),
             Duration => r.duration.to_string(),
+            Trim(_) => "0".into(),
             Offset => r.mix.offset.to_string(),
             Pan => r.mix.pan.to_string(),
             FadeIn => r.mix.fade_in.to_string(),
@@ -214,6 +217,7 @@ impl Property {
             Source | UseSource => r.sample = input.to_owned(),
             ChooseSource => return Err("Select a sample".into()),
             Start => r.start = number(0., song_seconds - r.duration)?,
+            Trim(_) => return Err("Use a bounded selection trim".into()),
             Duration => r.duration = number(0.0001, song_seconds - r.start)?,
             Offset => r.mix.offset = number(0., f32::MAX as f64)? as f32,
             Pan => r.mix.pan = number(-1., 1.)? as f32,
@@ -339,6 +343,8 @@ pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Ve
         ("Fade curve", Curve),
         ("Voice", Voice),
         ("Ducking", Duck),
+        ("Trim start Δ s", Trim(true)),
+        ("Trim end Δ s", Trim(false)),
     ] {
         field(&mut rows, label, p);
     }
@@ -459,4 +465,81 @@ mod tests {
             .unwrap();
         assert_eq!(a.mix.duck.unwrap().attack, 0.08);
     }
+}
+
+/// Intersect the legal edge movement for the whole selection before changing any region.
+pub(crate) fn trim_delta(
+    song: &fframes::SampleArrangement,
+    ids: &std::collections::BTreeSet<String>,
+    left: bool,
+    delta: f64,
+    duration: f64,
+    source: impl Fn(&str) -> Option<f64>,
+) -> Result<f64, String> {
+    if ids.is_empty() || !delta.is_finite() || song.selection_locked(ids, 0) {
+        return Err("Select unlocked regions and enter a finite trim in seconds".into());
+    }
+    let mut result = delta;
+    let mut count = 0;
+    for r in song
+        .tracks
+        .iter()
+        .flat_map(|t| &t.regions)
+        .filter(|r| ids.contains(&r.id))
+    {
+        count += 1;
+        let rate = f64::from(r.mix.rate);
+        let offset = f64::from(r.mix.offset);
+        let available = if left != r.mix.reverse {
+            offset / rate
+        } else {
+            (source(&r.sample).ok_or("Relink the sample before trimming")? - offset) / rate
+                - r.duration
+        };
+        let shrink = (r.duration - 0.0001).max(0.);
+        result = if left {
+            result.clamp(-available.max(0.).min(r.start), shrink)
+        } else {
+            result.clamp(
+                -shrink,
+                available.min(duration - r.start - r.duration).max(0.),
+            )
+        };
+    }
+    if count != ids.len() {
+        return Err("Selection changed".into());
+    }
+    Ok(result)
+}
+
+pub(crate) fn trim(r: &mut SampleRegion, left: bool, delta: f64) {
+    let skipped = if left {
+        r.start += delta;
+        delta
+    } else {
+        -delta
+    };
+    r.duration -= skipped;
+    if left != r.mix.reverse {
+        r.mix.offset = (f64::from(r.mix.offset) + skipped * f64::from(r.mix.rate)).max(0.) as f32;
+    }
+}
+
+#[test]
+fn trim_preserves_source_at_opposite_edge() {
+    let mut r = fframes::SampleRegion {
+        id: "hit".into(),
+        sample: "kick".into(),
+        start: 1.,
+        duration: 2.,
+        mix: Default::default(),
+    };
+    r.mix.rate = 2.;
+    trim(&mut r, true, 0.25);
+    assert_eq!((r.start, r.duration, r.mix.offset), (1.25, 1.75, 0.5));
+    r.mix.reverse = true;
+    trim(&mut r, false, -0.25);
+    assert_eq!((r.start, r.duration, r.mix.offset), (1.25, 1.5, 1.));
+    trim(&mut r, true, -0.25);
+    assert_eq!((r.start, r.duration, r.mix.offset), (1., 1.75, 1.));
 }

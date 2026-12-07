@@ -149,13 +149,36 @@ In landscape Regions view, click a hit to select it. Shift-click, Command-click 
 
 The demo saves each completed edit to `Arrangement.json`. Reopening the preview or running its `audio render` command reads the saved arrangement. Playback picks up the move for newly mixed audio after the device queue. In the demo each open preview also publishes `Selected regions-<pid>.json` beside its arrangement. Each entry includes region ID, track ID, track name, source, start and duration. The file is removed on normal exit. A tool targeting a running preview should use its process ID.
 
+## Ableton Live Warp Marker proof of concept
+
+`~/Music/Metro Contact Warp Test Project/Metro Contact Warp Test.als` is a separate test Set for Ableton Live 12 Lite 12.4.16. It uses the source of arrangement region `metro-air-0009` (`21 Metro air 01.wav`) with a test warp map that fits the 3.7-second recording into two bars at 120 BPM. The sample copy is byte-identical to the original. The test uses new clip timing and does not reproduce the region's existing rate or mix settings.
+
+1. Decompress the installed Live application's `Builtin/Templates/DefaultLiveSet.als` with gzip. Use its empty audio track, 120 BPM tempo and 4/4 meter. Take a warped Arrangement `AudioClip` element and the root schema attributes from the installed `Chuck Sutton - Patience (Live 12 Lite Demo).als`. The template and demo are under `Ableton Live 12 Lite.app/Contents/App-Resources`, with the demo in `Core Library/Lessons/Demo Songs`.
+2. Insert the clip under `LiveSet/Tracks/AudioTrack/DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events`. Set its Arrangement `Time` and `CurrentStart` to 0 and `CurrentEnd` to 8 beats. Set the internal start to 0 and the loop end and out marker to 8, with looping off. Set `IsWarped` to true, `WarpMode` to 4 (Complex), and `MarkersGenerated` to true.
+3. Replace the donor clip's `WarpMarkers` with these source-second to clip-beat anchors. Allocate marker IDs from the Set's `NextPointeeId` and advance that counter past the new IDs.
+
+   ```xml
+   <WarpMarkers>
+     <WarpMarker Id="22182" SecTime="0" BeatTime="0" />
+     <WarpMarker Id="22183" SecTime="1.85" BeatTime="3.5" />
+     <WarpMarker Id="22184" SecTime="3.7" BeatTime="8" />
+   </WarpMarkers>
+   ```
+
+4. Copy the WAV to `Samples/Imported/21 Metro air 01.wav` beside the Set. Set `SampleRef/FileRef` to the project-relative path and absolute path, with `RelativePathType=3`, `Type=1`, and empty `LivePackName` and `LivePackId`. Set the actual byte count (1,305,404), modification time, source frame count (163,170), and sample rate (44,100). The test used `OriginalCrc=0` and `SamplesToAutoWarp=0`. Create the `Ableton Project Info` directory in the project folder. The initial attempt kept the donor's `Type=2` and lacked that directory. Live opened the Set with the sample offline. The final combination resolved the WAV.
+5. Serialize the XML as UTF-8, gzip it back to `.als`, and open the Set in Live. Double-click the clip in Arrangement View to inspect the Warp controls.
+
+The Warp Markers were written into the `.als`. Live generated `21 Metro air 01.wav.asd` beside the sample after loading it. This test did not write an `.asd` or add metadata to the WAV.
+
+Live reported Warp enabled in Complex mode and the clip spanning `1.1.1` through `3.1.1`. Dragging the middle marker moved it from `1.4.3` to bar 2. Undo restored `1.4.3`. This verifies marker editing in the tested Live version. It does not establish compatibility across versions or implement an exporter in Metro Contact.
+
 ## Library file metadata
 
 In Libraries, each sample row shows a short file summary. BPM and key here are embedded tags. Library rows report metadata progress. Open a library and choose **… → Refresh library** to update its index. The corresponding live actions are `refresh-library`, `list-libraries`, `get-library-sample-metadata`, and `get-library-sample-analysis`. Use `get-library-analysis-capabilities` for the supported and reserved families. Each automatically indexed file has independent metadata and waveform analysis status. See [portable projects](PROJECTS.md#library-file-metadata) for field meanings.
 
 ## Project Media
 
-The landscape arrange view opens with a Project Media panel beside the picture. **Media**, immediately left of the arrange view buttons, toggles the panel. Click the panel or open Media to focus it. Up and Down highlight the previous or next file in catalog order in either layout. Enter opens Used in and Escape returns to the catalog. In Used in, Up and Down inspect adjacent files. The speaker toggle auditions each newly highlighted, available sample. These keys leave the song transport alone. Agents can perform the same navigation with `browse-project-media next` or `previous`, and read the highlighted sample and browser keyboard focus with `list-project-media`. Its list/grid buttons and independent scrolling work like the web media browser. Each sample shows its key, duration, sample rate and the names of its arrangement tracks. Unused files stay in the inventory. Missing references appear first, with their keys and track usage intact. The preview skips their unavailable audio. Restore the same filename in `Samples/` and reopen, or assign an available source through the region inspector. Export still rejects missing references.
+The landscape arrange view opens with a Project Media panel beside the picture. The **Media** folder icon toggles the panel. Click the panel or open Media to focus it. Up and Down highlight the previous or next file in catalog order in either layout. Enter opens Used in and Escape returns to the catalog. In Used in, Up and Down inspect adjacent files. The speaker toggle auditions each newly highlighted, available sample. These keys leave the song transport alone. Agents can perform the same navigation with `browse-project-media next` or `previous`, and read the highlighted sample and browser keyboard focus with `list-project-media`. Its list/grid buttons and independent scrolling work like the web media browser. Each sample shows its key, duration, sample rate and the names of its arrangement tracks. Unused files stay in the inventory. Missing references appear first, with their keys and track usage intact. The preview skips their unavailable audio. Restore the same filename in `Samples/` and reopen, or assign an available source through the region inspector. Export still rejects missing references.
 
 `session list-project-media` reads the same inventory, including stable track IDs and per-track region counts, even with the panel closed. `session set-project-media --open true --layout grid --scroll 0` controls the view. These are session view settings. Opening or browsing does not edit the song. Disk contents are loaded at startup and arrangement edits update usage live. External libraries and Roll are outside this browser.
 
@@ -169,6 +192,22 @@ The track menu and Libraries → Selected track pool share **Roll source**. Read
 `get-track-roll-source TRACK` and set it with `set-track-roll-source TRACK assigned-pool`
 or `set-track-roll-source TRACK original-library-folder`. Setting the source is undoable and leaves
 the sounds and pool assignment unchanged. The dice and `roll-regions` use the same setting.
+
+In the track header menu, **Filter by Similar → Character** limits Roll to acoustically close
+alternatives in its current source. It starts off. Attack, decay and timbre determine the ranking.
+Roll picks from the closest quarter of analyzed alternatives, up to eight. Repeated placements
+of one asset share the same replacement. Filename requires a shared instrument word when recognized, otherwise a shared filename word. Tags requires a shared descriptive tag. Checking both applies both conditions before Character ranks the eligible sounds. Use `set-track-roll-filter TRACK character|filename|tags true|false`
+to toggle the filter and `get-track-roll-source TRACK` to read its state.
+
+While a Roll is being prepared, further clicks on the track dice are ignored. After 150 ms the active track shows a spinner in place of its dice. In live session readback, its visible row reports `roll.busy`. Concurrent `roll-regions` commands still return the existing busy warning.
+
+If the saved pool has no matching local approval, checking a folder in Libraries offers to replace the selected song or track pool with just that folder. Cancel keeps the saved assignment. An ordinary checkbox edit preserves other folders in an approved pool.
+
+### Potential Roll optimization
+
+Consider caching candidate IDs, filename terms, tags and acoustic features for the chosen folder or pool. Populate the cache on demand when Roll is requested. Selecting a track, region or filter should do no preparation. Before reuse, check the resolved source, folder membership, local library approvals and metadata or analysis revisions. Discard stale entries and bound memory use.
+
+Each Roll must still use the sample currently in the region as its reference, apply the enabled filters inside the current source, and pick from the newly ranked matches. After rolling kick A to kick B, for example, the next Character comparison is against kick B. Only the candidate data would be reused. This is a proposal.
 
 ## Internal model
 
@@ -308,8 +347,30 @@ Open Inspector and select an audio track for Track level (dB), Pan (stereo balan
 
 Use `set-track-mix --track-id ID --gain-db DB --pan VALUE` (either value may be omitted) and `set-master-level DB` in a live session. Read values with `get-session-state`; the inspector rows are also available in `get-visible-arrangement`.
 
+Libraries and `search-library` accept repeated embedded tag filters, e.g. `tag:dark tag:dubstep tag:bass tag:loop`. Each word must match authored metadata on the same file. Results from the search command include matching fields and values in `matched_tags`. Plain multiword searches also try the tag combination alongside ordinary phrase search.
+
+Libraries and chat folder suggestions show registered roots and subfolders containing supported audio or MIDI descendants. Nested Logic project (.logicx) and patch (.patch) contents are hidden from this browser. MIDI folders are recorded on folder scan but MIDI is not yet playable or eligible for Roll. Browser visibility does not change saved pool rules or audio references.
+
+Inside a library, **… → Add metadata source…** offers matching installed catalogs and **Choose CSV file…**. Preview before attaching. Attached fields live in local library preferences. The operation does not import samples, edit the song, rescan the folder, or run audio analysis. Search with ordinary text, `bpm:146`, or `pack:Drill_Yard`. Explicit `tag:` filters still mean embedded evidence only.
+
+Track header **… → Track libraries** shows registered roots and the effective track assignment. On macOS and Windows, open a library and follow its folder submenus. **Use this folder** toggles the subtree alongside other assignments. **Use only this folder** replaces this track’s pool with the subtree. **Use song pool** restores inheritance. **Sample Libraries…** opens the folder browser. **Roll source · Each sample’s library folder** chooses direct siblings separately for each distinct source asset on the track.
+
 For a moved library, open its root and choose **… → Locate folder…**, or run `relocate-library LIBRARY_ID NEW_FOLDER`. Select the moved root. The catalog switches paths after the background scan succeeds. Song and track pool assignments keep their library ID and relative subfolder paths.
 
 An unavailable library root shows a warning in Libraries. Open the root and use **… → Remove from Libraries…** to forget its local registration, or reconnect the folder and choose **Refresh library**. The live command `remove-library LIBRARY_ID` leaves files, imported project samples and saved pool assignments untouched.
 
 **Move Track…** in Arrange opens the selected track’s **Track position** field in the Inspector. Enter its final position (1 is the top) and press Enter, or Escape to cancel. The live command is `move-track TRACK_ID POSITION`; Edit chat uses `move_track` and both modes can read ordered tracks with `get_song`. Moving a locked track is rejected. Track IDs, regions, mix settings, and pool assignments remain attached. A move is one undo step.
+
+### Trim Start and Trim End
+
+In Regions, drag the left or right edge to trim the selection with Arrange snap. Drag the centre to move. Zoom in for clips narrower than eight points. Escape cancels. Trim Start and Trim End in Arrange open the corresponding inspector field. Enter a signed change in seconds (positive moves right). The other edge stays fixed. Source limits, playback rate, reverse and locks apply across the group. One undo restores the edit.
+
+Read the current “Trim start Δ s” or “Trim end Δ s” row with `get-region-properties` and use `set-region-property` with its index and label. Chat Edit uses `apply_region_inspector_row` with the same delta.
+
+### Sample Editor view
+
+Choose Sample Editor beside the visualizers or in a single region’s Inspector. Selecting another region follows its source. From Project Media open a file’s … menu and choose Open in Sample Editor for the entire asset. The Sample Editor sidebar also opens the main display. Show Overview returns to the song.
+
+The display uses source time. Highlighting covers offset through offset plus region duration times playback rate, bounded by the file. Reverse plays that interval backwards. Applied plug-in recipes show saved notes, step automation and parameter values when present.
+
+Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an entire project file or `--editor` for the current Sample Editor input. Use `set-sample-editor-view false` to close. Read `get-session-state.sample_editor_view` for source, highlight in seconds, note and lane counts. Agent Plan and Edit can read this through `get_session_state`.

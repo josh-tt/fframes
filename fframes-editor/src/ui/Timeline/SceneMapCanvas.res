@@ -402,7 +402,7 @@ let renderMainScene = (ctx, size, editorContext: EditorContext.editorContext) =>
 
           let image = Image.make(~width, ~height=scene_height_size)
 
-          image->Image.setSrc(svg->Image.btoa |> Js.String.concat("data:image/svg+xml;base64,"))
+          image->Image.setSrc(Image.svgDataUrl(svg))
           image->Image.onLoad(() => {
             // Cache the image for future use and cleanup if needed
             previewImageCache := previewImageCache.contents->Belt.Map.String.set(cacheKey, image)
