@@ -1,5 +1,7 @@
 # Decisions API experiments and proposed work
 
+See [six-minute composition tests](COMPOSITION_EXPERIMENTS.md) for the historical Agent turns, exact palette selection, prompts, listening examples and native editing comparison.
+
 Status — exploratory, December 7, 2026. The experiments ran outside the player. The existing Agent invokes Codex through the CLI. No new provider, command, or automatic routing ships with this proposal.
 
 ## Who does what
@@ -94,14 +96,36 @@ These are experiments to consider. The tool names are sketches. We have yet to c
 
 Giving Codex the brief, timing, candidate metadata and allowed placements together could reduce round trips. Codex can reason about the whole arrangement in one response, but it cannot hear or inspect an applied edit during that response. A narrow shortlist can also hide a better direction. How often would a second search or a revision improve the result enough to justify the wait?
 
-One possibility is to let Codex choose when to use larger operations and when to return to individual tools.
+### Possible Agent tools
 
-| Possible tool | What to try | What Codex could reconsider |
-| --- | --- | --- |
-| `find_musical_palette` | Decisions interprets the brief and ranks results from local searches across roles | Keep the drums and keys, request a more organic bass, or widen the search |
-| `preview_palette` | Audition a temporary combination and return measurements and user feedback | Swap a conflicting part before arranging |
-| `apply_arrangement` | Validate a batch of placements against the current draft and stage one undoable edit | Revise a section after inspecting the actual placements |
-| `evaluate_arrangement` | Report gaps, repetition, timing and loudness | Decide whether silence is intentional or a transition needs work |
+Codex could choose which tools to call for each request. For example, adding three empty tracks already takes one call to `add_audio_tracks`. Developing a song from an eight-bar idea might involve several searches and auditions.
+
+| Proposed tool | Purpose |
+| --- | --- |
+| `find_sound_recipe` | What types of sounds could work for this musical direction? |
+| `find_compatible_sounds` | Which actual samples work together? |
+| `find_arrangement_recipe` | How could these musical ideas develop over time? |
+| `compose_arrangement` | Execute the musical decisions. Validate and stage the requested placements as one undoable edit. |
+| `find_mix_recipe` | What mixing approach suits this material? |
+| `analyze_arrangement` | What does the resulting composition measure like? Report gaps, repetition, timing and loudness. |
+
+### What could make sounds compatible?
+
+Codex could specify reference sounds, instrument roles and which criteria matter for each search. The player could use existing analysis and metadata to rank matches using these criteria.
+
+- Harmonic compatibility
+- Tempo compatibility
+- Rhythmic similarity
+- Rhythmic interlocking
+- Spectral overlap
+- Complementary frequency content
+- Transient density
+- Instrument roles
+- Sample-family relationships
+
+For example, Codex could prioritize rhythmic similarity for a replacement kick and rhythmic interlocking for a shaker that fills gaps around that kick. The player could return sample IDs, compact metadata, timing and the evidence for each match. Decisions could optionally rerank the results.
+
+Keep the musical choices with Codex and the listener. An optional `preview_palette` tool could audition a temporary combination before committing. If the bass clashes, Codex could keep the drums and keys and search again for just the bass.
 
 Try a full Agent run, a single composition response and an iterative run with these larger operations on matched briefs. Include a case where the first bass shortlist is poor. Measure time to first playable draft and time to an accepted revision separately. Record extra searches, corrections, missing candidates and listener preference. Keep the musical judgment with the listener when measurements alone cannot resolve it.
 
