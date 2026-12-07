@@ -194,7 +194,7 @@ async function main() {
     const rows=await get("list_regions",{track:"dest"});
     const ids=rows.filter(r=>r.region.start<1).map(r=>r.region.id);assert.equal(ids.length,2);
     for(const filter of ["filename","tags","character"]) await get("set_track_roll_filter",{track_id:"dest",filter,enabled:true});
-    assert.deepEqual((await get("get_track_roll_source",{track_id:"dest"})).filters,{filename:true,tags:true,character:true,rhythm:false});
+    assert.deepEqual((await get("get_track_roll_source",{track_id:"dest"})).filters,{filename:true,tags:true,character:true,rhythm:false,family:false,"folder-name":false});
     await get("set_track_roll_filter",{track_id:"dest",filter:"rhythm",enabled:true});
     assert.equal((await get("get_track_roll_source",{track_id:"dest"})).filters.rhythm,true);
     await get("set_track_roll_filter",{track_id:"dest",filter:"rhythm",enabled:false});
