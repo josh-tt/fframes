@@ -384,7 +384,27 @@ impl Input {
                 .as_ref()
                 .or_else(|| self.render.as_ref().filter(|p| p.is_file()))
             {
-                Profile::from_path(path, stop)?
+                // A portable project copy may differ from the library original. Cache
+                // that file independently, using the same identity as applied renders.
+                let before = FileStamp::read(path);
+                let profile = Profile::from_path(path, stop)?;
+                if self.render.is_some()
+                    && let Some(stamp) = before
+                    && FileStamp::read(path).as_ref() == Some(&stamp)
+                    && let Ok(db) = Connection::open_with_flags(
+                        self.prefs.join("project-render-analysis.sqlite"),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+                    )
+                {
+                    let _ = store(
+                        &db,
+                        "",
+                        path.as_os_str().as_encoded_bytes(),
+                        &json!(stamp).to_string(),
+                        &profile,
+                    );
+                }
+                profile
             } else {
                 let Some(fframes::AudioData::Preloaded(data)) =
                     bank.resolve_audio(self.name.as_deref().ok_or("Unknown source")?)

@@ -3091,16 +3091,16 @@ impl StudioLayout {
         ids
     }
 
-    fn report_panel(&self, model: &Studio) -> Rect {
+    fn report_panel(&self, body: &str) -> Rect {
         let width = self.stage.right.min(self.timeline.right).max(180.);
         let w = (width - 20.).min(460.);
-        let (_, body) = crate::projects::measurements::display(&model.report.state);
         let h = (body.lines().count() as f32 * 19. + 60.).min(self.timeline.bottom - 24.);
         Rect::from_xywh((width - w) / 2., 12., w, h)
     }
     pub fn hit(&self, point: Point, model: &Studio) -> Option<Control> {
         if model.report.show {
-            let panel = self.report_panel(model);
+            let (_, body) = crate::projects::measurements::display(&model.report.state);
+            let panel = self.report_panel(&body);
             if panel.contains(point) {
                 return Some(
                     if point.y < panel.top + 40. && point.x > panel.right - 80. {
@@ -3531,8 +3531,8 @@ impl StudioLayout {
         }
         self.draw_project_menu(&ui, model, state.hovered);
         if model.report.show {
-            let panel = self.report_panel(model);
             let (title, body) = crate::projects::measurements::display(&model.report.state);
+            let panel = self.report_panel(&body);
             ui.round(panel, LINE, 10.);
             ui.round(panel.with_inset((1., 1.)), SURFACE, 9.);
             ui.text(title, panel.left + 14., panel.top + 25., 14., TEXT, true);
@@ -3559,6 +3559,22 @@ impl StudioLayout {
                     QUIET,
                     false,
                 )
+            }
+            // Draw fixed columns so that quiet steps and accents stay aligned on every font.
+            if let Some(steps) = model.report.state["report"]["accent"].as_array() {
+                let stride = (panel.width() - 80.) / 17.5;
+                for (i, step) in steps.iter().enumerate() {
+                    let col = i % 16;
+                    let x = panel.left + 60. + (col as f32 + (col / 4) as f32 * 0.5) * stride;
+                    let y = panel.top + 107. + (i / 16) as f32 * 19.;
+                    let v = step.as_f64().unwrap_or_default().clamp(0., 1.) as f32;
+                    if v > 0. {
+                        let h = (v * 14.).max(2.);
+                        ui.fill(Rect::from_xywh(x, y - h, stride * 0.8, h), TEXT);
+                    } else {
+                        ui.fill(Rect::from_xywh(x + stride * 0.4, y - 2., 2., 2.), QUIET);
+                    }
+                }
             }
             canvas.restore();
         }

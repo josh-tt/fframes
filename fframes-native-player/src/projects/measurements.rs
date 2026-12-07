@@ -257,29 +257,16 @@ pub fn display(state: &Value) -> (&'static str, String) {
     }
     let r = &state["report"];
     if let Some(a) = r["accent"].as_array() {
-        let chars = ['·', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-        let bars = a
-            .chunks(16)
-            .enumerate()
-            .map(|(i, line)| {
-                format!(
-                    "{:03}   {}",
-                    i * 16 + 1,
-                    line.chunks(4)
-                        .map(|part| part
-                            .iter()
-                            .map(|x| chars[(x.as_f64().unwrap_or_default() * 8.).ceil() as usize])
-                            .collect::<String>())
-                        .collect::<Vec<_>>()
-                        .join("  ")
-                )
-            })
+        let offset = r["offset"].as_u64().unwrap_or_default() as usize;
+        let bars = (0..a.len())
+            .step_by(16)
+            .map(|i| format!("{:03}", offset + i + 1))
             .collect::<Vec<_>>()
             .join("\n");
         return (
             "Rhythm Grid",
             format!(
-                "{} BPM   ·   1/{}   ·   {:.0}% active\n{} of {} steps   ·   quiet to loud\n\n{}",
+                "{} BPM   ·   1/{}   ·   {:.0}% active\n{} steps shown of {}   ·   quiet to loud\n\n{}",
                 r["bpm"],
                 r["subdivision"],
                 100. * r["density"].as_f64().unwrap_or_default(),
