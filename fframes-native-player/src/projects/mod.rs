@@ -526,6 +526,14 @@ impl Workspace {
         Ok(rid)
     }
     pub fn import(&mut self, path: &Path, relink: Option<&str>) -> Result<String> {
+        self.import_format(path, relink, false)
+    }
+    pub(crate) fn import_format(
+        &mut self,
+        path: &Path,
+        relink: Option<&str>,
+        as_wav: bool,
+    ) -> Result<String> {
         let origin = self
             .folder_scope(path)
             .ok()
@@ -534,7 +542,7 @@ impl Workspace {
             .current
             .as_mut()
             .ok_or("Open a project first")?
-            .asset_copy_origin(path, relink, origin)?;
+            .asset_copy_format(path, relink, origin, as_wav)?;
         self.reload = true;
         Ok(id)
     }
@@ -581,6 +589,7 @@ pub(crate) enum MenuAction {
     InspectStep(bool),
     InspectDetail(&'static str),
     InspectGraph,
+    LaneMode(usize, &'static str, bool),
     ProcessView(&'static str),
     ProcessAction(&'static str, usize),
     CorpusOpen(bool),
@@ -619,6 +628,7 @@ pub(crate) enum MenuAction {
     Open,
     SaveAs,
     Import,
+    ImportWav,
     #[cfg(any(target_os = "macos", windows))]
     SampleActions,
     Relink,

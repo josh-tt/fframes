@@ -3697,6 +3697,18 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     self.region_save_error = Some(e);
                 }
             }
+            WindowEvent::DroppedFile(path)
+                if self.config.studio.workspace.is_some()
+                    && crate::projects::document::supported(&path) =>
+            {
+                self.region_save_error = self
+                    .project_command(crate::session::SessionCommand::ImportAudio {
+                        path,
+                        as_wav: false,
+                    })
+                    .err();
+                self.needs_redraw = true;
+            }
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.config.studio.property_input = None;
@@ -3945,6 +3957,96 @@ fn string_press_control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "audio")]
+    #[test]
+    #[ignore = "requires an automated render, installed plug-in and an audio output"]
+    fn audition_lane_selector() {
+        use crate::projects::{
+            MenuAction::{LaneMode, ProcessAction},
+            Workspace, document,
+        };
+        use crate::session::SessionCommand;
+        let temp = tempfile::tempdir().unwrap();
+        let path = std::env::var("FFRAMES_PLUGIN_TEST_PROJECT").unwrap();
+        let original = document::Loaded::open(std::path::Path::new(&path)).unwrap();
+        let copy = document::save_as(&original, &temp.path().join("Copy")).unwrap();
+        let asset = copy
+            .doc
+            .assets
+            .iter()
+            .find(|a| {
+                a.processing.as_ref().is_some_and(|p| {
+                    p["recipe"]["automation"]
+                        .as_array()
+                        .is_some_and(|points| points.len() > 1)
+                })
+            })
+            .unwrap();
+        let id = asset.id.clone();
+        let baseline = std::fs::read(&copy.path).unwrap();
+        let path = copy.path.clone();
+        let mut workspace = Workspace::new(temp.path().join("prefs")).unwrap();
+        workspace.open(copy).unwrap();
+        workspace.reload = false;
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(workspace));
+        let audio = crate::audio::AudioOutput::new().unwrap();
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.audition_output = Some(&audio);
+        app.config.studio.workspace = Some(shared.clone());
+        app.session_command(SessionCommand::SetAudioProcessingBrowser {
+            open: true,
+            input: Some(serde_json::json!({"asset":id}).to_string()),
+            other: None,
+        })
+        .unwrap();
+        app.project_menu_action(ProcessAction("plugin_saved", 0));
+        let points = || {
+            shared
+                .lock()
+                .unwrap()
+                .browser
+                .as_ref()
+                .unwrap()
+                .plugin_draft["automation"]
+                .clone()
+        };
+        let mut expected = points();
+        let lanes = app
+            .session_command(SessionCommand::GetSessionState)
+            .unwrap()["plugin_automation_lanes"]
+            .clone();
+        let index = lanes.as_array().unwrap().len() - 1;
+        let key = lanes[index]["parameter"].as_str().unwrap();
+        for point in expected
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter(|p| p["parameter"] == key)
+        {
+            point["interpolation"] = serde_json::json!("smooth");
+        }
+        app.project_menu_action(LaneMode(index, "smooth", false));
+        assert_eq!(points(), expected);
+        assert_eq!(
+            app.session_command(SessionCommand::GetSessionState)
+                .unwrap()["plugin_automation_lanes"][index]["mode"],
+            "smooth"
+        );
+        app.project_menu_action(ProcessAction("plugin_render", 0));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !shared.lock().unwrap().processing.poll() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let job = shared.lock().unwrap().processing.info();
+        assert_eq!(job["result"]["recipe"]["automation"], expected, "{job}");
+        app.project_menu_action(ProcessAction("play", 0));
+        assert!(audio.audition_active());
+        app.project_menu_action(ProcessAction("stop", 0));
+        assert_eq!(std::fs::read(path).unwrap(), baseline);
+    }
 
     #[cfg(feature = "audio")]
     #[test]

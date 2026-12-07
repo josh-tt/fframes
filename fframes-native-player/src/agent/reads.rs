@@ -116,6 +116,7 @@ impl Draft {
                         "cycle",
                         "view",
                         "viewport",
+                        "plugin_automation_lanes",
                         "sample_editor_view",
                         "focus_view",
                         "inspector",

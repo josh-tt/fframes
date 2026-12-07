@@ -360,10 +360,26 @@ fn events(v: &[f32], q: &Request) -> Vec<Event> {
     out
 }
 fn wav(path: &Path, channels: &[Vec<f32>]) -> Result<()> {
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    write_float_wav(
+        file,
+        &channels.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        SR,
+    )
+}
+
+pub(super) fn write_float_wav(file: impl Write, channels: &[&[f32]], rate: u32) -> Result<()> {
     let c = channels.len() as u16;
     let n = channels[0].len();
-    let size = n as u32 * c as u32 * 4;
-    let mut w = BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    if channels.iter().any(|ch| ch.len() != n) {
+        return Err("Unequal channel lengths".into());
+    }
+    let size = u32::try_from(n)
+        .ok()
+        .and_then(|n| n.checked_mul(c as u32 * 4))
+        .filter(|n| *n <= u32::MAX - 36)
+        .ok_or("Audio exceeds the WAV size limit")?;
+    let mut w = BufWriter::new(file);
     let mut head = Vec::new();
     head.extend(b"RIFF");
     head.extend((size + 36).to_le_bytes());
@@ -371,8 +387,8 @@ fn wav(path: &Path, channels: &[Vec<f32>]) -> Result<()> {
     head.extend(16u32.to_le_bytes());
     head.extend(3u16.to_le_bytes());
     head.extend(c.to_le_bytes());
-    head.extend(SR.to_le_bytes());
-    head.extend((SR * c as u32 * 4).to_le_bytes());
+    head.extend(rate.to_le_bytes());
+    head.extend((rate * c as u32 * 4).to_le_bytes());
     head.extend((c * 4).to_le_bytes());
     head.extend(32u16.to_le_bytes());
     head.extend(b"data");

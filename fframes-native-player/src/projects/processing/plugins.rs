@@ -9,6 +9,71 @@ use std::{
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
+#[derive(Serialize)]
+pub(crate) struct AutomationLane<'a> {
+    pub stage: usize,
+    pub parameter: &'a str,
+    pub mode: &'a str,
+}
+
+pub(crate) fn automation_lanes(recipe: &Value) -> Vec<AutomationLane<'_>> {
+    let mut lanes = Vec::new();
+    for (stage, effect) in std::iter::once(recipe)
+        .chain(recipe["effects"].as_array().into_iter().flatten())
+        .enumerate()
+    {
+        let mut modes = BTreeMap::new();
+        for point in effect["automation"].as_array().into_iter().flatten() {
+            let Some(key) = point["parameter"].as_str() else {
+                continue;
+            };
+            let mode = point["interpolation"].as_str().unwrap_or("step");
+            let current = modes.entry(key).or_insert(mode);
+            if *current != mode {
+                *current = "mixed";
+            }
+        }
+        lanes.extend(modes.into_iter().map(|(parameter, mode)| AutomationLane {
+            stage,
+            parameter,
+            mode,
+        }));
+    }
+    lanes
+}
+
+pub(crate) fn set_lane_mode(
+    recipe: &mut Value,
+    stage: usize,
+    parameter: &str,
+    mode: &str,
+) -> Result<()> {
+    if !matches!(mode, "step" | "linear" | "smooth") {
+        return Err("Choose step, linear or smooth".into());
+    }
+    let stage = if stage == 0 {
+        recipe
+    } else {
+        recipe
+            .get_mut("effects")
+            .and_then(|v| v.get_mut(stage - 1))
+            .ok_or("Unknown effect")?
+    };
+    let points = stage
+        .get_mut("automation")
+        .and_then(Value::as_array_mut)
+        .ok_or("No automation")?;
+    let mut found = false;
+    for point in points.iter_mut().filter(|p| p["parameter"] == parameter) {
+        point["interpolation"] = json!(mode);
+        found = true;
+    }
+    if !found {
+        return Err("Unknown automation lane".into());
+    }
+    Ok(())
+}
+
 fn installed() -> BTreeMap<String, PathBuf> {
     let mut roots = vec![];
     if cfg!(target_os = "macos") {

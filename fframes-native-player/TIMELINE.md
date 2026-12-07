@@ -377,3 +377,11 @@ Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an
 
 
 Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.
+
+### Changing automation and importing audio
+
+In Project Media open the take in Sample Editor and choose **Edit saved plug-in recipe…**. For a preview choose **Revise this plug-in take…**. Each automated parameter has Step, Linear and Smooth buttons. FX numbers follow chain order. Mixed indicates a lane with several shapes. Choosing one sets the whole lane while keeping its beats and values. Choose **Render preview**, listen, then apply. The large display shows the saved take until you open the applied version.
+
+Use `set-plugin-interpolation feedback smooth --asset ID` to start a draft or change the open draft. Omit the asset to edit the current draft. Use `--stage 1` for the first effect. Read `get-session-state.plugin_automation_lanes` or the full draft in `get-project`.
+
+**File → Import Audio…** and dropping a supported audio file into a project copy the original into Project Media. **File → Import Audio as WAV…** decodes it to 32-bit float WAV, retaining the decoded sample rate and mono or stereo channels. The corresponding session command is `import-audio PATH [--as-wav]`. Use **… → Place on Selected Track at Playhead** to add a region.

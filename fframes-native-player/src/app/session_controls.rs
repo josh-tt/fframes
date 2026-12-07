@@ -156,6 +156,7 @@ impl App<'_, '_> {
             | ListAudioPlugins { .. }
             | InspectAudioPlugin { .. }
             | GetPluginClip { .. }
+            | SetPluginInterpolation { .. }
             | RenderAudioPlugin { .. }
             | RunAudioProcessing { .. }
             | AuditionAudioProcessing { .. }
@@ -562,7 +563,10 @@ impl App<'_, '_> {
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
                     "start_musical":musical(r.start),"end_musical":musical(r.end),
                         "start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled})),
-                    "sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
+                    "plugin_automation_lanes":studio.workspace.as_ref().and_then(|host|{
+                        let w = host.lock().unwrap();
+                        w.sample_editor().map(|b| json!(crate::projects::processing::plugins::automation_lanes(&b.plugin_draft)))
+                    }),"sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,

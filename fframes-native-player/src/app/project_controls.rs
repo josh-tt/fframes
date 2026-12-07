@@ -774,6 +774,11 @@ impl App<'_, '_> {
                     {
                         b.inspection = serde_json::Value::Null;
                     }
+                    if b.processing_input != json!(i) {
+                        b.plugin_draft = serde_json::Value::Null;
+                        b.plugin_info = serde_json::Value::Null;
+                        b.plugin_candidates = None;
+                    }
                     b.processing_input = json!(i);
                     self.config.studio.state.mix_visualizer = false;
                     self.config
@@ -798,6 +803,49 @@ impl App<'_, '_> {
                 return crate::projects::processing::plugins::inspect(&plugin);
             }
             GetPluginClip { asset } => return w.plugin_clip(&asset),
+            SetPluginInterpolation {
+                parameter,
+                mode,
+                stage,
+                asset,
+            } => {
+                use crate::projects::processing::plugins;
+                if let Some(id) = asset.filter(|id| {
+                    w.sample_editor()
+                        .is_none_or(|b| b.plugin_draft["base"]["from_asset"].as_str() != Some(id))
+                }) {
+                    let mut draft = w.plugin_clip(&id)?["recipe"].clone();
+                    plugins::set_lane_mode(&mut draft, stage, &parameter, &mode)?;
+                    let info =
+                        plugins::inspect(draft["plugin"].as_str().ok_or("Missing plug-in")?)?;
+                    let input = json!({"asset":id});
+                    let label = w.editor_source_label(
+                        &serde_json::from_value(input.clone()).map_err(|e| e.to_string())?,
+                    )?;
+                    draft["base"] = json!({"from_asset":id});
+                    w.select_editor()?;
+                    let b = w.browser.as_mut().unwrap();
+                    b.processing_input = input.clone();
+                    b.missing_take_plugins.clear();
+                    b.inspection = serde_json::Value::Null;
+                    b.source_label = label;
+                    b.processing_state = serde_json::Value::Null;
+                    b.processing_open = true;
+                    b.plugin_candidates = None;
+                    b.plugin_draft = draft;
+                    b.plugin_info = info;
+                    b.scroll = 0.;
+                    self.config.studio.sample_stage.show(Some(input));
+                } else {
+                    w.select_editor()?;
+                    let b = w.browser.as_mut().unwrap();
+                    plugins::set_lane_mode(&mut b.plugin_draft, stage, &parameter, &mode)?;
+                    b.processing_open = true;
+                }
+                self.config.studio.state.media_open = true;
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
+            }
             RenderAudioPlugin { request } => {
                 let v = w.start_plugin_preview(
                     serde_json::from_str(&request)
@@ -1228,7 +1276,26 @@ impl App<'_, '_> {
                 }
             }
             LocateRecentProject { id, path } => w.locate_recent(&id, &path)?,
-            ImportAudio { path } => created = Some(w.import(&path, None)?),
+            ImportAudio { path, as_wav } => {
+                let id = w.import_format(&path, None, as_wav)?;
+                w.select_media_tab(false)?;
+                let s = &mut self.config.studio;
+                s.state.media_open = true;
+                if s.media_detail.is_none() {
+                    s.media_list_scroll = s.media_scroll;
+                }
+                s.media_scroll = 0.;
+                s.media_detail = w
+                    .current
+                    .as_ref()
+                    .and_then(|song| song.doc.assets.iter().find(|a| a.id == id))
+                    .map(|a| a.name.clone());
+                s.media_highlight = s.media_detail.clone();
+                if s.sample_stage.open {
+                    s.sample_stage.show(Some(json!({"asset":id})))
+                }
+                created = Some(id);
+            }
             RelinkAsset { asset_id, path } => created = Some(w.import(&path, Some(&asset_id))?),
             AddAudioTrack { name } => {
                 created_tracks = w.add_audio_tracks(1, name)?;
@@ -1494,6 +1561,18 @@ impl App<'_, '_> {
                     } else {
                         None
                     },
+                })
+            }
+            LaneMode(index, mode, _) => {
+                let w = host.lock().unwrap();
+                let Some(b) = w.sample_editor() else { return };
+                let lanes = crate::projects::processing::plugins::automation_lanes(&b.plugin_draft);
+                let Some(lane) = lanes.get(index) else { return };
+                Some(C::SetPluginInterpolation {
+                    parameter: lane.parameter.to_owned(),
+                    mode: mode.into(),
+                    stage: lane.stage,
+                    asset: None,
                 })
             }
             ProcessAction(act, i) if act == "plugins" || act.starts_with("plugin_") => {
@@ -2449,7 +2528,10 @@ impl App<'_, '_> {
                 return;
             }
             AddSingleAudioTrack => Some(C::AddAudioTrack { name: None }),
-            Import => source().map(|path| C::ImportAudio { path }),
+            Import | ImportWav => source().map(|path| C::ImportAudio {
+                path,
+                as_wav: a == ImportWav,
+            }),
             Recent(i) | Forget(i) => {
                 let recent = host.lock().unwrap().recents.get(i).cloned();
                 recent.and_then(|r| {

@@ -473,7 +473,7 @@ note = "These manage documents, paths or recent history outside the current song
 name = "import-audio"
 domain = "media"
 disposition = "Keep out"
-note = "Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action."
+note = "Import a file in its original format or convert to WAV with --as-wav. Keep arbitrary paths user-mediated. Approved library imports have a separate action."
 
 [[command]]
 name = "relink-asset"
@@ -1110,3 +1110,9 @@ domain = "library"
 disposition = "Available"
 note = "Request a user-mediated machine-local action. Read the outcome in list-libraries."
 edit = { tool = "request_library_action", args = { action = "register" } }
+
+[[command]]
+name = "set-plugin-interpolation"
+domain = "workspace"
+disposition = "Keep out"
+note = "The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin."

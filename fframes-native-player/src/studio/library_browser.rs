@@ -1,4 +1,5 @@
 use super::*;
+use crate::projects::processing::plugins::automation_lanes;
 use crate::projects::{
     MenuAction,
     library::{Browser, LibraryLayout, TrackRollSource as RollSource},
@@ -95,7 +96,8 @@ impl StudioLayout {
     pub(crate) fn library_scroll_limit(&self, b: &Browser) -> f32 {
         let (cols, _, h) = self.library_geometry(b);
         let height = if b.processing_open {
-            (22 + b.missing_take_plugins.len()
+            (22 + automation_lanes(&b.plugin_draft).len()
+                + b.missing_take_plugins.len()
                 + usize::from(!b.missing_take_plugins.is_empty()) * 2
                 + b.plugin_candidates.as_ref().map_or(0, Vec::len)
                 + b.plugin_info["parameters"]
@@ -279,7 +281,9 @@ impl StudioLayout {
             .filter_map(|(action, label, _)| {
                 matches!(
                     action,
-                    MenuAction::ProcessAction(..) | MenuAction::ProcessView(..)
+                    MenuAction::LaneMode(..)
+                        | MenuAction::ProcessAction(..)
+                        | MenuAction::ProcessView(..)
                 )
                 .then_some(label)
             })
@@ -372,7 +376,27 @@ impl StudioLayout {
             let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
             let mut row = |a, t: String| {
                 if y + 25. > Self::LIBRARY_ROWS_TOP {
-                    add(a, t, 8., y, w - 16., 25.)
+                    if let LaneMode(index, current, _) = a {
+                        let bw = ((w - 16.) / 5.).min(62.);
+                        let left = w - 8. - bw * 3.;
+                        add(PluginNotice, t, 8., y, left - 12., 25.);
+                        for (i, (mode, label)) in
+                            [("step", "Step"), ("linear", "Linear"), ("smooth", "Smooth")]
+                                .into_iter()
+                                .enumerate()
+                        {
+                            add(
+                                LaneMode(index, mode, current == mode),
+                                label.into(),
+                                left + i as f32 * bw,
+                                y,
+                                bw - 2.,
+                                25.,
+                            );
+                        }
+                    } else {
+                        add(a, t, 8., y, w - 16., 25.)
+                    }
                 }
                 y += 27.;
             };
@@ -462,6 +486,28 @@ impl StudioLayout {
                         b.plugin_info["name"].as_str().unwrap_or("plug-in")
                     ),
                 );
+                for (index, lane) in automation_lanes(q).iter().enumerate() {
+                    let prefix = if lane.stage == 0 {
+                        String::new()
+                    } else {
+                        format!("FX {} · ", lane.stage)
+                    };
+                    let suffix = if lane.mode == "mixed" {
+                        " · Mixed"
+                    } else {
+                        ""
+                    };
+                    let current = match lane.mode {
+                        "step" => "step",
+                        "linear" => "linear",
+                        "smooth" => "smooth",
+                        _ => "mixed",
+                    };
+                    row(
+                        LaneMode(index, current, false),
+                        format!("{prefix}{}{suffix}", lane.parameter),
+                    );
+                }
                 row(
                     ProcessAction("plugin_name", 0),
                     format!(
@@ -1248,6 +1294,17 @@ impl StudioLayout {
                 );
             }
             match a {
+                LaneMode(_, _, selected) => {
+                    ui.round(r, if selected { TEXT } else { AUDIO }, 4.);
+                    ui.clipped_text(
+                        &label,
+                        Rect::from_ltrb(r.left + 5., r.top, r.right, r.bottom),
+                        r.center_y() + 4.,
+                        11.,
+                        if selected { CANVAS } else { TEXT },
+                        selected,
+                    );
+                }
                 PluginNotice => {
                     ui.clipped_text(&label, r, r.center_y() + 4., 12., TEXT, false);
                 }

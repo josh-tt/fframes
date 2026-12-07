@@ -170,6 +170,17 @@ pub enum SessionCommand {
     GetPluginClip {
         asset: String,
     },
+    /// Set one Sample Editor draft lane. Stage 0 is the source, 1 is the first effect.
+    SetPluginInterpolation {
+        parameter: String,
+        #[arg(value_parser=["step","linear","smooth"])]
+        mode: String,
+        #[arg(long, default_value_t = 0)]
+        stage: usize,
+        /// Load the saved take when it is not already the active draft.
+        #[arg(long)]
+        asset: Option<String>,
+    },
     /// Start or revise a temporary offline plug-in render.
     RenderAudioPlugin {
         request: String,
@@ -437,8 +448,12 @@ pub enum SessionCommand {
         id: String,
         path: std::path::PathBuf,
     },
+    /// Import audio into Project Media, optionally decoding to a floating-point WAV.
     ImportAudio {
         path: std::path::PathBuf,
+        #[arg(long)]
+        #[serde(default)]
+        as_wav: bool,
     },
     RelinkAsset {
         asset_id: String,

@@ -186,7 +186,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `save-project-as FOLDER` | Copy the active song and its assets into a new independent project. |
 | `remove-recent-project ID` | Forget a recent entry without deleting the project. |
 | `locate-recent-project ID PATH` | Open a moved document after verifying its identity. |
-| `import-audio PATH` | Copy and register a project-owned sample. |
+| `import-audio PATH [--as-wav]` | Copy an audio file into Project Media and show its details. Optionally convert it to a 32-bit float WAV at its decoded rate. |
 | `relink-asset ASSET_ID PATH` | Replace the asset file while retaining all region references. |
 | `add-audio-track [NAME]` | Create and select one empty audio track. |
 | `add-audio-tracks COUNT` | Append empty audio tracks together, select the first, and return `created_track_ids`. One undo step. The sidebar tool `add_audio_tracks` accepts a count and an optional name for a single track. |
@@ -223,6 +223,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-audio-processing-browser BOOL [--input JSON] [--other JSON]` | Open Sample Editor with a library, project asset or region input, or return to the source browser. Read the active tab and retained sample_editor input through get-project. |
 | `list-audio-plugins [QUERY]` | Discover installed plug-ins in standard AU and VST3 folders plus Pedalboard’s built-in Reverb. |
 | `inspect-audio-plugin PLUGIN` | Read plug-in identity, the exact plugin_key accepted by Render, type, latency and normalized parameter keys. |
+| `set-plugin-interpolation PARAMETER MODE [--stage N] [--asset ID]` | Set step, linear or smooth on a Sample Editor draft lane. Stage 0 is the source, 1 the first effect. Supply an asset to open its recipe. Read plugin_automation_lanes with get-session-state. |
 | `get-plugin-clip ASSET` | Read the editable recipe and patch reference by project asset ID. Agent Edit can also read assets staged by Apply in the same turn. |
 | `render-audio-plugin JSON` | Optional `effects` lists downstream effect stages in signal order (including `builtin/Reverb`). Keep stage IDs on revision. Optional `render_name` labels the take in Project Media and Arrange. Render or revise a temporary plug-in take. Only Apply changes the project. |
 | `run-audio-processing JSON` | Start an offline [audio processing job](AUDIO_PROCESSING.md). Returns a job ID. |

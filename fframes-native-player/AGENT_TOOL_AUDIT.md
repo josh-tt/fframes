@@ -60,7 +60,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `import-library-sample` | — | `import_library_sample` | Available | Stage or reuse the exact approved source. |
-| `import-audio` | — | — | Keep out | Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action. |
+| `import-audio` | — | — | Keep out | Import a file in its original format or convert to WAV with --as-wav. Keep arbitrary paths user-mediated. Approved library imports have a separate action. |
 | `relink-asset` | — | — | Keep out | Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action. |
 | `list-project-media` | `list_project_assets` | `list_project_assets` | Available | Draft-aware asset list with stable IDs, source, disk availability, staged imports and track usage. |
 | `audition-project-media` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
@@ -254,6 +254,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-focus-view` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-controls-visible` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `zoom` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
+| `set-plugin-interpolation` | — | — | Keep out | The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin. |
 
 ## History
 

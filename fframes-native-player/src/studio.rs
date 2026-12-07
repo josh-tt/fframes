@@ -4686,6 +4686,37 @@ mod tests {
         assert!(m.sample_stage.info()["highlight_seconds"].is_null());
     }
     #[test]
+    fn lane_buttons_target_independent_source_and_effect_parameters() {
+        use crate::projects::{
+            MenuAction::LaneMode, Workspace, processing::plugins::set_lane_mode,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path().into()).unwrap();
+        w.select_editor().unwrap();
+        let b = w.browser.as_mut().unwrap();
+        b.processing_open = true;
+        let points = serde_json::json!([{"beat":0,"parameter":"mix","value":0.2},{"beat":1,"parameter":"mix","value":0.9}]);
+        b.plugin_draft = serde_json::json!({"automation":points,"effects":[{"automation":points}]});
+        set_lane_mode(&mut b.plugin_draft, 1, "mix", "smooth").unwrap();
+        assert_eq!(b.plugin_draft["automation"], points);
+        let mut m = studio();
+        m.state.media_open = true;
+        let mut layout = StudioLayout::new(1200., 950., 3, 1.6).unwrap();
+        layout.apply_view_state(&m.state, 950., 3);
+        let buttons = layout.library_widgets(&m, b);
+        m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(w)));
+        let mut count = 0;
+        for (a, _, r) in buttons {
+            if let LaneMode(index, mode, selected) = a {
+                assert_eq!(layout.hit(r.center(), &m), Some(Control::ProjectAction(a)));
+                assert_eq!(selected, mode == ["step", "smooth"][index]);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 6);
+    }
+
+    #[test]
     fn library_tab_leaves_transport_live_and_keeps_project_import_separate() {
         use crate::projects::{MenuAction, Workspace};
         let dir = tempfile::tempdir().unwrap();

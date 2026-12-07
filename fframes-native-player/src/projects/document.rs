@@ -64,7 +64,7 @@ pub fn project_path(p: &Path) -> PathBuf {
 pub(crate) const AUDIO_EXTENSIONS: &[&str] = &[
     "wav", "wave", "bwf", "aif", "aiff", "caf", "flac", "mp3", "aac", "ogg", "m4a", "mp2", "pcm",
 ];
-pub(super) fn supported(p: &Path) -> bool {
+pub(crate) fn supported(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         AUDIO_EXTENSIONS
             .iter()
@@ -285,8 +285,19 @@ impl Loaded {
         relink: Option<&str>,
         origin: Option<super::library::Source>,
     ) -> Result<String> {
+        self.asset_copy_format(source, relink, origin, false)
+    }
+    pub(super) fn asset_copy_format(
+        &mut self,
+        source: &Path,
+        relink: Option<&str>,
+        origin: Option<super::library::Source>,
+        as_wav: bool,
+    ) -> Result<String> {
         let data = decode(source)?;
-        let name = source
+        let converted = source.with_extension("wav");
+        let source_name = if as_wav { converted.as_path() } else { source };
+        let name = source_name
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("Missing file name")?;
@@ -317,7 +328,21 @@ impl Loaded {
             return Err("Samples must be inside the project".into());
         }
         let dest = dir.join(&a.path);
-        copy_new(source, &dest)?;
+        if as_wav {
+            let AudioData::Preloaded(audio) = &data else {
+                return Err("Expected decoded audio".into());
+            };
+            let mut channels = vec![audio.samples.as_ref()];
+            if let Some(right) = &audio.right {
+                channels.push(right.as_ref());
+            }
+            let mut temp = tempfile::NamedTempFile::new_in(&samples).map_err(err)?;
+            super::processing::write_float_wav(temp.as_file_mut(), &channels, audio.sample_rate)?;
+            temp.as_file().sync_all().map_err(err)?;
+            temp.persist_noclobber(&dest).map_err(err)?;
+        } else {
+            copy_new(source, &dest)?;
+        }
         if let Some(i) = d.assets.iter().position(|s| s.id == a.id) {
             d.assets[i] = a.clone()
         } else {
