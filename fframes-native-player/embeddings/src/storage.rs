@@ -3,6 +3,23 @@ use crate::{DIM, Result, pack};
 use rusqlite::{Connection, params};
 use std::{path::Path, time::Duration};
 const PREPROCESS: u32 = 1;
+pub const FILE_BATCH: usize = 300;
+
+fn decode_vector(blob: &[u8]) -> rusqlite::Result<Vec<f32>> {
+    if blob.len() != DIM * 4 {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let vector = blob
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|x| f32::from_le_bytes(*x))
+        .collect::<Vec<_>>();
+    if vector.iter().any(|v| !v.is_finite()) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(vector)
+}
 pub struct Store(Connection);
 #[derive(Debug, Clone)]
 pub struct Row {
@@ -135,16 +152,7 @@ impl Store {
                     if hits { "default_onset" } else { "file" }
                 ],
                 |r| {
-                    let blob: Vec<u8> = r.get(3)?;
-                    if blob.len() != DIM * 4 {
-                        return Err(rusqlite::Error::InvalidQuery);
-                    }
-                    let vector = blob
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|x| f32::from_le_bytes(*x))
-                        .collect();
+                    let vector = decode_vector(r.get_ref(3)?.as_blob()?)?;
                     Ok(Row {
                         slice: r.get(0)?,
                         start: r.get(1)?,
@@ -154,13 +162,44 @@ impl Store {
                 },
             )?
             .collect::<rusqlite::Result<Vec<Row>>>()?;
-        if rows
-            .iter()
-            .any(|r| r.vector.len() != DIM || r.vector.iter().any(|v| !v.is_finite()))
-        {
-            return Err("Invalid cached vector length".into());
-        }
         Ok(rows)
+    }
+
+    /// Fetch only the requested whole-file rows, preserving input positions and misses.
+    /// Three bound parameters per entry keep each statement below SQLite's legacy limit.
+    pub fn whole_files(&self, keys: &[(&str, &str, &str)]) -> Result<Vec<Option<Row>>> {
+        let mut output = vec![None; keys.len()];
+        for (chunk, slots) in keys.chunks(FILE_BATCH).zip(output.chunks_mut(FILE_BATCH)) {
+            let values = (0..chunk.len())
+                .map(|i| format!("({i},?,?,?)"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut statement = self.0.prepare_cached(&format!(
+                "WITH wanted(idx,library,path,stamp) AS (VALUES {values})
+                 SELECT w.idx,v.start,v.end,v.vector FROM wanted w
+                 JOIN files f ON f.library=w.library AND f.path=w.path AND f.stamp=w.stamp
+                 JOIN vectors v ON v.library=w.library AND v.path=w.path
+                 WHERE f.model=? AND f.preprocess=? AND f.error IS NULL
+                 AND v.detector='file' AND v.slice=-1"
+            ))?;
+            let mut args: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() * 3 + 2);
+            for (lib, path, stamp) in chunk {
+                args.extend([lib as &dyn rusqlite::ToSql, path, stamp]);
+            }
+            args.push(&pack::REVISION);
+            args.push(&PREPROCESS);
+            let mut rows = statement.query(args.as_slice())?;
+            while let Some(row) = rows.next()? {
+                let index: usize = row.get(0)?;
+                slots[index] = Some(Row {
+                    slice: -1,
+                    start: row.get(1)?,
+                    end: row.get(2)?,
+                    vector: decode_vector(row.get_ref(3)?.as_blob()?)?,
+                });
+            }
+        }
+        Ok(output)
     }
     pub fn details(&self, lib: &str) -> Result<(usize, usize)> {
         Ok(self.0.query_row("SELECT (SELECT coalesce(sum(length(vector)),0) FROM vectors WHERE library=?1),count(*) FROM files WHERE library=?1 AND error IS NULL AND json_extract(intervals,'$[1]')=1 AND json_array_length(intervals,'$[2]')=0",[lib],|r|Ok((r.get(0)?,r.get(1)?)))?)
@@ -189,6 +228,37 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bulk_whole_files_keep_order_scope_and_snapshot() -> Result<()> {
+        let prefs = tempfile::tempdir()?;
+        let mut writer = Store::open(prefs.path())?;
+        let mut row = Row {
+            slice: -1,
+            start: 0,
+            end: 48000,
+            vector: vec![0.25; DIM],
+        };
+        writer.replace("a", "kick", "v1", "sig", &[row.clone()], None)?;
+        row.slice = 0;
+        writer.replace("b", "kick", "v1", "sig", &[row.clone()], None)?;
+        writer.replace("a", "failed", "v1", "sig", &[], Some("bad"))?;
+        let reader = Store::reader(prefs.path())?;
+        let mut keys = vec![("a", "missing", "v1"); FILE_BATCH + 1];
+        keys[0] = ("a", "kick", "v1");
+        keys[1] = ("a", "kick", "v2");
+        keys[2] = ("b", "kick", "v1");
+        keys[3] = ("a", "failed", "v1");
+        keys[FILE_BATCH] = keys[0];
+        let rows = reader.whole_files(&keys)?;
+        assert_eq!(rows[0].as_ref().unwrap().end, 48000);
+        assert!(rows[1..FILE_BATCH].iter().all(Option::is_none));
+        assert_eq!(rows[FILE_BATCH].as_ref().unwrap().vector, row.vector);
+        writer.retire("a", None)?;
+        assert!(reader.whole_files(&keys[..1])?[0].is_some());
+        assert!(Store::reader(prefs.path())?.whole_files(&keys[..1])?[0].is_none());
+        Ok(())
+    }
+
     #[test]
     fn revision_and_slice_list_survive_restart_and_clear() -> Result<()> {
         let prefs = tempfile::tempdir()?;

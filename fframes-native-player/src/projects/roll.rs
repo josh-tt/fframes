@@ -240,7 +240,12 @@ impl RollInput {
                 *max = max.max(end);
             }
         }
-        for old in selected.iter().map(|(_, s)| s).collect::<BTreeSet<_>>() {
+        let originals = selected.iter().map(|(_, s)| s).collect::<BTreeSet<_>>();
+        let mut semantic_candidates = semantic
+            .map(|_| super::semantic::RollCandidates::open(&prefs, originals.len() > 1))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        for old in originals {
             let a = doc
                 .assets
                 .iter()
@@ -251,7 +256,9 @@ impl RollInput {
             } else {
                 document::checked_file(&root, a)?
             };
-            let original = fs::read(&reference_path)
+            let original_size = fs::File::open(&reference_path)
+                .and_then(|f| f.metadata())
+                .map(|m| m.len())
                 .map_err(|e| format!("Original sample unavailable: {e}"))?;
             let siblings;
             let candidates = if roll_source == TrackRollSource::OriginalLibraryFolder {
@@ -373,7 +380,7 @@ impl RollInput {
                     choices.into_iter().map(|v| (v, 0.)).collect()
                 };
                 choices = super::semantic::rank_replacements(
-                    &prefs,
+                    semantic_candidates.as_mut().unwrap(),
                     &catalog,
                     &reference_path,
                     a.origin.as_ref(),
@@ -416,8 +423,12 @@ impl RollInput {
                 let Ok(path) = catalog.indexed_path(source) else {
                     continue;
                 };
-                if fs::metadata(&path).is_ok_and(|m| m.len() == original.len() as u64)
-                    && fs::read(&path).is_ok_and(|b| b == original)
+                if semantic.is_some() && !super::semantic::check_current(&catalog, source, &path) {
+                    continue;
+                }
+                if fs::metadata(&path).is_ok_and(|m| m.len() == original_size)
+                    && super::semantic::same_audio_file(&path, &reference_path)
+                        .map_err(|e| e.to_string())?
                 {
                     continue;
                 }

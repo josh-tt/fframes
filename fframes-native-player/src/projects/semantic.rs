@@ -432,8 +432,72 @@ pub fn blend(scores: &[(f64, f64)], amount: u8) -> Vec<f64> {
     a.iter().zip(b).map(|(a, b)| a * (1. - t) + b * t).collect()
 }
 
+/// One SQLite snapshot per Roll. Retain at most 128 MiB of vector payload.
+/// Larger pools still participate in full, with overflow read in bounded batches.
+pub(super) struct RollCandidates {
+    db: Store,
+    rows: std::collections::HashMap<Source, Option<Row>>,
+    limit: usize,
+}
+
+impl RollCandidates {
+    pub(super) fn open(prefs: &Path, reuse: bool) -> Result<Self> {
+        Ok(Self {
+            db: Store::reader(prefs)?,
+            rows: Default::default(),
+            limit: if reuse {
+                (128 << 20) / (fframes_embeddings::DIM * size_of::<f32>())
+            } else {
+                0
+            },
+        })
+    }
+
+    fn visit<'a>(
+        &mut self,
+        catalog: &Catalog,
+        choices: &[(&'a Source, f64)],
+        mut visit: impl FnMut(&'a Source, f64, &Row),
+    ) -> Result<()> {
+        for batch in choices.chunks(fframes_embeddings::storage::FILE_BATCH) {
+            let mut missing = Vec::new();
+            for &(source, score) in batch {
+                if let Some(cached) = self.rows.get(source) {
+                    if let Some(row) = cached {
+                        visit(source, score, row);
+                    }
+                } else if let Some(stamp) = catalog_stamp(catalog, source) {
+                    missing.push((source, score, stamp));
+                }
+            }
+            if missing.is_empty() {
+                continue;
+            }
+            let keys = missing
+                .iter()
+                .map(|(src, _, stamp)| (src.library.as_str(), src.path.as_str(), stamp.as_str()))
+                .collect::<Vec<_>>();
+            let rows = self.db.whole_files(&keys)?;
+            for ((source, score, _), candidate) in missing.into_iter().zip(rows) {
+                let current = candidate.filter(|_| {
+                    catalog
+                        .indexed_path(source)
+                        .is_ok_and(|path| check_current(catalog, source, &path))
+                });
+                if let Some(row) = &current {
+                    visit(source, score, row);
+                }
+                if self.rows.len() < self.limit {
+                    self.rows.insert(source.clone(), current);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn rank_replacements<'a>(
-    prefs: &Path,
+    candidates: &mut RollCandidates,
     catalog: &Catalog,
     path: &Path,
     origin: Option<&Source>,
@@ -445,7 +509,7 @@ pub(super) fn rank_replacements<'a>(
     text: Option<&[f32]>,
 ) -> Result<Vec<&'a Source>> {
     let _priority = Interactive::begin();
-    let db = Store::reader(prefs)?;
+    let db = &candidates.db;
     // A project-owned copy can differ from its current library original.
     let cached = if let Some(src) = origin
         && let Some(st) = catalog_stamp(catalog, src)
@@ -472,24 +536,16 @@ pub(super) fn rank_replacements<'a>(
     let mut eligible = Vec::new();
     let mut scores = Vec::new();
     let mut indexed = 0;
-    for (source, score) in choices {
-        let Some(st) = catalog_stamp(catalog, source) else {
-            continue;
-        };
-        if let Ok(real) = catalog.indexed_path(source)
-            && check_current(catalog, source, &real)
-            && let Some(row) = db.rows(&source.library, &source.path, &st, false)?.pop()
-        {
-            indexed += 1;
-            if (row.end as f64 + 1.) / 48000. >= required_seconds {
-                scores.push((
-                    score,
-                    f64::from(fframes_embeddings::cosine(&query, &row.vector)),
-                ));
-                eligible.push(source);
-            }
+    candidates.visit(catalog, &choices, |source, score, row| {
+        indexed += 1;
+        if (row.end as f64 + 1.) / 48000. >= required_seconds {
+            scores.push((
+                score,
+                f64::from(fframes_embeddings::cosine(&query, &row.vector)),
+            ));
+            eligible.push(source);
         }
-    }
+    })?;
     if eligible.is_empty() {
         return Err(format!("No semantic alternatives cover the selected regions ({indexed}/{count} candidates indexed, {required_seconds:.3}s required)").into());
     }
@@ -500,7 +556,7 @@ pub(super) fn rank_replacements<'a>(
 }
 
 /// Compare the project-owned copy without holding two full recordings in memory.
-fn same_audio_file(a: &Path, b: &Path) -> Result<bool> {
+pub(super) fn same_audio_file(a: &Path, b: &Path) -> Result<bool> {
     use std::io::Read;
     let mut a = std::fs::File::open(a)?;
     let mut b = std::fs::File::open(b)?;
@@ -523,6 +579,77 @@ fn same_audio_file(a: &Path, b: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn roll_reuses_vectors_but_not_filters_or_scores_and_streams_overflow() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let mut catalog = Catalog::default();
+        let sources = ["a", "b", "stale"].map(|path| Source {
+            library: "lib".into(),
+            path: path.into(),
+        });
+        let mut stamps = std::collections::BTreeMap::new();
+        for source in &sources {
+            let path = root.join(&source.path);
+            std::fs::write(&path, b"fixture")?;
+            stamps.insert(source.path.clone(), FileStamp::read(&path).unwrap());
+        }
+        catalog.libraries.push(super::super::library::Library {
+            id: "lib".into(),
+            name: "pack".into(),
+            root: root.clone(),
+            files: sources.iter().map(|s| s.path.clone()).collect(),
+            folders: vec![],
+            midi_folders: vec![],
+            file_stamps: Some(stamps),
+        });
+        let mut db = Store::open(&root)?;
+        for src in &sources {
+            db.replace(
+                "lib",
+                &src.path,
+                &catalog_stamp(&catalog, src).unwrap(),
+                "sig",
+                &[Row {
+                    slice: -1,
+                    start: 0,
+                    end: 48000,
+                    vector: vec![0.25; fframes_embeddings::DIM],
+                }],
+                None,
+            )?;
+        }
+        std::fs::write(root.join("stale"), b"changed length")?;
+        let [a, b, stale] = &sources;
+        let mut pool = RollCandidates::open(&root, true)?;
+        pool.limit = 1;
+        let mut found = Vec::new();
+        pool.visit(
+            &catalog,
+            &[(a, 0.1), (b, 0.2), (stale, 0.3)],
+            |src, score, _| found.push((src, score)),
+        )?;
+        assert_eq!(found, vec![(a, 0.1), (b, 0.2)]);
+        assert_eq!(pool.rows.len(), 1);
+        found.clear();
+        pool.visit(&catalog, &[(b, 0.7)], |src, score, _| {
+            found.push((src, score))
+        })?;
+        assert_eq!(found, vec![(b, 0.7)]);
+        found.clear();
+        pool.visit(&catalog, &[(a, 0.8)], |src, score, _| {
+            found.push((src, score))
+        })?;
+        assert_eq!(found, vec![(a, 0.8)]);
+        std::fs::remove_file(root.join("a"))?;
+        let mut next = RollCandidates::open(&root, false)?;
+        next.visit(&catalog, &[(a, 0.9)], |_, _, _| {
+            panic!("stale source survived the Roll")
+        })?;
+        assert!(next.rows.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn signed_scores_ties_and_endpoints() {
         let v = [(0.2, -1.), (0.2, 0.), (0.8, 1.)];
