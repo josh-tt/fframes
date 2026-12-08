@@ -12,6 +12,7 @@ authors = ["Dmitriy Kovalenko <dmtr.kovalenko@outlook.com>"]
 doctest = false
 
 [dependencies]
+fframes-embeddings = { path = "embeddings" }
 flucoma-rs = { git = "https://github.com/emuell/flucoma-rs", rev = "5c5d20f7777a7b0c18c69cdd65dec94a57602c98" }
 rfd = {version="0.17.2",default-features=false,features=["xdg-portal"]}
 clap = { version = "4.5", features = ["derive"] }

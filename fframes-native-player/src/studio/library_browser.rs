@@ -28,6 +28,22 @@ impl Studio {
             return items;
         }
         let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
+        let sem=&b.semantic_state;
+        actions.push((SemanticAction("install"), if sem["installed"]==true {"Verify or repair semantic model…"}else{"Install semantic model…"}.into()));
+        if sem["installed"]==true {actions.push((SemanticAction("remove"),"Remove semantic model".into()));}
+        if let Some(src)=&b.location {
+            let st=&sem["libraries"][&src.library];
+            for (key,label) in [("files","Index whole files"),("hits","Index detected hits")] {
+                actions.push((SemanticAction(key),format!("{}Semantic · {label}",if st[key]==true{"✓ "}else{""})));
+            }
+            actions.push((SemanticAction("query"),"Search by sound description…".into()));
+            actions.push((SemanticAction("clear"),"Clear this library’s semantic index".into()));
+        }
+        actions.push((SemanticAction("retry"),"Refresh semantic index".into()));
+        if matches!(sem["status"].as_str(),Some("running"|"indexing"|"installing")) { actions.push((SemanticAction("cancel"),"Cancel semantic job".into())); }
+        if let Some(status)=sem["status"].as_str(){
+            actions.push((MatchLabel,format!("Semantic · {}",sem["error"].as_str().unwrap_or(status))));
+        }
         if b.location.is_some() {
             actions.push((LibraryMetadataSource, "Add metadata source…".into()));
             actions.push((LibraryRefresh, "Refresh library".into()));

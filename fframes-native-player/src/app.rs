@@ -3174,6 +3174,10 @@ impl<'s, 'media> App<'s, 'media> {
             })?;
             return Ok(());
         }
+        if kind=="semantic-query" {
+            self.project_command(crate::session::SessionCommand::SetLibraryMatchSearch{query:Some(serde_json::json!({"scope":id,"semantic":{"enabled":true,"strength":100,"description":value},"use_analysis":false}).to_string())})?;
+            return Ok(());
+        }
         if kind == "match" {
             let mut q = {
                 let w = self

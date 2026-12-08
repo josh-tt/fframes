@@ -100,6 +100,7 @@ impl App<'_, '_> {
             GetProject
             | GetLibrarySampleMetadata { .. }
             | GetAudioProcessing { .. }
+            | GetSemanticLibrary
             | GetCorpusJob { .. }
             | ListAudioPlugins { .. }
             | InspectAudioPlugin { .. }
@@ -148,6 +149,7 @@ impl App<'_, '_> {
             GetProject
             | GetLibrarySampleMetadata { .. }
             | GetAudioProcessing { .. }
+            | GetSemanticLibrary
             | GetCorpusJob { .. }
             | GetLibraryAnalysisCapabilities
             | FindLibraryMatches { .. }
@@ -171,6 +173,7 @@ impl App<'_, '_> {
             | AuditionAudioProcessing { .. }
             | ApplyAudioProcessing { .. }
             | CancelAudioProcessing { .. }
+            | SemanticLibrary { .. }
             | RunCorpusOperation { .. }
             | CancelCorpusJob { .. }
             | SetCorpusBrowser { .. }

@@ -1,5 +1,6 @@
 //! Local semantic audio and language embeddings for the native player.
 pub mod pack;
+pub mod storage;
 
 use ort::{session::Session, value::Tensor};
 use std::path::Path;

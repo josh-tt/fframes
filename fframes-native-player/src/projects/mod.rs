@@ -18,6 +18,7 @@ mod render_analysis;
 pub(crate) mod rhythm;
 mod roll;
 mod roll_filters;
+pub(crate) mod semantic;
 mod derived_features;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
@@ -80,6 +81,7 @@ pub struct Workspace {
     pub(crate) corpus: corpus::Jobs,
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
+    pub(crate) semantic: semantic::Jobs,
     pub matches: matching::Jobs,
     pub(crate) agent_matches: matching::Jobs,
     enrichment: metadata_sources::Store,
@@ -238,6 +240,7 @@ impl Workspace {
             corpus: Default::default(),
             detail: Default::default(),
             match_audition: Value::Null,
+            semantic: Default::default(),
             matches: Default::default(),
             agent_matches: Default::default(),
             render_analysis: index_libraries
@@ -608,6 +611,7 @@ pub(crate) enum MenuAction {
     LaneMode(usize, &'static str, bool),
     ProcessView(&'static str),
     ProcessAction(&'static str, usize),
+    SemanticAction(&'static str),
     CorpusOpen(bool),
     CorpusAction(&'static str),
     CorpusChoose(usize),

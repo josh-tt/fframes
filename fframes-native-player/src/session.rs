@@ -243,6 +243,10 @@ pub enum SessionCommand {
         #[arg(long)]
         other: Option<String>,
     },
+    /// Install, remove, index, retry, clear or cancel local semantic analysis.
+    SemanticLibrary { request: String },
+    /// Read local semantic model and library indexing state.
+    GetSemanticLibrary,
     /// Submit an optional corpus operation. Ordinary library searches stay exact.
     RunCorpusOperation {
         request: String,

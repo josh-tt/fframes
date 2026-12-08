@@ -376,6 +376,7 @@ impl App<'_, '_> {
                     | FindLibraryMatches { .. }
                     | GetLibraryMatches { .. }
                     | GetAudioProcessing { .. }
+                    | GetSemanticLibrary
                     | GetCorpusJob { .. }
                     | ListAudioPlugins { .. }
                     | InspectAudioPlugin { .. }
@@ -988,6 +989,12 @@ impl App<'_, '_> {
                 let v = w.apply_audio(&id, action)?;
                 self.needs_redraw = true;
                 return Ok(v);
+            }
+            GetSemanticLibrary => return Ok(w.semantic.status()),
+            SemanticLibrary {request} => {
+                let action=serde_json::from_str(&request).map_err(|e|format!("Invalid semantic operation: {e}"))?;
+                let prefs=w.prefs.clone();let catalog=w.catalog.clone();
+                return w.semantic.start(prefs,catalog,action)
             }
             RunCorpusOperation { request } => {
                 let op = serde_json::from_str(&request)
@@ -2032,6 +2039,26 @@ impl App<'_, '_> {
                         }
                     }
                 }
+            }
+            SemanticAction(action) => {
+                let w=host.lock().unwrap();
+                let location=w.browser.as_ref().and_then(|b|b.location.as_ref());
+                let library=location.map(|s|s.library.clone());
+                let state=w.semantic.status();
+                if action=="query" {
+                    self.config.studio.metadata_input=Some(("semantic-query".into(),location.map(|s|s.spec()).unwrap_or_default(),String::new()));
+                    self.needs_redraw=true;return;
+                }
+                let req=match action{
+                    "files"|"hits"=>{
+                        let Some(id)=library else{return;};
+                        let st=&state["libraries"][&id];
+                        json!({"action":"index","library":id,"files":(st["files"]==true)^(action=="files"),"hits":(st["hits"]==true)^(action=="hits")})
+                    }
+                    "clear"=>json!({"action":"clear","library":library}),
+                    _=>json!({"action":action})
+                };
+                Some(C::SemanticLibrary{request:req.to_string()})
             }
             CorpusOpen(open) => Some(C::SetCorpusBrowser { open }),
             CorpusChoose(i) => {

@@ -577,6 +577,12 @@ impl Workspace {
         {
             b.processing_state = self.processing.info();
         }
+        self.semantic.update(&self.prefs,&self.catalog);
+        let mut semantic_changed=false;
+        if let Some(b)=&mut self.browser {
+            let state=self.semantic.status();
+            if b.semantic_state!=state { b.semantic_state=state; semantic_changed=true; }
+        }
         let corpus = self.corpus.poll();
         if corpus && let Some(b) = &mut self.browser {
             b.corpus_state = self.corpus.state.clone();
@@ -598,7 +604,7 @@ impl Workspace {
                 b.corpus_model = Some(h.to_owned());
             }
         }
-        self.refresh_match() || updated || detail || corpus || processed
+        self.refresh_match() || updated || detail || corpus || processed || semantic_changed
     }
     pub fn tree(&self) -> Vec<Source> {
         let mut tree = vec![];
@@ -1219,6 +1225,7 @@ pub struct Browser {
     pub plugin_candidates: Option<Vec<String>>,
     pub plugin_draft: Value,
     pub plugin_info: Value,
+    pub semantic_state: Value,
     pub corpus_open: bool,
     pub corpus_dataset: Option<String>,
     pub corpus_model: Option<String>,
