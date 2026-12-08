@@ -243,6 +243,7 @@ pub(super) fn warm(
     lib: &str,
     stop: &AtomicBool,
     busy: &AtomicBool,
+    held: &AtomicBool,
 ) -> Result<Names> {
     let l = c.get(lib)?;
     let err = |e: rusqlite::Error| e.to_string();
@@ -279,6 +280,9 @@ pub(super) fn warm(
         }
     }
     for chunk in missing.chunks(32) {
+        if held.load(Ordering::Acquire) {
+            break;
+        }
         super::file_metadata::pace(busy, stop);
         let tx = db.unchecked_transaction().map_err(err)?;
         for (s, st) in chunk {

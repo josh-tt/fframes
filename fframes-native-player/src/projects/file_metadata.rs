@@ -137,6 +137,9 @@ pub(super) struct FileCache {
     active_folder: Option<(String, String)>,
     jobs: Option<mpsc::Sender<Job>>,
     pub(super) playback: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    // During startup hydrate cached rows even when new measurements are disabled.
+    suspended: Arc<std::sync::atomic::AtomicBool>,
+    held: Arc<std::sync::atomic::AtomicBool>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
     updates: mpsc::Receiver<Update>,
@@ -188,6 +191,8 @@ impl FileCache {
             running: Default::default(),
             jobs: None,
             playback: Default::default(),
+            suspended: Default::default(),
+            held: Default::default(),
             stop: Default::default(),
             worker: None,
             updates: mpsc::channel().1,
@@ -225,6 +230,10 @@ impl FileCache {
         let running = Arc::new(std::sync::Mutex::new(None));
         let current = running.clone();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let suspended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let suspend = suspended.clone();
+        let hold = held.clone();
         let stopping = stop.clone();
         let playback = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let busy = playback.clone();
@@ -249,18 +258,21 @@ impl FileCache {
                     } else {
                         rx.try_recv().ok()
                     };
+                    if !super::index_control::wait(&suspend, &stopping) {
+                        break;
+                    }
                     if let Some(Job::Derive(c, key)) = job {
-                        let names =
-                            match super::derived_features::warm(&prefs, &c, &key, &stopping, &busy)
-                            {
-                                Ok(n) => n,
-                                Err(e) => {
-                                    if !stopping.load(std::sync::atomic::Ordering::Relaxed) {
-                                        eprintln!("Derived features for {key}: {e}");
-                                    }
-                                    Default::default()
+                        let names = match super::derived_features::warm(
+                            &prefs, &c, &key, &stopping, &busy, &hold,
+                        ) {
+                            Ok(n) => n,
+                            Err(e) => {
+                                if !stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                                    eprintln!("Derived features for {key}: {e}");
                                 }
-                            };
+                                Default::default()
+                            }
+                        };
                         if tx.send(Update::Derived(names)).is_err() {
                             break;
                         }
@@ -274,6 +286,10 @@ impl FileCache {
                         let Some((lib, path, rel, sig)) = backlog.pop_front() else {
                             break;
                         };
+                        if hold.load(std::sync::atomic::Ordering::Acquire) {
+                            let _ = tx.send(Update::RhythmDone(lib));
+                            continue;
+                        }
                         *current.lock().unwrap() = Some((lib.clone(), rel.clone()));
                         if let Err(e) = super::rhythm::ensure(
                             &conn,
@@ -303,6 +319,8 @@ impl FileCache {
                         &current,
                         &stopping,
                         &busy,
+                        &hold,
+                        &suspend,
                         &mut backlog,
                         workers,
                     ) && tx.send(Update::Failure(key.clone(), e)).is_err()
@@ -333,12 +351,32 @@ impl FileCache {
             running,
             jobs: Some(jobs),
             playback,
+            held,
+            suspended,
             stop,
             worker: Some(worker),
             updates,
             rows: Default::default(),
             errors: Default::default(),
         })
+    }
+    pub(super) fn set_mode(&self, mode: super::index_control::Mode) {
+        self.held.store(
+            mode != super::index_control::Mode::Enabled,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    pub(super) fn suspend(&self, mode: super::index_control::Mode) {
+        self.set_mode(mode);
+        self.suspended.store(
+            mode == super::index_control::Mode::Paused,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    pub(super) fn polling(&self) -> bool {
+        self.jobs_pending > 0
+            && (!self.suspended.load(std::sync::atomic::Ordering::Acquire)
+                || self.active_folder.is_some())
     }
     pub fn schedule(&mut self, c: Arc<Catalog>, key: String, retry: bool) {
         self.errors.remove(&key);
@@ -440,9 +478,10 @@ impl FileCache {
         (l.file_stamps.as_ref()?.get(p).copied() == *stamp).then_some(r)
     }
     pub fn working_under(&self, key: &str, dir: &str) -> bool {
-        self.active_folder.as_ref().is_some_and(|(k, p)| {
-            k == key && (dir.is_empty() || p == dir || super::library::under(p, dir))
-        })
+        !self.held.load(std::sync::atomic::Ordering::Acquire)
+            && self.active_folder.as_ref().is_some_and(|(k, p)| {
+                k == key && (dir.is_empty() || p == dir || super::library::under(p, dir))
+            })
     }
     pub fn worker_failed(&self, key: &str) -> bool {
         self.errors.contains_key(key)
@@ -583,6 +622,8 @@ fn process(
     running: &std::sync::Mutex<Option<(String, String)>>,
     stopping: &std::sync::atomic::AtomicBool,
     busy: &std::sync::atomic::AtomicBool,
+    held: &std::sync::atomic::AtomicBool,
+    suspended: &std::sync::atomic::AtomicBool,
     backlog: &mut std::collections::VecDeque<(String, PathBuf, String, String)>,
     workers: usize,
 ) -> Result<()> {
@@ -617,7 +658,8 @@ fn process(
     }
     let mut rows = vec![];
     let mut last = std::time::Instant::now();
-    let mut publish = |p: &str,
+    let mut publish = |rows: &mut Vec<Row>,
+                       p: &str,
                        stamp: Option<FileStamp>,
                        sig: String,
                        outcome: Outcome|
@@ -657,8 +699,9 @@ fn process(
             if record.error.is_none() && l.root.is_dir() {
                 if let Some(profile) = fresh {
                     super::rhythm::store(conn, key, p.as_bytes(), &sig, &profile).map_err(err)?
-                } else if !super::rhythm::present(conn, key, p.as_bytes(), &sig)?
-                    || !super::matching::rhythm::indexed(conn, key, p.as_bytes(), &sig)?
+                } else if !held.load(std::sync::atomic::Ordering::Acquire)
+                    && (!super::rhythm::present(conn, key, p.as_bytes(), &sig)?
+                        || !super::matching::rhythm::indexed(conn, key, p.as_bytes(), &sig)?)
                 {
                     backlog.push_back((key.to_owned(), l.root.join(p), p.to_owned(), sig.clone()));
                     tx.send(Update::RhythmQueued(key.to_owned()))
@@ -679,13 +722,15 @@ fn process(
                     .map_err(err)?;
                 m
             };
-            super::key_estimate::ensure(conn, key, p, &sig, &l.root.join(p)).map_err(err)?;
+            if !held.load(std::sync::atomic::Ordering::Acquire) {
+                super::key_estimate::ensure(conn, key, p, &sig, &l.root.join(p)).map_err(err)?;
+            }
             record.filter_facts =
                 super::library_filters::load(conn, key, p, &sig, version).map_err(err)?;
         }
         rows.push((p.to_owned(), stamp, record));
         if rows.len() >= 64 || last.elapsed() > Duration::from_millis(150) {
-            tx.send(Update::Rows(key.into(), std::mem::take(&mut rows)))
+            tx.send(Update::Rows(key.into(), std::mem::take(rows)))
                 .map_err(|e| e.to_string())?;
             last = std::time::Instant::now();
         }
@@ -704,7 +749,24 @@ fn process(
             Ok(result)
         };
         for p in l.files.iter().filter(|p| c.owns(l, p)) {
-            if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+            // Publish files already in flight before parking. Otherwise Stop after
+            // Pause can appear to advance the counter when the queue drains.
+            if suspended.load(std::sync::atomic::Ordering::Acquire) {
+                while active > 0 {
+                    let (name, stamp, sig, outcome) = receive(&mut idle)?;
+                    active -= 1;
+                    if stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    publish(&mut rows, &name, stamp, sig, outcome)?;
+                }
+                if !rows.is_empty() {
+                    tx.send(Update::Rows(key.into(), std::mem::take(&mut rows)))
+                        .map_err(|e| e.to_string())?;
+                }
+                *running.lock().unwrap() = None;
+            }
+            if !super::index_control::wait(suspended, stopping) {
                 return Ok(());
             }
             *running.lock().unwrap() = Some((key.into(), p.clone()));
@@ -745,10 +807,13 @@ fn process(
                 }
             }
             if let Some(r) = cached.filter(|r| r.stale_version.is_none()) {
-                publish(p, stamp, sig, Outcome::Cached(r))?;
+                publish(&mut rows, p, stamp, sig, Outcome::Cached(r))?;
                 continue;
             }
             if !l.root.is_dir() {
+                continue;
+            }
+            if held.load(std::sync::atomic::Ordering::Acquire) {
                 continue;
             }
             let limit = concurrency(
@@ -762,12 +827,15 @@ fn process(
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                     return Ok(());
                 }
-                publish(&name, old_stamp, old_sig, outcome)?;
+                publish(&mut rows, &name, old_stamp, old_sig, outcome)?;
+            }
+            if held.load(std::sync::atomic::Ordering::Acquire) {
+                continue;
             }
             let path = l.root.join(p);
             if limit == 1 {
                 pace(busy, stopping);
-                publish(p, stamp, sig, measure(&path, stamp, analysis))?;
+                publish(&mut rows, p, stamp, sig, measure(&path, stamp, analysis))?;
                 continue;
             }
             let index = if let Some(i) = idle.pop() {
@@ -816,7 +884,7 @@ fn process(
             if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok(());
             }
-            publish(&p, stamp, sig, outcome)?;
+            publish(&mut rows, &p, stamp, sig, outcome)?;
         }
         Ok(())
     })?;

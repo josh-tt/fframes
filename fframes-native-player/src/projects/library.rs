@@ -266,6 +266,9 @@ type Index = (
 pub type Pending =
     std::collections::BTreeMap<String, (PathBuf, std::thread::JoinHandle<Result<Index>>)>;
 pub(super) fn scan(root: &Path) -> Result<Index> {
+    scan_checked(root, || Ok(()))
+}
+pub(super) fn scan_checked(root: &Path, check: impl Fn() -> Result<()>) -> Result<Index> {
     let mut stamps = BTreeMap::new();
     let mut folders = vec![];
     let mut midi_folders = BTreeSet::new();
@@ -273,6 +276,7 @@ pub(super) fn scan(root: &Path) -> Result<Index> {
     let mut files = vec![];
     while let Some(dir) = pending.pop() {
         for e in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            check()?;
             let e = e.map_err(|e| e.to_string())?;
             let ty = e.file_type().map_err(|e| e.to_string())?;
             if ty.is_symlink() || e.file_name().to_string_lossy().starts_with('.') {
@@ -353,6 +357,9 @@ impl Catalog {
 impl Workspace {
     pub fn register_library(&mut self, path: &Path) -> Result<String> {
         let root = path.canonicalize().map_err(|e| e.to_string())?;
+        if self.indexing.catalog != super::index_control::Mode::Enabled {
+            return Err("Resume or start folder indexing in Libraries first.".into());
+        }
         let index = scan(&root)?;
         let key = self.library_id(&root);
         self.publish_library(root, key.clone(), index)?;
@@ -478,12 +485,30 @@ impl Workspace {
                 Err("A scan of this library is already running. Try again when it finishes.".into())
             };
         }
+        if self.indexing.catalog != super::index_control::Mode::Enabled {
+            return Err(
+                "Folders and metadata indexing is on hold. Resume or start it in Libraries.".into(),
+            );
+        }
+        let paused = self.scans.paused.clone();
+        let cancelled = self.scans.cancelled.clone();
         let worker = root.clone();
         self.scan_status
             .insert(key.clone(), json!({"state":"scanning","root":root}));
         self.pending.insert(
             key.clone(),
-            (root, std::thread::spawn(move || scan(&worker))),
+            (
+                root,
+                std::thread::spawn(move || {
+                    scan_checked(&worker, || {
+                        if super::index_control::wait(&paused, &cancelled) {
+                            Ok(())
+                        } else {
+                            Err("Stopped".into())
+                        }
+                    })
+                }),
+            ),
         );
         Ok(key)
     }
@@ -526,6 +551,11 @@ impl Workspace {
             .filter(|(_, v)| v.1.is_finished())
             .map(|(k, _)| k.clone())
             .collect::<Vec<_>>();
+        let done = if self.indexing.catalog == super::index_control::Mode::Paused {
+            vec![]
+        } else {
+            done
+        };
         let updated = !done.is_empty();
         for key in done {
             let (root, h) = self.pending.remove(&key).unwrap();
@@ -1237,7 +1267,23 @@ impl Browser {
                 .libraries
                 .get(&entry.source.library)
                 .and_then(|t| t.get(&entry.source.path));
-            if p.semantic.as_ref() == semantic && p.derived.as_ref() == derived {
+            use super::index_control::Mode;
+            let held = |f: &super::semantic::progress::Folder, mode: Mode| {
+                let mut f = f.clone();
+                if mode != Mode::Enabled {
+                    f.active_source = None;
+                    f.paused = mode == Mode::Paused;
+                }
+                f
+            };
+            let sem_display = semantic.map(|s| held(s, self.indexing.semantic));
+            let tag_display = derived.map(|s| held(s, self.indexing.tags));
+            let semantic = sem_display.as_ref();
+            let derived = tag_display.as_ref();
+            if p.semantic.as_ref() == semantic
+                && p.derived.as_ref() == derived
+                && self.indexing == Default::default()
+            {
                 continue;
             }
             p.semantic = semantic.cloned();
@@ -1264,6 +1310,9 @@ impl Browser {
                     p.base_state
                 };
                 let mut label = s.label();
+                if self.indexing.semantic == Mode::Stopped {
+                    label.push_str(" · stopped");
+                }
                 if !entry.metadata_summary.is_empty() {
                     label.push_str(" · ");
                     label.push_str(&entry.metadata_summary);
@@ -1278,7 +1327,13 @@ impl Browser {
                     "Tags {}/{}{} · {}",
                     d.ready,
                     d.total,
-                    if d.paused { " paused" } else { "" },
+                    if d.paused {
+                        " paused"
+                    } else if self.indexing.tags == Mode::Stopped {
+                        " stopped"
+                    } else {
+                        ""
+                    },
                     entry.metadata_summary
                 );
             }
@@ -1373,10 +1428,11 @@ pub struct Browser {
     pub plugin_candidates: Option<Vec<String>>,
     pub plugin_draft: Value,
     pub plugin_info: Value,
+    pub(crate) indexing: super::index_control::Controls,
     pub semantic_state: Value,
     pub tag_state: Value,
     #[serde(skip)]
-    folder_generation: Option<(u64, u64)>,
+    pub(super) folder_generation: Option<(u64, u64)>,
     pub corpus_open: bool,
     pub corpus_dataset: Option<String>,
     pub corpus_model: Option<String>,
@@ -1699,6 +1755,7 @@ impl Workspace {
         b.search_error = None;
         b.entries = entries;
         b.folder_generation = None;
+        b.indexing = self.indexing;
         b.apply_semantic_folders(
             &self.semantic.folders.lock().unwrap(),
             &self.derived.progress.lock().unwrap(),

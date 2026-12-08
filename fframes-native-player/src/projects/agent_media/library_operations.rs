@@ -168,7 +168,7 @@ impl MediaDraft {
             state["tags"] = tags;
         }
         Ok(
-            json!({"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
+            json!({"indexing":w.indexing,"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
         )
     }
     pub fn set_roll_filter(

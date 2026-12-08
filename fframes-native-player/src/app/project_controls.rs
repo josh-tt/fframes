@@ -993,11 +993,21 @@ impl App<'_, '_> {
             GetSemanticLibrary => {
                 let mut v = w.semantic.status();
                 v["tags"] = w.derived.status();
+                v["indexing"] = w.indexing_status();
                 return Ok(v);
             }
             SemanticLibrary { request } => {
                 let mut req: serde_json::Value =
                     serde_json::from_str(&request).map_err(|e| e.to_string())?;
+                if req["action"] == "indexing" {
+                    let group =
+                        serde_json::from_value(req["group"].clone()).map_err(|e| e.to_string())?;
+                    let op =
+                        serde_json::from_value(req["op"].clone()).map_err(|e| e.to_string())?;
+                    let status = w.control_indexing(group, op)?;
+                    self.needs_redraw = true;
+                    return Ok(status);
+                }
                 if req["action"] == "tags" {
                     req.as_object_mut().unwrap().remove("action");
                     let op = serde_json::from_value(req).map_err(|e| e.to_string())?;
@@ -2067,6 +2077,9 @@ impl App<'_, '_> {
                     }
                 }
             }
+            IndexControl(group, op) => Some(C::SemanticLibrary {
+                request: json!({"action":"indexing","group":group,"op":op}).to_string(),
+            }),
             SemanticAction(action) => {
                 let w = host.lock().unwrap();
                 let location = w.browser.as_ref().and_then(|b| b.location.as_ref());

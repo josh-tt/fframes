@@ -27,7 +27,32 @@ impl Studio {
             ));
             return items;
         }
-        let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
+        use crate::projects::index_control::{GROUPS, Operation};
+        let mut actions = Vec::new();
+        for (group, title) in GROUPS {
+            for (op, verb) in [
+                (Operation::Pause, "Pause"),
+                (Operation::Resume, "Resume"),
+                (Operation::Stop, "Stop"),
+                (Operation::Start, "Start"),
+            ] {
+                if b.indexing.available(group, op) {
+                    actions.push((
+                        IndexControl(group, op),
+                        match (group, op) {
+                            (crate::projects::index_control::Group::All, Operation::Resume) => {
+                                "Resume paused indexing".into()
+                            }
+                            (crate::projects::index_control::Group::All, Operation::Start) => {
+                                "Start stopped indexing".into()
+                            }
+                            _ => format!("{verb} {}", title.to_lowercase()),
+                        },
+                    ));
+                }
+            }
+        }
+        actions.push((CorpusOpen(true), "Corpus tools…".into()));
         let sem = &b.semantic_state;
         actions.push((
             SemanticAction("install"),
@@ -96,9 +121,9 @@ impl Studio {
                 SemanticAction("tags-model"),
                 "Publish Corpus classifications…".into(),
             ));
-            if tags["status"] == "running" {
-                actions.push((SemanticAction("tags-cancel"), "Pause tagging".into()));
-            } else {
+            if tags["status"] != "running"
+                && b.indexing.tags == crate::projects::index_control::Mode::Enabled
+            {
                 actions.push((SemanticAction("tags-refresh"), "Refresh tags".into()));
             }
             actions.push((
@@ -135,12 +160,11 @@ impl Studio {
                 "Clear this library’s semantic index".into(),
             ));
         }
-        actions.push((SemanticAction("retry"), "Refresh semantic index".into()));
-        if matches!(
-            sem["status"].as_str(),
-            Some("running" | "indexing" | "installing")
-        ) {
-            actions.push((SemanticAction("cancel"), "Cancel semantic job".into()));
+        if b.indexing.semantic == crate::projects::index_control::Mode::Enabled {
+            actions.push((SemanticAction("retry"), "Refresh semantic index".into()));
+        }
+        if sem["status"] == "installing" {
+            actions.push((SemanticAction("cancel"), "Cancel model download".into()));
         }
         if let Some(bytes) = sem["storage_bytes"].as_u64() {
             actions.push((

@@ -278,6 +278,8 @@ pub struct Jobs {
     stop: Arc<AtomicBool>,
     catalog: Weak<Catalog>,
     paused: bool,
+    mode: super::index_control::Mode,
+    hold: Arc<AtomicBool>,
     waiting: bool,
     analyzing: bool,
     pub progress: Arc<Mutex<semantic::progress::Progress>>,
@@ -289,8 +291,65 @@ impl Drop for Jobs {
     }
 }
 impl Jobs {
+    pub(super) fn set_mode(&mut self, mode: super::index_control::Mode) {
+        use super::index_control::Mode;
+        self.mode = mode;
+        self.paused = mode != Mode::Enabled;
+        if mode == Mode::Stopped {
+            self.stop.store(true, Ordering::Release);
+        }
+        self.hold.store(mode == Mode::Paused, Ordering::Release);
+        if mode == Mode::Enabled
+            && (!self.busy.load(Ordering::Acquire) || self.stop.load(Ordering::Acquire))
+        {
+            self.waiting = true;
+        }
+    }
+
+    pub(super) fn restore_mode(&mut self, mode: super::index_control::Mode, p: &Path, c: &Catalog) {
+        self.set_mode(mode);
+        if !self.paused {
+            self.waiting = false;
+            return;
+        }
+        let Ok(db) = read(&p.join(DB)) else { return };
+        if let Ok(cfg) = configs(&db) {
+            let mut s = json!({"libraries":cfg,"bytes":p.join(DB).metadata().map_or(0,|m|m.len())});
+            for id in cfg.keys() {
+                let Ok(l) = c.get(id) else { continue };
+                let total = l.files.iter().filter(|p| c.owns(l, p)).count();
+                let n = db
+                    .query_row(
+                        "SELECT count(DISTINCT path) FROM intervals WHERE lib=?",
+                        [id],
+                        |r| r.get::<_, usize>(0),
+                    )
+                    .unwrap_or_default();
+                let v = &mut s["libraries"][id];
+                v["total"] = json!(total);
+                v["indexed"] = json!(n);
+                v["pending"] = json!(total.saturating_sub(n));
+                v["labels"] = json!(
+                    db.query_row(
+                        "SELECT count(*) FROM current_labels WHERE lib=?",
+                        [id],
+                        |r| r.get::<_, usize>(0)
+                    )
+                    .unwrap_or_default()
+                );
+            }
+            *self.state.lock().unwrap() = s;
+        }
+    }
     pub fn status(&self) -> Value {
-        self.state.lock().unwrap().clone()
+        let mut state = self.state.lock().unwrap().clone();
+        if self.mode != super::index_control::Mode::Enabled {
+            state["status"] = json!(self.mode);
+            if state["error"] == "Cancelled" {
+                state["error"] = Value::Null;
+            }
+        }
+        state
     }
     pub fn update(
         &mut self,
@@ -300,9 +359,9 @@ impl Jobs {
         changed: bool,
         analyzing: bool,
     ) {
-        self.waiting |= changed || sem.busy() || (self.analyzing && !analyzing);
+        self.waiting |= changed || sem.indexing() || (self.analyzing && !analyzing);
         self.analyzing = analyzing;
-        if self.paused || self.busy.load(Ordering::Acquire) || sem.busy() {
+        if self.paused || self.busy.load(Ordering::Acquire) || sem.indexing() {
             return;
         }
         if self.waiting || !Weak::ptr_eq(&self.catalog, &Arc::downgrade(c)) {
@@ -339,6 +398,11 @@ impl Jobs {
             })()
             .map_err(|e| e.to_string());
         }
+        if self.mode != super::index_control::Mode::Enabled {
+            return Err(
+                "Indexing is paused or stopped. Use Resume or Start in Libraries first.".into(),
+            );
+        }
         if self.busy.swap(true, Ordering::AcqRel) {
             return Err("Tag job already running".into());
         }
@@ -352,6 +416,7 @@ impl Jobs {
             self.progress.clone(),
             self.dirty.clone(),
         );
+        let hold = self.hold.clone();
         let mut s = self.status();
         s["status"] = json!("running");
         s["error"] = Value::Null;
@@ -361,6 +426,7 @@ impl Jobs {
             .spawn(move || {
                 file_metadata::lower_priority();
                 let check = || -> Result<()> {
+                    super::index_control::wait(&hold, &stop);
                     while semantic::INTERACTIVE.load(Ordering::Acquire) > 0
                         && !stop.load(Ordering::Acquire)
                     {
@@ -558,7 +624,7 @@ fn run(
             .get("")
             .map_or(0, |f| f.total);
         state.lock().unwrap()["libraries"][&id]["total"] = json!(total);
-        for chunk in lib.files.chunks(64) {
+        for chunk in lib.files.chunks(if opt.hits { 4 } else { 64 }) {
             check()?;
             let tx = db.transaction()?;
             for path in chunk {

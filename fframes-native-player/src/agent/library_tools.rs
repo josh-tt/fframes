@@ -20,7 +20,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     let mut v = vec![
         tool(
             "get_semantic_library",
-            "Read local model readiness and approved library embedding and derived tag coverage.",
+            "Read machine-wide indexing modes, local model readiness and approved library embedding and derived tag coverage. Respect paused and stopped groups.",
             json!({"library_id":s}),
             json!([]),
         ),

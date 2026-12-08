@@ -109,8 +109,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order. |
 | `analyze-mix` | `analyze_mix` | `analyze_mix` | Available | Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. Agent requests can batch up to 64 independent reads in order. |
 | `analyze-rhythm-grid` | `analyze_rhythm_grid` | `analyze_rhythm_grid` | Available | Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order. |
-| `semantic-library` | — | `configure_semantic_library` | Partial | Edit can configure file, hit and derived tag indexing for an entirely approved library. The user manages the machine-wide model and cache in Libraries. |
-| `get-semantic-library` | `get_semantic_library` | `get_semantic_library` | Available | Read model readiness and approved library embedding and derived tag coverage. |
+| `semantic-library` | — | `configure_semantic_library` | Partial | Edit can configure file, hit and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds. |
+| `get-semantic-library` | `get_semantic_library` | `get_semantic_library` | Available | Read machine-wide indexing modes, model readiness and approved library embedding and derived tag coverage. |
 
 ## Audio_Processing
 

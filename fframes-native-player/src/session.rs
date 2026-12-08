@@ -243,11 +243,11 @@ pub enum SessionCommand {
         #[arg(long)]
         other: Option<String>,
     },
-    /// Manage semantic analysis or derived tags. JSON action tags with op configure, inspect, vocabulary, import, remove_term, correct, refresh, cancel or clear.
+    /// Manage semantic analysis or derived tags. JSON action indexing with group all, catalog, analysis, semantic or tags and op pause, resume, stop or start. Action tags accepts configure, inspect, vocabulary, import, remove_term, correct, refresh, cancel or clear.
     SemanticLibrary {
         request: String,
     },
-    /// Read semantic model, library indexing and derived tag state.
+    /// Read indexing controls, semantic model, library indexing and derived tag state.
     GetSemanticLibrary,
     /// Submit an optional corpus operation. Ordinary library searches stay exact.
     RunCorpusOperation {

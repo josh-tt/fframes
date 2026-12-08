@@ -1196,14 +1196,14 @@ edit = { tool = "compose_arrangement", args = { tracks = [0, 1], duration_second
 name = "semantic-library"
 domain = "analysis"
 disposition = "Partial"
-note = "Edit can configure file, hit and derived tag indexing for an entirely approved library. The user manages the machine-wide model and cache in Libraries."
+note = "Edit can configure file, hit and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds."
 edit = { tool = "configure_semantic_library", args = { library_id = "pack", files = true, hits = false } }
 
 [[command]]
 name = "get-semantic-library"
 domain = "analysis"
 disposition = "Available"
-note = "Read model readiness and approved library embedding and derived tag coverage."
+note = "Read machine-wide indexing modes, model readiness and approved library embedding and derived tag coverage."
 both = { tool = "get_semantic_library", args = {} }
 
 [[command]]

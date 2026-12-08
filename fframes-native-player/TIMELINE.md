@@ -448,6 +448,14 @@ Libraries shows semantic progress on each opted-in folder and its ancestors. The
 
 Semantic indexing uses the same low-priority file scheduling as signal analysis. Each indexer uses up to four workers (available parallelism minus one, minimum one). During transport playback each submits at most two files at a time and waits 3 ms before measuring each file. Already submitted work finishes normally. Files over 16 MiB run alone within that indexer. Semantic queries and Roll take priority over background encoding between model windows.
 
+### Background library indexing
+
+Open **Libraries → …** to pause or stop all indexing. **Indexing · all libraries** on Mac and Windows contains individual controls for folders and metadata, audio analysis and rhythm, semantic indexing, and tagging. The inline menu lists the same actions. They apply across all libraries on this profile. Changing projects or stopping an Agent chat leaves the jobs alone.
+
+**Resume paused indexing** continues only paused groups. **Stop all indexing** cancels outstanding work and prevents automatic restarts. **Start stopped indexing** checks registered libraries for missing work using the current opt-ins. A stopped folder addition or relocation that never published needs to be requested again. Completed data stays searchable. A file or batch in progress may finish before the change takes effect. On restart the player loads existing cache entries, keeps indexing holds and resumes from saved results only when enabled.
+
+Use `semantic-library '{"action":"indexing","group":"all","op":"pause"}'`. Replace `all` with `catalog`, `analysis`, `semantic` or `tags` to target one group. Use `resume`, `stop` or `start` for the other operations. Read `get-semantic-library` → `indexing.controls` or the Libraries browser’s `indexing` field. Machine-wide controls are outside song undo history.
+
 ### Derived tags in Roll
 
 On Mac and Windows, open the track Roll menu and choose **Filter by Similar**. **Tags (Authored)** compares descriptive metadata. **Tags (Auto)** offers one shortcut at a time. **Off** removes the auto rules. **Same type** uses each original library asset’s predicted whole-file sound type, grouping open and closed hats under Hi-Hat. **Same subtype** preserves the original whole-file articulation or technique (Closed Hi-Hat, Open Hi-Hat, Rimshot or Sidestick). An original with only a broad label stops the Roll without replacements. Both menu rows summarize the entire track. Above 64 unique samples the menu says Per sample. Roll always checks each affected original. A named choice like **Drums and Percussion → Closed Hi-Hat** replaces the automatic rule and any previous auto tags with that specific filter. The list uses the built-in vocabulary regardless of pool coverage. All shortcuts preserve acoustic and trained filters and semantic ranking settings. Auto filtering works with semantic ranking off.

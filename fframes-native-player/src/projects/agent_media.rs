@@ -677,6 +677,42 @@ mod tests {
             )
             .unwrap(),
         );
+        {
+            use super::super::index_control::{Group, Operation};
+            shared
+                .lock()
+                .unwrap()
+                .control_indexing(Group::All, Operation::Pause)
+                .unwrap();
+            assert_eq!(
+                plan.call("get_semantic_library", &json!({})).unwrap()["indexing"]["semantic"],
+                "paused"
+            );
+            assert_eq!(
+                approved.call("get_semantic_library", &json!({})).unwrap()["indexing"]["tags"],
+                "paused"
+            );
+            assert!(
+                approved
+                    .call("configure_derived_tags", &opts)
+                    .unwrap_err()
+                    .contains("paused")
+            );
+            assert!(
+                approved
+                    .call(
+                        "configure_semantic_library",
+                        &json!({"library_id":id,"files":true,"hits":true})
+                    )
+                    .unwrap_err()
+                    .contains("paused")
+            );
+            shared
+                .lock()
+                .unwrap()
+                .control_indexing(Group::All, Operation::Resume)
+                .unwrap();
+        }
         assert_eq!(
             approved.call("configure_derived_tags", &opts).unwrap()["status"],
             "queued"

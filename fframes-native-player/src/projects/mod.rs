@@ -7,6 +7,7 @@ pub mod document;
 mod file_analysis;
 mod file_metadata;
 mod flucoma_clients;
+pub(crate) mod index_control;
 pub(crate) mod inspection;
 mod key_estimate;
 pub mod library;
@@ -90,6 +91,8 @@ pub struct Workspace {
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
     render_analysis: Option<render_analysis::Cache>,
+    pub(crate) indexing: index_control::Controls,
+    scans: index_control::Scans,
     pub pending: library::Pending,
     pub(crate) library_dialog: Option<LibraryDialog>,
     pub(crate) library_dialog_status: Value,
@@ -227,7 +230,14 @@ impl Workspace {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
             Err(e) => return Err(e.to_string()),
         };
+        let indexing = if index_libraries {
+            index_control::Controls::load(&prefs)?
+        } else {
+            Default::default()
+        };
         let mut workspace = Self {
+            indexing,
+            scans: Default::default(),
             enrichment: if index_libraries {
                 metadata_sources::Store::load(&prefs)?
             } else {
@@ -283,10 +293,18 @@ impl Workspace {
         if !index_libraries {
             return Ok(workspace);
         }
+        workspace.analysis.set_mode(indexing.analysis);
+        workspace.metadata.set_mode(indexing.catalog);
+        workspace
+            .semantic
+            .restore_mode(indexing.semantic, &workspace.prefs, &workspace.catalog);
+        workspace
+            .derived
+            .restore_mode(indexing.tags, &workspace.prefs, &workspace.catalog);
         let catalog = workspace.catalog.clone();
         for l in &catalog.libraries {
             if l.file_stamps.is_none() {
-                if l.root.is_dir() {
+                if indexing.catalog == index_control::Mode::Enabled && l.root.is_dir() {
                     workspace.start_scan(&l.root)?;
                 }
             } else {
@@ -301,8 +319,9 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        self.semantic.busy()
-            || self.derived.busy.load(std::sync::atomic::Ordering::Acquire)
+        (self.indexing.semantic != index_control::Mode::Paused && self.semantic.busy())
+            || (self.indexing.tags != index_control::Mode::Paused
+                && self.derived.busy.load(std::sync::atomic::Ordering::Acquire))
             || self.library_dialog.is_some()
             || self.browser.as_ref().is_some_and(|b| {
                 matches!(
@@ -313,9 +332,9 @@ impl Workspace {
             || self.processing.busy()
             || self.corpus.busy()
             || self.detail.busy()
-            || !self.pending.is_empty()
-            || self.metadata.jobs_pending > 0
-            || self.analysis.jobs_pending > 0
+            || (self.indexing.catalog == index_control::Mode::Enabled && !self.pending.is_empty())
+            || self.metadata.polling()
+            || self.analysis.polling()
     }
     fn recent_list(&mut self, list: Vec<Recent>) -> Result<()> {
         document::atomic(
@@ -581,6 +600,7 @@ pub(crate) enum MenuAction {
     HeaderDice(usize),
     RollSelected(usize),
     AutoTagChoice(usize, derived_tags::Choice),
+    IndexControl(index_control::Group, index_control::Operation),
     SemanticRollField(usize, &'static str),
     TrackRollFilter(usize, library::RollFilter, bool),
     TrackRollSource(usize, library::TrackRollSource),

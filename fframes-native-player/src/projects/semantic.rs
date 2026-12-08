@@ -87,6 +87,8 @@ pub struct Jobs {
     catalog: Weak<Catalog>,
     next: Option<Instant>,
     paused: bool,
+    mode: super::index_control::Mode,
+    hold: Arc<AtomicBool>,
     watch: Arc<AtomicBool>,
     pub(crate) folders: Arc<Mutex<Progress>>,
     pub(super) rescan: Arc<Mutex<Vec<String>>>,
@@ -165,6 +167,31 @@ pub(super) fn hit_bounds(
 }
 
 impl Jobs {
+    pub(super) fn set_mode(&mut self, mode: super::index_control::Mode) {
+        use super::index_control::Mode;
+        self.mode = mode;
+        self.paused = mode != Mode::Enabled;
+        if mode == Mode::Stopped {
+            self.stop.store(true, Ordering::Release);
+        }
+        self.hold.store(mode == Mode::Paused, Ordering::Release);
+        if mode == Mode::Enabled && (!self.busy() || self.stop.load(Ordering::Acquire)) {
+            self.next = None;
+        }
+    }
+
+    pub(super) fn restore_mode(&mut self, mode: super::index_control::Mode, p: &Path, c: &Catalog) {
+        self.set_mode(mode);
+        if self.paused {
+            let mut state = self.state.lock().unwrap();
+            state["libraries"] = coverage(p, c);
+            state["storage_bytes"] = json!(
+                p.join("audio-file-embeddings.sqlite")
+                    .metadata()
+                    .map_or(0, |m| m.len())
+            );
+        }
+    }
     pub fn new(prefs: &Path) -> Self {
         let jobs = Self::default();
         *jobs.state.lock().unwrap() =
@@ -174,6 +201,9 @@ impl Jobs {
     pub fn busy(&self) -> bool {
         self.busy.load(Ordering::Acquire)
     }
+    pub(super) fn indexing(&self) -> bool {
+        self.busy() && self.mode == super::index_control::Mode::Enabled
+    }
     pub fn next_wake(&self) -> Option<Instant> {
         if self.paused || !self.watch.load(Ordering::Acquire) || self.busy() {
             None
@@ -182,15 +212,30 @@ impl Jobs {
         }
     }
     pub fn refresh_status(&self, previous: &mut Value) -> bool {
-        let current = self.state.lock().unwrap();
-        if *previous == *current {
+        if self.mode == super::index_control::Mode::Enabled {
+            let current = self.state.lock().unwrap();
+            if *previous == *current {
+                return false;
+            }
+            previous.clone_from(&current);
+            return true;
+        }
+        let current = self.status();
+        if *previous == current {
             return false;
         }
-        previous.clone_from(&current);
+        *previous = current;
         true
     }
     pub fn status(&self) -> Value {
-        self.state.lock().unwrap().clone()
+        let mut state = self.state.lock().unwrap().clone();
+        if self.mode != super::index_control::Mode::Enabled {
+            state["status"] = json!(self.mode);
+            if state["error"] == "Cancelled" {
+                state["error"] = Value::Null;
+            }
+        }
+        state
     }
     pub fn update(&mut self, prefs: &Path, c: &Arc<Catalog>) {
         if self.paused || self.busy.load(Ordering::Acquire) {
@@ -217,6 +262,11 @@ impl Jobs {
             self.paused = true;
             return Ok(self.status());
         }
+        if self.mode != super::index_control::Mode::Enabled {
+            return Err(
+                "Indexing is paused or stopped. Use Resume or Start in Libraries first.".into(),
+            );
+        }
         if self.busy.swap(true, Ordering::AcqRel) {
             return Err("A semantic job is already running".into());
         }
@@ -231,12 +281,14 @@ impl Jobs {
         let watch = self.watch.clone();
         let folders = self.folders.clone();
         let playback = self.playback.clone();
+        let hold = self.hold.clone();
         let mut queued = self.status();
         queued["status"] = json!("running");
         queued["error"] = Value::Null;
         *state.lock().unwrap() = queued.clone();
         let result=std::thread::Builder::new().name("library-semantic-index".into()).spawn(move||{
             let check=|| -> Result<()> {
+                super::index_control::wait(&hold,&stop);
                 while INTERACTIVE.load(Ordering::Acquire)>0 && !stop.load(Ordering::Relaxed){std::thread::sleep(Duration::from_millis(12));}
                 if stop.load(Ordering::Relaxed){Err("Cancelled".into())}else{Ok(())}
             };
@@ -244,16 +296,7 @@ impl Jobs {
             let budget = indexing::Budget {playback: &playback, stop: &stop, check: &check};
             let outcome=run_job(&prefs,&c,&action,&state,&rescan,&folders,&budget);
             folders.lock().unwrap().finish(stop.load(Ordering::Relaxed)||matches!(action,Action::Remove)||outcome.is_err());
-            let mut report=json!({});
-            if let Ok(db)=Store::reader(&prefs){
-                for (lib,files,hits) in db.libraries().unwrap_or_default(){
-                    if let Ok(l)=c.get(&lib) && let Ok((done,vectors,errors))=db.counts(&lib){
-                        let total=l.files.iter().filter(|p|c.owns(l,p)).count();
-                        let (bytes,without_hits)=db.details(&lib).unwrap_or_default();
-                        report[lib]=json!({"files":files,"hits":hits,"indexed":done.saturating_sub(errors+if files{0}else{without_hits}),"vectors":vectors,"errors":errors,"pending":total.saturating_sub(done)+if hits&&!files{without_hits}else{0},"hit_files_without_bounds":if hits{without_hits}else{0},"vector_bytes":bytes});
-                    }
-                }
-            }
+            let report=coverage(&prefs,&c);
             *state.lock().unwrap()=json!({"status":if stop.load(Ordering::Relaxed){"cancelled"}else if outcome.is_err(){"failed"}else{"complete"},"error":outcome.err().map(|e|e.to_string()),"installed":pack::installed(&prefs),"revision":pack::REVISION,"libraries":report,"storage_bytes":prefs.join("audio-file-embeddings.sqlite").metadata().map_or(0,|m|m.len())});
             let observing=state.lock().unwrap()["libraries"].as_object().is_some_and(|libs|libs.values().any(|s|s["files"]==true||s["hits"]==true));
             watch.store(observing&&pack::installed(&prefs),Ordering::Release);
@@ -380,6 +423,7 @@ fn run_job(
             continue;
         };
         for path in db.paths(&library)? {
+            check()?;
             if l.files.binary_search(&path).is_err() || !c.owns(l, &path) {
                 db.retire(&library, Some(&path))?;
             }
@@ -388,7 +432,8 @@ fn run_job(
             continue;
         }
         if matches!(action, Action::Refresh)
-            && let Ok((_, _, _, stamps)) = super::library::scan(&l.root)
+            && let Ok((_, _, _, stamps)) =
+                super::library::scan_checked(&l.root, || check().map_err(|e| e.to_string()))
             && l.file_stamps.as_ref() != Some(&stamps)
         {
             rescan.lock().unwrap().push(library);
@@ -673,4 +718,20 @@ mod tests {
         assert_eq!(blend(&v, 50), vec![0.125, 0.375, 1.]);
         assert!(blend(&[], 50).is_empty());
     }
+}
+
+fn coverage(prefs: &Path, c: &Catalog) -> Value {
+    let mut report = json!({});
+    if let Ok(db) = Store::reader(prefs) {
+        for (lib, files, hits) in db.libraries().unwrap_or_default() {
+            if let Ok(l) = c.get(&lib)
+                && let Ok((done, vectors, errors)) = db.counts(&lib)
+            {
+                let total = l.files.iter().filter(|p| c.owns(l, p)).count();
+                let (bytes, without_hits) = db.details(&lib).unwrap_or_default();
+                report[lib] = json!({"files":files,"hits":hits,"indexed":done.saturating_sub(errors+if files{0}else{without_hits}),"vectors":vectors,"errors":errors,"pending":total.saturating_sub(done)+if hits&&!files{without_hits}else{0},"hit_files_without_bounds":if hits{without_hits}else{0},"vector_bytes":bytes});
+            }
+        }
+    }
+    report
 }

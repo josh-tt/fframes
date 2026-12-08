@@ -425,6 +425,8 @@ impl NativeMenu {
     ) {
         let menu = Menu::new();
         self.popup_actions.clear();
+        let indexing = Submenu::new("Indexing · all libraries", true);
+        let mut added_indexing = false;
         let filters = Submenu::new("Filter by Similar", true);
         let selected = items
             .iter()
@@ -445,6 +447,22 @@ impl NativeMenu {
         let mut groups = HashMap::new();
         let libraries = Submenu::new("Track libraries", true);
         for (action, label, enabled) in items {
+            if let MenuAction::IndexControl(group, _) = action {
+                if group == crate::projects::index_control::Group::All {
+                    let item = MenuItem::new(label, enabled, None);
+                    menu.append(&item).unwrap();
+                    self.popup_actions.insert(item.id().clone(), action);
+                } else {
+                    if !added_indexing {
+                        menu.append(&indexing).unwrap();
+                        added_indexing = true;
+                    }
+                    let item = MenuItem::new(label, enabled, None);
+                    indexing.append(&item).unwrap();
+                    self.popup_actions.insert(item.id().clone(), action);
+                }
+                continue;
+            }
             if let MenuAction::HeaderLibraryIncluded(_, index, _) = action
                 && let Some(sub) = folders.remove(&index)
             {
