@@ -11,6 +11,7 @@ members = [
     "fframes-media",
     "fframes-skia-renderer",
     "fframes-native-player",
+    "fframes-native-player/embeddings",
     "fframes-three-d",
     "media-dir-macro",
     "render-bench",

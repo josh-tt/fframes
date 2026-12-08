@@ -1,0 +1,15 @@
+[package]
+name = "fframes-embeddings"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+ort = "=2.0.0-rc.15"
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+sha2 = "0.10"
+tempfile = "3"
+ureq = "3"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
