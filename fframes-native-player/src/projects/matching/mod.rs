@@ -163,6 +163,11 @@ impl Preset {
 impl Query {
     pub(super) fn validate(&self) -> Result<()> {
         self.semantic.validate()?;
+        if self.semantic.same_type || !self.semantic.required_tags.is_empty() {
+            return Err(
+                "Use property_filter for required match tags. same_type is a Roll setting.".into(),
+            );
+        }
         if self.text_only()
             && (self.radius.is_some()
                 || self
@@ -174,6 +179,12 @@ impl Query {
         }
         if let Some(f) = &self.property_filter {
             super::library_filters::Query::parse(f)?;
+            if self.slice_set != Default::default()
+                && f.split_whitespace()
+                    .any(|s| super::derived_tags::token(&s.to_lowercase()))
+            {
+                return Err("Derived hit tags require default onset boundaries".into());
+            }
         }
         if self.semantic.amount() > 0
             && (!matches!(self.preset, Preset::Similar | Preset::Layer)

@@ -185,6 +185,11 @@ pub(super) fn acoustic(
         catalog,
         prefs,
     } = input;
+    let derived = super::super::derived_tags::Filter::load(
+        &prefs,
+        &catalog,
+        q.property_filter.as_deref().unwrap_or_default(),
+    )?;
     let check = || {
         if stop.load(Ordering::Relaxed) {
             Err("Cancelled".to_string())
@@ -414,7 +419,7 @@ pub(super) fn acoustic(
                                 .unwrap_or(false)
                         }
                     }
-                    if !owned {
+                    if !owned || pass == 1 && !derived.allows(id, p, row.get(1).map_err(err)?) {
                         continue;
                     }
                     let f = unpack(row.get_ref(4).map_err(err)?.as_blob().map_err(err)?)?;

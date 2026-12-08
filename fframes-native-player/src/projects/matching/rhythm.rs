@@ -425,13 +425,19 @@ pub(super) fn search(input: Input, stop: &AtomicBool, progress: &AtomicUsize) ->
     let mut best = vec![];
     let mut eligible = 0;
     let mut pending = 0;
+    let derived = super::super::derived_tags::Filter::load(
+        &prefs,
+        &catalog,
+        q.property_filter.as_deref().unwrap_or_default(),
+    )?;
     let gaps = q.preset == Preset::InterlockingRhythm;
     for l in &catalog.libraries {
         for path in &l.files {
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
-            if !included(&inc, &exc, &l.id, path)
+            if !derived.allows(&l.id, path, -1)
+                || !included(&inc, &exc, &l.id, path)
                 || !catalog.owns(l, path)
                 || q.name
                     .as_ref()

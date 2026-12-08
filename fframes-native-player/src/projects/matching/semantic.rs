@@ -105,6 +105,11 @@ fn query(
             acoustic_rows.insert((i.source, i.slice), v.clone());
         }
     }
+    let derived = super::super::derived_tags::Filter::load(
+        &input.prefs,
+        &input.catalog,
+        q.property_filter.as_deref().unwrap_or_default(),
+    )?;
     let grammar = q
         .property_filter
         .as_deref()
@@ -149,7 +154,8 @@ fn query(
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
-            if !included(&input.inc, &input.exc, &lib.id, path)
+            if !derived.file(&lib.id, path, hits)
+                || !included(&input.inc, &input.exc, &lib.id, path)
                 || !input.catalog.owns(lib, path)
                 || q.name
                     .as_ref()
@@ -225,6 +231,9 @@ fn query(
             }
             indexed += 1;
             for r in data {
+                if !derived.allows(&lib.id, path, r.slice) {
+                    continue;
+                }
                 let slice = usize::try_from(r.slice).ok();
                 if hits && wanted_hit.is_some() && wanted_hit != slice {
                     continue;

@@ -362,6 +362,16 @@ fn independent_layer_choices() {
             )
             .unwrap();
             assert_eq!(q.validate().is_ok(), brightness != "any" || decay != "any");
+            for enabled in [true, false] {
+                let mut tagged = q.clone();
+                tagged.semantic.enabled = enabled;
+                tagged.property_filter = Some("auto:hat acoustic:bright".into());
+                assert_eq!(
+                    tagged.validate().is_ok(),
+                    brightness != "any" || decay != "any"
+                );
+                assert_eq!(json!(tagged.rules()), json!(q.rules()));
+            }
             let rules = q.rules();
             assert_eq!(
                 rules.len(),

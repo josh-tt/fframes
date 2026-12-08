@@ -207,6 +207,16 @@ impl RollInput {
         let mut staged = Vec::new();
         let mut chosen = vec![];
         let mut replacements = BTreeMap::new();
+        let tag_settings = doc
+            .pools
+            .semantic_roll
+            .get(&track)
+            .filter(|s| s.same_type || !s.required_tags.trim().is_empty());
+        let explicit_tags = tag_settings
+            .filter(|s| !s.same_type)
+            .map(|s| super::derived_tags::roll(&prefs, &catalog, s, None))
+            .transpose()?;
+        let mut tag_counts = Vec::new();
         let semantic = doc
             .pools
             .semantic_roll
@@ -225,7 +235,7 @@ impl RollInput {
             None
         };
         let mut required: BTreeMap<&str, f64> = BTreeMap::new();
-        if semantic.is_some() {
+        if semantic.is_some() || tag_settings.is_some() {
             let ids: BTreeSet<_> = selected.iter().map(|(id, _)| id).collect();
             for r in doc
                 .arrangement
@@ -362,6 +372,24 @@ impl RollInput {
             let character = doc.pools.character_roll_tracks.contains(&track);
             let rhythm = doc.pools.rhythm_roll_tracks.contains(&track);
 
+            if let Some(s) = tag_settings {
+                let per_source;
+                let d = if let Some(d) = &explicit_tags {
+                    d
+                } else {
+                    per_source = super::derived_tags::roll(&prefs, &catalog, s, a.origin.as_ref())?;
+                    &per_source
+                };
+                let before = choices.len();
+                choices.retain(|v| d.allows(&v.library, &v.path, -1));
+                tag_counts.push(json!({"original":old,"before":before,"after":choices.len()}));
+                if choices.is_empty() {
+                    return Err(format!(
+                        "No matching whole-file tags among {before} candidates for {}. Check tag coverage.",
+                        a.name
+                    ));
+                }
+            }
             let ranked = character || rhythm || semantic.is_some();
             if let Some(s) = semantic {
                 s.validate()?;
@@ -423,8 +451,22 @@ impl RollInput {
                 let Ok(path) = catalog.indexed_path(source) else {
                     continue;
                 };
-                if semantic.is_some() && !super::semantic::check_current(&catalog, source, &path) {
+                if (semantic.is_some() || tag_settings.is_some())
+                    && !super::semantic::check_current(&catalog, source, &path)
+                {
                     continue;
+                }
+                if tag_settings.is_some() && semantic.is_none() {
+                    // A tag-only Roll has no vector length. Check only the randomly selected
+                    // candidate and retry within the same filtered pool if it is too short.
+                    let duration =
+                        fframes::media::audio_file_metadata::read_audio_file_metadata(&path)
+                            .ok()
+                            .and_then(|(props, _)| props.duration_seconds);
+                    if duration.is_none_or(|seconds| seconds + 1. / 48000. < required[old.as_str()])
+                    {
+                        continue;
+                    }
                 }
                 if fs::metadata(&path).is_ok_and(|m| m.len() == original_size)
                     && super::semantic::same_audio_file(&path, &reference_path)
@@ -491,7 +533,7 @@ impl RollInput {
             roll_source,
             chosen,
             staged,
-            result: json!({"track_id":track,"roll_source":roll_source,"pool_origin":pool_origin,"changes":changes}),
+            result: json!({"track_id":track,"roll_source":roll_source,"pool_origin":pool_origin,"changes":changes,"derived_tag_counts":tag_counts}),
         })
     }
 }
