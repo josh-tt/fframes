@@ -33,6 +33,10 @@ impl App<'_, '_> {
         let studio = &self.config.studio;
         let active = studio.active_arrangement_track().map(|t| t.id.as_str());
         let interaction = || {
+            #[cfg(target_os = "macos")]
+            if let Some(e) = &self.tag_editor {
+                return json!({"kind":"metadata","field":"roll-tags","id":e.track,"text":e.field.stringValue().to_string()});
+            }
             if let Some(d) = &studio.header_sweep {
                 return json!({"kind":"track_sweep","button":format!("{:?}",d.button),"enabled":d.enabled,"track_ids":d.ids});
             }

@@ -2227,6 +2227,23 @@ impl App<'_, '_> {
                         self.needs_redraw = true;
                         return;
                     }
+                    self.config.studio.library_search_focused = false;
+                    #[cfg(target_os = "macos")]
+                    if key == "tags"
+                        && let Some(window) = &self.window
+                    {
+                        let session = host.lock().unwrap().session.clone();
+                        self.tag_editor = required_tags::Editor::open(
+                            window.clone(),
+                            id.clone(),
+                            session,
+                            &settings.required_tags,
+                            None,
+                        );
+                        if self.tag_editor.is_some() {
+                            return;
+                        }
+                    }
                     let initial = match key {
                         "tags" => settings.required_tags,
                         "description" => settings.description,

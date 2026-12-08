@@ -2,6 +2,8 @@ mod agent_controls;
 #[cfg(any(target_os = "macos", windows))]
 mod native_menu;
 pub(crate) mod project_controls;
+#[cfg(target_os = "macos")]
+mod required_tags;
 mod session_controls;
 
 use fframes_skia_renderer::skia_safe::Contains;
@@ -179,6 +181,8 @@ pub(crate) struct App<'s, 'media> {
     last_mixer_click: Option<(&'static str, String, Instant)>,
     last_grid_click: Option<(GridField, Point, Instant)>,
     toolbar_focus: Option<Control>,
+    #[cfg(target_os = "macos")]
+    tag_editor: Option<required_tags::Editor>,
     hovered: Option<Control>,
     /// The button under a held pointer.
     pressed: Option<Control>,
@@ -260,6 +264,8 @@ impl<'s, 'media> App<'s, 'media> {
             last_grid_click: None,
             last_mixer_click: None,
             toolbar_focus: None,
+            #[cfg(target_os = "macos")]
+            tag_editor: None,
             hovered: None,
             pressed: None,
             drag: None,
@@ -2011,6 +2017,19 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_pressed(&mut self) {
         self.toolbar_focus = None;
+        if self
+            .config
+            .studio
+            .metadata_input
+            .as_ref()
+            .is_some_and(|v| v.0 == "roll-tags")
+            && self
+                .studio_layout()
+                .is_some_and(|ui| ui.tag_entry_contains(self.pointer()))
+        {
+            self.needs_redraw = true;
+            return;
+        }
         let hit = self.control_under_cursor();
         let control = hit.map(|control| {
             string_press_control(control, self.modifiers, cfg!(target_os = "macos"))
@@ -4212,6 +4231,37 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if let Some(result) = self
+            .tag_editor
+            .as_ref()
+            .and_then(required_tags::Editor::response)
+        {
+            let editor = self.tag_editor.take().unwrap();
+            if let Some(text) = result
+                && self
+                    .config
+                    .studio
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| w.lock().unwrap().session == editor.session)
+            {
+                let error = self.edit_metadata("roll-tags", &editor.track, &text).err();
+                if let Some(message) = &error
+                    && let Some(window) = &self.window
+                {
+                    self.tag_editor = required_tags::Editor::open(
+                        window.clone(),
+                        editor.track,
+                        editor.session,
+                        &text,
+                        Some(message),
+                    );
+                }
+                self.region_save_error = error;
+            }
+            self.needs_redraw = true;
+        }
         self.present_library_request();
         #[cfg(any(target_os = "macos", windows))]
         if let Some(i) = self.config.studio.roll_menu.take() {

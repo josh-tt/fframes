@@ -3732,6 +3732,9 @@ impl StudioLayout {
         );
     }
 
+    pub(crate) fn tag_entry_contains(&self, point: Point) -> bool {
+        self.transport.contains(point)
+    }
     fn draw_transport(
         &self,
         ui: &Ink<'_>,
@@ -4009,6 +4012,26 @@ impl StudioLayout {
         {
             let r = self.transport;
             ui.fill(r, SURFACE);
+            if kind == "roll-tags" {
+                let y = r.center_y();
+                ui.text("Required tags", 12., y + 4., 12., TEXT, true);
+                let field = Rect::from_xywh(110., y - 15., (r.width() - 310.).max(80.), 30.);
+                ui.fill(field, ORANGE);
+                ui.fill(
+                    Rect::from_xywh(field.left + 1., field.top + 1., field.width() - 2., 28.),
+                    CANVAS,
+                );
+                ui.clipped_text(&format!("  {count}▏"), field, y + 4., 13., TEXT, false);
+                ui.text(
+                    "Enter to apply · Esc to cancel",
+                    field.right + 10.,
+                    y + 4.,
+                    12.,
+                    QUIET,
+                    false,
+                );
+                return;
+            }
             canvas.draw_str(
                 if matches!(
                     kind.as_str(),
@@ -4023,9 +4046,6 @@ impl StudioLayout {
                     let label = match kind.as_str() {
                         "roll-strength" => "Semantic strength (0–100%)",
                         "roll-description" => "Roll description",
-                        "roll-tags" => {
-                            "Required tags · auto:kick acoustic:bright trained:industrial"
-                        }
                         "tags-term" => "Custom ID=prompt|second prompt · remove with -ID=",
                         "tags-review" => "Whole file · +kick confirm · -kick reject · ~kick reset",
                         "tags-model" => {

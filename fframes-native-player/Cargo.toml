@@ -35,8 +35,9 @@ url = "2"
 # The CAMetalLayer of the window, presented to by Metal and by Vulkan (MoltenVK).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSOpenPanel", "NSSavePanel", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSOpenPanel", "NSSavePanel", "NSWindow", "NSAlert", "NSButton", "NSControl", "NSResponder", "NSView", "NSTextField", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSGeometry", "objc2-core-foundation"] }
 fframes = { workspace = true, features = ["preview-videotoolbox"] }
 raw-window-metal = { version = "1.1", optional = true }
 core-graphics-types = { version = "0.2", optional = true, default-features = false }
