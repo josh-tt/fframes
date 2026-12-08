@@ -73,7 +73,7 @@ impl Encoder {
         })
     }
     /// Each background worker owns one serial CPU session. Keep the native thread
-    /// budget under the player's control, including on machines with CoreML.
+    /// budget under the player's control, including on machines with `CoreML`.
     pub fn for_indexing(prefs: &Path) -> Result<Self> {
         Ok(Self {
             indexing: true,

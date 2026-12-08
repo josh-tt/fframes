@@ -964,6 +964,16 @@ mod tests {
             )
             .unwrap()["model_id"]
                 .clone();
+            let published = publication(p, &c, m.as_str().unwrap(), "L");
+            if model["kind"] == "classify" {
+                let rows = published.unwrap();
+                assert_eq!(rows.len(), 7);
+                assert!(rows.iter().all(
+                    |(_, ix, label)| *ix == -1 && matches!(label.as_str(), "quiet" | "bright")
+                ));
+            } else {
+                assert!(published.is_err())
+            }
             let f = |w: &mut Worker, opts: Value| {
                 let mut q = json!({"operation":"predict","dataset":h,"model_id":m});
                 q.as_object_mut()
@@ -998,4 +1008,47 @@ mod tests {
         let v = run(&mut w, &c, json!({"operation":"list"})).unwrap();
         assert_eq!(v, json!({"datasets":[],"models":[]}));
     }
+}
+
+/// Publish only current classifier rows, scoped to a single library.
+pub(super) fn publication(
+    p: &Path,
+    c: &Catalog,
+    id: &str,
+    lib: &str,
+) -> R<Vec<(String, i64, String)>> {
+    let read = |name: &str| {
+        Connection::open_with_flags(p.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)
+    };
+    let db = read("flucoma-corpus-v1.sqlite")?;
+    let (model, data): (String, String) = db
+        .query_row(
+            "SELECT m.data,d.data FROM models m JOIN datasets d ON m.dataset=d.id WHERE m.id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(err)?;
+    let m: SavedModel = serde_json::from_str(&model).map_err(err)?;
+    let s: Saved = serde_json::from_str(&data).map_err(err)?;
+    if !matches!(m.recipe, Model::Classify { .. })
+        || s.version != VERSION
+        || m.output.len() != s.rows.len()
+        || !manifest(c, &read("audio-file-analysis.sqlite")?, &s.spec)?
+            .iter()
+            .eq(s.manifest.iter().map(|(a, b)| (a, b)))
+    {
+        return Err("A current saved classification model is required".into());
+    }
+    s.rows
+        .into_iter()
+        .zip(m.output)
+        .filter(|(r, _)| r.source.library == lib)
+        .map(|(r, v)| {
+            Ok((
+                r.source.path,
+                r.slice.map_or(-1, |n| n as i64),
+                v.as_str().ok_or("Expected classifier label")?.into(),
+            ))
+        })
+        .collect()
 }

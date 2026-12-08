@@ -66,7 +66,7 @@ pub fn prepare(
                 v
             };
             if first.is_empty() {
-                first = v.clone()
+                first.clone_from(&v);
             }
             for (m, x) in mean.iter_mut().zip(v) {
                 *m += x;
@@ -106,7 +106,7 @@ pub fn classify<'a>(recipes: &'a [Recipe], audio: &[f32], single: bool) -> Vec<(
                 best = Some((id, score));
             }
         } else {
-            out.push((id, score))
+            out.push((id, score));
         }
     }
     out.extend(best);

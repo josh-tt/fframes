@@ -2,6 +2,7 @@
 pub(crate) mod agent_media;
 pub(crate) mod corpus;
 mod derived_features;
+pub(crate) mod derived_tags;
 pub mod document;
 mod file_analysis;
 mod file_metadata;
@@ -82,6 +83,7 @@ pub struct Workspace {
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
     pub(crate) semantic: semantic::Jobs,
+    pub(crate) derived: derived_tags::Jobs,
     pub matches: matching::Jobs,
     pub(crate) agent_matches: matching::Jobs,
     enrichment: metadata_sources::Store,
@@ -241,6 +243,7 @@ impl Workspace {
             detail: Default::default(),
             match_audition: Value::Null,
             semantic: semantic::Jobs::new(&prefs),
+            derived: Default::default(),
             matches: Default::default(),
             agent_matches: Default::default(),
             render_analysis: index_libraries
@@ -299,6 +302,7 @@ impl Workspace {
     }
     pub(crate) fn library_work_pending(&self) -> bool {
         self.semantic.busy()
+            || self.derived.busy.load(std::sync::atomic::Ordering::Acquire)
             || self.library_dialog.is_some()
             || self.browser.as_ref().is_some_and(|b| {
                 matches!(

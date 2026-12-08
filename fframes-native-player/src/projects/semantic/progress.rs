@@ -17,7 +17,7 @@ pub struct Folder {
 }
 
 impl Folder {
-    pub(super) fn completed(&mut self, path: &str) {
+    pub(crate) fn completed(&mut self, path: &str) {
         self.running.remove(path);
         if self.active_source.as_deref() == Some(path) {
             self.active_source = self.running.keys().next().cloned();
@@ -46,8 +46,8 @@ impl Folder {
     }
 }
 
-pub(super) type Tree = BTreeMap<String, Folder>;
-pub(super) fn ancestors(tree: &mut Tree, path: &str, mut update: impl FnMut(&mut Folder)) {
+pub(crate) type Tree = BTreeMap<String, Folder>;
+pub(crate) fn ancestors(tree: &mut Tree, path: &str, mut update: impl FnMut(&mut Folder)) {
     let mut child = path;
     while let Some((parent, _)) = child.rsplit_once('/') {
         update(tree.entry(parent.into()).or_default());
@@ -62,7 +62,7 @@ pub(crate) struct Progress {
     pub libraries: BTreeMap<String, Tree>,
 }
 impl Progress {
-    pub(super) fn active(&mut self, lib: &str, path: &str, done: usize, total: usize) {
+    pub(crate) fn active(&mut self, lib: &str, path: &str, done: usize, total: usize) {
         if let Some(tree) = self.libraries.get_mut(lib) {
             ancestors(tree, path, |f| {
                 f.running.insert(path.into(), (done, total));
@@ -77,7 +77,7 @@ impl Progress {
             self.generation += 1;
         }
     }
-    pub(super) fn finish(&mut self, paused: bool) {
+    pub(crate) fn finish(&mut self, paused: bool) {
         for tree in self.libraries.values_mut() {
             for f in tree.values_mut() {
                 f.running.clear();

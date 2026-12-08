@@ -1,0 +1,896 @@
+//! Local label evidence. Filters read postings without opening an encoder or scanning vectors.
+use super::{
+    file_analysis, file_metadata,
+    library::{Catalog, Source},
+    semantic,
+};
+use fframes_embeddings::{
+    Result, pack,
+    storage::Store,
+    tags::{self, Term},
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+const DB: &str = "audio-file-derived-tags.sqlite";
+fn read(p: &Path) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        p,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+fn open(p: &Path) -> Result<Connection> {
+    let db = Connection::open(p.join(DB))?;
+    db.execute_batch("PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS config(lib TEXT PRIMARY KEY,data TEXT);
+ CREATE TABLE IF NOT EXISTS custom(id TEXT PRIMARY KEY,data TEXT);
+ CREATE TABLE IF NOT EXISTS intervals(lib TEXT,path TEXT,stamp TEXT,slice INTEGER,start INTEGER,end INTEGER,recipe TEXT,PRIMARY KEY(lib,path,slice)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS labels(lib TEXT,path TEXT,slice INTEGER,provider TEXT,term TEXT,score REAL,PRIMARY KEY(lib,path,slice,provider,term)) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS lookup ON labels(provider,term,lib,path,slice);
+ CREATE TABLE IF NOT EXISTS corrections(lib TEXT,path TEXT,stamp TEXT,slice INTEGER,start INTEGER,end INTEGER,term TEXT,accept INTEGER,PRIMARY KEY(lib,path,stamp,slice,start,end,term)) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS reviewed ON corrections(term,accept);
+ CREATE VIEW IF NOT EXISTS current_labels AS
+ SELECT lib,path,slice,stamp,start,end,provider,term,score,0 reviewed FROM labels JOIN intervals USING(lib,path,slice)
+ WHERE provider!='auto' OR NOT EXISTS(SELECT 1 FROM corrections c WHERE c.lib=labels.lib AND c.path=labels.path AND c.slice=labels.slice AND c.stamp=intervals.stamp AND c.start=intervals.start AND c.end=intervals.end AND c.term=labels.term)
+ UNION ALL SELECT lib,path,slice,stamp,start,end,'auto',term,NULL,1 FROM corrections JOIN intervals USING(lib,path,slice,stamp,start,end) WHERE accept=1;")?;
+    Ok(db)
+}
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub files: bool,
+    pub hits: bool,
+    pub experimental: bool,
+    pub acoustic: bool,
+    pub models: Vec<String>,
+}
+fn configs(db: &Connection) -> Result<BTreeMap<String, Config>> {
+    let mut q = db.prepare("SELECT lib,data FROM config")?;
+    let mut out = BTreeMap::new();
+    for pair in q.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))? {
+        let (k, v) = pair?;
+        out.insert(k, serde_json::from_str(&v)?);
+    }
+    Ok(out)
+}
+fn vocab(db: &Connection) -> Result<Vec<Term>> {
+    let mut terms = tags::pilot();
+    let mut q = db.prepare("SELECT data FROM custom ORDER BY id")?;
+    for raw in q.query_map([], |r| r.get::<_, String>(0))? {
+        terms.push(serde_json::from_str(&raw?)?);
+    }
+    Ok(terms)
+}
+fn slug(s: &str) -> String {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+fn resolve(ts: &[Term], s: &str) -> Result<String> {
+    if ts.iter().any(|t| t.id == s) {
+        return Ok(s.into());
+    }
+    let key = slug(s);
+    let ids = ts
+        .iter()
+        .filter(|t| {
+            t.id == s
+                || slug(&t.display) == key
+                || t.id.split_once('.').is_some_and(|(_, v)| v == key)
+                || t.aliases.iter().any(|v| slug(v) == key)
+        })
+        .collect::<Vec<_>>();
+    match ids.as_slice() {
+        [t] => Ok(t.id.clone()),
+        [] => Err(format!("Unknown auto tag {s}").into()),
+        _ => Err(format!("Ambiguous auto tag {s}. Use its full ID").into()),
+    }
+}
+fn descendants(ts: &[Term], id: String) -> BTreeSet<String> {
+    let mut set = BTreeSet::from([id]);
+    loop {
+        let n = set.len();
+        for t in ts {
+            if t.parent.as_ref().is_some_and(|p| set.contains(p)) {
+                set.insert(t.id.clone());
+            }
+        }
+        if set.len() == n {
+            return set;
+        }
+    }
+}
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Configure {
+        library: String,
+        config: Config,
+    },
+    Refresh,
+    Cancel,
+    Clear {
+        library: String,
+    },
+    Import {
+        terms: Vec<Term>,
+    },
+    RemoveTerm {
+        id: String,
+    },
+    Correct {
+        source: Source,
+        #[serde(default)]
+        slice: Option<usize>,
+        term: String,
+        accept: Option<bool>,
+    },
+    Inspect {
+        source: Source,
+    },
+    Vocabulary,
+}
+fn retire(db: &Connection, lib: &str, path: Option<&str>) -> Result<()> {
+    for table in ["labels", "intervals"] {
+        if let Some(path) = path {
+            db.prepare_cached(&format!("DELETE FROM {table} WHERE lib=? AND path=?"))?
+                .execute(params![lib, path])?;
+        } else {
+            db.execute(&format!("DELETE FROM {table} WHERE lib=?"), [lib])?;
+        }
+    }
+    Ok(())
+}
+pub(super) fn inspect(p: &Path, c: &Catalog, src: &Source) -> Option<Value> {
+    info(&read(&p.join(DB)).ok()?, src, c).ok()
+}
+fn info(db: &Connection, source: &Source, c: &Catalog) -> Result<Value> {
+    let stamp = semantic::catalog_stamp(c, source).ok_or("Unknown source")?;
+    let mut q=db.prepare("SELECT slice,start,end,provider,term,score,reviewed FROM current_labels WHERE lib=? AND path=? AND stamp=? ORDER BY slice,provider,term")?;
+    let rows=q.query_map(params![source.library,source.path,stamp],|r|Ok(json!({"slice":r.get::<_,i64>(0)?,"start_48k":r.get::<_,i64>(1)?,"end_48k":r.get::<_,i64>(2)?,"provider":r.get::<_,String>(3)?,"term":r.get::<_,String>(4)?,"value":r.get::<_,Option<f64>>(5)?,"confirmed":r.get::<_,bool>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(
+        json!({"source":source,"labels":rows,"experimental":true,"units":"auto cosine, acoustic native units"}),
+    )
+}
+#[derive(Debug, Default)]
+pub struct Jobs {
+    pub state: Arc<Mutex<Value>>,
+    pub busy: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    catalog: Weak<Catalog>,
+    paused: bool,
+    waiting: bool,
+    analyzing: bool,
+    pub progress: Arc<Mutex<semantic::progress::Progress>>,
+    pub dirty: Arc<AtomicBool>,
+}
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+impl Jobs {
+    pub fn status(&self) -> Value {
+        self.state.lock().unwrap().clone()
+    }
+    pub fn update(
+        &mut self,
+        p: &Path,
+        c: &Arc<Catalog>,
+        sem: &semantic::Jobs,
+        changed: bool,
+        analyzing: bool,
+    ) {
+        self.waiting |= changed || sem.busy() || (self.analyzing && !analyzing);
+        self.analyzing = analyzing;
+        if self.paused || self.busy.load(Ordering::Acquire) || sem.busy() {
+            return;
+        }
+        if self.waiting || !Weak::ptr_eq(&self.catalog, &Arc::downgrade(c)) {
+            self.waiting = false;
+            self.catalog = Arc::downgrade(c);
+            if p.join(DB).exists() {
+                let _ = self.start(p.into(), c.clone(), sem.playback.clone(), Action::Refresh);
+            }
+        }
+    }
+    pub fn start(
+        &mut self,
+        p: PathBuf,
+        c: Arc<Catalog>,
+        play: Arc<AtomicBool>,
+        a: Action,
+    ) -> std::result::Result<Value, String> {
+        if matches!(a, Action::Cancel) {
+            self.paused = true;
+            self.stop.store(true, Ordering::Release);
+            return Ok(self.status());
+        }
+        if matches!(a, Action::Inspect { .. } | Action::Vocabulary) {
+            return (|| -> Result<Value> {
+                if !p.join(DB).exists() && matches!(a, Action::Vocabulary) {
+                    return Ok(json!(tags::pilot()));
+                }
+                let db = read(&p.join(DB))?;
+                if let Action::Inspect { source } = a {
+                    info(&db, &source, &c)
+                } else {
+                    Ok(json!(vocab(&db)?))
+                }
+            })()
+            .map_err(|e| e.to_string());
+        }
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err("Tag job already running".into());
+        }
+        self.catalog = Arc::downgrade(&c);
+        self.paused = false;
+        self.stop = Arc::default();
+        let (stop, busy, state, progress, dirty) = (
+            self.stop.clone(),
+            self.busy.clone(),
+            self.state.clone(),
+            self.progress.clone(),
+            self.dirty.clone(),
+        );
+        let mut s = self.status();
+        s["status"] = json!("running");
+        s["error"] = Value::Null;
+        *state.lock().unwrap() = s.clone();
+        std::thread::Builder::new()
+            .name("derived-tags".into())
+            .spawn(move || {
+                file_metadata::lower_priority();
+                let check = || -> Result<()> {
+                    while semantic::INTERACTIVE.load(Ordering::Acquire) > 0
+                        && !stop.load(Ordering::Acquire)
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(12));
+                    }
+                    if stop.load(Ordering::Acquire) {
+                        return Err("Cancelled".into());
+                    }
+                    file_metadata::pace(&play, &stop);
+                    Ok(())
+                };
+                let result = run(&p, &c, a, &state, &progress, check);
+                progress.lock().unwrap().finish(result.is_err());
+                let mut v = state.lock().unwrap();
+                v["status"] = json!(if stop.load(Ordering::Acquire) {
+                    "paused"
+                } else if result.is_err() {
+                    "error"
+                } else {
+                    "idle"
+                });
+                v["error"] = json!(result.err().map(|e| e.to_string()));
+                v["bytes"] = json!(std::fs::metadata(p.join(DB)).map_or(0, |m| m.len()));
+                dirty.store(true, Ordering::Release);
+                busy.store(false, Ordering::Release);
+            })
+            .map_err(|e| {
+                self.busy.store(false, Ordering::Release);
+                e.to_string()
+            })?;
+        Ok(s)
+    }
+}
+fn run(
+    p: &Path,
+    c: &Catalog,
+    a: Action,
+    state: &Mutex<Value>,
+    progress: &Mutex<semantic::progress::Progress>,
+    check: impl Fn() -> Result<()>,
+) -> Result<()> {
+    let mut db = open(p)?;
+    let tx = db.transaction()?;
+    match a {
+        Action::Configure { library, config } => {
+            c.get(&library)?;
+            for id in &config.models {
+                super::corpus::publication(p, c, id, &library)?;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO config VALUES(?,?)",
+                params![library, serde_json::to_string(&config)?],
+            )?;
+            retire(&tx, &library, None)?;
+        }
+        Action::Clear { library } => {
+            tx.execute("DELETE FROM config WHERE lib=?", [&library])?;
+            retire(&tx, &library, None)?;
+        }
+        Action::Import { terms } => {
+            if terms.is_empty() || terms.len() > 256 {
+                return Err("Import 1–256 custom terms".into());
+            }
+            for t in terms {
+                if !t
+                    .id
+                    .strip_prefix("custom.")
+                    .is_some_and(|s| !s.is_empty() && slug(s) == s)
+                    || t.display.trim().is_empty()
+                    || t.prompts.is_empty()
+                    || t.prompts.len() > 16
+                    || t.prompts
+                        .iter()
+                        .any(|s| s.trim().is_empty() || s.len() > 1024)
+                    || !(-1.0..=1.0).contains(&t.threshold)
+                    || t.parent
+                        .as_ref()
+                        .is_some_and(|id| !tags::pilot().iter().any(|v| v.id == *id))
+                {
+                    return Err("Invalid custom ID, parent, prompts or cosine threshold".into());
+                }
+                tx.execute(
+                    "INSERT OR REPLACE INTO custom VALUES(?,?)",
+                    params![t.id, serde_json::to_string(&t)?],
+                )?;
+            }
+            // Recipe hashes invalidate affected predictions. Display-only edits reuse scores.
+        }
+        Action::RemoveTerm { id } => {
+            if tx.execute("DELETE FROM custom WHERE id=?", [&id])? == 0 {
+                return Err("Unknown custom term".into());
+            }
+            tx.execute("DELETE FROM labels WHERE term=?", [&id])?;
+        }
+        Action::Correct {
+            source,
+            slice,
+            term,
+            accept,
+        } => {
+            let id = resolve(&vocab(&tx)?, &term)?;
+            let stamp = semantic::catalog_stamp(c, &source).ok_or("Unknown source")?;
+            let ix = slice.map_or(-1, |i| i as i64);
+            let (start, end): (i64, i64) = tx.query_row(
+                "SELECT start,end FROM intervals WHERE lib=? AND path=? AND stamp=? AND slice=?",
+                params![source.library, source.path, stamp, ix],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            tx.execute("DELETE FROM corrections WHERE lib=? AND path=? AND stamp=? AND slice=? AND start=? AND end=? AND term=?",params![source.library,source.path,stamp,ix,start,end,id])?;
+            if let Some(v) = accept {
+                tx.execute(
+                    "INSERT INTO corrections VALUES(?,?,?,?,?,?,?,?)",
+                    params![source.library, source.path, stamp, ix, start, end, id, v],
+                )?;
+            }
+            tx.commit()?;
+            return Ok(());
+        }
+        _ => {}
+    }
+    let cfg = configs(&tx)?;
+    let terms = vocab(&tx)?;
+    tx.commit()?;
+    *state.lock().unwrap() = json!({"status":"running","libraries":cfg,"validated":0,"experimental_terms":terms.iter().filter(|t|!t.prompts.is_empty()).count()});
+    {
+        let mut g = progress.lock().unwrap();
+        g.libraries.clear();
+        g.generation += 1;
+    }
+    let analysis = read(&p.join("audio-file-analysis.sqlite")).ok();
+    let store = Store::reader(p).ok();
+    let mut recipes = None;
+    for (id, opt) in cfg {
+        let Ok(lib) = c.get(&id) else {
+            retire(&db, &id, None)?;
+            continue;
+        };
+        if !lib.root.is_dir() {
+            continue;
+        }
+        let auto = opt.experimental && (opt.files || opt.hits) && store.is_some();
+        if opt.files || opt.hits {
+            state.lock().unwrap()["libraries"][&id]["auto_status"] = json!(if !opt.experimental {
+                "No validated terms yet. Experimental predictions are off."
+            } else if !auto {
+                "Waiting for embeddings"
+            } else {
+                "Experimental · cosine scores"
+            });
+        }
+        if auto && recipes.is_none() {
+            recipes = Some(tags::prepare(&db, p, terms.clone(), &check)?);
+        }
+        let mut trained = BTreeMap::new();
+        for model in &opt.models {
+            if let Ok(rows) = super::corpus::publication(p, c, model, &id) {
+                for (path, ix, label) in rows {
+                    trained
+                        .entry((path, ix))
+                        .or_insert_with(Vec::new)
+                        .push((model.clone(), slug(&label)));
+                }
+            }
+        }
+        let recipe = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(
+                "v1",
+                pack::REVISION,
+                file_analysis::VERSION,
+                &opt,
+                auto,
+                terms
+                    .iter()
+                    .map(|t| (&t.id, &t.prompts, t.threshold))
+                    .collect::<Vec<_>>()
+            ))?)
+        );
+        let mut old = db
+            .prepare("SELECT DISTINCT path FROM intervals WHERE lib=?")?
+            .query_map([&id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+        {
+            let mut g = progress.lock().unwrap();
+            let tree = g.libraries.entry(id.clone()).or_default();
+            for path in &lib.files {
+                if c.owns(lib, path) {
+                    semantic::progress::ancestors(tree, path, |f| f.total += 1);
+                }
+            }
+            g.generation += 1;
+        }
+        let mut count = 0;
+        let total = progress.lock().unwrap().libraries[&id]
+            .get("")
+            .map_or(0, |f| f.total);
+        state.lock().unwrap()["libraries"][&id]["total"] = json!(total);
+        for chunk in lib.files.chunks(64) {
+            check()?;
+            let tx = db.transaction()?;
+            for path in chunk {
+                if !c.owns(lib, path) {
+                    continue;
+                }
+                let src = Source {
+                    library: id.clone(),
+                    path: path.clone(),
+                };
+                let Some(stamp) = semantic::catalog_stamp(c, &src) else {
+                    continue;
+                };
+                let had_previous = old.remove(path);
+                let mut guard = progress.lock().unwrap();
+                guard.active(&id, path, 0, 0);
+                drop(guard);
+                let mut intervals = vec![];
+                if opt.files || opt.acoustic || !opt.models.is_empty() {
+                    intervals.push((-1, 0, 0));
+                }
+                if opt.hits || !opt.models.is_empty() {
+                    for (i, (s, e)) in semantic::hit_bounds(analysis.as_ref(), &src, &stamp)?
+                        .into_iter()
+                        .enumerate()
+                    {
+                        intervals.push((i as i64, s, e));
+                    }
+                }
+                let current=had_previous && opt.models.is_empty() && !opt.acoustic && !opt.hits &&
+                    tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM intervals WHERE lib=? AND path=? AND stamp=? AND recipe=? AND slice=-1)")?
+                        .query_row(params![id,path,stamp,recipe],|r|r.get::<_,bool>(0))?;
+                let mut ready = current;
+                if !current {
+                    if had_previous {
+                        retire(&tx, &id, Some(path))?;
+                    }
+                    let mut vectors = BTreeMap::new();
+                    if auto {
+                        for hits in [false, true] {
+                            if if hits { opt.hits } else { opt.files } {
+                                for row in store.as_ref().unwrap().rows(&id, path, &stamp, hits)? {
+                                    vectors.insert(row.slice, row);
+                                }
+                            }
+                        }
+                    }
+                    let measured: Option<String> = if opt.acoustic
+                        && let Some(a) = &analysis
+                    {
+                        a.prepare_cached("SELECT json_extract(data,'$.analysis') FROM records WHERE library=? AND path=? AND stamp=? AND version=?")?.query_row(params![id,path,stamp,file_analysis::VERSION],|r|r.get(0)).optional()?.flatten()
+                    } else {
+                        None
+                    };
+                    let data: Value = serde_json::from_str(measured.as_deref().unwrap_or("null"))?;
+                    for (ix, start, end) in intervals {
+                        let v = vectors
+                            .get(&ix)
+                            .filter(|r| ix < 0 || (r.start == start && r.end == end));
+                        let labels = trained.get(&(path.clone(), ix));
+                        let facts = if ix < 0 {
+                            &data["families"]
+                        } else {
+                            &data["slices"][ix as usize]["families"]
+                        };
+                        if v.is_none() && labels.is_none() && facts.is_null() {
+                            continue;
+                        }
+                        let end = v.map_or(end, |r| r.end);
+                        tx.prepare_cached("INSERT INTO intervals VALUES(?,?,?,?,?,?,?)")?
+                            .execute(params![id, path, stamp, ix, start, end, recipe])?;
+                        let insert = |provider: &str,
+                                      term: &str,
+                                      score: Option<f32>|
+                         -> Result<()> {
+                            tx.prepare_cached("INSERT OR REPLACE INTO labels VALUES(?,?,?,?,?,?)")?
+                                .execute(params![id, path, ix, provider, term, score])?;
+                            Ok(())
+                        };
+                        if let Some(row) = v {
+                            for (term, score) in
+                                tags::classify(recipes.as_ref().unwrap(), &row.vector, false)
+                            {
+                                insert("auto", term, Some(score))?;
+                            }
+                        }
+                        if let Some(rows) = labels {
+                            for (model, label) in rows {
+                                insert(&format!("trained/{model}"), label, None)?;
+                            }
+                        }
+                        if opt.acoustic {
+                            for (key, low, hi, a, b) in [
+                                ("/timbre/mean_centroid_hz", 1200., 3500., "dark", "bright"),
+                                ("/pitch/median_voiced_pitch_hz", 150., 600., "low", "high"),
+                                (
+                                    "/level/time_to_peak_seconds",
+                                    0.01,
+                                    0.1,
+                                    "fast_attack",
+                                    "slow_attack",
+                                ),
+                                (
+                                    "/level/peak_to_last_minus20db_seconds",
+                                    0.15,
+                                    1.,
+                                    "short_release",
+                                    "long_release",
+                                ),
+                            ] {
+                                if let Some(x) = facts.pointer(key).and_then(Value::as_f64)
+                                    && (x <= low || x >= hi)
+                                {
+                                    insert(
+                                        "acoustic",
+                                        if x <= low { a } else { b },
+                                        Some(x as f32),
+                                    )?;
+                                }
+                            }
+                        }
+                        ready = true;
+                    }
+                }
+                count += usize::from(ready);
+                let mut g = progress.lock().unwrap();
+                if let Some(tree) = g.libraries.get_mut(&id) {
+                    semantic::progress::ancestors(tree, path, |f| {
+                        f.completed(path);
+                        f.ready += usize::from(ready);
+                    });
+                }
+                g.generation += 1;
+            }
+            tx.commit()?;
+            state.lock().unwrap()["libraries"][&id]["indexed"] = json!(count);
+        }
+        let tx = db.transaction()?;
+        for path in old {
+            retire(&tx, &id, Some(&path))?;
+        }
+        tx.commit()?;
+        let mut v = state.lock().unwrap();
+        v["libraries"][&id]["indexed"] = json!(count);
+        v["libraries"][&id]["pending"] = json!(total.saturating_sub(count));
+        v["libraries"][&id]["labels"] = json!(db.query_row(
+            "SELECT count(*) FROM current_labels WHERE lib=?",
+            [&id],
+            |r| r.get::<_, usize>(0)
+        )?);
+    }
+    Ok(())
+}
+
+type Hits = BTreeMap<String, BTreeMap<String, BTreeSet<i64>>>;
+#[derive(Default)]
+pub(super) struct Filter(Option<Hits>);
+pub(super) fn token(s: &str) -> bool {
+    matches!(
+        s.split_once(':').map(|v| v.0),
+        Some("auto" | "acoustic" | "trained")
+    )
+}
+impl Filter {
+    pub fn load(p: &Path, c: &Catalog, input: &str) -> std::result::Result<Self, String> {
+        Self::build(p, c, input).map_err(|e| e.to_string())
+    }
+    fn build(p: &Path, c: &Catalog, input: &str) -> Result<Self> {
+        let terms = input
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .filter(|v| token(v))
+            .collect::<Vec<_>>();
+        if terms.is_empty() {
+            return Ok(Self(None));
+        }
+        if !p.join(DB).exists() {
+            return Err("No derived tag index. Enable tags for a library first.".into());
+        }
+        let db = read(&p.join(DB))?;
+        db.execute_batch("BEGIN")?;
+        let ts = vocab(&db)?;
+        let mut result: Option<Hits> = None;
+        let mut published = BTreeSet::new();
+        if terms.iter().any(|v| v.starts_with("trained:")) {
+            for (lib, cfg) in configs(&db)? {
+                for m in cfg.models {
+                    if super::corpus::publication(p, c, &m, &lib).is_ok() {
+                        published.insert((lib.clone(), format!("trained/{m}")));
+                    }
+                }
+            }
+        }
+        for spec in terms {
+            let (provider, key) = spec.split_once(':').unwrap();
+            if slug(key).is_empty() {
+                return Err("Enter a derived tag after the prefix".into());
+            }
+            let ids = if provider == "auto" {
+                descendants(&ts, resolve(&ts, key)?)
+            } else {
+                BTreeSet::from([slug(key)])
+            };
+            let mut matches = Hits::new();
+            let mut q=db.prepare(if provider=="trained"{"SELECT lib,path,slice,stamp,provider FROM current_labels WHERE provider GLOB 'trained/*' AND term=?1"}else{"SELECT lib,path,slice,stamp,provider FROM current_labels WHERE term=?1 AND provider=?2"})?;
+            for id in ids {
+                let mut rows = if provider == "trained" {
+                    q.query([&id])?
+                } else {
+                    q.query(params![id, provider])?
+                };
+                while let Some(row) = rows.next()? {
+                    let lib: String = row.get(0)?;
+                    let path: String = row.get(1)?;
+                    let stamp: String = row.get(3)?;
+                    if provider == "trained" && !published.contains(&(lib.clone(), row.get(4)?)) {
+                        continue;
+                    }
+                    let Ok(l) = c.get(&lib) else { continue };
+                    if !c.owns(l, &path)
+                        || l.file_stamps
+                            .as_ref()
+                            .and_then(|s| s.get(&path))
+                            .and_then(|s| serde_json::to_string(s).ok())
+                            .as_ref()
+                            != Some(&stamp)
+                    {
+                        continue;
+                    }
+                    matches
+                        .entry(lib)
+                        .or_default()
+                        .entry(path)
+                        .or_default()
+                        .insert(row.get(2)?);
+                }
+            }
+            if let Some(prev) = &mut result {
+                prev.retain(|l, files| {
+                    files.retain(|path, hits| {
+                        hits.retain(|h| {
+                            matches
+                                .get(l)
+                                .and_then(|m| m.get(path))
+                                .is_some_and(|s| s.contains(h))
+                        });
+                        !hits.is_empty()
+                    });
+                    !files.is_empty()
+                });
+            } else {
+                result = Some(matches);
+            }
+        }
+        Ok(Self(result))
+    }
+    fn hits(&self, l: &str, p: &str) -> Option<&BTreeSet<i64>> {
+        self.0.as_ref()?.get(l)?.get(p)
+    }
+    pub fn allows(&self, l: &str, p: &str, i: i64) -> bool {
+        self.0.is_none() || self.hits(l, p).is_some_and(|v| v.contains(&i))
+    }
+    pub fn file(&self, l: &str, p: &str, hits: bool) -> bool {
+        self.0.is_none()
+            || self.hits(l, p).is_some_and(|v| {
+                if hits {
+                    v.range(0..).next().is_some()
+                } else {
+                    v.contains(&-1)
+                }
+            })
+    }
+    // The outer option represents a match. The inner one selects a hit or the whole file.
+    #[allow(clippy::option_option)]
+    pub fn first(&self, l: &str, p: &str, hit: Option<usize>) -> Option<Option<usize>> {
+        if self.0.is_none() {
+            return Some(hit);
+        }
+        let set = self.hits(l, p)?;
+        if let Some(i) = hit {
+            return set.contains(&(i as i64)).then_some(hit);
+        }
+        Some(usize::try_from(*set.first()?).ok())
+    }
+}
+fn sound_type(id: &str) -> bool {
+    matches!(
+        id.split('.').next(),
+        Some(
+            "instrument"
+                | "source"
+                | "function"
+                | "part"
+                | "motion"
+                | "action"
+                | "custom"
+                | "articulation"
+                | "technique"
+        )
+    )
+}
+pub(super) fn roll(
+    p: &Path,
+    c: &Catalog,
+    s: &semantic::Settings,
+    origin: Option<&Source>,
+) -> std::result::Result<Filter, String> {
+    let mut query = s.required_tags.clone();
+    if s.same_type {
+        let src = origin.ok_or("Same type requires a library original")?;
+        let db = read(&p.join(DB)).map_err(|_| "No tag coverage for this original")?;
+        let v = info(&db, src, c).map_err(|e| e.to_string())?;
+        let ts = vocab(&db).map_err(|e| e.to_string())?;
+        let mut found = false;
+        let confirmed = v["labels"].as_array().into_iter().flatten().any(|r| {
+            r["slice"] == -1 && r["confirmed"] == true && r["term"].as_str().is_some_and(sound_type)
+        });
+        for row in v["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["slice"] == -1 && r["provider"] == "auto")
+        {
+            let mut id = row["term"].as_str().unwrap_or_default();
+            if confirmed && row["confirmed"] != true {
+                continue;
+            }
+            if id.starts_with("articulation.") || id.starts_with("technique.") {
+                id = ts
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| t.parent.as_deref())
+                    .unwrap_or(id);
+            }
+            if sound_type(id) {
+                query.push_str(" auto:");
+                query.push_str(id);
+                found = true;
+            }
+        }
+        if !found {
+            return Err(
+                "No whole-file sound type for the original. Check experimental tag coverage."
+                    .into(),
+            );
+        }
+    }
+    Filter::load(p, c, &query)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_interval_alias_provider_and_stamp() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = dir.path();
+        let db = open(p)?;
+        let mut c: Catalog = serde_json::from_value(
+            json!({"libraries":[{"id":"L","name":"A","root":p,"files":["a"],"file_stamps":{"a":{"bytes":1,"modified_ns":1}}}],"grants":{}}),
+        )?;
+        let src = Source {
+            library: "L".into(),
+            path: "a".into(),
+        };
+        let st = semantic::catalog_stamp(&c, &src).unwrap();
+        for ix in [-1, 0, 1] {
+            db.execute(
+                "INSERT INTO intervals VALUES('L','a',?,?,0,1200,'v1')",
+                params![st, ix],
+            )?;
+        }
+        db.execute_batch("INSERT INTO labels VALUES('L','a',0,'auto','articulation.closed_hat',0.42),('L','a',1,'auto','instrument.kick',0.31),('L','a',-1,'acoustic','bright',4100),('L','a',-1,'auto','instrument.kick',0.32)")?;
+        let query = |q: &str| Filter::build(p, &c, q);
+        assert_eq!(query("auto:HH")?.first("L", "a", None), Some(Some(0)));
+        assert_eq!(query("auto:hat auto:bd")?.first("L", "a", None), None);
+        assert_eq!(
+            query("auto:drums acoustic:bright")?.first("L", "a", None),
+            Some(None)
+        );
+        assert!(!query("auto:BD")?.allows("L", "a", 0));
+        assert!(query("auto:no_such_term").is_err());
+        assert!(query("tag:hat")?.allows("L", "a", -1));
+        db.execute(
+            "INSERT INTO corrections VALUES('L','a',?,1,0,1200,'instrument.kick',0)",
+            [st],
+        )?;
+        assert!(!query("auto:kick")?.allows("L", "a", 1));
+        assert!(query("auto:kick")?.allows("L", "a", -1));
+        c.libraries[0].file_stamps = None;
+        assert!(!Filter::build(p, &c, "auto:kick")?.allows("L", "a", -1));
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+#[ignore = "Requires FFRAMES_SEMANTIC_TEST_HOME and FFRAMES_TAG_LIBRARY with cached audio vectors"]
+fn benchmark_cached_tags() -> Result<()> {
+    use std::time::Instant;
+    let root = PathBuf::from(std::env::var("FFRAMES_SEMANTIC_TEST_HOME")?);
+    let id = std::env::var("FFRAMES_TAG_LIBRARY")?;
+    let tmp = tempfile::tempdir()?;
+    let p = tmp.path();
+    std::os::unix::fs::symlink(root.join("semantic-models"), p.join("semantic-models"))?;
+    let db = read(&root.join("audio-file-embeddings.sqlite"))?;
+    db.execute(
+        "VACUUM INTO ?",
+        [p.join("audio-file-embeddings.sqlite").to_string_lossy()],
+    )?;
+    let c: Catalog = serde_json::from_slice(&std::fs::read(root.join("library-catalog.json"))?)?;
+    let state = Mutex::new(Value::Null);
+    let t = Instant::now();
+    let op = Action::Configure {
+        library: id.clone(),
+        config: Config {
+            files: true,
+            experimental: true,
+            ..Default::default()
+        },
+    };
+    run(p, &c, op, &state, &Mutex::default(), || Ok(()))?;
+    println!(
+        "Backfill {:?}, {} files, {} bytes",
+        t.elapsed(),
+        state.lock().unwrap()["libraries"][&id]["indexed"],
+        p.join(DB).metadata()?.len()
+    );
+    for q in ["auto:kick", "auto:kick auto:distorted", "auto:metallic"] {
+        let mut times = vec![];
+        let mut count = 0;
+        for _ in 0..11 {
+            let t = Instant::now();
+            let f = Filter::build(p, &c, q)?;
+            count = f.0.unwrap().get(&id).map_or(0, BTreeMap::len);
+            times.push(t.elapsed());
+        }
+        let cold = times.remove(0);
+        times.sort();
+        println!("{q} {count} matches, first {cold:?}, warm {:?}", times[5]);
+    }
+    Ok(())
+}

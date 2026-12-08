@@ -27,6 +27,8 @@ pub struct Settings {
     pub enabled: bool,
     pub strength: Option<u8>,
     pub description: String,
+    pub required_tags: String,
+    pub same_type: bool,
 }
 impl Settings {
     pub fn amount(&self) -> u8 {
@@ -37,6 +39,14 @@ impl Settings {
         }
     }
     pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.required_tags.len() > 4096
+            || !self
+                .required_tags
+                .split_whitespace()
+                .all(|v| super::derived_tags::token(&v.to_lowercase()))
+        {
+            return Err("Use auto:, acoustic: or trained: filters".into());
+        }
         if self.strength.unwrap_or(50) > 100 || self.description.len() > 4096 {
             return Err(
                 "Semantic strength must be 0–100 and description at most 4096 bytes".into(),
@@ -66,7 +76,7 @@ pub enum Action {
 
 #[derive(Debug, Default)]
 pub struct Jobs {
-    pub(super) playback: Arc<AtomicBool>,
+    pub(crate) playback: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
     state: Arc<Mutex<Value>>,
@@ -82,7 +92,8 @@ impl Drop for Jobs {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
-static INTERACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(super) static INTERACTIVE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 pub(super) struct Interactive;
 impl Interactive {
     pub fn begin() -> Self {
@@ -120,7 +131,7 @@ pub fn check_current(c: &Catalog, s: &Source, path: &Path) -> bool {
         .and_then(|l| l.file_stamps.as_ref()?.get(&s.path))
         .is_some_and(|x| Some(*x) == FileStamp::read(path))
 }
-fn hit_bounds(
+pub(super) fn hit_bounds(
     db: Option<&rusqlite::Connection>,
     src: &Source,
     stamp: &str,
