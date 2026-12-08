@@ -15,6 +15,10 @@ fn native_model_parity() -> Result<()> {
     let a = engine.audio(&pcm, || Ok(()))?;
     let b = engine.audio(&pcm, || Ok(()))?;
     assert!(cosine(&a, &b) > 0.99999);
+    let indexed = Encoder::for_indexing(&home)?.audio(&pcm, || Ok(()))?;
+    let similarity = cosine(&a, &indexed);
+    eprintln!("Index/query audio parity: {similarity}");
+    assert!(similarity > 0.9999);
     let labels = [
         "a man speaking",
         "a woman speaking",

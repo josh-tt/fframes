@@ -53,6 +53,7 @@ fn environment() -> Result<&'static ort::environment::Environment> {
 pub struct Encoder {
     dir: std::path::PathBuf,
     audio: Option<Session>,
+    indexing: bool,
     text: Option<Session>,
     tokenizer: Option<Tokenizer>,
 }
@@ -65,18 +66,37 @@ impl Encoder {
         Ok(Self {
             dir: pack::location(prefs),
             audio: None,
+            indexing: false,
             text: None,
             tokenizer: None,
         })
     }
-    fn session<'a>(slot: &'a mut Option<Session>, path: &Path) -> Result<&'a mut Session> {
+    /// Each background worker owns one serial CPU session. Keep the native thread
+    /// budget under the player's control, including on machines with CoreML.
+    pub fn for_indexing(prefs: &Path) -> Result<Self> {
+        Ok(Self {
+            indexing: true,
+            ..Self::open(prefs)?
+        })
+    }
+    fn session<'a>(
+        slot: &'a mut Option<Session>,
+        path: &Path,
+        indexing: bool,
+    ) -> Result<&'a mut Session> {
         if slot.is_none() {
+            let mut builder = Session::builder(environment()?)?;
+            if indexing {
+                builder = builder
+                    .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+                    .map_err(ort::Error::<()>::from)?;
+            }
             *slot = Some(
-                Session::builder(environment()?)?
+                builder
                     // The optimized ARM CPU graph fails the published tone parity fixture.
                     .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Disable)
                     .map_err(ort::Error::<()>::from)?
-                    .with_intra_threads(2)
+                    .with_intra_threads(if indexing { 1 } else { 2 })
                     .map_err(ort::Error::<()>::from)?
                     .with_inter_threads(1)
                     .map_err(ort::Error::<()>::from)?
@@ -109,7 +129,7 @@ impl Encoder {
             .map(|x| i64::from(*x))
             .collect::<Vec<_>>();
         let shape = [1, ids.len()];
-        let sess = Self::session(&mut self.text, &self.dir.join("text.onnx"))?;
+        let sess = Self::session(&mut self.text, &self.dir.join("text.onnx"), false)?;
         let outputs=sess.run(ort::inputs!["input_ids"=>Tensor::from_array((shape,ids))?,"attention_mask"=>Tensor::from_array((shape,mask))?])?;
         normalize(outputs["embedding"].try_extract_tensor::<f32>()?.1.to_vec())
     }
@@ -122,7 +142,7 @@ impl Encoder {
         if pcm.is_empty() {
             return Err("Empty audio interval".into());
         }
-        let sess = Self::session(&mut self.audio, &self.dir.join("audio.onnx"))?;
+        let sess = Self::session(&mut self.audio, &self.dir.join("audio.onnx"), self.indexing)?;
         let mut total = vec![0.; DIM];
         for chunk in pcm.chunks(WINDOW) {
             check()?;

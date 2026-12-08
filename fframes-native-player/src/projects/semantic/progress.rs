@@ -12,9 +12,20 @@ pub struct Folder {
     pub hits_done: usize,
     pub hits_total: usize,
     pub paused: bool,
+    #[serde(skip)]
+    running: BTreeMap<String, (usize, usize)>,
 }
 
 impl Folder {
+    pub(super) fn completed(&mut self, path: &str) {
+        self.running.remove(path);
+        if self.active_source.as_deref() == Some(path) {
+            self.active_source = self.running.keys().next().cloned();
+            (self.hits_done, self.hits_total) =
+                self.running.values().next().copied().unwrap_or_default();
+        }
+    }
+
     pub fn label(&self) -> String {
         let mut label = format!("Semantic {}/{} files", self.ready, self.total);
         if self.active_source.is_some() && self.hits_total > 0 {
@@ -54,11 +65,14 @@ impl Progress {
     pub(super) fn active(&mut self, lib: &str, path: &str, done: usize, total: usize) {
         if let Some(tree) = self.libraries.get_mut(lib) {
             ancestors(tree, path, |f| {
-                if f.active_source.as_deref() != Some(path) {
+                f.running.insert(path.into(), (done, total));
+                if f.active_source.is_none() {
                     f.active_source = Some(path.into());
                 }
-                f.hits_done = done;
-                f.hits_total = total;
+                if f.active_source.as_deref() == Some(path) {
+                    f.hits_done = done;
+                    f.hits_total = total;
+                }
             });
             self.generation += 1;
         }
@@ -66,6 +80,7 @@ impl Progress {
     pub(super) fn finish(&mut self, paused: bool) {
         for tree in self.libraries.values_mut() {
             for f in tree.values_mut() {
+                f.running.clear();
                 f.active_source = None;
                 f.hits_done = 0;
                 f.hits_total = 0;
@@ -79,6 +94,22 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_sources_keep_parent_active_until_last_commit() {
+        let mut progress = Progress::default();
+        progress.libraries.insert("pack".into(), Tree::new());
+        progress.active("pack", "Drums/a.wav", 1, 4);
+        progress.active("pack", "Drums/b.wav", 2, 8);
+        let tree = progress.libraries.get_mut("pack").unwrap();
+        assert_eq!(tree["Drums"].active_source.as_deref(), Some("Drums/a.wav"));
+        ancestors(tree, "Drums/a.wav", |f| f.completed("Drums/a.wav"));
+        assert_eq!(tree[""].active_source.as_deref(), Some("Drums/b.wav"));
+        assert_eq!((tree[""].hits_done, tree[""].hits_total), (2, 8));
+        ancestors(tree, "Drums/b.wav", |f| f.completed("Drums/b.wav"));
+        assert!(tree["Drums"].active_source.is_none());
+        assert_eq!((tree[""].hits_done, tree[""].hits_total), (0, 0));
+    }
 
     #[test]
     fn active_hits_follow_only_source_ancestors() {

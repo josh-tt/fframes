@@ -1,4 +1,5 @@
 //! Machine-local semantic model and library jobs. All file and model work runs off the UI thread.
+mod indexing;
 pub(crate) mod progress;
 use super::{
     FileStamp, file_analysis,
@@ -65,6 +66,7 @@ pub enum Action {
 
 #[derive(Debug, Default)]
 pub struct Jobs {
+    pub(super) playback: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
     state: Arc<Mutex<Value>>,
@@ -213,6 +215,7 @@ impl Jobs {
         let rescan = self.rescan.clone();
         let watch = self.watch.clone();
         let folders = self.folders.clone();
+        let playback = self.playback.clone();
         let mut queued = self.status();
         queued["status"] = json!("running");
         queued["error"] = Value::Null;
@@ -222,7 +225,9 @@ impl Jobs {
                 while INTERACTIVE.load(Ordering::Acquire)>0 && !stop.load(Ordering::Relaxed){std::thread::sleep(Duration::from_millis(12));}
                 if stop.load(Ordering::Relaxed){Err("Cancelled".into())}else{Ok(())}
             };
-            let outcome=run_job(&prefs,&c,&action,&state,&rescan,&folders,&check);
+            super::file_metadata::lower_priority();
+            let budget = indexing::Budget {playback: &playback, stop: &stop, check: &check};
+            let outcome=run_job(&prefs,&c,&action,&state,&rescan,&folders,&budget);
             folders.lock().unwrap().finish(stop.load(Ordering::Relaxed)||matches!(action,Action::Remove)||outcome.is_err());
             let mut report=json!({});
             if let Ok(db)=Store::reader(&prefs){
@@ -254,8 +259,9 @@ fn run_job(
     state: &Mutex<Value>,
     rescan: &Mutex<Vec<String>>,
     folders: &Mutex<Progress>,
-    check: &impl Fn() -> Result<()>,
+    budget: &indexing::Budget,
 ) -> Result<()> {
+    let check = budget.check;
     let mut db = Store::open(prefs)?;
     match action {
         Action::Install => pack::install(prefs, |bytes| {
@@ -285,7 +291,6 @@ fn run_job(
         }
         _ => {}
     }
-    let mut encoder = None;
     let bounds_db = rusqlite::Connection::open_with_flags(
         prefs.join("audio-file-analysis.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -375,121 +380,18 @@ fn run_job(
             continue;
         }
         let paths = pending.remove(&library).unwrap_or_default();
-        let pending_count = paths.len();
-        for (i, (src, stamp, was_waiting)) in paths.into_iter().enumerate() {
-            check()?;
-            let path = &src.path;
-            let bounds = if hits {
-                hit_bounds(bounds_db.as_ref(), &src, &stamp)?
-            } else {
-                vec![]
-            };
-            let waiting = hits && bounds.is_empty();
-            if was_waiting != waiting {
-                let mut f = folders.lock().unwrap();
-                if let Some(tree) = f.libraries.get_mut(&library) {
-                    ancestors(tree, path, |v| {
-                        if waiting {
-                            v.awaiting_hits += 1
-                        } else {
-                            v.awaiting_hits -= 1
-                        }
-                    });
-                }
-                f.generation += 1;
+        if !paths.is_empty() {
+            indexing::Batch {
+                prefs,
+                catalog: c,
+                budget,
+                folders,
+                state,
+                bounds_db: bounds_db.as_ref(),
+                files,
+                hits,
             }
-            let signature = serde_json::to_string(&(files, hits, &bounds))?;
-            {
-                let mut s = state.lock().unwrap();
-                s["status"] = json!("indexing");
-                s["library"] = json!(library);
-                s["processed"] = json!(i);
-                s["total"] = json!(pending_count);
-                s["libraries"][&library]["files"] = json!(files);
-                s["libraries"][&library]["hits"] = json!(hits);
-            }
-            if !files && bounds.is_empty() {
-                db.replace(&library, path, &stamp, &signature, &[], None)?;
-                continue;
-            }
-            let work = (|| -> Result<Vec<Row>> {
-                let real = c.indexed_path(&src)?;
-                if !check_current(c, &src, &real) {
-                    return Err("Source changed. Refresh its library.".into());
-                }
-                let mut rows = if files {
-                    db.rows(&library, path, &stamp, false)?
-                } else {
-                    vec![]
-                };
-                let need_file = files && rows.is_empty();
-                if need_file || !bounds.is_empty() {
-                    folders
-                        .lock()
-                        .unwrap()
-                        .active(&library, path, 0, bounds.len());
-                    let audio = pcm(&real)?;
-                    if encoder.is_none() {
-                        encoder = Some(Encoder::open(prefs)?);
-                    }
-                    let e = encoder.as_mut().unwrap();
-                    let mut encode = |slice, start, end: usize| -> Result<()> {
-                        let end = end.min(audio.len());
-                        let clip = audio.get(start..end).ok_or("Invalid source bounds")?;
-                        rows.push(Row {
-                            slice,
-                            start,
-                            end,
-                            vector: e.audio(clip, check)?,
-                        });
-                        Ok(())
-                    };
-                    if need_file {
-                        encode(-1, 0, audio.len())?;
-                    }
-                    for (ix, &(s, end)) in bounds.iter().enumerate() {
-                        encode(ix as i64, s, end)?;
-                        folders
-                            .lock()
-                            .unwrap()
-                            .active(&library, path, ix + 1, bounds.len());
-                    }
-                }
-                if !check_current(c, &src, &real) {
-                    return Err("Source changed during indexing".into());
-                }
-                Ok(rows)
-            })();
-            check()?;
-            let failed = work.is_err();
-            match work {
-                Ok(rows) => db.replace(&library, path, &stamp, &signature, &rows, None)?,
-                Err(e) => db.replace(
-                    &library,
-                    path,
-                    &stamp,
-                    &signature,
-                    &[],
-                    Some(&e.to_string()),
-                )?,
-            }
-            let mut f = folders.lock().unwrap();
-            if let Some(tree) = f.libraries.get_mut(&library) {
-                ancestors(tree, path, |v| {
-                    v.active_source = None;
-                    v.hits_done = 0;
-                    v.hits_total = 0;
-                    if failed {
-                        v.failed += 1;
-                        if hits && bounds.is_empty() {
-                            v.awaiting_hits -= 1;
-                        }
-                    } else if !hits || !bounds.is_empty() {
-                        v.ready += 1;
-                    }
-                });
-                f.generation += 1;
-            }
+            .process(&mut db, &library, paths)?;
         }
     }
     Ok(())

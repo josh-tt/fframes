@@ -196,15 +196,10 @@ impl FileCache {
         }
     }
     pub fn new(prefs: &Path, analysis: bool) -> Result<Self> {
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         Self::with_workers(
             prefs,
             analysis,
-            if analysis {
-                cores.saturating_sub(1).clamp(1, 4)
-            } else {
-                1
-            },
+            if analysis { analysis_workers() } else { 1 },
         )
     }
     fn with_workers(prefs: &Path, analysis: bool, workers: usize) -> Result<Self> {
@@ -534,7 +529,11 @@ enum Outcome {
 }
 type Completed = (String, Option<FileStamp>, String, Outcome);
 
-fn concurrency(workers: usize, playing: bool, stamp: Option<FileStamp>) -> usize {
+pub(super) fn analysis_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).clamp(1, 4))
+}
+
+pub(super) fn concurrency(workers: usize, playing: bool, stamp: Option<FileStamp>) -> usize {
     // Decode uses whole-file buffers. Avoid multiplying memory for large sources.
     if stamp.is_none_or(|s| s.bytes > 16 * 1024 * 1024) {
         1
@@ -830,10 +829,12 @@ fn process(
 
 impl super::Workspace {
     pub(crate) fn set_analysis_playback(&self, playing: bool) {
-        for cache in [&self.analysis, &self.metadata] {
-            cache
-                .playback
-                .store(playing, std::sync::atomic::Ordering::Relaxed)
+        for signal in [
+            &self.analysis.playback,
+            &self.metadata.playback,
+            &self.semantic.playback,
+        ] {
+            signal.store(playing, std::sync::atomic::Ordering::Relaxed)
         }
     }
 }
