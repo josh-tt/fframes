@@ -101,6 +101,7 @@ fn resolve(ts: &[Term], s: &str) -> Result<String> {
 pub(crate) enum Choice {
     Off,
     Same,
+    Subtype,
     Named(&'static str),
 }
 
@@ -136,9 +137,15 @@ impl Choice {
     pub(crate) fn current(s: &semantic::Settings) -> Option<Self> {
         let mut keys = s.required_tags.split_whitespace().filter_map(auto_key);
         let Some(key) = keys.next() else {
-            return Some(if s.same_type { Self::Same } else { Self::Off });
+            return Some(if s.same_subtype {
+                Self::Subtype
+            } else if s.same_type {
+                Self::Same
+            } else {
+                Self::Off
+            });
         };
-        if s.same_type || keys.next().is_some() {
+        if s.same_type || s.same_subtype || keys.next().is_some() {
             return None;
         }
         let id = resolve(menu_terms(), &key.to_lowercase()).ok()?;
@@ -150,6 +157,7 @@ impl Choice {
 
     pub(crate) fn apply(self, s: &mut semantic::Settings) {
         s.same_type = self == Self::Same;
+        s.same_subtype = self == Self::Subtype;
         let mut remaining = s
             .required_tags
             .split_whitespace()
@@ -174,14 +182,15 @@ fn roll_auto_choices_replace_only_auto_rules() {
         strength: Some(71),
         description: "airy".into(),
         same_type: true,
+        same_subtype: false,
         required_tags: "auto:BD acoustic:bright trained:metal AUTO:snare".into(),
     };
     assert_eq!(Choice::current(&s), None);
-    for choice in menu_terms()
-        .iter()
-        .map(|t| Choice::Named(&t.id))
-        .chain([Choice::Same, Choice::Off])
-    {
+    for choice in menu_terms().iter().map(|t| Choice::Named(&t.id)).chain([
+        Choice::Same,
+        Choice::Subtype,
+        Choice::Off,
+    ]) {
         choice.apply(&mut s);
         assert_eq!(Choice::current(&s), Some(choice));
         assert!(s.required_tags.starts_with("acoustic:bright trained:metal"));
@@ -851,6 +860,123 @@ fn sound_type(id: &str) -> bool {
         )
     )
 }
+fn original_terms(v: &Value, terms: &[Term], subtype: bool) -> BTreeSet<String> {
+    let rows = v["labels"].as_array().into_iter().flatten().filter(|r| {
+        r["slice"] == -1 && r["provider"] == "auto" && r["term"].as_str().is_some_and(sound_type)
+    });
+    let confirmed = rows.clone().any(|r| r["confirmed"] == true);
+    rows.filter(|r| !confirmed || r["confirmed"] == true)
+        .filter_map(|r| {
+            let id = r["term"].as_str()?;
+            let specific = id.starts_with("articulation.") || id.starts_with("technique.");
+            if subtype {
+                return specific.then(|| id.to_owned());
+            }
+            if specific
+                && let Some(parent) = terms
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| t.parent.as_ref())
+            {
+                return Some(parent.clone());
+            }
+            Some(id.to_owned())
+        })
+        .collect()
+}
+
+/// Bound menu work independently of song length. Roll itself resolves every original.
+pub(crate) fn track_types(w: &super::Workspace, track: &str) -> [String; 2] {
+    let both = |label: &str| [label.to_owned(), label.to_owned()];
+    let Ok(song) = w.song() else {
+        return both("Unavailable");
+    };
+    let Some(t) = song.doc.arrangement.tracks.iter().find(|t| t.id == track) else {
+        return both("Unavailable");
+    };
+    let mut ids = BTreeSet::new();
+    for r in &t.regions {
+        ids.insert(&r.sample);
+        if ids.len() > 64 {
+            return both("Per sample");
+        }
+    }
+    if ids.is_empty() {
+        return both("No samples");
+    }
+    let Ok(db) = read(&w.prefs.join(DB)) else {
+        return both("Unclassified");
+    };
+    let _ = db.busy_timeout(std::time::Duration::ZERO);
+    let Ok(terms) = vocab(&db) else {
+        return both("Unavailable");
+    };
+    let mut labels: [BTreeSet<String>; 2] = Default::default();
+    for a in &song.doc.assets {
+        if !ids.remove(&a.id) {
+            continue;
+        }
+        let evidence = a
+            .origin
+            .as_ref()
+            .and_then(|src| info(&db, src, &w.catalog).ok())
+            .unwrap_or_default();
+        for (i, set) in labels.iter_mut().enumerate() {
+            let matches = original_terms(&evidence, &terms, i == 1);
+            if matches.is_empty() {
+                set.insert("Unclassified".into());
+            }
+            for id in matches {
+                set.insert(
+                    terms
+                        .iter()
+                        .find(|t| t.id == id)
+                        .map_or(id, |t| t.display.clone()),
+                );
+            }
+        }
+        if ids.is_empty() {
+            break;
+        }
+    }
+    labels.map(|mut set| {
+        if !ids.is_empty() {
+            set.insert("Unclassified".into());
+        }
+        if set.len() == 1 {
+            set.pop_first().unwrap()
+        } else if set.contains("Unclassified") {
+            "Partial coverage".into()
+        } else {
+            "Multiple".into()
+        }
+    })
+}
+
+#[test]
+fn subtype_requires_specific_whole_file_evidence() {
+    let v = json!({"labels":[{"provider":"auto","slice":-1,"term":"articulation.closed_hat"},{"provider":"auto","slice":0,"term":"articulation.open_hat"}]});
+    assert_eq!(
+        original_terms(&v, menu_terms(), false),
+        BTreeSet::from(["instrument.hat".into()])
+    );
+    assert_eq!(
+        original_terms(&v, menu_terms(), true),
+        BTreeSet::from(["articulation.closed_hat".into()])
+    );
+    let broad = json!({"labels":[{"provider":"auto","slice":-1,"term":"instrument.hat","confirmed":true},{"provider":"auto","slice":-1,"term":"articulation.open_hat"}]});
+    assert!(original_terms(&broad, menu_terms(), true).is_empty());
+    assert!(
+        semantic::Settings {
+            same_type: true,
+            same_subtype: true,
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
+}
+
 pub(super) fn roll(
     p: &Path,
     c: &Catalog,
@@ -858,43 +984,23 @@ pub(super) fn roll(
     origin: Option<&Source>,
 ) -> std::result::Result<Filter, String> {
     let mut query = s.required_tags.clone();
-    if s.same_type {
-        let src = origin.ok_or("Same type requires a library original")?;
+    if s.same_type || s.same_subtype {
+        let src = origin.ok_or("Automatic type matching requires a library original")?;
         let db = read(&p.join(DB)).map_err(|_| "No tag coverage for this original")?;
         let v = info(&db, src, c).map_err(|e| e.to_string())?;
         let ts = vocab(&db).map_err(|e| e.to_string())?;
-        let mut found = false;
-        let confirmed = v["labels"].as_array().into_iter().flatten().any(|r| {
-            r["slice"] == -1 && r["confirmed"] == true && r["term"].as_str().is_some_and(sound_type)
-        });
-        for row in v["labels"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|r| r["slice"] == -1 && r["provider"] == "auto")
-        {
-            let mut id = row["term"].as_str().unwrap_or_default();
-            if confirmed && row["confirmed"] != true {
-                continue;
-            }
-            if id.starts_with("articulation.") || id.starts_with("technique.") {
-                id = ts
-                    .iter()
-                    .find(|t| t.id == id)
-                    .and_then(|t| t.parent.as_deref())
-                    .unwrap_or(id);
-            }
-            if sound_type(id) {
-                query.push_str(" auto:");
-                query.push_str(id);
-                found = true;
-            }
-        }
-        if !found {
-            return Err(
+        let ids = original_terms(&v, &ts, s.same_subtype);
+        if ids.is_empty() {
+            return Err(if s.same_subtype {
+                "No whole-file subtype for this original. Choose Same sound type or a specific tag."
+            } else {
                 "No whole-file sound type for the original. Check experimental tag coverage."
-                    .into(),
-            );
+            }
+            .into());
+        }
+        for id in ids {
+            query.push_str(" auto:");
+            query.push_str(&id);
         }
     }
     Filter::load(p, c, &query)
@@ -903,6 +1009,51 @@ pub(super) fn roll(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn subtype_roll_excludes_siblings_and_missing_coverage() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = dir.path();
+        let db = open(p)?;
+        let c: Catalog = serde_json::from_value(
+            json!({"libraries":[{"id":"L","name":"A","root":p,"files":["a","b","c"],"file_stamps":{"a":{"bytes":1,"modified_ns":1},"b":{"bytes":1,"modified_ns":1},"c":{"bytes":1,"modified_ns":1}}}],"grants":{}}),
+        )?;
+        let src = |path: &str| Source {
+            library: "L".into(),
+            path: path.into(),
+        };
+        for (path, id) in [
+            ("a", "articulation.closed_hat"),
+            ("b", "articulation.open_hat"),
+            ("c", "instrument.hat"),
+        ] {
+            let stamp = semantic::catalog_stamp(&c, &src(path)).unwrap();
+            db.execute(
+                "INSERT INTO intervals VALUES('L',?,?,-1,0,1200,'v1')",
+                params![path, stamp],
+            )?;
+            db.execute(
+                "INSERT INTO labels VALUES('L',?,-1,'auto',?,0.44)",
+                params![path, id],
+            )?;
+        }
+        let broad = semantic::Settings {
+            same_type: true,
+            ..Default::default()
+        };
+        let strict = semantic::Settings {
+            same_subtype: true,
+            ..Default::default()
+        };
+        assert!(roll(p, &c, &broad, Some(&src("a")))?.allows("L", "b", -1));
+        let closed = roll(p, &c, &strict, Some(&src("a")))?;
+        assert!(closed.allows("L", "a", -1));
+        assert!(!closed.allows("L", "b", -1));
+        assert!(!closed.allows("L", "c", -1));
+        assert!(roll(p, &c, &strict, Some(&src("c"))).is_err());
+        assert!(roll(p, &c, &strict, None).is_err());
+        Ok(())
+    }
+
     #[test]
     fn exact_interval_alias_provider_and_stamp() -> Result<()> {
         let dir = tempfile::tempdir()?;

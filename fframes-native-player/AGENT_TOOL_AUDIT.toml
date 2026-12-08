@@ -1210,8 +1210,8 @@ both = { tool = "get_semantic_library", args = {} }
 name = "set-semantic-roll"
 domain = "library"
 disposition = "Available"
-note = "Stage undoable semantic ranking, same_type and required_tags for an unlocked track."
-edit = { tool = "set_semantic_roll", args = { track_id = "track", settings = { enabled = true, strength = 50, description = "metallic percussion", required_tags = "auto:kick", same_type = false } } }
+note = "Stage undoable semantic ranking, same_type or same_subtype, and required_tags for an unlocked track."
+edit = { tool = "set_semantic_roll", args = { track_id = "track", settings = { enabled = true, strength = 50, description = "metallic percussion", required_tags = "", same_type = false, same_subtype = true } } }
 
 [[provider_only]]
 name = "configure_derived_tags"

@@ -16,6 +16,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     let mut roll_settings = settings.clone();
     roll_settings["properties"]["required_tags"] = s.clone();
     roll_settings["properties"]["same_type"] = b.clone();
+    roll_settings["properties"]["same_subtype"] = b.clone();
     let mut v = vec![
         tool(
             "get_semantic_library",
@@ -58,7 +59,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         v.extend([
         tool("configure_derived_tags","Configure whole-file or hit labels for an approved entire library, using existing vectors and measurements. Experimental predictions need explicit consent.",json!({"library_id":s,"files":b,"hits":b,"experimental":b,"acoustic":b}),json!(["library_id","files","hits","experimental","acoustic"])),
         tool("configure_semantic_library","Opt an approved whole library into file or hit indexing.",json!({"library_id":s,"files":b,"hits":b}),json!(["library_id","files","hits"])),
-        tool("set_semantic_roll","Set ranking, same_type and required_tags (auto:kick acoustic:bright trained:industrial) for Roll.",json!({"track_id":s,"settings":roll_settings}),json!(["track_id","settings"])),
+        tool("set_semantic_roll","Set ranking, same_type or same_subtype, and required_tags (auto:kick acoustic:bright trained:industrial) for Roll.",json!({"track_id":s,"settings":roll_settings}),json!(["track_id","settings"])),
         tool("audition_library_match","Only on explicit request, play or stop a completed match by search id and zero-based result. Aligned matches tempo by shifting candidate pitch. Omit id for stop.",json!({"id":s,"mode":{"enum":["reference","candidate","together","aligned","stop"]},"result":ix}),json!(["mode"])),
         tool("set_library_rhythm_timing","On explicit request correct local loop timing for a registered library ID/path. Supply BPM and first beat in seconds, or clear=true. Leaves audio and embedded tags unchanged.",json!({"source":s,"bpm":n,"origin":n,"clear":b}),json!(["source"])),
         tool("request_library_action","On explicit request, open a native library dialog. Register opens a folder picker. Locate and remove require library_id. Metadata requires library_id and source (csv opens a picker, or use a detected catalog). The user reviews metadata before attaching or confirms removal. Return awaiting_user as pending, never as completed. list_libraries reports the outcome; scan_requested means indexing is still separate. These are machine-wide actions.",json!({"action":{"enum":["register","locate","remove","metadata"]},"library_id":s,"source":{"enum":["csv","apple-content","logic-loops"]}}),json!(["action"])),

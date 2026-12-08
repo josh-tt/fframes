@@ -163,9 +163,12 @@ impl Preset {
 impl Query {
     pub(super) fn validate(&self) -> Result<()> {
         self.semantic.validate()?;
-        if self.semantic.same_type || !self.semantic.required_tags.is_empty() {
+        if self.semantic.same_type
+            || self.semantic.same_subtype
+            || !self.semantic.required_tags.is_empty()
+        {
             return Err(
-                "Use property_filter for required match tags. same_type is a Roll setting.".into(),
+                "Use property_filter for required match tags. same_type and same_subtype are Roll settings.".into(),
             );
         }
         if self.text_only()

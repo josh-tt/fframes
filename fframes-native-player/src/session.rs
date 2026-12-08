@@ -425,7 +425,7 @@ pub enum SessionCommand {
     GetTrackRollSource {
         track: String,
     },
-    /// Set semantic ranking, same_type and required_tags within the active Roll source.
+    /// Set semantic ranking, same_type or same_subtype, and required_tags within the active Roll source.
     SetSemanticRoll {
         track: String,
         settings: String,

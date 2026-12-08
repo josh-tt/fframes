@@ -211,9 +211,9 @@ impl RollInput {
             .pools
             .semantic_roll
             .get(&track)
-            .filter(|s| s.same_type || !s.required_tags.trim().is_empty());
+            .filter(|s| s.same_type || s.same_subtype || !s.required_tags.trim().is_empty());
         let explicit_tags = tag_settings
-            .filter(|s| !s.same_type)
+            .filter(|s| !s.same_type && !s.same_subtype)
             .map(|s| super::derived_tags::roll(&prefs, &catalog, s, None))
             .transpose()?;
         let mut tag_counts = Vec::new();

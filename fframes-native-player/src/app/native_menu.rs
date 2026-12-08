@@ -475,7 +475,7 @@ impl NativeMenu {
                         filters.append(&auto).unwrap();
                         &auto
                     }
-                    Choice::Same => &auto,
+                    Choice::Same | Choice::Subtype => &auto,
                     Choice::Named(id) => {
                         let group = crate::projects::derived_tags::menu_group(id);
                         groups.entry(group).or_insert_with(|| {

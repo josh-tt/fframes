@@ -29,6 +29,7 @@ pub struct Settings {
     pub description: String,
     pub required_tags: String,
     pub same_type: bool,
+    pub same_subtype: bool,
 }
 impl Settings {
     pub fn amount(&self) -> u8 {
@@ -39,6 +40,9 @@ impl Settings {
         }
     }
     pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.same_type && self.same_subtype {
+            return Err("Choose either Same sound type or Same subtype".into());
+        }
         if self.required_tags.len() > 4096
             || !self
                 .required_tags

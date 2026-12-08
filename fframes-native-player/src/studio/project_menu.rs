@@ -137,13 +137,20 @@ impl Studio {
                 {
                     use crate::projects::derived_tags::{Choice, menu_terms};
                     let current = Choice::current(&tag_settings);
-                    let options = [(Choice::Off, "Off"), (Choice::Same, "Same sound type")]
-                        .into_iter()
-                        .chain(
-                            menu_terms()
-                                .iter()
-                                .map(|t| (Choice::Named(t.id.as_str()), t.display.as_str())),
-                        );
+                    let [broad, specific] = crate::projects::derived_tags::track_types(&w, &t.id);
+                    let broad = format!("Same sound type · {broad}");
+                    let specific = format!("Same subtype · {specific}");
+                    let options = [
+                        (Choice::Off, "Off"),
+                        (Choice::Same, broad.as_str()),
+                        (Choice::Subtype, specific.as_str()),
+                    ]
+                    .into_iter()
+                    .chain(
+                        menu_terms()
+                            .iter()
+                            .map(|t| (Choice::Named(t.id.as_str()), t.display.as_str())),
+                    );
                     for (choice, name) in options {
                         let mark = if current == Some(choice) { "✓ " } else { "" };
                         items.push((
@@ -159,6 +166,26 @@ impl Studio {
                     format!(
                         "{}Tags (Auto) · Same sound type",
                         if tag_settings.same_type { "✓ " } else { "" }
+                    ),
+                    !t.state.locked,
+                ));
+                #[cfg(not(any(target_os = "macos", windows)))]
+                items.push((
+                    AutoTagChoice(
+                        i,
+                        if tag_settings.same_subtype {
+                            crate::projects::derived_tags::Choice::Off
+                        } else {
+                            crate::projects::derived_tags::Choice::Subtype
+                        },
+                    ),
+                    format!(
+                        "{}Tags (Auto) · Same subtype",
+                        if tag_settings.same_subtype {
+                            "✓ "
+                        } else {
+                            ""
+                        }
                     ),
                     !t.state.locked,
                 ));

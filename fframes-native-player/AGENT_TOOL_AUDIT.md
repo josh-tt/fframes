@@ -90,7 +90,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `preview-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `attach-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `request-library-action` | — | `request_library_action` | Available | Request a user-mediated machine-local action. Read the outcome in list-libraries. |
-| `set-semantic-roll` | — | `set_semantic_roll` | Available | Stage undoable semantic ranking, same_type and required_tags for an unlocked track. |
+| `set-semantic-roll` | — | `set_semantic_roll` | Available | Stage undoable semantic ranking, same_type or same_subtype, and required_tags for an unlocked track. |
 
 ## Analysis
 

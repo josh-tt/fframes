@@ -1201,7 +1201,7 @@ impl App<'_, '_> {
             ListLibraries => return Ok(w.list_libraries()),
             GetTrackRollSource { track } => {
                 return Ok(
-                    json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
+                    json!({"track_id":track,"auto_tag_types":crate::projects::derived_tags::track_types(&w,&track),"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
                 );
             }
             SetSemanticRoll { track, settings } => {
@@ -1210,7 +1210,7 @@ impl App<'_, '_> {
                 w.set_semantic_roll(&track, s)?;
                 self.needs_redraw = true;
                 return Ok(
-                    json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track)}),
+                    json!({"track_id":track,"auto_tag_types":crate::projects::derived_tags::track_types(&w,&track),"semantic":w.song()?.doc.pools.semantic_roll.get(&track)}),
                 );
             }
             SetTrackRollFilter {
@@ -1234,7 +1234,7 @@ impl App<'_, '_> {
                 self.needs_redraw = true;
                 self.config.studio.timeline_revision += 1;
                 return Ok(
-                    json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
+                    json!({"track_id":track,"auto_tag_types":crate::projects::derived_tags::track_types(&w,&track),"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
                 );
             }
             GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
@@ -2238,6 +2238,7 @@ impl App<'_, '_> {
                     if key == "same_type" {
                         let mut next = settings;
                         next.same_type = !next.same_type;
+                        next.same_subtype = false;
                         let _ = self.project_command(C::SetSemanticRoll {
                             track: id,
                             settings: serde_json::to_string(&next).unwrap(),
