@@ -832,6 +832,15 @@ impl StudioLayout {
                     format!("{}{label}", if q["preset"] == k { "✓ " } else { "" }),
                 );
             }
+            if matches!(q["preset"].as_str(),Some("similar"|"layer")) {
+                let sem=&q["semantic"];
+                line(MatchToggle("semantic"),format!("{}Semantic matching",if sem["enabled"]==true{"✓ "}else{""}));
+                if sem["enabled"]==true {
+                    line(MatchText("strength"),edit("strength",format!("Semantic strength · {}%",sem["strength"].as_u64().unwrap_or(50))));
+                    line(MatchText("description"),edit("description",format!("Description · {}",sem["description"].as_str().unwrap_or(""))));
+                    let c=&state["coverage"];if let Some(n)=c["indexed_files"].as_u64(){line(MatchLabel,format!("{n} of {} files indexed",c["eligible_files"]));}
+                }
+            }
             if q["preset"] == "layer" && q["criteria"].is_null() {
                 for (key, label, default) in [
                     ("brightness", "Brightness", "brighter"),

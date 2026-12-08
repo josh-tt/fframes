@@ -22,7 +22,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         tool(
             "find_library_matches",
             "Rank library candidates using native measurements. Layer accepts brightness and decay. Rhythm presets compare whole 4/4 loops by sixteenth accents or gaps. all_libraries explicitly searches all registered libraries. Supply a source (library ID/path) or a project region ID. Scope defaults to song pool for a source or its track pool for a region. Library mentions constrain the search. Each request queues a job. Poll returned IDs via get_library_matches in this turn.",
-            json!({"source":s,"region":s,"slice":ix,"source_hit":b,"hits":b,"track":s,"song_pool":b,"preset":{"enum":["similar","contrast","layer","similar_rhythm","interlocking_rhythm"]},"all_libraries":b,"brightness":{"enum":["any","brighter","darker"]},"decay":{"enum":["any","shorter","longer"]},"criteria":{"type":"array","items":rule},"k":{"type":"integer","minimum":1,"maximum":200},"radius":n,"slice_set":set,"use_metadata":b,"use_analysis":b,"use_names":b,"tag":s,"name":s}),
+            json!({"semantic":{"type":"object","properties":{"enabled":b,"strength":{"type":"integer","minimum":0,"maximum":100},"description":s},"additionalProperties":false},"source":s,"region":s,"slice":ix,"source_hit":b,"hits":b,"track":s,"song_pool":b,"preset":{"enum":["similar","contrast","layer","similar_rhythm","interlocking_rhythm"]},"all_libraries":b,"brightness":{"enum":["any","brighter","darker"]},"decay":{"enum":["any","shorter","longer"]},"criteria":{"type":"array","items":rule},"k":{"type":"integer","minimum":1,"maximum":200},"radius":n,"slice_set":set,"use_metadata":b,"use_analysis":b,"use_names":b,"tag":s,"name":s}),
             json!([]),
         ),
         tool(

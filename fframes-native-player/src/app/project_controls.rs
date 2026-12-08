@@ -2422,6 +2422,7 @@ impl App<'_, '_> {
                         q["brightness"] = json!(null);
                         q["decay"] = json!(null);
                         q["use_analysis"] = json!(true);
+                        if i==1 || i>=3 {q["semantic"]["enabled"]=json!(false);}
                         if i >= 3 {
                             q["hits"] = json!(false);
                             q["slice"] = json!(null);
@@ -2432,6 +2433,10 @@ impl App<'_, '_> {
                         Some(C::SetLibraryMatchSearch {
                             query: Some(q.to_string()),
                         })
+                    }
+                    MatchToggle("semantic") => {
+                        q["semantic"]["enabled"]=json!(q["semantic"]["enabled"]!=true);
+                        Some(C::SetLibraryMatchSearch{query:Some(q.to_string())})
                     }
                     MatchToggle(k @ ("brightness" | "decay")) => {
                         let (seq, other) = if k == "brightness" {

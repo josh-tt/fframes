@@ -2,6 +2,7 @@
 pub(super) mod index;
 pub(super) mod rhythm;
 mod search;
+mod semantic;
 pub(super) use rhythm::rank_roll;
 mod worker;
 use super::{Workspace, document::Result, library::Source};
@@ -69,6 +70,8 @@ impl Rule {
 #[serde(deny_unknown_fields)]
 pub struct Query {
     #[serde(default)]
+    pub semantic: super::semantic::Settings,
+    #[serde(default)]
     pub slice_set: super::inspection::detail::SliceSet,
     pub source: Option<String>,
     pub slice: Option<usize>,
@@ -100,6 +103,10 @@ pub struct Query {
     pub name: Option<String>,
 }
 impl Query {
+    pub(crate) fn text_only(&self)->bool {
+        self.region.is_none() && self.source.is_none() && self.slice.is_none() && !self.source_hit && self.semantic.amount()==100 && !self.semantic.description.trim().is_empty()
+    }
+
     pub fn rules(&self) -> Vec<Rule> {
         if let Some(r) = &self.criteria {
             return r.clone();
@@ -148,6 +155,10 @@ impl Preset {
 }
 impl Query {
     pub(super) fn validate(&self) -> Result<()> {
+        self.semantic.validate()?;
+        if self.semantic.amount()>0 && (!matches!(self.preset,Preset::Similar|Preset::Layer) || self.slice_set != Default::default()){
+            return Err("Semantic matching supports Similar and Layer with default onsets".into());
+        }
         if self.preset.rhythmic()
             && (self.slice.is_some()
                 || self.source_hit
@@ -191,7 +202,7 @@ impl Query {
         if rules.len() > 64 {
             return Err("Too many criteria".into());
         }
-        if !self.use_analysis && (!rules.is_empty() || self.radius.is_some()) {
+        if !self.use_analysis && (self.semantic.amount()==0 && !rules.is_empty() || self.radius.is_some() || rules.iter().any(|r|r.required)) {
             return Err("These acoustic criteria require Use audio analysis".into());
         }
         if self.tag.is_some() && !self.use_metadata || self.name.is_some() && !self.use_names {
@@ -297,11 +308,11 @@ impl Workspace {
             if q.source_hit {
                 return Err("Source hit requires a region reference".into());
             }
-            Source::parse(q.source.as_deref().ok_or("Specify a source or region")?)?
+            if q.text_only(){Source::default()}else{Source::parse(q.source.as_deref().ok_or("Specify a source or region")?)?}
         };
-        let lib = self.catalog.get(&source.library)?;
-        if !self.catalog.owns(lib, &source.path) || lib.files.binary_search(&source.path).is_err() {
-            return Err("Unknown library source".into());
+        if !q.text_only(){
+            let lib=self.catalog.get(&source.library)?;
+            if !self.catalog.owns(lib,&source.path)||lib.files.binary_search(&source.path).is_err(){return Err("Unknown library source".into());}
         }
         let explicit = if q.all_libraries {
             Some(roots(&self.catalog))

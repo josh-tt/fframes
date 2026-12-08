@@ -203,6 +203,7 @@ impl MediaDraft {
                     .ok_or("Region has no indexed library origin")?;
                 (s, q.source_hit.then_some(r.mix.offset as f64))
             }
+            (None,None) if q.text_only()=>(Source::default(),None),
             _ => return Err("Choose one library source or region".into()),
         };
         let all = matching::roots(&self.catalog);
@@ -217,7 +218,7 @@ impl MediaDraft {
         let (inc, exc) = (inc.to_vec(), exc.to_vec());
         let (cat, prefs) = {
             let w = self.bound_workspace()?;
-            w.catalog.indexed_path(&source)?;
+            if !q.text_only(){w.catalog.indexed_path(&source)?;}
             (w.catalog.clone(), w.prefs.clone())
         };
         self.bound_workspace()?

@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-#[derive(Debug)]
+#[derive(Debug,Clone)]
 pub(super) struct Input {
     pub q: Query,
     pub inc: Vec<Source>,
@@ -163,6 +163,10 @@ pub(super) fn run(
     if input.q.preset.rhythmic() {
         return super::rhythm::search(input, stop, progress);
     }
+    if input.q.semantic.amount()>0{return super::semantic::run(input,cache,stop,progress);}
+    acoustic(input,cache,stop,progress,false)
+}
+pub(super) fn acoustic(input:Input,cache:&mut Cache,stop:&AtomicBool,progress:&AtomicUsize,collect_all:bool)->Result<Value>{
     let Input {
         q,
         inc,
@@ -425,10 +429,10 @@ pub(super) fn run(
                             continue;
                         }
                         matched += 1;
-                        let pos = best.partition_point(|(s, l, p2, i, _)| {
+                        let pos = if collect_all {best.len()} else {best.partition_point(|(s, l, p2, i, _)| {
                             *s > score || *s == score && (l.as_str(), p2.as_str(), *i) < (id, p, ix)
-                        });
-                        if pos >= q.k {
+                        })};
+                        if !collect_all && pos >= q.k {
                             continue;
                         }
                         let interval = Interval {
@@ -441,7 +445,7 @@ pub(super) fn run(
                             end: row.get(3).map_err(err)?,
                         };
                         best.insert(pos,(score,id.into(),p.into(),ix,json!({"interval":interval,"source_stamp":row.get::<_,String>(5).map_err(err)?,"score":score,"distance":distance,"contributions":evaluate(&rules,&rv,&f,&inv,true).unwrap().2})));
-                        best.truncate(q.k);
+                        if !collect_all{best.truncate(q.k);}
                     } else if rules.iter().any(|rule| {
                         f[field(&rule.field).unwrap()]
                             .iter()

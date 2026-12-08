@@ -3219,6 +3219,8 @@ impl<'s, 'media> App<'s, 'media> {
             };
             let v = value.trim();
             match id {
+                "strength" => q["semantic"]["strength"]=serde_json::json!(v.parse::<u8>().map_err(|_|"Enter a percentage")?),
+                "description"=>q["semantic"]["description"]=serde_json::json!(v),
                 "timing" | "candidate_timing" => {
                     let src = q.as_object_mut().unwrap().remove("timing_source").unwrap();
                     let nums = v
