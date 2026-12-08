@@ -483,13 +483,18 @@ pub(in crate::projects) fn rank_roll<'a>(
     character: bool,
     rhythm: bool,
 ) -> Result<Vec<&'a Source>> {
+    Ok(roll_scores(prefs,c,o,p,v,character,rhythm)?.into_iter().map(|x|x.0).collect())
+}
+pub(in crate::projects) fn roll_scores<'a>(
+    prefs:&Path,c:&Catalog,o:Option<&Source>,p:&Path,v:Vec<&'a Source>,character:bool,rhythm:bool
+)->Result<Vec<(&'a Source,f64)>> {
     let v = if character {
         search::character_scores(prefs, c, o, p, v)?
     } else {
         v.into_iter().map(|s| (s, 0.)).collect()
     };
     if !rhythm {
-        return Ok(v.into_iter().map(|(s, _)| s).collect());
+        return Ok(v);
     }
     let db = open(prefs)?;
     let (a, _) = read(&db, c, o.ok_or("Rhythm requires a library loop")?, None)?
@@ -511,7 +516,7 @@ pub(in crate::projects) fn rank_roll<'a>(
         return Err("No indexed loops with reliable timing in this Roll source".into());
     }
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
-    Ok(ranked.into_iter().map(|v| v.0).collect())
+    Ok(ranked)
 }
 impl Workspace {
     pub(crate) fn rhythm_timing(&self, s: &Source) -> Value {

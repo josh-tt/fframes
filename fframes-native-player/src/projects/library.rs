@@ -95,6 +95,7 @@ impl TrackRollSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum RollFilter {
+    Semantic,
     Character,
     Rhythm,
     Filename,
@@ -104,8 +105,9 @@ pub enum RollFilter {
     Tags,
 }
 impl RollFilter {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Character,
+        Self::Semantic,
         Self::Rhythm,
         Self::Filename,
         Self::Family,
@@ -115,6 +117,7 @@ impl RollFilter {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Character => "Character",
+            Self::Semantic => "Semantic",
             Self::Rhythm => "Rhythm",
             Self::Filename => "Filename",
             Self::Family => "Family",
@@ -126,6 +129,8 @@ impl RollFilter {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pools {
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    pub semantic_roll: BTreeMap<String,super::semantic::Settings>,
     pub song: Assignment,
     pub tracks: BTreeMap<String, Assignment>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -146,6 +151,7 @@ pub struct Pools {
 }
 impl Pools {
     pub(crate) fn remove_track(&mut self, id: &str) {
+        self.semantic_roll.remove(id);
         self.tracks.remove(id);
         self.track_roll_sources.remove(id);
         self.character_roll_tracks.remove(id);
@@ -157,6 +163,7 @@ impl Pools {
     }
     pub(crate) fn roll_filters(&self, track: &str) -> Value {
         json!({
+            "semantic": self.semantic_roll.get(track).is_some_and(|s|s.enabled),
             "rhythm": self.rhythm_roll_tracks.contains(track),
             "character": self.character_roll_tracks.contains(track),
             "filename": self.filename_roll_tracks.contains(track),
@@ -167,6 +174,7 @@ impl Pools {
     }
     pub(super) fn set_filter(&mut self, track: &str, filter: RollFilter, enabled: bool) -> bool {
         let tracks = match filter {
+            RollFilter::Semantic=>{let s=self.semantic_roll.entry(track.into()).or_default();return std::mem::replace(&mut s.enabled,enabled)!=enabled;},
             RollFilter::Rhythm => &mut self.rhythm_roll_tracks,
             RollFilter::Character => &mut self.character_roll_tracks,
             RollFilter::Filename => &mut self.filename_roll_tracks,
@@ -736,6 +744,15 @@ impl Workspace {
             .get(track)
             .copied()
             .unwrap_or_default())
+    }
+    pub fn set_semantic_roll(&mut self,track:&str,settings:super::semantic::Settings)->Result<()>{
+        settings.validate()?;
+        self.track_exists(Some(track))?;
+        if self.song()?.doc.arrangement.tracks.iter().any(|t|t.id==track && t.state.locked){return Err("Track is locked".into());}
+        let mut next=self.revision()?;
+        if next.pools.semantic_roll.get(track)==Some(&settings){return Ok(());}
+        next.kind=super::RevisionKind::LibrarySettings;
+        next.pools.semantic_roll.insert(track.into(),settings);self.edit(next)
     }
     pub fn set_track_roll_filter(
         &mut self,

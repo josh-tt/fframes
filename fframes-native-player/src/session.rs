@@ -424,6 +424,7 @@ pub enum SessionCommand {
         track: String,
     },
     /// Toggle an independent similarity filter within the active Roll source.
+    SetSemanticRoll {track:String,settings:String},
     SetTrackRollFilter {
         track: String,
         filter: crate::projects::library::RollFilter,

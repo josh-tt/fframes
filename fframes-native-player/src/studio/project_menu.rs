@@ -126,6 +126,10 @@ impl Studio {
                         !t.state.locked,
                     ));
                 }
+                if let Some(s)=song.doc.pools.semantic_roll.get(&t.id).filter(|s|s.enabled){
+                    items.push((SemanticRollField(i,"strength"),format!("Semantic strength · {}%…",s.amount()),!t.state.locked));
+                    items.push((SemanticRollField(i,"description"),format!("Semantic description · {}…",s.description),!t.state.locked));
+                }
                 let own = song.doc.pools.tracks.get(&t.id);
                 let effective = own.unwrap_or(&song.doc.pools.song);
                 items.push((

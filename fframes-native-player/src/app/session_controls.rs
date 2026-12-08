@@ -202,6 +202,7 @@ impl App<'_, '_> {
             | RelocateLibrary { .. }
             | RequestLibraryAction { .. }
             | RegisterLibrary { .. }
+            | SetSemanticRoll { .. }
             | SetTrackRollFilter { .. }
             | SetTrackRollSource { .. }
             | SetLibraryPool { .. }

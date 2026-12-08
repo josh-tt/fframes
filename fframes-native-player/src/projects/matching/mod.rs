@@ -3,7 +3,7 @@ pub(super) mod index;
 pub(super) mod rhythm;
 mod search;
 mod semantic;
-pub(super) use rhythm::rank_roll;
+pub(super) use rhythm::{rank_roll,roll_scores};
 mod worker;
 use super::{Workspace, document::Result, library::Source};
 use serde::{Deserialize, Serialize};

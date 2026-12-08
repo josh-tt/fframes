@@ -321,8 +321,15 @@ impl RollInput {
             }
             let character = doc.pools.character_roll_tracks.contains(&track);
             let rhythm = doc.pools.rhythm_roll_tracks.contains(&track);
-            let ranked = character || rhythm;
-            if ranked {
+            let semantic=doc.pools.semantic_roll.get(&track).filter(|s|s.amount()>0);
+            let ranked = character || rhythm || semantic.is_some();
+            if let Some(s)=semantic {
+                s.validate()?;
+                let acoustic=(character||rhythm) && s.amount()<100;
+                let scored=if acoustic{super::matching::roll_scores(&prefs,&catalog,a.origin.as_ref(),&reference_path,choices,character,rhythm)?}else{choices.into_iter().map(|v|(v,0.)).collect()};
+                let required=doc.arrangement.tracks.iter().filter(|t|t.id==track).flat_map(|t|&t.regions).filter(|r|r.sample==*old && selected.iter().any(|(id,_)|id==&r.id)).map(|r|f64::from(r.mix.offset)+r.duration*f64::from(r.mix.rate)).fold(0.,f64::max);
+                choices=super::semantic::rank_replacements(&prefs,&catalog,&reference_path,a.origin.as_ref(),scored,s,acoustic,required).map_err(|e|e.to_string())?;
+            }else if ranked {
                 choices = super::matching::rank_roll(
                     &prefs,
                     &catalog,

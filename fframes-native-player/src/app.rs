@@ -3174,6 +3174,12 @@ impl<'s, 'media> App<'s, 'media> {
             })?;
             return Ok(());
         }
+        if matches!(kind,"roll-strength"|"roll-description"){
+            let result=self.project_command(crate::session::SessionCommand::GetTrackRollSource{track:id.into()})?;
+            let mut settings=result["semantic"].clone();
+            if kind=="roll-strength"{settings["strength"]=serde_json::json!(value.trim().parse::<u8>().map_err(|_|"Enter 0–100")?);}else{settings["description"]=serde_json::json!(value.trim());}
+            self.project_command(crate::session::SessionCommand::SetSemanticRoll{track:id.into(),settings:settings.to_string()})?;return Ok(());
+        }
         if kind=="semantic-query" {
             self.project_command(crate::session::SessionCommand::SetLibraryMatchSearch{query:Some(serde_json::json!({"scope":id,"semantic":{"enabled":true,"strength":100,"description":value},"use_analysis":false}).to_string())})?;
             return Ok(());

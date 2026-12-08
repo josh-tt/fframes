@@ -1183,8 +1183,14 @@ impl App<'_, '_> {
             ListLibraries => return Ok(w.list_libraries()),
             GetTrackRollSource { track } => {
                 return Ok(
-                    json!({"track_id":track, "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
+                    json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
                 );
+            }
+            SetSemanticRoll {track,settings}=>{
+                let s=serde_json::from_str(&settings).map_err(|e|format!("Invalid semantic Roll settings: {e}"))?;
+                w.set_semantic_roll(&track,s)?;
+                self.needs_redraw=true;
+                return Ok(json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track)}));
             }
             SetTrackRollFilter {
                 track,
@@ -1207,7 +1213,7 @@ impl App<'_, '_> {
                 self.needs_redraw = true;
                 self.config.studio.timeline_revision += 1;
                 return Ok(
-                    json!({"track_id":track, "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
+                    json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
                 );
             }
             GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
@@ -2141,6 +2147,13 @@ impl App<'_, '_> {
                         scope: vec![],
                         inherit: true,
                     })
+            }
+            SemanticRollField(i,key)=>{
+                if let Some(t)=self.config.studio.arrangement.tracks.get(i) {
+                    self.config.studio.metadata_input=Some((format!("roll-{key}"),t.id.clone(),String::new()));
+                    self.needs_redraw=true;
+                }
+                None
             }
             TrackRollFilter(i, filter, enabled) => self
                 .config

@@ -5,7 +5,7 @@ use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
 use std::{path::{Path,PathBuf},sync::{Arc,Mutex,Weak,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
 
-#[derive(Clone,Debug,Default,Serialize,Deserialize)]
+#[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
 #[serde(default,deny_unknown_fields)]
 pub struct Settings {
     pub enabled:bool,
@@ -154,4 +154,37 @@ pub fn blend(scores:&[(f64,f64)],amount:u8)->Vec<f64>{
     let b=ranks(scores.iter().map(|s|s.1));
     let t=f64::from(amount)*0.01;
     a.iter().zip(b).map(|(a,b)|a*(1.-t)+b*t).collect()
+}
+
+pub(super) fn rank_replacements<'a>(
+    prefs:&Path,catalog:&Catalog,path:&Path,origin:Option<&Source>,choices:Vec<(&'a Source,f64)>,
+    settings:&Settings,has_acoustic:bool,required_seconds:f64
+)->Result<Vec<&'a Source>>{
+    let db=Store::open(prefs)?;
+    let mut encoder=Encoder::open(prefs)?;
+    // A project-owned copy can differ from its current library original.
+    let cached=if let Some(src)=origin && let Some(st)=catalog_stamp(catalog,src)
+        && let Ok(library_path)=catalog.indexed_path(src)
+        && check_current(catalog,src,&library_path) && std::fs::read(&library_path)?==std::fs::read(path)? {
+        db.rows(&src.library,&src.path,&st,false)?.pop().map(|r|r.vector)
+    }else{None};
+    let audio=match cached {Some(v)=>v,None=>encoder.audio(&pcm(path)?,||Ok(()))?};
+    let query=if settings.description.trim().is_empty(){audio}else{fframes_embeddings::combined(&audio,&encoder.text(&settings.description)?)?};
+    let count=choices.len();let mut eligible=Vec::new();let mut scores=Vec::new();let mut indexed=0;
+    for (source,score) in choices {
+        let Some(st)=catalog_stamp(catalog,source)else{continue};
+        if let Ok(real)=catalog.indexed_path(source) && check_current(catalog,source,&real)
+            && let Some(row)=db.rows(&source.library,&source.path,&st,false)?.pop(){
+            indexed+=1;
+            if (row.end as f64+1.)/48000. >= required_seconds {
+                scores.push((score,f64::from(fframes_embeddings::cosine(&query,&row.vector))));
+                eligible.push(source);
+            }
+        }
+    }
+    if eligible.is_empty(){return Err(format!("No semantic alternatives cover the selected regions ({indexed}/{count} candidates indexed, {required_seconds:.3}s required)").into());}
+    let scores=blend(&scores,if has_acoustic{settings.amount()}else{100});
+    let mut ranked:Vec<_>=eligible.into_iter().zip(scores).collect();
+    ranked.sort_by(|a,b|b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+    Ok(ranked.into_iter().map(|r|r.0).collect())
 }
