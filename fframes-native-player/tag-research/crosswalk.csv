@@ -1,0 +1,422 @@
+catalog,field,source_term,proposed_ids
+NI,Category,Ambience,function.ambience
+NI,Category,Bass,instrument.bass
+NI,Category,Bass > Analog Bass,instrument.bass
+NI,Category,Bass > Digital Bass,instrument.bass
+NI,Category,Bass > Distorted Bass,instrument.bass
+NI,Category,Bass > Fingered Bass,instrument.bass
+NI,Category,Bass > Picked,instrument.bass
+NI,Category,Bass > Slapped,instrument.bass
+NI,Category,Bass > Slapped Bass,instrument.bass
+NI,Category,Bass > Sub Bass,instrument.sub_bass
+NI,Category,Bass > Synth,instrument.synth_bass
+NI,Category,Bowed Strings,instrument.strings
+NI,Category,Bowed Strings > Ensemble,instrument.strings
+NI,Category,Bowed Strings > Synth,instrument.synth
+NI,Category,Brass > Synth,instrument.synth
+NI,Category,Chord,part.chord
+NI,Category,Crackle,texture.crackle
+NI,Category,Distortion,effect.distortion
+NI,Category,Drums,instrument.drums
+NI,Category,Drums > China Cymbal,instrument.china
+NI,Category,Drums > Clap,instrument.clap
+NI,Category,Drums > Clap > Acoustic,instrument.clap source.acoustic
+NI,Category,Drums > Clap > Analog,instrument.clap source.analog
+NI,Category,Drums > Clap > Digital,instrument.clap source.digital
+NI,Category,Drums > Clap > Snap,instrument.snap
+NI,Category,Drums > Clap > Vinyl,instrument.clap source.vinyl
+NI,Category,Drums > Crash Cymbal,instrument.crash
+NI,Category,Drums > Cymbal,instrument.cymbal
+NI,Category,Drums > Cymbal > Acoustic,instrument.cymbal source.acoustic
+NI,Category,Drums > Cymbal > Analog,instrument.cymbal source.analog
+NI,Category,Drums > Cymbal > China,instrument.cymbal instrument.china
+NI,Category,Drums > Cymbal > Crash,instrument.cymbal instrument.crash
+NI,Category,Drums > Cymbal > Digital,instrument.cymbal source.digital
+NI,Category,Drums > Cymbal > Human,instrument.cymbal
+NI,Category,Drums > Cymbal > Ride,instrument.cymbal instrument.ride
+NI,Category,Drums > Cymbal > Ride Bell,instrument.cymbal instrument.ride_bell
+NI,Category,Drums > Cymbal > Splash,instrument.cymbal instrument.splash
+NI,Category,Drums > Cymbal > Vinyl,instrument.cymbal source.vinyl
+NI,Category,Drums > Drum Pattern,part.drum_loop
+NI,Category,Drums > Fill,part.fill
+NI,Category,Drums > Hi-Hat,instrument.hat
+NI,Category,Drums > Hi-Hat Closed,instrument.hat articulation.closed_hat
+NI,Category,Drums > Hi-Hat Open,instrument.hat articulation.open_hat
+NI,Category,Drums > Hi-Hat Pedal,instrument.hat articulation.pedal_hat
+NI,Category,Drums > Hihat Closed,instrument.hat articulation.closed_hat
+NI,Category,Drums > Hihat Closed > Acoustic,instrument.hat articulation.closed_hat source.acoustic
+NI,Category,Drums > Hihat Closed > Analog,instrument.hat articulation.closed_hat source.analog
+NI,Category,Drums > Hihat Closed > Digital,instrument.hat articulation.closed_hat source.digital
+NI,Category,Drums > Hihat Closed > Human,instrument.hat articulation.closed_hat
+NI,Category,Drums > Hihat Closed > Pedal,instrument.hat articulation.pedal_hat
+NI,Category,Drums > Hihat Closed > Vinyl,instrument.hat articulation.closed_hat source.vinyl
+NI,Category,Drums > Hihat Open,instrument.hat articulation.open_hat
+NI,Category,Drums > Hihat Open > Acoustic,instrument.hat articulation.open_hat source.acoustic
+NI,Category,Drums > Hihat Open > Analog,instrument.hat articulation.open_hat source.analog
+NI,Category,Drums > Hihat Open > Digital,instrument.hat articulation.open_hat source.digital
+NI,Category,Drums > Hihat Open > Human,instrument.hat articulation.open_hat
+NI,Category,Drums > Hihat Open > Vinyl,instrument.hat articulation.open_hat source.vinyl
+NI,Category,Drums > Kick,instrument.kick
+NI,Category,Drums > Kick > Acoustic,instrument.kick source.acoustic
+NI,Category,Drums > Kick > Analog,instrument.kick source.analog
+NI,Category,Drums > Kick > Digital,instrument.kick source.digital
+NI,Category,Drums > Kick > Distorted,instrument.kick effect.distortion
+NI,Category,Drums > Kick > Human,instrument.kick
+NI,Category,Drums > Kick > Sub,instrument.kick
+NI,Category,Drums > Kick > Vinyl,instrument.kick source.vinyl
+NI,Category,Drums > Layered > Acoustic,source.acoustic
+NI,Category,Drums > Layered > Analog,source.analog
+NI,Category,Drums > Layered > Digital,source.digital
+NI,Category,Drums > Layered > Vinyl,source.vinyl
+NI,Category,Drums > Percussion,instrument.percussion
+NI,Category,Drums > Percussion > Acoustic,instrument.percussion source.acoustic
+NI,Category,Drums > Percussion > Analog,instrument.percussion source.analog
+NI,Category,Drums > Percussion > Bell,instrument.percussion instrument.bell
+NI,Category,Drums > Percussion > Bongo,instrument.percussion instrument.bongo
+NI,Category,Drums > Percussion > Clave,instrument.percussion instrument.clave
+NI,Category,Drums > Percussion > Conga,instrument.percussion instrument.conga
+NI,Category,Drums > Percussion > Cowbell,instrument.percussion instrument.cowbell
+NI,Category,Drums > Percussion > Digital,instrument.percussion source.digital
+NI,Category,Drums > Percussion > Djembe,instrument.percussion instrument.djembe
+NI,Category,Drums > Percussion > Gong,instrument.percussion instrument.gong
+NI,Category,Drums > Percussion > Hand Drum,instrument.percussion
+NI,Category,Drums > Percussion > Mallet Drum,instrument.percussion
+NI,Category,Drums > Percussion > Metallic,instrument.percussion texture.metallic
+NI,Category,Drums > Percussion > Tabla,instrument.percussion instrument.tabla
+NI,Category,Drums > Percussion > Tambourine,instrument.percussion instrument.tambourine
+NI,Category,Drums > Percussion > Timbale,instrument.percussion
+NI,Category,Drums > Percussion > Timpani,instrument.percussion instrument.timpani
+NI,Category,Drums > Percussion > Triangle,instrument.percussion instrument.triangle
+NI,Category,Drums > Percussion > Various,instrument.percussion
+NI,Category,Drums > Percussion > Vinyl,instrument.percussion source.vinyl
+NI,Category,Drums > Percussion > Wood,instrument.percussion
+NI,Category,Drums > Ride Bell,instrument.ride_bell
+NI,Category,Drums > Ride Cymbal,instrument.ride
+NI,Category,Drums > Shaker,instrument.shaker
+NI,Category,Drums > Shaker > Acoustic,instrument.shaker source.acoustic
+NI,Category,Drums > Shaker > Analog,instrument.shaker source.analog
+NI,Category,Drums > Shaker > Digital,instrument.shaker source.digital
+NI,Category,Drums > Shaker > Human,instrument.shaker
+NI,Category,Drums > Shaker > Vinyl,instrument.shaker source.vinyl
+NI,Category,Drums > Sliced Drum Loop,format.loop part.drum_loop
+NI,Category,Drums > Snare,instrument.snare
+NI,Category,Drums > Snare > Acoustic,instrument.snare source.acoustic
+NI,Category,Drums > Snare > Analog,instrument.snare source.analog
+NI,Category,Drums > Snare > Brush,instrument.snare technique.brush
+NI,Category,Drums > Snare > Digital,instrument.snare source.digital
+NI,Category,Drums > Snare > Human,instrument.snare
+NI,Category,Drums > Snare > Rimshot,instrument.snare technique.rimshot
+NI,Category,Drums > Snare > Roll,instrument.snare technique.roll
+NI,Category,Drums > Snare > Side Stick,instrument.snare technique.sidestick
+NI,Category,Drums > Snare > Vinyl,instrument.snare source.vinyl
+NI,Category,Drums > Snare Brush,instrument.snare technique.brush
+NI,Category,Drums > Snare Rimshot,instrument.snare technique.rimshot
+NI,Category,Drums > Snare Roll,instrument.snare technique.roll
+NI,Category,Drums > Snare Side Stick,instrument.snare technique.sidestick
+NI,Category,Drums > Splash Cymbal,instrument.splash
+NI,Category,Drums > Tom,instrument.tom
+NI,Category,Drums > Tom > Acoustic,instrument.tom source.acoustic
+NI,Category,Drums > Tom > Analog,instrument.tom source.analog
+NI,Category,Drums > Tom > Digital,instrument.tom source.digital
+NI,Category,Drums > Tom > Vinyl,instrument.tom source.vinyl
+NI,Category,Flute,instrument.flute
+NI,Category,Flute > Pan Pipe,instrument.flute
+NI,Category,Flute > Synth,instrument.synth
+NI,Category,Flute > Synthetic Flute,instrument.flute
+NI,Category,Glitch,design.glitch
+NI,Category,Guitar,instrument.guitar
+NI,Category,Guitar > Acoustic,instrument.acoustic_guitar
+NI,Category,Guitar > Classical,instrument.guitar
+NI,Category,Guitar > Digital Guitar,instrument.guitar
+NI,Category,Guitar > Electric,instrument.electric_guitar
+NI,Category,Impact,function.impact
+NI,Category,Loops,format.loop
+NI,Category,Loops > Ambience,format.loop function.ambience
+NI,Category,Loops > Bass,format.loop instrument.bass
+NI,Category,Loops > Brass,format.loop instrument.brass
+NI,Category,Loops > Chord,format.loop part.chord
+NI,Category,Loops > Clap,format.loop instrument.clap
+NI,Category,Loops > Combo,format.loop
+NI,Category,Loops > Cymbal,format.loop instrument.cymbal
+NI,Category,Loops > Drum,format.loop instrument.drums
+NI,Category,Loops > Drums,format.loop instrument.drums
+NI,Category,Loops > Full,format.loop
+NI,Category,Loops > Guitar,format.loop instrument.guitar
+NI,Category,Loops > HiHats,format.loop instrument.hat
+NI,Category,Loops > Hihat Closed,format.loop instrument.hat articulation.closed_hat
+NI,Category,Loops > Hihat Open,format.loop instrument.hat articulation.open_hat
+NI,Category,Loops > Hit & Stab,format.loop
+NI,Category,Loops > Impact,format.loop function.impact
+NI,Category,Loops > Keys,format.loop
+NI,Category,Loops > Kick,format.loop instrument.kick
+NI,Category,Loops > Lick,format.loop
+NI,Category,Loops > Pad,format.loop instrument.pad
+NI,Category,Loops > Percussion,format.loop instrument.percussion
+NI,Category,Loops > Percussion > Bongo,format.loop instrument.percussion
+NI,Category,Loops > Percussion > Clave,format.loop instrument.percussion
+NI,Category,Loops > Percussion > Conga,format.loop instrument.percussion
+NI,Category,Loops > Percussion > Cowbell,format.loop instrument.percussion
+NI,Category,Loops > Piano/Keys,format.loop
+NI,Category,Loops > SFX,format.loop
+NI,Category,Loops > Shaker,format.loop instrument.shaker
+NI,Category,Loops > Snare,format.loop instrument.snare
+NI,Category,Loops > Strings,format.loop instrument.strings
+NI,Category,Loops > Synth,format.loop instrument.synth
+NI,Category,Loops > Tom,format.loop instrument.tom
+NI,Category,Loops > Vocal,format.loop instrument.voice
+NI,Category,Loops > Zap,format.loop
+NI,Category,Mallet Instruments > Bell,instrument.bell
+NI,Category,Mallet Instruments > Gong,instrument.gong
+NI,Category,One Shots > Ambience,format.one_shot function.ambience
+NI,Category,One Shots > Blip & Blop,format.one_shot
+NI,Category,One Shots > Buzz,format.one_shot
+NI,Category,One Shots > Chord,format.one_shot part.chord
+NI,Category,One Shots > Chord > Brass,format.one_shot part.chord instrument.brass
+NI,Category,One Shots > Chord > Guitar,format.one_shot part.chord instrument.guitar
+NI,Category,One Shots > Chord > Keys,format.one_shot part.chord
+NI,Category,One Shots > Chord > Organ,format.one_shot part.chord instrument.organ
+NI,Category,One Shots > Chord > Strings,format.one_shot part.chord instrument.strings
+NI,Category,One Shots > Chord > Synthetic,format.one_shot part.chord source.synthetic
+NI,Category,One Shots > Chord > Various,format.one_shot part.chord
+NI,Category,One Shots > Click,format.one_shot
+NI,Category,One Shots > Crackle,format.one_shot texture.crackle
+NI,Category,One Shots > Distortion,format.one_shot effect.distortion
+NI,Category,One Shots > Drill,format.one_shot
+NI,Category,One Shots > Glitch,format.one_shot design.glitch
+NI,Category,One Shots > Hit & Stab,format.one_shot
+NI,Category,One Shots > Impact,format.one_shot function.impact
+NI,Category,One Shots > Lick,format.one_shot
+NI,Category,One Shots > Lick > Bass,format.one_shot
+NI,Category,One Shots > Lick > Brass,format.one_shot
+NI,Category,One Shots > Lick > Guitar,format.one_shot
+NI,Category,One Shots > Lick > Keys,format.one_shot
+NI,Category,One Shots > Lick > Organ,format.one_shot
+NI,Category,One Shots > Lick > Strings,format.one_shot
+NI,Category,One Shots > Lick > Synthetic,format.one_shot
+NI,Category,One Shots > Lick > Woodwind,format.one_shot
+NI,Category,One Shots > Metal,format.one_shot material.metal
+NI,Category,One Shots > Noise,format.one_shot texture.noise
+NI,Category,One Shots > SFX,format.one_shot
+NI,Category,One Shots > SFX > Analog,format.one_shot
+NI,Category,One Shots > SFX > Digital,format.one_shot
+NI,Category,One Shots > SFX > Foley,format.one_shot source.foley
+NI,Category,One Shots > Scratch,format.one_shot
+NI,Category,One Shots > Single Note > Acoustic,format.one_shot
+NI,Category,One Shots > Single Note > Synthetic,format.one_shot
+NI,Category,One Shots > Strike,format.one_shot
+NI,Category,One Shots > Sweep & Swell,format.one_shot
+NI,Category,One Shots > Vocal,format.one_shot instrument.voice
+NI,Category,One Shots > Vocal > Computer,format.one_shot instrument.voice
+NI,Category,One Shots > Vocal > Creature,format.one_shot instrument.voice
+NI,Category,One Shots > Vocal > Female,format.one_shot instrument.voice
+NI,Category,One Shots > Vocal > Male,format.one_shot instrument.voice
+NI,Category,One Shots > Vocal > Phoneme,format.one_shot instrument.voice
+NI,Category,One Shots > Vocal > Vocoder,format.one_shot instrument.voice effect.vocoder
+NI,Category,One Shots > Zap,format.one_shot
+NI,Category,Organ > Electric,instrument.organ
+NI,Category,Percussion,instrument.percussion
+NI,Category,Percussion > Bell,instrument.bell
+NI,Category,Percussion > Block,instrument.percussion
+NI,Category,Percussion > Bongo,instrument.bongo
+NI,Category,Percussion > Cabasa,instrument.percussion
+NI,Category,Percussion > Chime,instrument.percussion
+NI,Category,Percussion > Clap,instrument.clap
+NI,Category,Percussion > Clave,instrument.clave
+NI,Category,Percussion > Click,instrument.percussion
+NI,Category,Percussion > Conga,instrument.conga
+NI,Category,Percussion > Cowbell,instrument.cowbell
+NI,Category,Percussion > Darabuka,instrument.percussion
+NI,Category,Percussion > Djembe,instrument.djembe
+NI,Category,Percussion > Gong,instrument.gong
+NI,Category,Percussion > Guiro,instrument.guiro
+NI,Category,Percussion > Hand Drum,instrument.percussion
+NI,Category,Percussion > Loop,format.loop
+NI,Category,Percussion > Mallet Drum,instrument.percussion
+NI,Category,Percussion > Other,instrument.percussion
+NI,Category,Percussion > Shaker,instrument.shaker
+NI,Category,Percussion > Small Metal,instrument.percussion
+NI,Category,Percussion > Snap,instrument.snap
+NI,Category,Percussion > Tabla,instrument.tabla
+NI,Category,Percussion > Taiko,instrument.percussion
+NI,Category,Percussion > Tambourine,instrument.tambourine
+NI,Category,Percussion > Timbale,instrument.percussion
+NI,Category,Percussion > Timpani,instrument.timpani
+NI,Category,Percussion > Triangle,instrument.triangle
+NI,Category,Percussion > Wood,instrument.percussion
+NI,Category,Piano / Keys > Electric Piano,instrument.electric_piano
+NI,Category,Piano / Keys > Grand Piano,instrument.piano
+NI,Category,Piano / Keys > Upright Piano,instrument.piano
+NI,Category,Sound Effects > Distortion,effect.distortion
+NI,Category,Sound Effects > Field Recording,source.field
+NI,Category,Sound Effects > Foley,source.foley
+NI,Category,Sound Effects > Machines,source.machines
+NI,Category,Sound Effects > Metal,material.metal
+NI,Category,Sound Effects > Nature,source.nature
+NI,Category,Sound Effects > Noise,texture.noise
+NI,Category,Sound Effects > Synth,source.synthetic
+NI,Category,Sound Effects > Vinyl,source.vinyl
+NI,Category,Synth,instrument.synth
+NI,Category,Synth Lead,instrument.lead
+NI,Category,Synth Lead > Classic Mono,instrument.lead
+NI,Category,Synth Lead > Classic Mono Lead,instrument.lead
+NI,Category,Synth Lead > Classic Poly,instrument.lead
+NI,Category,Synth Lead > Dirty Lead,instrument.lead
+NI,Category,Synth Lead > Other,instrument.lead
+NI,Category,Synth Lead > Other Lead,instrument.lead
+NI,Category,Synth Lead > Soft,instrument.lead
+NI,Category,Synth Lead > Soft Lead,instrument.lead
+NI,Category,Synth Pad,instrument.pad
+NI,Category,Synth Pad > Airy Pad,instrument.pad texture.airy
+NI,Category,Synth Pad > Basic,instrument.pad
+NI,Category,Synth Pad > Basic Pad,instrument.pad
+NI,Category,Synth Pad > Bright Pad,instrument.pad
+NI,Category,Synth Pad > Deep Pad,instrument.pad
+NI,Category,Synth Pad > Evolving Pad,instrument.pad texture.evolving
+NI,Category,Synth Pad > Layered Pad,instrument.pad
+NI,Category,Synth Pad > Other,instrument.pad
+NI,Category,Synth Pad > Other Pad,instrument.pad
+NI,Category,Vocal,instrument.voice
+NI,Category,Vocal > Female Choir,instrument.voice instrument.choir
+NI,Category,Vocal > Female Solo,instrument.voice
+NI,Category,Vocal > Male Choir,instrument.voice instrument.choir
+NI,Category,Vocal > Male Solo,instrument.voice
+NI,Category,Vocal > Mixed Choir,instrument.voice instrument.choir
+NI,Category,Vocal > Phoneme,instrument.voice
+NI,Category,Vocal > Solo Voice,instrument.voice
+NI,Mode,Acoustic,source.acoustic
+NI,Mode,Airy,texture.airy
+NI,Mode,Analog,source.analog
+NI,Mode,Chord,part.chord
+NI,Mode,Cowbell,instrument.cowbell
+NI,Mode,Crash,instrument.crash
+NI,Mode,Digital,source.digital
+NI,Mode,Dirty,texture.dirty
+NI,Mode,Distorted,effect.distortion
+NI,Mode,Drums,instrument.drums
+NI,Mode,Electric,source.electric
+NI,Mode,Guitar,instrument.guitar
+NI,Mode,Metallic,texture.metallic
+NI,Mode,Processed,effect.processed
+NI,Mode,Rimshot,technique.rimshot
+NI,Mode,Riser,motion.rise
+NI,Mode,Sample Based,source.sample_based
+NI,Mode,Sample-based,source.sample_based
+NI,Mode,Synth,instrument.synth
+NI,Mode,Synthetic,source.synthetic
+NI,Mode,Vinyl,source.vinyl
+NI,Mode,Vocal,instrument.voice
+NI,Mode,Vocoded,effect.vocoder
+Logic,Content Type,Audio Loop,format.loop
+Logic,Content Type,One Shot,format.one_shot
+Logic,Development Over Time,Evolving,texture.evolving
+Logic,Development Over Time,Fast / Slow Attack,axis.attack
+Logic,Development Over Time,Short / Long Release,axis.release
+Logic,Effects,Delay,effect.delay
+Logic,Effects,Distortion,effect.distortion
+Logic,Effects,Reverb,effect.reverb
+Logic,Effects,Vocoder,effect.vocoder
+Logic,General Characteristics,Acoustic,source.acoustic
+Logic,General Characteristics,Electric,source.electric
+Logic,General Characteristics,Electronic,source.electronic
+Logic,Genres,Drill,genre.drill
+Logic,Genres,Glitch,genre.glitch
+Logic,Genres,House,genre.house
+Logic,Genres,Metal,genre.metal
+Logic,Genres,Techno,genre.techno
+Logic,Instrument Specifics,Lead,instrument.lead
+Logic,Instrument Specifics,Pad,instrument.pad
+Logic,Loop category,Bass,instrument.bass
+Logic,Loop category,Brass,instrument.brass
+Logic,Loop category,Drums,instrument.drums
+Logic,Loop category,Guitars,instrument.guitar
+Logic,Loop category,Percussion,instrument.percussion
+Logic,Loop category,Strings,instrument.strings
+Logic,Loop category,Vocals,instrument.voice
+Logic,Loop descriptor,Acoustic,source.acoustic
+Logic,Loop descriptor,Distorted,effect.distortion
+Logic,Loop descriptor,Electric,source.electric
+Logic,Loop descriptor,Fill,part.fill
+Logic,Loop descriptor,Processed,effect.processed
+Logic,Loop genre,Bass House,genre.bass_house
+Logic,Loop genre,House,genre.house
+Logic,Loop genre,Techno,genre.techno
+Logic,Loop subcategory,Acoustic Guitar,instrument.acoustic_guitar
+Logic,Loop subcategory,Ambience,function.ambience
+Logic,Loop subcategory,Animals,source.animals
+Logic,Loop subcategory,Bell,instrument.bell
+Logic,Loop subcategory,Bongo,instrument.bongo
+Logic,Loop subcategory,Choir,instrument.choir
+Logic,Loop subcategory,Clave,instrument.clave
+Logic,Loop subcategory,Conga,instrument.conga
+Logic,Loop subcategory,Cowbell,instrument.cowbell
+Logic,Loop subcategory,Cymbal,instrument.cymbal
+Logic,Loop subcategory,Electric Bass,instrument.electric_bass
+Logic,Loop subcategory,Electric Guitar,instrument.electric_guitar
+Logic,Loop subcategory,Electric Piano,instrument.electric_piano
+Logic,Loop subcategory,Flute,instrument.flute
+Logic,Loop subcategory,Foley,source.foley
+Logic,Loop subcategory,Hi-Hat,instrument.hat
+Logic,Loop subcategory,Hi-hat,instrument.hat
+Logic,Loop subcategory,Kick,instrument.kick
+Logic,Loop subcategory,Mech/Tech,source.machines
+Logic,Loop subcategory,Organ,instrument.organ
+Logic,Loop subcategory,People,source.people
+Logic,Loop subcategory,Piano,instrument.piano
+Logic,Loop subcategory,Shaker,instrument.shaker
+Logic,Loop subcategory,Snare,instrument.snare
+Logic,Loop subcategory,Synthesizer,instrument.synth
+Logic,Loop subcategory,Synthetic Bass,instrument.synth_bass
+Logic,Loop subcategory,Tambourine,instrument.tambourine
+Logic,Loop subcategory,Timpani,instrument.timpani
+Logic,Loop subcategory,Tom,instrument.tom
+Logic,Loop subcategory,Transportation,source.vehicles
+Logic,Loop subcategory,Violin,instrument.violin
+Logic,Number Of Players,Chord,part.chord
+Logic,Part,Fill,part.fill
+Logic,Part,Transition,function.transition
+Logic,Playing Techniques,Brushes,technique.brush
+Logic,Playing Techniques,Rimshot,technique.rimshot
+Logic,Playing Techniques,Sidestick,technique.sidestick
+Logic,Sound Descriptors,Bright / Dark,axis.brightness
+Logic,Sound Descriptors,Cold / Warm,axis.warmth
+Logic,Sound Descriptors,Low / High,axis.pitch
+Logic,Sound Descriptors,Narrow / Wide,axis.width
+Logic,Sound Descriptors,Simple / Complex,axis.complexity
+Logic,Sound Descriptors,Smooth / Rough,axis.roughness
+Logic,Sound Descriptors,Tonal / Non-Tonal,axis.tonality
+Logic,Source,Bass,instrument.bass
+Logic,Source,Bells,instrument.bell
+Logic,Source,Bongo,instrument.bongo
+Logic,Source,Brass,instrument.brass
+Logic,Source,Choir,instrument.choir
+Logic,Source,Claps,instrument.clap
+Logic,Source,Clave,instrument.clave
+Logic,Source,Conga,instrument.conga
+Logic,Source,Cowbell,instrument.cowbell
+Logic,Source,Crash,instrument.crash
+Logic,Source,Cymbal,instrument.cymbal
+Logic,Source,Drums,instrument.drums
+Logic,Source,Flute,instrument.flute
+Logic,Source,Foley,source.foley
+Logic,Source,Guitar,instrument.guitar
+Logic,Source,Hi-Hat,instrument.hat
+Logic,Source,Impacts,function.impact
+Logic,Source,Kick,instrument.kick
+Logic,Source,Mechanical,source.machines
+Logic,Source,Noise,texture.noise
+Logic,Source,Organ,instrument.organ
+Logic,Source,People,source.people
+Logic,Source,Percussion,instrument.percussion
+Logic,Source,Piano,instrument.piano
+Logic,Source,Ride,instrument.ride
+Logic,Source,Riser,motion.rise
+Logic,Source,Shaker,instrument.shaker
+Logic,Source,Snap,instrument.snap
+Logic,Source,Snare,instrument.snare
+Logic,Source,Strings,instrument.strings
+Logic,Source,Synth,instrument.synth
+Logic,Source,Tambourine,instrument.tambourine
+Logic,Source,Tom,instrument.tom
+Logic,Source,Triangle,instrument.triangle
+Logic,Source,Violin,instrument.violin
+Logic,Source,Voice,instrument.voice

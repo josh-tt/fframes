@@ -16,6 +16,8 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 
 ## Plans and deferred work
 
+- [Derived tags and CLAP auto-tagging](DERIVED_TAGS_PLAN.md) covers vocabulary research, validation, search, matching, Roll and future Corpus integration.
+
 - [Release licensing checklist](licensing-check-todo.md) tracks Pedalboard, FFmpeg and x264 before distributing the player.
 
 - The [Agent access rollout](AGENT_ACCESS_PLAN.md) tracks the four batches for extending Plan and Edit.

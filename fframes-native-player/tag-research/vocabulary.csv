@@ -1,0 +1,121 @@
+id,display,search_aliases,route,first_prompt
+instrument.drums,Drums,Drum kit,group,
+instrument.kick,Kick,Bass drum; BD,pilot,an isolated kick drum hit
+instrument.snare,Snare,Snare drum; SD,pilot,a snare drum hit with rattling snares
+instrument.hat,Hi-Hat,Hihat; Hi Hat; HH; HiHats,pilot,a hi-hat cymbal being played
+articulation.closed_hat,Closed Hi-Hat,Hihat Closed; Hi-Hat Closed,pilot,a short closed hi-hat tick
+articulation.open_hat,Open Hi-Hat,Hihat Open; Hi-Hat Open,pilot,an open hi-hat cymbal ringing out
+articulation.pedal_hat,Pedal Hi-Hat,Hi-Hat Pedal,review,
+instrument.clap,Clap,Claps; Handclap,pilot,a sharp hand clap
+instrument.snap,Snap,Finger snap,pilot,a person snapping their fingers
+instrument.tom,Tom,Tom-tom,pilot,a tom drum being struck
+instrument.cymbal,Cymbal,Cymbals,group,
+instrument.ride,Ride,Ride Cymbal,pilot,a ride cymbal played with a drumstick
+instrument.crash,Crash,Crash Cymbal,pilot,a crash cymbal splash ringing out
+instrument.ride_bell,Ride Bell,,review,
+instrument.splash,Splash Cymbal,Splash,review,
+instrument.china,China Cymbal,China,review,
+technique.rimshot,Rimshot,Snare Rimshot,pilot,a sharp snare drum rimshot
+technique.sidestick,Sidestick,Side Stick; Snare Side Stick,pilot,a dry cross-stick click on a snare rim
+technique.brush,Brushes,Brush; Snare Brush,review,
+technique.roll,Drum Roll,Snare Roll,review,
+instrument.percussion,Percussion,,group,
+instrument.shaker,Shaker,,pilot,a handheld percussion shaker rattling
+instrument.tambourine,Tambourine,,pilot,a tambourine with jingling metal discs
+instrument.cowbell,Cowbell,,pilot,a cowbell percussion hit
+instrument.conga,Conga,,pilot,a conga hand drum hit
+instrument.bongo,Bongo,Bongos,review,
+instrument.clave,Clave,Claves,review,
+instrument.bell,Bell,Bells,pilot,a bell ringing with a clear pitched decay
+instrument.gong,Gong,,review,
+instrument.djembe,Djembe,,review,
+instrument.tabla,Tabla,,review,
+instrument.timpani,Timpani,,review,
+instrument.guiro,Guiro,,review,
+instrument.triangle,Triangle,,review,
+instrument.bass,Bass,,group,
+instrument.synth_bass,Synth Bass,Synthetic Bass,pilot,a low synthesizer bass sound
+instrument.electric_bass,Electric Bass,Bass Guitar,pilot,a plucked electric bass guitar
+instrument.sub_bass,Sub Bass,Sub,review,
+instrument.guitar,Guitar,Guitars,group,
+instrument.acoustic_guitar,Acoustic Guitar,,pilot,an acoustic guitar being played
+instrument.electric_guitar,Electric Guitar,,pilot,an amplified electric guitar
+instrument.piano,Piano,,pilot,an acoustic piano being played
+instrument.electric_piano,Electric Piano,,pilot,an electric piano with a soft tine-like attack
+instrument.organ,Organ,,pilot,a sustained musical organ chord
+instrument.strings,Strings,,group,
+instrument.violin,Violin,,pilot,a bowed violin playing a note
+instrument.brass,Brass,,group,
+instrument.flute,Flute,,pilot,a flute playing a breathy pitched note
+instrument.synth,Synth,Synthesizer,group,
+instrument.pad,Synth Pad,Pad,pilot,a sustained atmospheric synthesizer pad
+instrument.lead,Synth Lead,Lead,pilot,a synthesizer playing a lead melody
+instrument.voice,Voice,Vocal; Vocals,pilot,the sound of a human voice
+instrument.choir,Choir,,pilot,a choir of voices singing together
+format.loop,Loop,Loops; Audio Loop,authored,
+format.one_shot,One Shot,One Shots; One-shot,authored,
+part.drum_loop,Drum Loop,Drum Pattern,pilot,a repeating drum beat with kick and snare
+part.fill,Fill,Drum Fill,review,
+part.chord,Chord,,review,
+part.stab,Stab,Stabs & Hits; Hit & Stab,review,
+source.acoustic,Acoustic,,review,
+source.electric,Electric,,review,
+source.electronic,Electronic,,review,
+source.synthetic,Synthetic,,review,
+source.analog,Analog,,authored,
+source.digital,Digital,,authored,
+source.vinyl,Vinyl,,authored,
+source.sample_based,Sample-based,Sample Based,authored,
+source.field,Field Recording,,authored,
+source.foley,Foley,,review,
+source.machines,Mechanical,Machines,pilot,mechanical machinery running and clanking
+source.nature,Nature,,pilot,outdoor natural sounds of birds and wind
+source.vehicles,Vehicles,Transportation,pilot,a motor vehicle engine moving past
+source.people,People,,review,
+source.animals,Animals,,review,
+texture.noise,Noise,,pilot,a sustained noisy hiss
+texture.crackle,Crackle,,pilot,a series of irregular crackling pops
+texture.metallic,Metallic,,pilot,a bright metallic ringing sound
+texture.airy,Airy,,review,
+texture.dirty,Dirty,,review,
+texture.evolving,Evolving,,review,
+effect.distortion,Distortion,Distorted,pilot,a heavily distorted and overdriven sound
+effect.reverb,Reverb,Reverberant,pilot,a sound with a long reverberant room tail
+effect.delay,Delay,Echo,pilot,a sound followed by distinct repeating echoes
+effect.vocoder,Vocoder,Vocoded,review,
+effect.processed,Processed,,review,
+material.metal,Metal,,review,
+material.glass,Glass,,review,
+material.rubber,Rubber,,review,
+material.organic,Organic,,review,
+action.scrape,Scrape,,pilot,an object scraping along a rough surface
+action.crush,Crush,,review,
+action.shatter,Shatter,,pilot,the sound of glass shattering into pieces
+action.tear,Tear,,review,
+motion.whoosh,Whoosh,,pilot,a fast airy whooshing sound
+motion.pass_by,Pass-by,Pass By,review,
+motion.rise,Rise,Riser,pilot,an electronic sound rising in pitch and intensity
+motion.fall,Fall,Downlifter,review,
+design.glitch,Glitch,,pilot,a digital glitch with chopped stuttering audio
+design.granular,Granular,,review,
+design.morph,Morph,,review,
+design.mutation,Mutation,,review,
+function.impact,Impact,Impacts,pilot,a dramatic cinematic impact sound
+function.transition,Transition,,review,
+function.ui,UI,User Interface,review,
+function.ambience,Ambience,Ambiance,pilot,a continuous environmental background ambience
+genre.metal,Metal,,authored,
+genre.drill,Drill,,authored,
+genre.glitch,Glitch,,authored,
+genre.house,House,,authored,
+genre.techno,Techno,,authored,
+genre.bass_house,Bass House,,authored,
+axis.brightness,Bright / Dark,,measure,
+axis.pitch,Low / High,,measure,
+axis.tonality,Tonal / Non-Tonal,,measure,
+axis.attack,Fast / Slow Attack,,measure,
+axis.release,Short / Long Release,,measure,
+axis.width,Narrow / Wide,,measure,
+axis.warmth,Cold / Warm,,review,
+axis.complexity,Simple / Complex,,review,
+axis.roughness,Smooth / Rough,,review,

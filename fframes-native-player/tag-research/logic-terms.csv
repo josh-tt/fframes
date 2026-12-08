@@ -1,0 +1,409 @@
+field,term,records
+Aesthetic,60s,78
+Aesthetic,70s,61
+Aesthetic,80s,49
+Aesthetic,90s,3
+Aesthetic,Ballad,33
+Aesthetic,Chill,347
+Aesthetic,Experimental,40
+Aesthetic,LoFi,75
+Aesthetic,Pop,678
+Aesthetic,Singer / Songwriter,33
+Aesthetic,Vintage,250
+Content Type,Apple Loop,4197
+Content Type,Audio Loop,2965
+Content Type,Generative Instrument Loop,1025
+Content Type,MIDI Loop,141
+Content Type,One Shot,75
+Content Type,Pattern Loop,21
+Content Type,Sample,222
+Development Over Time,Arpeggiated,121
+Development Over Time,Decaying,158
+Development Over Time,Evolving,97
+Development Over Time,Fast / Slow Attack,218
+Development Over Time,Percussive,269
+Development Over Time,Reverse,83
+Development Over Time,Rhythmic,3599
+Development Over Time,Short / Long Release,277
+Development Over Time,Sustaining,147
+Effects,Amp,82
+Effects,Bitcrush,72
+Effects,Chorus,99
+Effects,Clean,759
+Effects,Compression,56
+Effects,Delay,520
+Effects,Detune,27
+Effects,Distortion,447
+Effects,Filter FX,89
+Effects,Flanger,10
+Effects,Gate FX,208
+Effects,Granular FX,7
+Effects,Harmonizer,16
+Effects,Modulation FX,202
+Effects,Noise FX,187
+Effects,Phaser,43
+Effects,Pitch Correction,32
+Effects,Pitch FX,242
+Effects,Pitched,115
+Effects,Reverb,1406
+Effects,Reverb Size,639
+Effects,Ring Modulation,13
+Effects,Stutter FX,19
+Effects,Time Stretch,2
+Effects,Tremolo FX,90
+Effects,Vibrato FX,13
+Effects,Vocoder,22
+Effects,Wah,7
+General Characteristics,Acoustic,1111
+General Characteristics,Electric,947
+General Characteristics,Electronic,2280
+General Characteristics,Featured,2
+General Characteristics,Mono,25
+General Characteristics,Pitch Mode Enabled,276
+General Characteristics,Stereo,965
+General Characteristics,Track Stack,131
+Genres,Acid House,31
+Genres,African,389
+Genres,Afrobeats,382
+Genres,Ambient,23
+Genres,Asian,13
+Genres,Bass Music,250
+Genres,Blues,8
+Genres,Boom Bap,524
+Genres,Caribbean,3
+Genres,Chillwave,15
+Genres,Chiptune,2
+Genres,Cinematic,26
+Genres,Classic House,27
+Genres,Classic R&B,58
+Genres,Classical,99
+Genres,Contemporary R&B,112
+Genres,Country,21
+Genres,Deep House,76
+Genres,Disco,80
+Genres,Disco House,15
+Genres,Drill,411
+Genres,Drum'n'Bass,43
+Genres,Dubstep,28
+Genres,Electro House,171
+Genres,Electronic Music,2274
+Genres,Folk & Acoustic,59
+Genres,Funk,379
+Genres,Future Bass,6
+Genres,Garage,578
+Genres,Glitch,10
+Genres,Hard Rock,43
+Genres,Hip Hop,1328
+Genres,House,539
+Genres,Indie & Alternative,224
+Genres,Jazz,157
+Genres,Latin,13
+Genres,Metal,23
+Genres,Punk,11
+Genres,R&B,832
+Genres,Reggae & Ska,3
+Genres,Reggaeton,8
+Genres,Regional,416
+Genres,Rock,345
+Genres,Slap House,1
+Genres,Synthpop,105
+Genres,Tech House,121
+Genres,Techno,380
+Genres,Trap,40
+Instrument Specifics,808,74
+Instrument Specifics,Additive,2
+Instrument Specifics,Alto,2
+Instrument Specifics,Baritone,4
+Instrument Specifics,FM,2
+Instrument Specifics,Grand,36
+Instrument Specifics,Granular,2
+Instrument Specifics,Lead,194
+Instrument Specifics,Morphing,3
+Instrument Specifics,Nylon Strings,7
+Instrument Specifics,Pad,202
+Instrument Specifics,Physical Modelling,29
+Instrument Specifics,Resynthesized,9
+Instrument Specifics,Sample-based,214
+Instrument Specifics,Soprano,43
+Instrument Specifics,Steel Strings,51
+Instrument Specifics,Subtractive,45
+Instrument Specifics,Tenor,1
+Instrument Specifics,Upright,48
+Instrument Specifics,Wavetable,2
+Loop category,Bass,2389
+Loop category,Brass,12
+Loop category,Drums,4242
+Loop category,Guitars,1055
+Loop category,Horn/Wind,195
+Loop category,Keyboards,4143
+Loop category,Mallets,173
+Loop category,Mixed,356
+Loop category,Other Instrument,66
+Loop category,Percussion,615
+Loop category,Sound Effect,945
+Loop category,Strings,244
+Loop category,Texture/Atmosphere,103
+Loop category,Vocals,1000
+Loop category,Woodwind,64
+Loop descriptor,Acoustic,1819
+Loop descriptor,Arrhythmic,431
+Loop descriptor,Cheerful,769
+Loop descriptor,Clean,2486
+Loop descriptor,Dark,1976
+Loop descriptor,Dissonant,219
+Loop descriptor,Distorted,1390
+Loop descriptor,Dry,1335
+Loop descriptor,Electric,9842
+Loop descriptor,Ensemble,1517
+Loop descriptor,Fill,277
+Loop descriptor,Grooving,7901
+Loop descriptor,Intense,2482
+Loop descriptor,Melodic,5322
+Loop descriptor,Part,4888
+Loop descriptor,Processed,8358
+Loop descriptor,Relaxed,1146
+Loop descriptor,Single,5348
+Loop genre,Bass House,311
+Loop genre,Chillwave,196
+Loop genre,Cinematic/New Age,30
+Loop genre,Country/Folk,22
+Loop genre,Deep House,358
+Loop genre,Dubstep,739
+Loop genre,Electro House,1108
+Loop genre,Electronic,14
+Loop genre,Electronic Pop,396
+Loop genre,Electronic/Dance,1463
+Loop genre,Experimental,14
+Loop genre,Funk,874
+Loop genre,Future Bass,330
+Loop genre,Hip Hop,3171
+Loop genre,Hip Hop/RnB,683
+Loop genre,House,537
+Loop genre,Indie,328
+Loop genre,Jazz,41
+Loop genre,Modern RnB,1138
+Loop genre,Orchestral,27
+Loop genre,Other Genre,190
+Loop genre,Reggaeton Pop,304
+Loop genre,Rock/Blues,324
+Loop genre,Sound_Effects,700
+Loop genre,Tech House,588
+Loop genre,Techno,743
+Loop genre,Urban,38
+Loop genre,Vintage Breaks,100
+Loop genre,World/Ethnic,156
+Loop subcategory,Accordion,4
+Loop subcategory,Acoustic Bass,35
+Loop subcategory,Acoustic Guitar,85
+Loop subcategory,Ambience,18
+Loop subcategory,Animals,98
+Loop subcategory,Banjo,4
+Loop subcategory,Bell,52
+Loop subcategory,Bongo,27
+Loop subcategory,Celesta,3
+Loop subcategory,Cello,19
+Loop subcategory,Chime,3
+Loop subcategory,Choir,37
+Loop subcategory,Clarinet,2
+Loop subcategory,Clave,53
+Loop subcategory,Clavinet,68
+Loop subcategory,Conga,58
+Loop subcategory,Cowbell,32
+Loop subcategory,Cymbal,52
+Loop subcategory,Drum Kit,641
+Loop subcategory,Electric Bass,424
+Loop subcategory,Electric Guitar,932
+Loop subcategory,Electric Piano,326
+Loop subcategory,Electronic Beats,2670
+Loop subcategory,Explosions,6
+Loop subcategory,Female,488
+Loop subcategory,Flute,29
+Loop subcategory,Foley,52
+Loop subcategory,French Horn,1
+Loop subcategory,Harmonica,4
+Loop subcategory,Harp,19
+Loop subcategory,Harpsichord,4
+Loop subcategory,Hi-Hat,2
+Loop subcategory,Hi-hat,404
+Loop subcategory,Impacts & Crashes,110
+Loop subcategory,Kalimba,19
+Loop subcategory,Kick,208
+Loop subcategory,Koto,2
+Loop subcategory,Male,378
+Loop subcategory,Mandolin,10
+Loop subcategory,Marimba,28
+Loop subcategory,Mech/Tech,5
+Loop subcategory,Misc.,136
+Loop subcategory,Motions & Transitions,270
+Loop subcategory,Organ,83
+Loop subcategory,Other Instrument,138
+Loop subcategory,Pan Flute,3
+Loop subcategory,People,2
+Loop subcategory,Piano,423
+Loop subcategory,Rattler,2
+Loop subcategory,Recorder,2
+Loop subcategory,Saxophone,76
+Loop subcategory,Sci-Fi,51
+Loop subcategory,Shaker,149
+Loop subcategory,Shaker2,1
+Loop subcategory,Sitar,7
+Loop subcategory,Slide Guitar,9
+Loop subcategory,Snare,187
+Loop subcategory,Steel Drum,15
+Loop subcategory,Synthesizer,3156
+Loop subcategory,Synthetic Bass,1930
+Loop subcategory,Tambourine,55
+Loop subcategory,Timpani,1
+Loop subcategory,Tom,19
+Loop subcategory,Transportation,100
+Loop subcategory,Trombone,4
+Loop subcategory,Trumpet,64
+Loop subcategory,Tuba,8
+Loop subcategory,Vibraphone,25
+Loop subcategory,Vinyl/Scratch,4
+Loop subcategory,Viola,3
+Loop subcategory,Violin,47
+Loop subcategory,Xylophone,28
+Negative Emotions,Angry,88
+Negative Emotions,Mysterious,564
+Negative Emotions,Sad,188
+Negative Emotions,Scary,96
+Negative Emotions,Tense,355
+Number Of Players,Chord,325
+Number Of Players,Ensemble,102
+Number Of Players,Full Kit,494
+Number Of Players,Kit Piece,237
+Number Of Players,Layered,204
+Number Of Players,Monophonic,143
+Number Of Players,Polyphonic,165
+Number Of Players,Solo,701
+Part,Accompaniment,1046
+Part,Bass line,467
+Part,Drum Break,159
+Part,Fill,70
+Part,Melody,1149
+Part,Topper,550
+Part,Transition,245
+Playing Techniques,Bowed,22
+Playing Techniques,Brushes,16
+Playing Techniques,Closed,12
+Playing Techniques,Fall,1
+Playing Techniques,Fingers,25
+Playing Techniques,Flam,3
+Playing Techniques,Glide,56
+Playing Techniques,Hands,43
+Playing Techniques,Harmonics,2
+Playing Techniques,Legato,19
+Playing Techniques,Muted,91
+Playing Techniques,Open,16
+Playing Techniques,Pedal,9
+Playing Techniques,Picked,168
+Playing Techniques,Plucked,35
+Playing Techniques,Rimshot,8
+Playing Techniques,Roll,27
+Playing Techniques,Sidestick,35
+Playing Techniques,Slap,8
+Playing Techniques,Staccato,13
+Playing Techniques,Sticks,269
+Playing Techniques,Strummed,13
+Playing Techniques,Swell,128
+Playing Techniques,Tapping,5
+Playing Techniques,Tremolo,13
+Playing Techniques,Vibrato,57
+Positive Emotions,Exciting,919
+Positive Emotions,Happy,579
+Positive Emotions,Peaceful,455
+Positive Emotions,Romantic,264
+Positive Emotions,Triumphant,118
+Rhythm,Loose / Tight,3372
+Rhythm,Non-rhythmic,72
+Rhythm,Swing,884
+Rhythm,Triplet,35
+Sound Descriptors,Analog / Digital,1467
+Sound Descriptors,Bright / Dark,3004
+Sound Descriptors,Cold / Warm,2157
+Sound Descriptors,Harmonic Complexity,61
+Sound Descriptors,Harmonic Rhythm,1
+Sound Descriptors,Low / High,3583
+Sound Descriptors,Mellow / Aggressive,3088
+Sound Descriptors,Narrow / Wide,1923
+Sound Descriptors,Rhythmic Complexity,745
+Sound Descriptors,Rhythmic Density,639
+Sound Descriptors,Simple / Complex,3695
+Sound Descriptors,Smooth / Rough,2144
+Sound Descriptors,Soft / Hard,3074
+Sound Descriptors,Subdued / Prominent,3283
+Sound Descriptors,Tonal / Non-Tonal,4158
+Source,Accordion,1
+Source,Agogo,6
+Source,Artificial,2
+Source,Banjo,1
+Source,Bass,531
+Source,Bells,25
+Source,Block,22
+Source,Bongo,12
+Source,Brass,60
+Source,Cabasa,13
+Source,Cajon,12
+Source,Chimes,3
+Source,Choir,10
+Source,Claps,49
+Source,Clarinet,1
+Source,Clave,6
+Source,Clavinet,32
+Source,Conga,35
+Source,Cowbell,29
+Source,Crash,4
+Source,Cymbal,22
+Source,Drums,955
+Source,Erhu,10
+Source,Female,364
+Source,Flute,13
+Source,Foley,3
+Source,Full Band,75
+Source,Futuristic,19
+Source,Glockenspiel,2
+Source,Guitar,205
+Source,Harp,4
+Source,Hi-Hat,231
+Source,Impacts,41
+Source,Kalimba,3
+Source,Keyboard,503
+Source,Kick,125
+Source,Male,261
+Source,Mallets,59
+Source,Maracas,1
+Source,Marimba,6
+Source,Mbira,2
+Source,Mechanical,8
+Source,Mellotron,1
+Source,Noise,54
+Source,Organ,44
+Source,Other Strings,18
+Source,Other Winds,1
+Source,People,3
+Source,Percussion,591
+Source,Piano,332
+Source,Ride,15
+Source,Riser,86
+Source,Saxophone,86
+Source,Saz,3
+Source,Shaker,154
+Source,Snap,4
+Source,Snare,154
+Source,Sound Effects,280
+Source,Soundscapes,2
+Source,Strings,46
+Source,Synth,1341
+Source,Tambourine,55
+Source,Timbale,1
+Source,Tom,12
+Source,Triangle,15
+Source,Trumpet,5
+Source,Vibraphone,13
+Source,Vibraslap,1
+Source,Violin,9
+Source,Voice,697
+Source,Whistle,1
+Source,Wind Chimes,2
+Source,Woodwinds,106

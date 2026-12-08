@@ -1,0 +1,376 @@
+field,term,battery_paths,maschine_paths,union_paths
+Category,Ambience,0,28,28
+Category,Bass,151,39,190
+Category,Bass > Analog Bass,60,0,60
+Category,Bass > Digital Bass,87,65,152
+Category,Bass > Distorted Bass,6,0,6
+Category,Bass > Fingered Bass,2,0,2
+Category,Bass > Picked,1,5,6
+Category,Bass > Slapped,3,0,3
+Category,Bass > Slapped Bass,2,0,2
+Category,Bass > Sub Bass,39,5,44
+Category,Bass > Synth,57,163,220
+Category,Blip & Blop,0,8,8
+Category,Bowed Strings,1,6,7
+Category,Bowed Strings > Ensemble,1,1,2
+Category,Bowed Strings > Synth,5,6,11
+Category,Brass > Synth,4,5,9
+Category,Chord,0,34,34
+Category,Combo,37,94,131
+Category,Crackle,0,32,32
+Category,Distortion,1,0,1
+Category,Drill,0,86,86
+Category,Drums,426,551,977
+Category,Drums > China Cymbal,0,15,15
+Category,Drums > Clap,188,564,752
+Category,Drums > Clap > Acoustic,136,0,136
+Category,Drums > Clap > Analog,135,0,135
+Category,Drums > Clap > Digital,306,0,306
+Category,Drums > Clap > Snap,28,0,28
+Category,Drums > Clap > Vinyl,44,0,44
+Category,Drums > Crash Cymbal,145,317,462
+Category,Drums > Cymbal,51,896,947
+Category,Drums > Cymbal > Acoustic,485,0,485
+Category,Drums > Cymbal > Analog,126,0,126
+Category,Drums > Cymbal > China,15,0,15
+Category,Drums > Cymbal > Crash,376,0,376
+Category,Drums > Cymbal > Digital,230,0,230
+Category,Drums > Cymbal > Human,42,0,42
+Category,Drums > Cymbal > Ride,223,0,223
+Category,Drums > Cymbal > Ride Bell,13,0,13
+Category,Drums > Cymbal > Splash,25,0,25
+Category,Drums > Cymbal > Vinyl,34,0,34
+Category,Drums > Drum Pattern,0,113,113
+Category,Drums > Fill,3,10,13
+Category,Drums > Hi-Hat,133,105,238
+Category,Drums > Hi-Hat Closed,413,1433,1846
+Category,Drums > Hi-Hat Open,283,760,1043
+Category,Drums > Hi-Hat Pedal,3,100,103
+Category,Drums > Hihat Closed,3,0,3
+Category,Drums > Hihat Closed > Acoustic,359,0,359
+Category,Drums > Hihat Closed > Analog,345,0,345
+Category,Drums > Hihat Closed > Digital,455,0,455
+Category,Drums > Hihat Closed > Human,263,0,263
+Category,Drums > Hihat Closed > Pedal,100,0,100
+Category,Drums > Hihat Closed > Vinyl,202,0,202
+Category,Drums > Hihat Open,51,0,51
+Category,Drums > Hihat Open > Acoustic,266,0,266
+Category,Drums > Hihat Open > Analog,166,0,166
+Category,Drums > Hihat Open > Digital,341,0,341
+Category,Drums > Hihat Open > Human,50,0,50
+Category,Drums > Hihat Open > Vinyl,81,0,81
+Category,Drums > Kick,642,2099,2740
+Category,Drums > Kick > Acoustic,336,0,336
+Category,Drums > Kick > Analog,455,0,455
+Category,Drums > Kick > Digital,1017,0,1017
+Category,Drums > Kick > Distorted,100,0,100
+Category,Drums > Kick > Human,157,0,157
+Category,Drums > Kick > Sub,112,0,112
+Category,Drums > Kick > Vinyl,233,0,233
+Category,Drums > Layered > Acoustic,44,0,44
+Category,Drums > Layered > Analog,17,0,17
+Category,Drums > Layered > Digital,27,0,27
+Category,Drums > Layered > Vinyl,25,0,25
+Category,Drums > Percussion,193,0,193
+Category,Drums > Percussion > Acoustic,46,0,46
+Category,Drums > Percussion > Analog,173,0,173
+Category,Drums > Percussion > Bell,8,0,8
+Category,Drums > Percussion > Bongo,68,0,68
+Category,Drums > Percussion > Clave,42,0,42
+Category,Drums > Percussion > Conga,63,0,63
+Category,Drums > Percussion > Cowbell,212,0,212
+Category,Drums > Percussion > Digital,83,0,83
+Category,Drums > Percussion > Djembe,8,0,8
+Category,Drums > Percussion > Gong,1,0,1
+Category,Drums > Percussion > Hand Drum,147,0,147
+Category,Drums > Percussion > Mallet Drum,648,0,648
+Category,Drums > Percussion > Metallic,5,0,5
+Category,Drums > Percussion > Tabla,5,0,5
+Category,Drums > Percussion > Tambourine,248,0,248
+Category,Drums > Percussion > Timbale,6,0,6
+Category,Drums > Percussion > Timpani,21,0,21
+Category,Drums > Percussion > Triangle,34,0,34
+Category,Drums > Percussion > Various,212,0,212
+Category,Drums > Percussion > Vinyl,56,0,56
+Category,Drums > Percussion > Wood,169,0,169
+Category,Drums > Ride Bell,0,12,12
+Category,Drums > Ride Cymbal,79,246,325
+Category,Drums > SFX,0,2,2
+Category,Drums > Shaker,25,0,25
+Category,Drums > Shaker > Acoustic,46,0,46
+Category,Drums > Shaker > Analog,120,0,120
+Category,Drums > Shaker > Digital,193,0,193
+Category,Drums > Shaker > Human,121,0,121
+Category,Drums > Shaker > Vinyl,57,0,57
+Category,Drums > Sliced Drum Loop,1,0,1
+Category,Drums > Snare,493,3037,3529
+Category,Drums > Snare > Acoustic,1120,0,1120
+Category,Drums > Snare > Analog,330,0,330
+Category,Drums > Snare > Brush,1,0,1
+Category,Drums > Snare > Digital,871,0,871
+Category,Drums > Snare > Human,374,0,374
+Category,Drums > Snare > Rimshot,344,0,344
+Category,Drums > Snare > Roll,4,0,4
+Category,Drums > Snare > Side Stick,272,0,272
+Category,Drums > Snare > Vinyl,431,0,431
+Category,Drums > Snare Brush,0,1,1
+Category,Drums > Snare Rimshot,43,335,378
+Category,Drums > Snare Roll,2,7,9
+Category,Drums > Snare Side Stick,0,275,275
+Category,Drums > Splash Cymbal,0,21,21
+Category,Drums > Tom,155,1005,1160
+Category,Drums > Tom > Acoustic,600,0,600
+Category,Drums > Tom > Analog,216,0,216
+Category,Drums > Tom > Digital,193,0,193
+Category,Drums > Tom > Vinyl,45,0,45
+Category,Flute,6,0,6
+Category,Flute > Pan Pipe,15,0,15
+Category,Flute > Synth,0,2,2
+Category,Flute > Synthetic Flute,2,0,2
+Category,Full,294,177,471
+Category,Glitch,0,84,84
+Category,Guitar,76,38,114
+Category,Guitar > Acoustic,7,0,7
+Category,Guitar > Classical,5,0,5
+Category,Guitar > Digital Guitar,8,0,8
+Category,Guitar > Electric,81,38,119
+Category,Impact,0,6,6
+Category,Loops,1,0,1
+Category,Loops > Ambience,11,0,11
+Category,Loops > Bass,145,0,145
+Category,Loops > Brass,2,0,2
+Category,Loops > Chord,50,0,50
+Category,Loops > Clap,58,0,58
+Category,Loops > Combo,159,0,159
+Category,Loops > Cymbal,37,0,37
+Category,Loops > Drum,12,0,12
+Category,Loops > Drums,419,0,419
+Category,Loops > Full,294,0,294
+Category,Loops > Guitar,8,0,8
+Category,Loops > HiHats,203,0,203
+Category,Loops > Hihat Closed,29,0,29
+Category,Loops > Hihat Open,21,0,21
+Category,Loops > Hit & Stab,18,0,18
+Category,Loops > Impact,3,0,3
+Category,Loops > Keys,20,0,20
+Category,Loops > Kick,251,0,251
+Category,Loops > Lick,4,0,4
+Category,Loops > Pad,8,0,8
+Category,Loops > Percussion,167,0,167
+Category,Loops > Percussion > Bongo,2,0,2
+Category,Loops > Percussion > Clave,2,0,2
+Category,Loops > Percussion > Conga,2,0,2
+Category,Loops > Percussion > Cowbell,1,0,1
+Category,Loops > Piano/Keys,2,0,2
+Category,Loops > SFX,95,0,95
+Category,Loops > Shaker,63,0,63
+Category,Loops > Snare,134,0,134
+Category,Loops > Strings,1,0,1
+Category,Loops > Synth,115,0,115
+Category,Loops > Tom,28,0,28
+Category,Loops > Vocal,24,0,24
+Category,Loops > Zap,4,0,4
+Category,Mallet Instruments,3,1,4
+Category,Mallet Instruments > Bell,10,1,11
+Category,Mallet Instruments > Chime,19,1,20
+Category,Mallet Instruments > Glockenspiel,3,0,3
+Category,Mallet Instruments > Gong,2,0,2
+Category,Mallet Instruments > Marimba,8,0,8
+Category,Mallet Instruments > Other,25,10,35
+Category,Mallet Instruments > Other Mallet,1,0,1
+Category,Mallet Instruments > Vibraphone,2,0,2
+Category,One Shots > Ambience,95,0,95
+Category,One Shots > Blip & Blop,127,0,127
+Category,One Shots > Buzz,107,0,107
+Category,One Shots > Chord,9,0,9
+Category,One Shots > Chord > Brass,3,0,3
+Category,One Shots > Chord > Guitar,5,0,5
+Category,One Shots > Chord > Keys,25,0,25
+Category,One Shots > Chord > Organ,12,0,12
+Category,One Shots > Chord > Strings,4,0,4
+Category,One Shots > Chord > Synthetic,156,0,156
+Category,One Shots > Chord > Various,5,0,5
+Category,One Shots > Click,77,0,77
+Category,One Shots > Crackle,49,0,49
+Category,One Shots > Distortion,58,0,58
+Category,One Shots > Drill,92,0,92
+Category,One Shots > Glitch,116,0,116
+Category,One Shots > Hit & Stab,215,0,215
+Category,One Shots > Impact,111,0,111
+Category,One Shots > Lick,45,0,45
+Category,One Shots > Lick > Bass,2,0,2
+Category,One Shots > Lick > Brass,10,0,10
+Category,One Shots > Lick > Guitar,52,0,52
+Category,One Shots > Lick > Keys,65,0,65
+Category,One Shots > Lick > Organ,8,0,8
+Category,One Shots > Lick > Strings,18,0,18
+Category,One Shots > Lick > Synthetic,35,0,35
+Category,One Shots > Lick > Woodwind,1,0,1
+Category,One Shots > Metal,27,0,27
+Category,One Shots > Noise,238,0,238
+Category,One Shots > SFX,1,0,1
+Category,One Shots > SFX > Analog,216,0,216
+Category,One Shots > SFX > Digital,710,0,710
+Category,One Shots > SFX > Foley,173,0,173
+Category,One Shots > Scratch,52,0,52
+Category,One Shots > Single Note > Acoustic,132,0,132
+Category,One Shots > Single Note > Synthetic,654,0,654
+Category,One Shots > Strike,5,0,5
+Category,One Shots > Sweep & Swell,170,0,170
+Category,One Shots > Vocal,3,0,3
+Category,One Shots > Vocal > Computer,34,0,34
+Category,One Shots > Vocal > Creature,196,0,196
+Category,One Shots > Vocal > Female,21,0,21
+Category,One Shots > Vocal > Male,60,0,60
+Category,One Shots > Vocal > Phoneme,252,0,252
+Category,One Shots > Vocal > Vocoder,1,0,1
+Category,One Shots > Zap,122,0,122
+Category,Organ > Electric,8,1,9
+Category,Percussion,160,472,632
+Category,Percussion > Bell,16,8,24
+Category,Percussion > Block,0,1,1
+Category,Percussion > Bongo,5,66,71
+Category,Percussion > Cabasa,0,2,2
+Category,Percussion > Chime,1,0,1
+Category,Percussion > Clap,118,23,141
+Category,Percussion > Clave,16,54,70
+Category,Percussion > Click,0,39,39
+Category,Percussion > Conga,23,66,89
+Category,Percussion > Cowbell,32,241,273
+Category,Percussion > Darabuka,1,0,1
+Category,Percussion > Djembe,6,8,14
+Category,Percussion > Gong,2,4,6
+Category,Percussion > Guiro,0,2,2
+Category,Percussion > Hand Drum,16,142,158
+Category,Percussion > Loop,0,29,29
+Category,Percussion > Mallet Drum,59,644,703
+Category,Percussion > Other,292,99,391
+Category,Percussion > Shaker,136,483,619
+Category,Percussion > Small Metal,10,0,10
+Category,Percussion > Snap,4,19,23
+Category,Percussion > Tabla,1,28,29
+Category,Percussion > Taiko,27,0,27
+Category,Percussion > Tambourine,23,280,303
+Category,Percussion > Timbale,2,6,8
+Category,Percussion > Timpani,2,17,19
+Category,Percussion > Triangle,4,39,43
+Category,Percussion > Wood,18,188,206
+Category,Piano / Keys,33,61,94
+Category,Piano / Keys > Clavinet,2,0,2
+Category,Piano / Keys > Digital Piano,3,1,4
+Category,Piano / Keys > Electric Piano,7,14,21
+Category,Piano / Keys > Grand Piano,21,4,25
+Category,Piano / Keys > Harpsichord,1,0,1
+Category,Piano / Keys > Other Piano / Keys,124,28,152
+Category,Piano / Keys > Upright Piano,0,2,2
+Category,Plucked Strings,7,0,7
+Category,Plucked Strings > Koto,34,0,34
+Category,Plucked Strings > Other,12,19,31
+Category,Reed Instruments > Bassoon,1,0,1
+Category,Single Note,88,483,571
+Category,Sound Effects,52,654,706
+Category,Sound Effects > Big & Bad,11,0,11
+Category,Sound Effects > Distortion,13,50,63
+Category,Sound Effects > Field Recording,0,1,1
+Category,Sound Effects > Foley,8,51,59
+Category,Sound Effects > Machines,19,1,20
+Category,Sound Effects > Metal,18,3,21
+Category,Sound Effects > Nature,2,2,4
+Category,Sound Effects > Noise,64,38,102
+Category,Sound Effects > Other FX,257,58,315
+Category,Sound Effects > Shots,55,7,62
+Category,Sound Effects > Synth,17,5,22
+Category,Sound Effects > Vinyl,1,28,29
+Category,Soundscapes,2,0,2
+Category,Soundscapes > Ambivalent,5,0,5
+Category,Soundscapes > Destructive,4,0,4
+Category,Soundscapes > Gloomy,13,2,15
+Category,Soundscapes > Heavenly,0,2,2
+Category,Soundscapes > Hypnotizing,6,0,6
+Category,Soundscapes > Insanity,1,0,1
+Category,Soundscapes > Peaceful,0,1,1
+Category,Soundscapes > Wind & Noise,1,2,3
+Category,Strike,1,0,1
+Category,Sweep & Swell,0,34,34
+Category,Synth,4,0,4
+Category,Synth Lead,64,48,112
+Category,Synth Lead > Classic Mono,22,9,31
+Category,Synth Lead > Classic Mono Lead,2,0,2
+Category,Synth Lead > Classic Poly,2,38,40
+Category,Synth Lead > Dirty Lead,32,0,32
+Category,Synth Lead > Other,31,9,40
+Category,Synth Lead > Other Lead,19,1,20
+Category,Synth Lead > Soft,10,5,15
+Category,Synth Lead > Soft Lead,3,0,3
+Category,Synth Misc,79,179,258
+Category,Synth Misc > Classic,5,7,12
+Category,Synth Misc > FX,0,8,8
+Category,Synth Misc > FX Synth,24,10,34
+Category,Synth Misc > Melodic Sequences,16,68,84
+Category,Synth Misc > Other Sequences,5,10,15
+Category,Synth Misc > Percussive,6,8,14
+Category,Synth Misc > Stabs & Hits,51,38,89
+Category,Synth Misc > Sweeps & Swells,13,18,31
+Category,Synth Misc > Synth Misc,0,1,1
+Category,Synth Pad,8,39,47
+Category,Synth Pad > Airy Pad,2,0,2
+Category,Synth Pad > Basic,4,9,13
+Category,Synth Pad > Basic Pad,13,12,25
+Category,Synth Pad > Bright Pad,2,0,2
+Category,Synth Pad > Deep Pad,11,0,11
+Category,Synth Pad > Evolving Pad,0,13,13
+Category,Synth Pad > Layered Pad,1,0,1
+Category,Synth Pad > Other,20,3,23
+Category,Synth Pad > Other Pad,1,0,1
+Category,Vocal,3,55,58
+Category,Vocal > Computer,38,37,75
+Category,Vocal > Creature,3,180,183
+Category,Vocal > Female Choir,1,0,1
+Category,Vocal > Female Solo,38,32,70
+Category,Vocal > Male Choir,0,1,1
+Category,Vocal > Male Solo,50,44,94
+Category,Vocal > Mixed Choir,21,5,26
+Category,Vocal > Phoneme,24,243,267
+Category,Vocal > Solo Voice,5,103,108
+Category,Vocal > Synth Choir,1,5,6
+Category,Zap,2,79,81
+Mode,Acoustic,359,3877,4236
+Mode,Airy,0,1,1
+Mode,Analog,462,1777,2239
+Mode,Arpeggiated,1,0,1
+Mode,Bright,1,2,3
+Mode,Chord,65,174,239
+Mode,Cowbell,1,0,1
+Mode,Crash,1,0,1
+Mode,Deep,2,0,2
+Mode,Digital,742,3540,4282
+Mode,Dirty,17,1,18
+Mode,Distorted,79,92,171
+Mode,Drums,2,245,247
+Mode,Electric,0,3,3
+Mode,FM,6,0,6
+Mode,Guitar,2,0,2
+Mode,Huge,4,1,5
+Mode,Human,0,1007,1007
+Mode,Layered,40,84,124
+Mode,Lick,46,42,88
+Mode,Mallet Drum,1,0,1
+Mode,Melodic,0,54,54
+Mode,Metallic,15,12,27
+Mode,Monophonic,0,40,40
+Mode,Percussive,2,229,231
+Mode,Processed,83,212,295
+Mode,Rimshot,1,0,1
+Mode,Riser,0,3,3
+Mode,Sample Based,0,661,661
+Mode,Sample-based,1,763,764
+Mode,Sequenced / Looped,237,519,756
+Mode,Special FX,0,10,10
+Mode,Stabs & Hits,2,45,47
+Mode,Sub,24,92,116
+Mode,Surround,9,0,9
+Mode,Synth,7,0,7
+Mode,Synthetic,86,402,488
+Mode,Vinyl,388,931,1319
+Mode,Vocal,1,0,1
+Mode,Vocoded,0,30,30
