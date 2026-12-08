@@ -129,8 +129,8 @@ impl RollFilter {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Pools {
-    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
-    pub semantic_roll: BTreeMap<String,super::semantic::Settings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub semantic_roll: BTreeMap<String, super::semantic::Settings>,
     pub song: Assignment,
     pub tracks: BTreeMap<String, Assignment>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -174,7 +174,10 @@ impl Pools {
     }
     pub(super) fn set_filter(&mut self, track: &str, filter: RollFilter, enabled: bool) -> bool {
         let tracks = match filter {
-            RollFilter::Semantic=>{let s=self.semantic_roll.entry(track.into()).or_default();return std::mem::replace(&mut s.enabled,enabled)!=enabled;},
+            RollFilter::Semantic => {
+                let s = self.semantic_roll.entry(track.into()).or_default();
+                return std::mem::replace(&mut s.enabled, enabled) != enabled;
+            }
             RollFilter::Rhythm => &mut self.rhythm_roll_tracks,
             RollFilter::Character => &mut self.character_roll_tracks,
             RollFilter::Filename => &mut self.filename_roll_tracks,
@@ -262,7 +265,7 @@ type Index = (
 );
 pub type Pending =
     std::collections::BTreeMap<String, (PathBuf, std::thread::JoinHandle<Result<Index>>)>;
-fn scan(root: &Path) -> Result<Index> {
+pub(super) fn scan(root: &Path) -> Result<Index> {
     let mut stamps = BTreeMap::new();
     let mut folders = vec![];
     let mut midi_folders = BTreeSet::new();
@@ -585,11 +588,16 @@ impl Workspace {
         {
             b.processing_state = self.processing.info();
         }
-        self.semantic.update(&self.prefs,&self.catalog);
-        let mut semantic_changed=false;
-        if let Some(b)=&mut self.browser {
-            let state=self.semantic.status();
-            if b.semantic_state!=state { b.semantic_state=state; semantic_changed=true; }
+        let changed = std::mem::take(&mut *self.semantic.rescan.lock().unwrap());
+        for id in changed {
+            if !self.pending.contains_key(&id) {
+                let _ = self.refresh_library(&id);
+            }
+        }
+        self.semantic.update(&self.prefs, &self.catalog);
+        let mut semantic_changed = false;
+        if let Some(b) = &mut self.browser {
+            semantic_changed = self.semantic.refresh_status(&mut b.semantic_state);
         }
         let corpus = self.corpus.poll();
         if corpus && let Some(b) = &mut self.browser {
@@ -745,14 +753,30 @@ impl Workspace {
             .copied()
             .unwrap_or_default())
     }
-    pub fn set_semantic_roll(&mut self,track:&str,settings:super::semantic::Settings)->Result<()>{
+    pub fn set_semantic_roll(
+        &mut self,
+        track: &str,
+        settings: super::semantic::Settings,
+    ) -> Result<()> {
         settings.validate()?;
         self.track_exists(Some(track))?;
-        if self.song()?.doc.arrangement.tracks.iter().any(|t|t.id==track && t.state.locked){return Err("Track is locked".into());}
-        let mut next=self.revision()?;
-        if next.pools.semantic_roll.get(track)==Some(&settings){return Ok(());}
-        next.kind=super::RevisionKind::LibrarySettings;
-        next.pools.semantic_roll.insert(track.into(),settings);self.edit(next)
+        if self
+            .song()?
+            .doc
+            .arrangement
+            .tracks
+            .iter()
+            .any(|t| t.id == track && t.state.locked)
+        {
+            return Err("Track is locked".into());
+        }
+        let mut next = self.revision()?;
+        if next.pools.semantic_roll.get(track) == Some(&settings) {
+            return Ok(());
+        }
+        next.kind = super::RevisionKind::LibrarySettings;
+        next.pools.semantic_roll.insert(track.into(), settings);
+        self.edit(next)
     }
     pub fn set_track_roll_filter(
         &mut self,

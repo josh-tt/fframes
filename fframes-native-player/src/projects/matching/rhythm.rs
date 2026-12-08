@@ -483,11 +483,20 @@ pub(in crate::projects) fn rank_roll<'a>(
     character: bool,
     rhythm: bool,
 ) -> Result<Vec<&'a Source>> {
-    Ok(roll_scores(prefs,c,o,p,v,character,rhythm)?.into_iter().map(|x|x.0).collect())
+    Ok(roll_scores(prefs, c, o, p, v, character, rhythm)?
+        .into_iter()
+        .map(|x| x.0)
+        .collect())
 }
 pub(in crate::projects) fn roll_scores<'a>(
-    prefs:&Path,c:&Catalog,o:Option<&Source>,p:&Path,v:Vec<&'a Source>,character:bool,rhythm:bool
-)->Result<Vec<(&'a Source,f64)>> {
+    prefs: &Path,
+    c: &Catalog,
+    o: Option<&Source>,
+    p: &Path,
+    v: Vec<&'a Source>,
+    character: bool,
+    rhythm: bool,
+) -> Result<Vec<(&'a Source, f64)>> {
     let v = if character {
         search::character_scores(prefs, c, o, p, v)?
     } else {

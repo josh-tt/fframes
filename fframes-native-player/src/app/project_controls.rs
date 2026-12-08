@@ -991,10 +991,12 @@ impl App<'_, '_> {
                 return Ok(v);
             }
             GetSemanticLibrary => return Ok(w.semantic.status()),
-            SemanticLibrary {request} => {
-                let action=serde_json::from_str(&request).map_err(|e|format!("Invalid semantic operation: {e}"))?;
-                let prefs=w.prefs.clone();let catalog=w.catalog.clone();
-                return w.semantic.start(prefs,catalog,action)
+            SemanticLibrary { request } => {
+                let action = serde_json::from_str(&request)
+                    .map_err(|e| format!("Invalid semantic operation: {e}"))?;
+                let prefs = w.prefs.clone();
+                let catalog = w.catalog.clone();
+                return w.semantic.start(prefs, catalog, action);
             }
             RunCorpusOperation { request } => {
                 let op = serde_json::from_str(&request)
@@ -1186,11 +1188,14 @@ impl App<'_, '_> {
                     json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
                 );
             }
-            SetSemanticRoll {track,settings}=>{
-                let s=serde_json::from_str(&settings).map_err(|e|format!("Invalid semantic Roll settings: {e}"))?;
-                w.set_semantic_roll(&track,s)?;
-                self.needs_redraw=true;
-                return Ok(json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track)}));
+            SetSemanticRoll { track, settings } => {
+                let s = serde_json::from_str(&settings)
+                    .map_err(|e| format!("Invalid semantic Roll settings: {e}"))?;
+                w.set_semantic_roll(&track, s)?;
+                self.needs_redraw = true;
+                return Ok(
+                    json!({"track_id":track,"semantic":w.song()?.doc.pools.semantic_roll.get(&track)}),
+                );
             }
             SetTrackRollFilter {
                 track,
@@ -2047,24 +2052,33 @@ impl App<'_, '_> {
                 }
             }
             SemanticAction(action) => {
-                let w=host.lock().unwrap();
-                let location=w.browser.as_ref().and_then(|b|b.location.as_ref());
-                let library=location.map(|s|s.library.clone());
-                let state=w.semantic.status();
-                if action=="query" {
-                    self.config.studio.metadata_input=Some(("semantic-query".into(),location.map(|s|s.spec()).unwrap_or_default(),String::new()));
-                    self.needs_redraw=true;return;
+                let w = host.lock().unwrap();
+                let location = w.browser.as_ref().and_then(|b| b.location.as_ref());
+                let library = location.map(|s| s.library.clone());
+                let state = w.semantic.status();
+                if action == "query" {
+                    self.config.studio.metadata_input = Some((
+                        "semantic-query".into(),
+                        location.map(|s| s.spec()).unwrap_or_default(),
+                        String::new(),
+                    ));
+                    self.needs_redraw = true;
+                    return;
                 }
-                let req=match action{
-                    "files"|"hits"=>{
-                        let Some(id)=library else{return;};
-                        let st=&state["libraries"][&id];
+                let req = match action {
+                    "files" | "hits" => {
+                        let Some(id) = library else {
+                            return;
+                        };
+                        let st = &state["libraries"][&id];
                         json!({"action":"index","library":id,"files":(st["files"]==true)^(action=="files"),"hits":(st["hits"]==true)^(action=="hits")})
                     }
-                    "clear"=>json!({"action":"clear","library":library}),
-                    _=>json!({"action":action})
+                    "clear" => json!({"action":"clear","library":library}),
+                    _ => json!({"action":action}),
                 };
-                Some(C::SemanticLibrary{request:req.to_string()})
+                Some(C::SemanticLibrary {
+                    request: req.to_string(),
+                })
             }
             CorpusOpen(open) => Some(C::SetCorpusBrowser { open }),
             CorpusChoose(i) => {
@@ -2148,10 +2162,11 @@ impl App<'_, '_> {
                         inherit: true,
                     })
             }
-            SemanticRollField(i,key)=>{
-                if let Some(t)=self.config.studio.arrangement.tracks.get(i) {
-                    self.config.studio.metadata_input=Some((format!("roll-{key}"),t.id.clone(),String::new()));
-                    self.needs_redraw=true;
+            SemanticRollField(i, key) => {
+                if let Some(t) = self.config.studio.arrangement.tracks.get(i) {
+                    self.config.studio.metadata_input =
+                        Some((format!("roll-{key}"), t.id.clone(), String::new()));
+                    self.needs_redraw = true;
                 }
                 None
             }
@@ -2435,7 +2450,9 @@ impl App<'_, '_> {
                         q["brightness"] = json!(null);
                         q["decay"] = json!(null);
                         q["use_analysis"] = json!(true);
-                        if i==1 || i>=3 {q["semantic"]["enabled"]=json!(false);}
+                        if i == 1 || i >= 3 {
+                            q["semantic"]["enabled"] = json!(false);
+                        }
                         if i >= 3 {
                             q["hits"] = json!(false);
                             q["slice"] = json!(null);
@@ -2448,8 +2465,13 @@ impl App<'_, '_> {
                         })
                     }
                     MatchToggle("semantic") => {
-                        q["semantic"]["enabled"]=json!(q["semantic"]["enabled"]!=true);
-                        Some(C::SetLibraryMatchSearch{query:Some(q.to_string())})
+                        q["semantic"]["enabled"] = json!(q["semantic"]["enabled"] != true);
+                        if q["semantic"]["enabled"] == false {
+                            q["property_filter"] = json!(null);
+                        }
+                        Some(C::SetLibraryMatchSearch {
+                            query: Some(q.to_string()),
+                        })
                     }
                     MatchToggle(k @ ("brightness" | "decay")) => {
                         let (seq, other) = if k == "brightness" {

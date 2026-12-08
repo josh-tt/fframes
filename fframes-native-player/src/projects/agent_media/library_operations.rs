@@ -85,6 +85,52 @@ impl MediaDraft {
             PoolEdit::Folder(folder, on),
         )
     }
+    pub fn set_semantic_roll(
+        &mut self,
+        song: &SampleArrangement,
+        track: &str,
+        settings: crate::projects::semantic::Settings,
+    ) -> Result<bool> {
+        Self::unlocked(song, Some(track))?;
+        settings.validate()?;
+        let changed = self.doc.pools.semantic_roll.get(track) != Some(&settings);
+        if changed {
+            self.doc.pools.semantic_roll.insert(track.into(), settings);
+        }
+        Ok(changed)
+    }
+    pub fn semantic_library(
+        &self,
+        library: Option<&str>,
+        configure: Option<(bool, bool)>,
+    ) -> Result<Value> {
+        let mut w = self.bound_workspace()?;
+        let mut state = w.semantic.status();
+        if let Some(id) = library {
+            let (_, inc, exc, ok) = self.rules(None, true);
+            if !ok || !included(inc, exc, id, "") || exc.iter().any(|s| s.library == id) {
+                return Err("Whole-library approval is required for semantic indexing".into());
+            }
+            if let Some((files, hits)) = configure {
+                let c = w.catalog.clone();
+                let prefs = w.prefs.clone();
+                w.semantic.start(
+                    prefs,
+                    c,
+                    crate::projects::semantic::Action::Index {
+                        library: id.into(),
+                        files,
+                        hits,
+                    },
+                )?;
+                return Ok(json!({"status":"queued","library":id,"files":files,"hits":hits}));
+            }
+            state["library_status"] = state["libraries"][id].clone();
+        }
+        Ok(
+            json!({"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"]}),
+        )
+    }
     pub fn set_roll_filter(
         &mut self,
         song: &SampleArrangement,
@@ -203,7 +249,7 @@ impl MediaDraft {
                     .ok_or("Region has no indexed library origin")?;
                 (s, q.source_hit.then_some(r.mix.offset as f64))
             }
-            (None,None) if q.text_only()=>(Source::default(),None),
+            (None, None) if q.text_only() => (Source::default(), None),
             _ => return Err("Choose one library source or region".into()),
         };
         let all = matching::roots(&self.catalog);
@@ -218,7 +264,9 @@ impl MediaDraft {
         let (inc, exc) = (inc.to_vec(), exc.to_vec());
         let (cat, prefs) = {
             let w = self.bound_workspace()?;
-            if !q.text_only(){w.catalog.indexed_path(&source)?;}
+            if !q.text_only() {
+                w.catalog.indexed_path(&source)?;
+            }
             (w.catalog.clone(), w.prefs.clone())
         };
         self.bound_workspace()?
@@ -234,7 +282,8 @@ impl MediaDraft {
                 {
                     let v = w.agent_matches.status(id)?;
                     for val in [
-                        Some(&v["reference"]),
+                        (!v["reference"].is_null() && mode != "candidate")
+                            .then_some(&v["reference"]),
                         result
                             .and_then(|i| v["results"].get(i))
                             .map(|r| &r["interval"]),

@@ -22,6 +22,31 @@ impl Store {
         CREATE TABLE IF NOT EXISTS vectors(library TEXT,path TEXT,detector TEXT,slice INTEGER,start INTEGER,end INTEGER,vector BLOB NOT NULL,PRIMARY KEY(library,path,detector,slice)) WITHOUT ROWID;")?;
         Ok(Self(db))
     }
+    pub fn reader(prefs: &Path) -> Result<Self> {
+        let path = prefs.join("audio-file-embeddings.sqlite");
+        if !path.is_file() {
+            return Err("No semantic index. Enable indexing for a library first.".into());
+        }
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.busy_timeout(Duration::from_secs(3))?;
+        db.execute_batch("BEGIN DEFERRED")?;
+        Ok(Self(db))
+    }
+    pub fn compact(&self) -> Result<()> {
+        self.0
+            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)")?;
+        Ok(())
+    }
+    pub fn forget(&self, library: &str) -> Result<()> {
+        self.0
+            .execute("DELETE FROM libraries WHERE library=?", [library])?;
+        Ok(())
+    }
+    pub fn retry_errors(&self) -> Result<()> {
+        self.0
+            .execute("DELETE FROM files WHERE error IS NOT NULL", [])?;
+        Ok(())
+    }
     pub fn configure(&self, lib: &str, files: bool, hits: bool) -> Result<()> {
         self.0.execute(
             "INSERT OR REPLACE INTO libraries VALUES(?,?,?)",
@@ -37,7 +62,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn current(&self, lib: &str, path: &str, stamp: &str, intervals: &str) -> Result<bool> {
-        Ok(self.0.query_row("SELECT EXISTS(SELECT 1 FROM files WHERE library=? AND path=? AND stamp=? AND model=? AND preprocess=? AND intervals=? AND error IS NULL)",params![lib,path,stamp,pack::REVISION,PREPROCESS,intervals],|r|r.get(0))?)
+        Ok(self.0.query_row("SELECT EXISTS(SELECT 1 FROM files WHERE library=? AND path=? AND stamp=? AND model=? AND preprocess=? AND intervals=?)",params![lib,path,stamp,pack::REVISION,PREPROCESS,intervals],|r|r.get(0))?)
     }
     pub fn replace(
         &mut self,
@@ -66,7 +91,8 @@ impl Store {
             ],
         )?;
         for r in rows {
-            if r.vector.len() != DIM || r.end <= r.start {
+            if r.vector.len() != DIM || r.vector.iter().any(|v| !v.is_finite()) || r.end <= r.start
+            {
                 return Err("Invalid embedding row".into());
             }
             let bytes: Vec<u8> = r.vector.iter().flat_map(|v| v.to_le_bytes()).collect();
@@ -100,9 +126,14 @@ impl Store {
                 ],
                 |r| {
                     let blob: Vec<u8> = r.get(3)?;
+                    if blob.len() != DIM * 4 {
+                        return Err(rusqlite::Error::InvalidQuery);
+                    }
                     let vector = blob
-                        .chunks_exact(4)
-                        .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|x| f32::from_le_bytes(*x))
                         .collect();
                     Ok(Row {
                         slice: r.get(0)?,
@@ -113,10 +144,16 @@ impl Store {
                 },
             )?
             .collect::<rusqlite::Result<Vec<Row>>>()?;
-        if rows.iter().any(|r| r.vector.len() != DIM) {
+        if rows
+            .iter()
+            .any(|r| r.vector.len() != DIM || r.vector.iter().any(|v| !v.is_finite()))
+        {
             return Err("Invalid cached vector length".into());
         }
         Ok(rows)
+    }
+    pub fn details(&self, lib: &str) -> Result<(usize, usize)> {
+        Ok(self.0.query_row("SELECT (SELECT coalesce(sum(length(vector)),0) FROM vectors WHERE library=?1),count(*) FROM files WHERE library=?1 AND error IS NULL AND json_extract(intervals,'$[1]')=1 AND json_array_length(intervals,'$[2]')=0",[lib],|r|Ok((r.get(0)?,r.get(1)?)))?)
     }
     pub fn counts(&self, lib: &str) -> Result<(usize, usize, usize)> {
         Ok(self.0.query_row("SELECT count(*),(SELECT count(*) FROM vectors WHERE library=?),count(error) FROM files WHERE library=?",params![lib,lib],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)

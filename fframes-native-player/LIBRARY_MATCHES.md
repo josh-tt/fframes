@@ -63,3 +63,19 @@ The [library TODO](LIBRARY_TODO.md) tracks follow-up tests for real-library scal
 On a disposable project, search RDAM’s Kicks_and_Alternatives folder using Analogue Heavy Kick as the reference. Require a lower peak_to_last_minus20db_seconds value, prefer matching time_to_peak_seconds with weight 0.2, and weight mean_mfcc at 2. Set k to 3. Compare the displayed Match results with an independent live query. Click the mean_mfcc direction row to switch to Contrast, then repeat the comparison with only that property changed.
 
 In the tested 47-file folder, both modes admitted six candidates. Forty failed the tail filter and the reference was excluded. The reference tail measured 318 ms. Match ranked Tech Kick 2, Fast Attack Kick and Tech Kick 1 first. Contrast ranked Short Kick, Sine Kick and Box Kick first. The browser and live query returned identical ordered results and contributions in both modes. These tail values measure time from the peak to the last −20 dB crossing. The automated test `timbre_direction_changes_ranking_but_preserves_required_shorter_tail` uses synthetic measurements so it runs without RDAM samples.
+
+## Local semantic matching
+
+In Libraries, open a library and use its actions menu to install the semantic model. The first installation downloads 625,238,267 bytes. Verify or repair uses the pinned SHA-256 manifest. Removal leaves library preferences and cached vectors intact. Each library separately opts into whole files and detected hits. Hit vectors reuse available default onset boundaries. Whole files do not need acoustic analysis. Clear the library’s semantic index to reclaim space and turn both options off.
+
+Choose **Search by sound description** in the library menu for a text-only query. Open **Find Similar** or **Layer** on a sample or region for a reference query. Enable **Semantic matching** and optionally add a description. The property filter accepts the Libraries grammar, including `duration:..350ms`, `tag:metal` and `bpm:110..130`. Measured properties need current acoustic analysis. Text, whole-file and hit searches keep the selected folder or pool restrictions. Results carry the exact interval for placement and audition.
+
+Use `set-library-match-search` with a single JSON argument. For example:
+
+```json
+{"all_libraries":true,"semantic":{"enabled":true,"strength":100,"description":"a short metallic percussion hit"},"use_analysis":false,"property_filter":"duration:..2s","k":8}
+```
+
+Semantic strength defaults to 50% when enabled. At zero the original matching path runs unchanged. With both kinds of evidence, the player blends percentile ranks across eligible candidates. At 100%, cosine alone determines order, with required filters still applied. The displayed semantic cosine can be negative. Combined queries use the normalized sum of audio and text vectors. Results report indexed and eligible file counts. Missing vectors cannot supply semantic matches. Contrast and the two rhythm presets retain their original algorithms.
+
+The [model and license notes](embeddings/NOTICE.md) identify the pinned export and runtime. No user audio or descriptions leave the machine.

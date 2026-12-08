@@ -19,6 +19,11 @@ pub struct Facts {
     key: Option<String>,
 }
 impl Facts {
+    pub(super) fn from_analysis_and_key(a: &Value, est: &Value) -> Self {
+        let mut f = Self::from_analysis(a);
+        f.key = est["likely_musical_key"].as_str().and_then(key);
+        f
+    }
     fn from_analysis(a: &Value) -> Self {
         let f = &a["families"];
         let duration = f["timing"]["duration_seconds"].as_f64();

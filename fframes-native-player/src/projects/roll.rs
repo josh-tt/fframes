@@ -207,6 +207,39 @@ impl RollInput {
         let mut staged = Vec::new();
         let mut chosen = vec![];
         let mut replacements = BTreeMap::new();
+        let semantic = doc
+            .pools
+            .semantic_roll
+            .get(&track)
+            .filter(|s| s.amount() > 0);
+        let mut encoder = semantic
+            .map(|_| fframes_embeddings::Encoder::open(&prefs))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let _priority = semantic.map(|_| super::semantic::Interactive::begin());
+        let text = if let (Some(s), Some(e)) = (semantic, encoder.as_mut())
+            && !s.description.trim().is_empty()
+        {
+            Some(e.text(&s.description).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let mut required: BTreeMap<&str, f64> = BTreeMap::new();
+        if semantic.is_some() {
+            let ids: BTreeSet<_> = selected.iter().map(|(id, _)| id).collect();
+            for r in doc
+                .arrangement
+                .tracks
+                .iter()
+                .filter(|t| t.id == track)
+                .flat_map(|t| &t.regions)
+                .filter(|r| ids.contains(&r.id))
+            {
+                let end = f64::from(r.mix.offset) + r.duration * f64::from(r.mix.rate);
+                let max = required.entry(&r.sample).or_default();
+                *max = max.max(end);
+            }
+        }
         for old in selected.iter().map(|(_, s)| s).collect::<BTreeSet<_>>() {
             let a = doc
                 .assets
@@ -321,15 +354,38 @@ impl RollInput {
             }
             let character = doc.pools.character_roll_tracks.contains(&track);
             let rhythm = doc.pools.rhythm_roll_tracks.contains(&track);
-            let semantic=doc.pools.semantic_roll.get(&track).filter(|s|s.amount()>0);
+
             let ranked = character || rhythm || semantic.is_some();
-            if let Some(s)=semantic {
+            if let Some(s) = semantic {
                 s.validate()?;
-                let acoustic=(character||rhythm) && s.amount()<100;
-                let scored=if acoustic{super::matching::roll_scores(&prefs,&catalog,a.origin.as_ref(),&reference_path,choices,character,rhythm)?}else{choices.into_iter().map(|v|(v,0.)).collect()};
-                let required=doc.arrangement.tracks.iter().filter(|t|t.id==track).flat_map(|t|&t.regions).filter(|r|r.sample==*old && selected.iter().any(|(id,_)|id==&r.id)).map(|r|f64::from(r.mix.offset)+r.duration*f64::from(r.mix.rate)).fold(0.,f64::max);
-                choices=super::semantic::rank_replacements(&prefs,&catalog,&reference_path,a.origin.as_ref(),scored,s,acoustic,required).map_err(|e|e.to_string())?;
-            }else if ranked {
+                let acoustic = (character || rhythm) && s.amount() < 100;
+                let scored = if acoustic {
+                    super::matching::roll_scores(
+                        &prefs,
+                        &catalog,
+                        a.origin.as_ref(),
+                        &reference_path,
+                        choices,
+                        character,
+                        rhythm,
+                    )?
+                } else {
+                    choices.into_iter().map(|v| (v, 0.)).collect()
+                };
+                choices = super::semantic::rank_replacements(
+                    &prefs,
+                    &catalog,
+                    &reference_path,
+                    a.origin.as_ref(),
+                    scored,
+                    s,
+                    acoustic,
+                    required[old.as_str()],
+                    encoder.as_mut().unwrap(),
+                    text.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
+            } else if ranked {
                 choices = super::matching::rank_roll(
                     &prefs,
                     &catalog,

@@ -12,17 +12,17 @@ pub const TOTAL_BYTES: u64 = 625_238_267;
 const FILES: &[(&str, u64, &str)] = &[
     (
         "audio.onnx",
-        121656576,
+        121_656_576,
         "0b6020abe8b5d2d5857c63c417b6d9f176c5a28cfc9d362006d5fba86b7f1496",
     ),
     (
         "text.onnx",
-        501461325,
+        501_461_325,
         "4a9109870ef9d8c059726596b866dfa896f80b2bb42b0dbecd60943632a55af0",
     ),
     (
         "tokenizer.json",
-        2108746,
+        2_108_746,
         "77ef92283d67f0d97e1454909a964afcbfa2019f0fb9f18f8e88d5c25c3ba729",
     ),
     (
@@ -83,6 +83,10 @@ pub fn install(prefs: &Path, mut progress: impl FnMut(u64) -> Result<()>) -> Res
     fs::create_dir_all(parent)?;
     let lock = fs::File::create(parent.join("installation.lock"))?;
     lock.try_lock()?;
+    let backup = parent.join(format!("{REVISION}.previous"));
+    if backup.exists() && !dest.exists() {
+        fs::rename(&backup, &dest)?;
+    }
     let temp = tempfile::tempdir_in(parent)?;
     let mut done = 0;
     for &(name, size, hash) in FILES {
@@ -114,7 +118,6 @@ pub fn install(prefs: &Path, mut progress: impl FnMut(u64) -> Result<()>) -> Res
     }
     progress(done)?;
     // Preserve the last usable pack if activating the replacement fails.
-    let backup = parent.join(format!("{REVISION}.previous"));
     if dest.exists() {
         if backup.exists() {
             fs::remove_dir_all(&backup)?;

@@ -3,7 +3,7 @@ pub(super) mod index;
 pub(super) mod rhythm;
 mod search;
 mod semantic;
-pub(super) use rhythm::{rank_roll,roll_scores};
+pub(super) use rhythm::{rank_roll, roll_scores};
 mod worker;
 use super::{Workspace, document::Result, library::Source};
 use serde::{Deserialize, Serialize};
@@ -99,12 +99,19 @@ pub struct Query {
     pub use_analysis: bool,
     #[serde(default = "yes")]
     pub use_names: bool,
+    /// Apply the Libraries property grammar before semantic ranking.
+    pub property_filter: Option<String>,
     pub tag: Option<String>,
     pub name: Option<String>,
 }
 impl Query {
-    pub(crate) fn text_only(&self)->bool {
-        self.region.is_none() && self.source.is_none() && self.slice.is_none() && !self.source_hit && self.semantic.amount()==100 && !self.semantic.description.trim().is_empty()
+    pub(crate) fn text_only(&self) -> bool {
+        self.region.is_none()
+            && self.source.is_none()
+            && self.slice.is_none()
+            && !self.source_hit
+            && self.semantic.amount() == 100
+            && !self.semantic.description.trim().is_empty()
     }
 
     pub fn rules(&self) -> Vec<Rule> {
@@ -156,7 +163,22 @@ impl Preset {
 impl Query {
     pub(super) fn validate(&self) -> Result<()> {
         self.semantic.validate()?;
-        if self.semantic.amount()>0 && (!matches!(self.preset,Preset::Similar|Preset::Layer) || self.slice_set != Default::default()){
+        if self.text_only()
+            && (self.radius.is_some()
+                || self
+                    .rules()
+                    .iter()
+                    .any(|r| r.required && r.direction != Direction::Range))
+        {
+            return Err("Reference-relative filters need a reference sound. Use an absolute range with a description.".into());
+        }
+        if let Some(f) = &self.property_filter {
+            super::library_filters::Query::parse(f)?;
+        }
+        if self.semantic.amount() > 0
+            && (!matches!(self.preset, Preset::Similar | Preset::Layer)
+                || self.slice_set != Default::default())
+        {
             return Err("Semantic matching supports Similar and Layer with default onsets".into());
         }
         if self.preset.rhythmic()
@@ -202,7 +224,11 @@ impl Query {
         if rules.len() > 64 {
             return Err("Too many criteria".into());
         }
-        if !self.use_analysis && (self.semantic.amount()==0 && !rules.is_empty() || self.radius.is_some() || rules.iter().any(|r|r.required)) {
+        if !self.use_analysis
+            && (self.semantic.amount() == 0 && !rules.is_empty()
+                || self.radius.is_some()
+                || rules.iter().any(|r| r.required))
+        {
             return Err("These acoustic criteria require Use audio analysis".into());
         }
         if self.tag.is_some() && !self.use_metadata || self.name.is_some() && !self.use_names {
@@ -308,11 +334,19 @@ impl Workspace {
             if q.source_hit {
                 return Err("Source hit requires a region reference".into());
             }
-            if q.text_only(){Source::default()}else{Source::parse(q.source.as_deref().ok_or("Specify a source or region")?)?}
+            if q.text_only() {
+                Source::default()
+            } else {
+                Source::parse(q.source.as_deref().ok_or("Specify a source or region")?)?
+            }
         };
-        if !q.text_only(){
-            let lib=self.catalog.get(&source.library)?;
-            if !self.catalog.owns(lib,&source.path)||lib.files.binary_search(&source.path).is_err(){return Err("Unknown library source".into());}
+        if !q.text_only() {
+            let lib = self.catalog.get(&source.library)?;
+            if !self.catalog.owns(lib, &source.path)
+                || lib.files.binary_search(&source.path).is_err()
+            {
+                return Err("Unknown library source".into());
+            }
         }
         let explicit = if q.all_libraries {
             Some(roots(&self.catalog))

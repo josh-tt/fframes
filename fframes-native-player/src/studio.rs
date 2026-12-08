@@ -3994,12 +3994,29 @@ impl StudioLayout {
         }
 
         if let Some((kind, _, count)) = &model.metadata_input
-            && (kind == "audio_track_count" || kind == "create_section")
+            && matches!(
+                kind.as_str(),
+                "audio_track_count"
+                    | "create_section"
+                    | "semantic-query"
+                    | "roll-strength"
+                    | "roll-description"
+            )
         {
             let r = self.transport;
             ui.fill(r, SURFACE);
             canvas.draw_str(
-                if kind == "create_section" {
+                if matches!(
+                    kind.as_str(),
+                    "semantic-query" | "roll-strength" | "roll-description"
+                ) {
+                    let label = match kind.as_str() {
+                        "roll-strength" => "Semantic strength (0–100%)",
+                        "roll-description" => "Roll description",
+                        _ => "Search by sound description",
+                    };
+                    format!("{label}   {count}▏   Enter to apply · Esc to cancel")
+                } else if kind == "create_section" {
                     format!("Section name   ·   {count}▏    Enter to create · Esc to cancel")
                 } else {
                     format!(

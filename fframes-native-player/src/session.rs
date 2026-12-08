@@ -244,7 +244,9 @@ pub enum SessionCommand {
         other: Option<String>,
     },
     /// Install, remove, index, retry, clear or cancel local semantic analysis.
-    SemanticLibrary { request: String },
+    SemanticLibrary {
+        request: String,
+    },
     /// Read local semantic model and library indexing state.
     GetSemanticLibrary,
     /// Submit an optional corpus operation. Ordinary library searches stay exact.
@@ -424,7 +426,10 @@ pub enum SessionCommand {
         track: String,
     },
     /// Toggle an independent similarity filter within the active Roll source.
-    SetSemanticRoll {track:String,settings:String},
+    SetSemanticRoll {
+        track: String,
+        settings: String,
+    },
     SetTrackRollFilter {
         track: String,
         filter: crate::projects::library::RollFilter,

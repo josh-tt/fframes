@@ -81,7 +81,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
-| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Rhythm, Character, Filename, Family, Folder Name or Tags independently within the effective Roll source. |
+| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Semantic, Rhythm, Character, Filename, Family, Folder Name or Tags independently within the effective Roll source. |
 | `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
 | `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
@@ -90,6 +90,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `preview-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `attach-metadata-source` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `request-library-action` | — | `request_library_action` | Available | Request a user-mediated machine-local action. Read the outcome in list-libraries. |
+| `set-semantic-roll` | — | `set_semantic_roll` | Available | Stage undoable semantic ranking preferences for an unlocked track. |
 
 ## Analysis
 
@@ -108,6 +109,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order. |
 | `analyze-mix` | `analyze_mix` | `analyze_mix` | Available | Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. Agent requests can batch up to 64 independent reads in order. |
 | `analyze-rhythm-grid` | `analyze_rhythm_grid` | `analyze_rhythm_grid` | Available | Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order. |
+| `semantic-library` | — | `configure_semantic_library` | Partial | Edit can configure file and hit indexing for an entirely approved library. The user manages the machine-wide model and cache in Libraries. |
+| `get-semantic-library` | `get_semantic_library` | `get_semantic_library` | Available | Read model readiness and approved library indexing coverage. |
 
 ## Audio_Processing
 

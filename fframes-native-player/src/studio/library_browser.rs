@@ -28,21 +28,72 @@ impl Studio {
             return items;
         }
         let mut actions = vec![(CorpusOpen(true), "Corpus tools…".into())];
-        let sem=&b.semantic_state;
-        actions.push((SemanticAction("install"), if sem["installed"]==true {"Verify or repair semantic model…"}else{"Install semantic model…"}.into()));
-        if sem["installed"]==true {actions.push((SemanticAction("remove"),"Remove semantic model".into()));}
-        if let Some(src)=&b.location {
-            let st=&sem["libraries"][&src.library];
-            for (key,label) in [("files","Index whole files"),("hits","Index detected hits")] {
-                actions.push((SemanticAction(key),format!("{}Semantic · {label}",if st[key]==true{"✓ "}else{""})));
+        let sem = &b.semantic_state;
+        actions.push((
+            SemanticAction("install"),
+            if sem["installed"] == true {
+                "Verify or repair semantic model…"
+            } else {
+                "Install semantic model…"
             }
-            actions.push((SemanticAction("query"),"Search by sound description…".into()));
-            actions.push((SemanticAction("clear"),"Clear this library’s semantic index".into()));
+            .into(),
+        ));
+        if sem["installed"] == true {
+            actions.push((SemanticAction("remove"), "Remove semantic model".into()));
         }
-        actions.push((SemanticAction("retry"),"Refresh semantic index".into()));
-        if matches!(sem["status"].as_str(),Some("running"|"indexing"|"installing")) { actions.push((SemanticAction("cancel"),"Cancel semantic job".into())); }
-        if let Some(status)=sem["status"].as_str(){
-            actions.push((MatchLabel,format!("Semantic · {}",sem["error"].as_str().unwrap_or(status))));
+        if let Some(src) = &b.location {
+            let st = &sem["libraries"][&src.library];
+            for (key, label) in [
+                ("files", "Index whole files"),
+                ("hits", "Index detected hits"),
+            ] {
+                actions.push((
+                    SemanticAction(key),
+                    format!(
+                        "{}Semantic · {label}",
+                        if st[key] == true { "✓ " } else { "" }
+                    ),
+                ));
+            }
+            actions.push((
+                SemanticAction("query"),
+                "Search by sound description…".into(),
+            ));
+            if let Some(n) = st["indexed"].as_u64() {
+                actions.push((
+                    MatchLabel,
+                    format!(
+                        "{n} indexed · {} pending · {} errors · {} vectors",
+                        st["pending"], st["errors"], st["vectors"]
+                    ),
+                ));
+            }
+            actions.push((
+                SemanticAction("clear"),
+                "Clear this library’s semantic index".into(),
+            ));
+        }
+        actions.push((SemanticAction("retry"), "Refresh semantic index".into()));
+        if matches!(
+            sem["status"].as_str(),
+            Some("running" | "indexing" | "installing")
+        ) {
+            actions.push((SemanticAction("cancel"), "Cancel semantic job".into()));
+        }
+        if let Some(bytes) = sem["storage_bytes"].as_u64() {
+            actions.push((
+                MatchLabel,
+                format!("Semantic cache · {:.1} MiB", bytes as f64 / 1048576.),
+            ));
+        }
+        if let Some(n) = sem["processed"].as_u64().or(sem["bytes"].as_u64()) {
+            actions.push((MatchLabel, format!("Progress · {n} / {}", sem["total"])));
+        }
+        if let Some(status) = sem["status"].as_str() {
+            actions.push((
+                MatchLabel,
+                format!("Semantic · {}", sem["error"].as_str().unwrap_or(status)),
+            ));
         }
         if b.location.is_some() {
             actions.push((LibraryMetadataSource, "Add metadata source…".into()));
@@ -758,7 +809,11 @@ impl StudioLayout {
                     state["reference"]["source"]["path"]
                         .as_str()
                         .or(q["source"].as_str())
-                        .unwrap_or("Region source")
+                        .unwrap_or(if q["source"].is_null() && q["region"].is_null() {
+                            "Sound description"
+                        } else {
+                            "Region source"
+                        })
                         .split('/')
                         .next_back()
                         .unwrap_or(""),
@@ -832,13 +887,53 @@ impl StudioLayout {
                     format!("{}{label}", if q["preset"] == k { "✓ " } else { "" }),
                 );
             }
-            if matches!(q["preset"].as_str(),Some("similar"|"layer")) {
-                let sem=&q["semantic"];
-                line(MatchToggle("semantic"),format!("{}Semantic matching",if sem["enabled"]==true{"✓ "}else{""}));
-                if sem["enabled"]==true {
-                    line(MatchText("strength"),edit("strength",format!("Semantic strength · {}%",sem["strength"].as_u64().unwrap_or(50))));
-                    line(MatchText("description"),edit("description",format!("Description · {}",sem["description"].as_str().unwrap_or(""))));
-                    let c=&state["coverage"];if let Some(n)=c["indexed_files"].as_u64(){line(MatchLabel,format!("{n} of {} files indexed",c["eligible_files"]));}
+            if matches!(q["preset"].as_str(), Some("similar" | "layer")) {
+                let sem = &q["semantic"];
+                line(
+                    MatchToggle("semantic"),
+                    format!(
+                        "{}Semantic matching",
+                        if sem["enabled"] == true { "✓ " } else { "" }
+                    ),
+                );
+                if sem["enabled"] == true {
+                    line(
+                        MatchText("strength"),
+                        edit(
+                            "strength",
+                            format!(
+                                "Semantic strength · {}%",
+                                sem["strength"].as_u64().unwrap_or(50)
+                            ),
+                        ),
+                    );
+                    line(
+                        MatchText("description"),
+                        edit(
+                            "description",
+                            format!(
+                                "Description · {}",
+                                sem["description"].as_str().unwrap_or("")
+                            ),
+                        ),
+                    );
+                    line(
+                        MatchText("property_filter"),
+                        edit(
+                            "property_filter",
+                            format!(
+                                "Property filter · {}",
+                                q["property_filter"].as_str().unwrap_or("")
+                            ),
+                        ),
+                    );
+                    let c = &state["coverage"];
+                    if let Some(n) = c["indexed_files"].as_u64() {
+                        line(
+                            MatchLabel,
+                            format!("{n} of {} files indexed", c["eligible_files"]),
+                        );
+                    }
                 }
             }
             if q["preset"] == "layer" && q["criteria"].is_null() {
@@ -944,6 +1039,12 @@ impl StudioLayout {
                         ),
                     );
                     if b.match_selected == Some(i) {
+                        if let Some(s) = r["semantic_score"].as_f64() {
+                            line(MatchLabel, format!("Semantic cosine · {s:.3}"));
+                            if let Some(a) = r["acoustic_score"].as_f64() {
+                                line(MatchLabel, format!("Acoustic score · {a:.3}"));
+                            }
+                        }
                         if rhythm {
                             line(MatchLabel, timing(&it["rhythm"]));
                             line(

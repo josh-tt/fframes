@@ -431,3 +431,13 @@ Choose Match from a library sample or the track's original source. In Sample Edi
 ### Agent loop arrangement
 
 On a blank song, the Agent can search the approved pool with `find_compatible_sounds` and submit regular blocks or overlapping fractional ranges in bars, beats or seconds for loops and free-time audio through `compose_arrangement`. Optional repeating patterns can vary timing, gain, length and probability by hit, with alternate cycles for fills or rests. The player expands the score into normal tracks, regions, gains, fades and sections. All changes commit through the existing Agent turn and undo together. Existing songs use the detailed editing tools. See [compact composition](AI_COMMANDS.md#compact-composition) for constraints and launch flags.
+
+## Semantic search and track Roll
+
+Install the optional model in Libraries. Open each desired library’s menu and turn on whole files, detected hits, or both. Libraries shows job progress, errors, indexed files and storage use. Cancel pauses work. Refresh resumes indexing and retries failed files. New and changed catalog entries are checked automatically for opted-in libraries. These settings and the semantic cache are specific to this machine.
+
+The matching pane has independent **Semantic matching**, **Semantic strength**, **Description** and **Property filter** controls. See [Library matches](LIBRARY_MATCHES.md) for query examples, coverage and score interpretation.
+
+Open the track header Roll menu and enable **Semantic**, then set strength or a description. The preference follows the track through save, undo and redo. Roll still uses Assigned Pool or Original Library Folder. Family, Folder Name, Filename and Tags narrow the eligible replacements first. Character and Rhythm can contribute to the blended rank. A single replacement serves every selected placement of an original asset. Semantic Roll skips candidates that cannot play the selected source ranges. If any original has no eligible replacement, the arrangement is unchanged.
+
+Use `get-semantic-library` for installation and coverage, and `semantic-library` with the actions listed in the [command reference](AI_COMMANDS.md). Use `set-semantic-roll TRACK '{"enabled":true,"strength":75,"description":"dry brushed percussion"}'` and read it back with `get-track-roll-source TRACK`. Model weights and vectors are never saved in a song.

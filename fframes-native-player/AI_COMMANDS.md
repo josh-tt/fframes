@@ -202,8 +202,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 
 | Command | Result |
 | --- | --- |
-| `get-track-roll-source TRACK` | Read the persisted source and Character filter used by the dice and roll-regions. |
-| `set-track-roll-filter TRACK FILTER true\|false` | Toggle `rhythm`, `character`, `filename`, `family` (inferred from the filename), `folder-name` (same immediate folder name across packs) or `tags` within the Roll source. Chat Edit exposes `set_track_roll_filter`. Both modes read `filters` via `get_track_roll_source`. |
+| `get-track-roll-source TRACK` | Read the persisted source, all Roll filters, semantic strength and description for this track. |
+| `set-track-roll-filter TRACK FILTER true\|false` | Toggle `semantic`, `rhythm`, `character`, `filename`, `family` (inferred from the filename), `folder-name` (same immediate folder name across packs) or `tags` within the Roll source. Chat Edit exposes `set_track_roll_filter`. Both modes read `filters` via `get_track_roll_source`. |
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Request the specified track’s header menu in Regions or Tracks. On macOS and Windows the native popup takes pointer and keyboard input until dismissed. Use the direct Roll, Roll source and library commands for unattended actions. |
@@ -250,6 +250,9 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | For a guided repair, inspect the effective pool first and agree on the target and replacement folders. An explicit track replacement leaves the song pool alone. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
 | `set-library-rhythm-timing LIBRARY/PATH [BPM] [ORIGIN]` | Set local loop timing in seconds. Omit both numbers to clear. Read back via `get-library-sample-analysis`. |
 | `find-library-matches QUERY_JSON` | Queue a [ranked search](LIBRARY_MATCHES.md). Layer supports brightness and decay. Whole loops support similar_rhythm and interlocking_rhythm. Use all_libraries=true for explicit library-wide scope. |
+| `get-semantic-library` | Read machine-local model status, index progress, file coverage, errors and storage usage. |
+| `semantic-library REQUEST` | JSON action. Use install (also verifies and repairs), remove, index (library ID, files and hits booleans), refresh, retry, clear (library ID) or cancel. |
+| `set-semantic-roll TRACK SETTINGS` | Set a track’s semantic Roll enabled flag, strength (0–100) and optional description as JSON. Read them with `get-track-roll-source`. |
 | `get-library-matches ID` | Read progress, effective criteria, coverage, results, and explanations. |
 | `cancel-library-matches ID` | Cancel this request. |
 | `set-library-match-search [QUERY_JSON]` | Start or replace the Libraries panel search. Omit the query to go back. |

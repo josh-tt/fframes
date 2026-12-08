@@ -12,7 +12,14 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     let src = json!({"type":"object","properties":{"library":s,"path":s},"required":["library","path"],"additionalProperties":false});
     let set = json!({"type":"object","properties":{"detector":{"enum":["onset","amplitude","novelty","transient","gate"]},"sensitivity":{"type":"integer","minimum":-2,"maximum":2}},"additionalProperties":false});
     let rule = json!({"type":"object","properties":{"field":s,"direction":{"enum":["match","contrast","higher","lower","range"]},"weight":n,"required":b,"min":n,"max":n,"threshold":n},"required":["field","direction"],"additionalProperties":false});
+    let settings = json!({"type":"object","properties":{"enabled":b,"strength":{"type":"integer","minimum":0,"maximum":100},"description":s},"additionalProperties":false});
     let mut v = vec![
+        tool(
+            "get_semantic_library",
+            "Read local model readiness and optional approved-library coverage.",
+            json!({"library_id":s}),
+            json!([]),
+        ),
         tool(
             "detect_metadata_sources",
             "Find compatible metadata catalogs for a registered library. Does not read audio, attach metadata or change the library.",
@@ -21,8 +28,8 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "find_library_matches",
-            "Rank library candidates using native measurements. Layer accepts brightness and decay. Rhythm presets compare whole 4/4 loops by sixteenth accents or gaps. all_libraries explicitly searches all registered libraries. Supply a source (library ID/path) or a project region ID. Scope defaults to song pool for a source or its track pool for a region. Library mentions constrain the search. Each request queues a job. Poll returned IDs via get_library_matches in this turn.",
-            json!({"semantic":{"type":"object","properties":{"enabled":b,"strength":{"type":"integer","minimum":0,"maximum":100},"description":s},"additionalProperties":false},"source":s,"region":s,"slice":ix,"source_hit":b,"hits":b,"track":s,"song_pool":b,"preset":{"enum":["similar","contrast","layer","similar_rhythm","interlocking_rhythm"]},"all_libraries":b,"brightness":{"enum":["any","brighter","darker"]},"decay":{"enum":["any","shorter","longer"]},"criteria":{"type":"array","items":rule},"k":{"type":"integer","minimum":1,"maximum":200},"radius":n,"slice_set":set,"use_metadata":b,"use_analysis":b,"use_names":b,"tag":s,"name":s}),
+            "Rank library candidates by acoustic measurements and optional local semantic embeddings. Text-only search uses semantic.enabled=true, strength=100 and a description with no reference. Layer accepts brightness and decay. Rhythm presets compare whole 4/4 loops by sixteenth accents or gaps. all_libraries explicitly searches all registered libraries. Supply a source (library ID/path) or a project region ID. Scope defaults to song pool for a source or its track pool for a region. Library mentions constrain the search. Each request queues a job. Poll returned IDs via get_library_matches in this turn.",
+            json!({"semantic":settings,"property_filter":s,"source":s,"region":s,"slice":ix,"source_hit":b,"hits":b,"track":s,"song_pool":b,"preset":{"enum":["similar","contrast","layer","similar_rhythm","interlocking_rhythm"]},"all_libraries":b,"brightness":{"enum":["any","brighter","darker"]},"decay":{"enum":["any","shorter","longer"]},"criteria":{"type":"array","items":rule},"k":{"type":"integer","minimum":1,"maximum":200},"radius":n,"slice_set":set,"use_metadata":b,"use_analysis":b,"use_names":b,"tag":s,"name":s}),
             json!([]),
         ),
         tool(
@@ -46,13 +53,15 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     ];
     if !read_only {
         v.extend([
+        tool("configure_semantic_library","Opt an approved whole library into file or hit indexing.",json!({"library_id":s,"files":b,"hits":b}),json!(["library_id","files","hits"])),
+        tool("set_semantic_roll","Set semantic strength and optional description for future Roll on a track.",json!({"track_id":s,"settings":settings}),json!(["track_id","settings"])),
         tool("audition_library_match","Only on explicit request, play or stop a completed match by search id and zero-based result. Aligned matches tempo by shifting candidate pitch. Omit id for stop.",json!({"id":s,"mode":{"enum":["reference","candidate","together","aligned","stop"]},"result":ix}),json!(["mode"])),
         tool("set_library_rhythm_timing","On explicit request correct local loop timing for a registered library ID/path. Supply BPM and first beat in seconds, or clear=true. Leaves audio and embedded tags unchanged.",json!({"source":s,"bpm":n,"origin":n,"clear":b}),json!(["source"])),
         tool("request_library_action","On explicit request, open a native library dialog. Register opens a folder picker. Locate and remove require library_id. Metadata requires library_id and source (csv opens a picker, or use a detected catalog). The user reviews metadata before attaching or confirms removal. Return awaiting_user as pending, never as completed. list_libraries reports the outcome; scan_requested means indexing is still separate. These are machine-wide actions.",json!({"action":{"enum":["register","locate","remove","metadata"]},"library_id":s,"source":{"enum":["csv","apple-content","logic-loops"]}}),json!(["action"])),
         tool("refresh_library","Refresh one registered library by ID when requested. Starts a live background rescan on this machine. Check list_libraries for completion. Does not approve or repair a saved pool. Finish the refresh before making project edits in a later turn.",json!({"library_id":s}),json!(["library_id"])),
         tool("set_library_pool","To repair a pool, diagnose with get_library_pool and identify registered folders with list_library_folders. If the user has not specified the replacement and target, explain the proposed change and ask first. For explicit pool assignment requests only. Replace the song pool or a specific track pool with folders (empty clears). Supply inherit_song=true instead of folders to restore track inheritance.",json!({"track_id":s,"folders":{"type":"array","items":src},"inherit_song":b}),json!([])),
         tool("set_pool_folder_included","Explicitly include or exclude a folder subtree on the song pool or a track. An effective change on an inherited track first copies the song rules.",json!({"track_id":s,"folder":src,"included":b}),json!(["folder","included"])),
-        tool("set_track_roll_filter","Toggle one track Roll filter. Family matches an inferred filename stem across instruments. Folder Name matches the immediate parent folder across packs. These, Filename and Tags narrow eligible samples, then Character and Rhythm rank acoustic and rhythmic similarity with equal weight when combined. Filters combine within the current folder or pool.",json!({"track_id":s,"filter":{"enum":["character","filename","family","folder-name","tags","rhythm"]},"enabled":b}),json!(["track_id","filter","enabled"])),
+        tool("set_track_roll_filter","Toggle one track Roll filter. Family matches an inferred filename stem across instruments. Folder Name matches the immediate parent folder across packs. These, Filename and Tags narrow eligible samples, then Character and Rhythm rank acoustic and rhythmic similarity with equal weight when combined. Filters combine within the current folder or pool.",json!({"track_id":s,"filter":{"enum":["character","filename","family","folder-name","tags","rhythm","semantic"]},"enabled":b}),json!(["track_id","filter","enabled"])),
         tool("set_track_roll_source","Choose the source for future Roll on a track. Does not roll its regions.",json!({"track_id":s,"source":{"enum":["assigned-pool","original-library-folder"]}}),json!(["track_id","source"])),
         tool("roll_regions","Replace the samples on one track. Supply entire_track=true or specific region IDs. Repeated hits using one asset share its replacement.",json!({"track_id":s,"entire_track":b,"regions":{"type":"array","minItems":1,"items":s}}),json!(["track_id"]))
     ])
@@ -61,6 +70,14 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
 }
 impl Draft {
     pub(super) fn library_read(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "get_semantic_library" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .semantic_library(a["library_id"].as_str(), None)?,
+            ));
+        }
         if name == "detect_metadata_sources" {
             return Ok(Some(
                 self.media
@@ -99,6 +116,20 @@ impl Draft {
         }))
     }
     pub(super) fn library_write(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "configure_semantic_library" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .semantic_library(
+                        Some(a["library_id"].as_str().ok_or("Missing library ID")?),
+                        Some((
+                            a["files"].as_bool().ok_or("Missing files")?,
+                            a["hits"].as_bool().ok_or("Missing hits")?,
+                        )),
+                    )?,
+            ));
+        }
         if matches!(name, "audition_library_match" | "set_library_rhythm_timing") {
             use crate::session::SessionCommand::*;
             let cmd = if name == "audition_library_match" {
@@ -153,6 +184,7 @@ impl Draft {
             name,
             "set_library_pool"
                 | "set_pool_folder_included"
+                | "set_semantic_roll"
                 | "set_track_roll_filter"
                 | "set_track_roll_source"
                 | "roll_regions"
@@ -184,6 +216,11 @@ impl Draft {
                 t,
                 serde_json::from_value(a["folder"].clone()).map_err(|e| e.to_string())?,
                 a["included"].as_bool().ok_or("Expected included boolean")?,
+            )?,
+            "set_semantic_roll" => m.set_semantic_roll(
+                &self.song,
+                t.ok_or("Missing track ID")?,
+                serde_json::from_value(a["settings"].clone()).map_err(|e| e.to_string())?,
             )?,
             "set_track_roll_filter" => m.set_roll_filter(
                 &self.song,

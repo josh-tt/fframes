@@ -3174,13 +3174,25 @@ impl<'s, 'media> App<'s, 'media> {
             })?;
             return Ok(());
         }
-        if matches!(kind,"roll-strength"|"roll-description"){
-            let result=self.project_command(crate::session::SessionCommand::GetTrackRollSource{track:id.into()})?;
-            let mut settings=result["semantic"].clone();
-            if kind=="roll-strength"{settings["strength"]=serde_json::json!(value.trim().parse::<u8>().map_err(|_|"Enter 0–100")?);}else{settings["description"]=serde_json::json!(value.trim());}
-            self.project_command(crate::session::SessionCommand::SetSemanticRoll{track:id.into(),settings:settings.to_string()})?;return Ok(());
+        if matches!(kind, "roll-strength" | "roll-description") {
+            let result =
+                self.project_command(crate::session::SessionCommand::GetTrackRollSource {
+                    track: id.into(),
+                })?;
+            let mut settings = result["semantic"].clone();
+            if kind == "roll-strength" {
+                settings["strength"] =
+                    serde_json::json!(value.trim().parse::<u8>().map_err(|_| "Enter 0–100")?);
+            } else {
+                settings["description"] = serde_json::json!(value.trim());
+            }
+            self.project_command(crate::session::SessionCommand::SetSemanticRoll {
+                track: id.into(),
+                settings: settings.to_string(),
+            })?;
+            return Ok(());
         }
-        if kind=="semantic-query" {
+        if kind == "semantic-query" {
             self.project_command(crate::session::SessionCommand::SetLibraryMatchSearch{query:Some(serde_json::json!({"scope":id,"semantic":{"enabled":true,"strength":100,"description":value},"use_analysis":false}).to_string())})?;
             return Ok(());
         }
@@ -3225,8 +3237,12 @@ impl<'s, 'media> App<'s, 'media> {
             };
             let v = value.trim();
             match id {
-                "strength" => q["semantic"]["strength"]=serde_json::json!(v.parse::<u8>().map_err(|_|"Enter a percentage")?),
-                "description"=>q["semantic"]["description"]=serde_json::json!(v),
+                "strength" => {
+                    q["semantic"]["strength"] =
+                        serde_json::json!(v.parse::<u8>().map_err(|_| "Enter a percentage")?)
+                }
+                "property_filter" => q["property_filter"] = serde_json::json!(v),
+                "description" => q["semantic"]["description"] = serde_json::json!(v),
                 "timing" | "candidate_timing" => {
                     let src = q.as_object_mut().unwrap().remove("timing_source").unwrap();
                     let nums = v
@@ -4194,6 +4210,13 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     w.library_work_pending() || w.auditioning.is_some()
                 })
                 .map(|_| now + Duration::from_millis(80))
+        });
+        let next_motion_frame = next_motion_frame.or_else(|| {
+            self.config
+                .studio
+                .workspace
+                .as_ref()
+                .and_then(|w| w.lock().unwrap().semantic.next_wake())
         });
         event_loop.set_control_flow(match (self.clock.next_frame_at(), next_motion_frame) {
             (Some(next_frame), Some(motion)) => ControlFlow::WaitUntil(next_frame.min(motion)),

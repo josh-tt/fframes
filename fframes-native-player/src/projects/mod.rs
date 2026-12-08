@@ -1,6 +1,7 @@
 //! The native song workspace and document lifecycle.
 pub(crate) mod agent_media;
 pub(crate) mod corpus;
+mod derived_features;
 pub mod document;
 mod file_analysis;
 mod file_metadata;
@@ -19,7 +20,6 @@ pub(crate) mod rhythm;
 mod roll;
 mod roll_filters;
 pub(crate) mod semantic;
-mod derived_features;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
 pub(crate) use roll::PreparedRoll;
@@ -240,7 +240,7 @@ impl Workspace {
             corpus: Default::default(),
             detail: Default::default(),
             match_audition: Value::Null,
-            semantic: Default::default(),
+            semantic: semantic::Jobs::new(&prefs),
             matches: Default::default(),
             agent_matches: Default::default(),
             render_analysis: index_libraries
@@ -298,7 +298,8 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        self.library_dialog.is_some()
+        self.semantic.busy()
+            || self.library_dialog.is_some()
             || self.browser.as_ref().is_some_and(|b| {
                 matches!(
                     b.match_search["status"].as_str(),
@@ -575,7 +576,7 @@ pub(crate) enum MenuAction {
     HeaderRollMenu(usize),
     HeaderDice(usize),
     RollSelected(usize),
-    SemanticRollField(usize,&'static str),
+    SemanticRollField(usize, &'static str),
     TrackRollFilter(usize, library::RollFilter, bool),
     TrackRollSource(usize, library::TrackRollSource),
     RollAll(usize),

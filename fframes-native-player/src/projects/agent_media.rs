@@ -220,7 +220,7 @@ impl MediaDraft {
             return Err("Unknown track".into());
         }
         Ok(
-            json!({"track_id":track,"filters":self.doc.pools.roll_filters(track),"character":self.doc.pools.character_roll_tracks.contains(track),"roll_source":self.doc.pools.track_roll_sources.get(track).copied().unwrap_or_default()}),
+            json!({"track_id":track,"semantic":self.doc.pools.semantic_roll.get(track).cloned().unwrap_or_default(),"filters":self.doc.pools.roll_filters(track),"character":self.doc.pools.character_roll_tracks.contains(track),"roll_source":self.doc.pools.track_roll_sources.get(track).copied().unwrap_or_default()}),
         )
     }
     pub fn candidate_details(
@@ -617,6 +617,82 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     #[test]
+    fn semantic_agent_modes_and_approved_library_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let pack = root.join("Pack");
+        fs::create_dir_all(pack.join("Allowed")).unwrap();
+        let mut w = Workspace::new(root.join("prefs")).unwrap();
+        w.open(document::new_project(&root.join("Song")).unwrap())
+            .unwrap();
+        let id = w.register_library(&pack).unwrap();
+        w.begin_generation();
+        let song = w.song().unwrap().doc.arrangement.clone();
+        let track = &song.tracks[0].id;
+        let shared = Arc::new(Mutex::new(w));
+        let mut plan = crate::agent::Draft::new(song.clone(), 16., true);
+        plan.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+        let settings = json!({"track_id":track,"settings":{"enabled":true,"strength":72,"description":"short drum"}});
+        assert_eq!(
+            plan.call("get_semantic_library", &json!({})).unwrap()["installed"],
+            false
+        );
+        assert_eq!(
+            plan.call("set_semantic_roll", &settings).unwrap_err(),
+            "Plan is read-only"
+        );
+        let mut edit = crate::agent::Draft::new(song.clone(), 16., false);
+        edit.media = Some(
+            MediaDraft::new(
+                shared.clone(),
+                vec![Source {
+                    library: id.clone(),
+                    path: "Allowed".into(),
+                }],
+            )
+            .unwrap(),
+        );
+        assert!(
+            edit.call(
+                "configure_semantic_library",
+                &json!({"library_id":id,"files":true,"hits":false})
+            )
+            .is_err()
+        );
+        edit.call("set_semantic_roll", &settings).unwrap();
+        assert_eq!(
+            edit.call("get_track_roll_source", &json!({"track_id":track}))
+                .unwrap()["semantic"]["strength"],
+            72
+        );
+        let mut w = shared.lock().unwrap();
+        assert!(
+            edit.media
+                .unwrap()
+                .commit(&mut w, &edit.song, edit.duration)
+                .unwrap()
+        );
+        assert_eq!(
+            w.song().unwrap().doc.pools.semantic_roll[track].amount(),
+            72
+        );
+        w.replay(false).unwrap();
+        assert!(
+            !w.song()
+                .unwrap()
+                .doc
+                .pools
+                .semantic_roll
+                .contains_key(track)
+        );
+        w.replay(true).unwrap();
+        assert_eq!(
+            w.song().unwrap().doc.pools.semantic_roll[track].amount(),
+            72
+        );
+    }
+
+    #[test]
     fn unavailable_pool_retry_is_scoped_to_the_target() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
@@ -963,6 +1039,18 @@ fn draft_analysis_and_atomic_roll() {
 
 #[test]
 fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
+    verify_roll_combinations(false);
+}
+
+#[cfg(all(test, unix))]
+#[test]
+#[ignore = "requires the installed model in FFRAMES_SEMANTIC_TEST_HOME"]
+fn real_semantic_roll_combinations_use_the_scoped_editor_operation() {
+    verify_roll_combinations(true);
+}
+
+#[cfg(test)]
+fn verify_roll_combinations(semantic: bool) {
     use std::sync::{Arc, Mutex};
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -1011,6 +1099,34 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
         w.finish_scans();
         assert!(start.elapsed().as_secs() < 30);
         std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if semantic {
+        #[cfg(unix)]
+        {
+            let home = PathBuf::from(std::env::var_os("FFRAMES_SEMANTIC_TEST_HOME").unwrap());
+            std::os::unix::fs::symlink(
+                home.join("semantic-models"),
+                w.prefs.join("semantic-models"),
+            )
+            .unwrap();
+        }
+        w.semantic
+            .start(
+                w.prefs.clone(),
+                w.catalog.clone(),
+                super::semantic::Action::Index {
+                    library: lib.clone(),
+                    files: true,
+                    hits: false,
+                },
+            )
+            .unwrap();
+        let until = std::time::Instant::now();
+        while w.semantic.busy() {
+            assert!(until.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(w.semantic.status()["libraries"][&lib]["vectors"], 3);
     }
     w.begin_generation();
     let song = w.song().unwrap().doc.arrangement.clone();
@@ -1158,6 +1274,40 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
         let cancelled = d.call("cancel_library_matches", &ids).unwrap();
         assert_eq!(cancelled["results"][0]["id"], jobs[0]["id"]);
     }
+    if semantic {
+        let mut plan = crate::agent::Draft::new(song.clone(), 32., true);
+        plan.media = Some(
+            MediaDraft::new(
+                shared.clone(),
+                vec![Source {
+                    library: lib.clone(),
+                    path: "Allowed".into(),
+                }],
+            )
+            .unwrap(),
+        );
+        let job=plan.call("find_library_matches",&json!({"semantic":{"enabled":true,"strength":100,"description":"bass drum"},"all_libraries":true,"use_analysis":false})).unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            let mut report = plan
+                .call("get_library_matches", &json!({"id":job["id"]}))
+                .unwrap();
+            if !matches!(report["status"].as_str(), Some("queued" | "running")) {
+                plan.cite_result("get_library_matches", &mut report);
+                assert_eq!(report["status"], "complete", "{report}");
+                assert_eq!(report["results"].as_array().unwrap().len(), 2);
+                assert!(report["results"].as_array().unwrap().iter().all(|r| {
+                    r["origin"]["path"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("Allowed/")
+                }));
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     for mask in 0..64 {
         let mut d = crate::agent::Draft::new(song.clone(), 32., true);
         d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
@@ -1224,6 +1374,9 @@ fn rhythm_roll_combinations_use_the_scoped_editor_operation() {
                     .unwrap()["filters"][*filter],
                 enabled
             );
+        }
+        if semantic {
+            d.call("set_semantic_roll",&json!({"track_id":track,"settings":{"enabled":true,"strength":65,"description":if mask==63{"a short bass drum"}else{""}}})).unwrap();
         }
         d.call(
             "roll_regions",

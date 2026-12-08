@@ -140,3 +140,54 @@ impl Encoder {
         normalize(total)
     }
 }
+
+/// Backend contract for computing local, comparable audio and language vectors.
+/// Implementations receive mono PCM at their declared rate and can yield between windows.
+pub trait SemanticModel {
+    fn revision(&self) -> &str;
+    fn sample_rate(&self) -> usize;
+    fn embed_audio(
+        &mut self,
+        pcm: &[f32],
+        check: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<Vec<f32>>;
+    fn embed_text(&mut self, description: &str) -> Result<Vec<f32>>;
+}
+impl SemanticModel for Encoder {
+    fn revision(&self) -> &str {
+        pack::REVISION
+    }
+    fn sample_rate(&self) -> usize {
+        SAMPLE_RATE
+    }
+    fn embed_audio(
+        &mut self,
+        pcm: &[f32],
+        check: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<Vec<f32>> {
+        self.audio(pcm, check)
+    }
+    fn embed_text(&mut self, description: &str) -> Result<Vec<f32>> {
+        self.text(description)
+    }
+}
+#[cfg(test)]
+mod scores {
+    use super::*;
+    #[test]
+    fn cosine_retains_sign_and_equal_audio_text_weights() {
+        let mut a = vec![0.; DIM];
+        a[0] = 1.;
+        let mut b = vec![0.; DIM];
+        b[1] = 1.;
+        assert_eq!(cosine(&a, &b), 0.);
+        let mix = combined(&a, &b).unwrap();
+        assert!((cosine(&mix, &a) - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        assert_eq!(cosine(&mix, &a), cosine(&mix, &b));
+        a[0] = -1.;
+        let mut pos = a.clone();
+        pos[0] = 1.;
+        assert_eq!(cosine(&pos, &a), -1.);
+        assert!(combined(&pos, &a).is_err());
+    }
+}
