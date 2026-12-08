@@ -243,11 +243,11 @@ pub enum SessionCommand {
         #[arg(long)]
         other: Option<String>,
     },
-    /// Install, remove, index, retry, clear or cancel local semantic analysis.
+    /// Manage semantic analysis or derived tags. JSON action tags with op configure, inspect, vocabulary, import, remove_term, correct, refresh, cancel or clear.
     SemanticLibrary {
         request: String,
     },
-    /// Read local semantic model and library indexing state.
+    /// Read semantic model, library indexing and derived tag state.
     GetSemanticLibrary,
     /// Submit an optional corpus operation. Ordinary library searches stay exact.
     RunCorpusOperation {
@@ -425,7 +425,7 @@ pub enum SessionCommand {
     GetTrackRollSource {
         track: String,
     },
-    /// Toggle an independent similarity filter within the active Roll source.
+    /// Set semantic ranking, same_type and required_tags within the active Roll source.
     SetSemanticRoll {
         track: String,
         settings: String,

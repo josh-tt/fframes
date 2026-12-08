@@ -99,6 +99,41 @@ impl MediaDraft {
         }
         Ok(changed)
     }
+    pub fn configure_tags(
+        &self,
+        id: &str,
+        files: bool,
+        hits: bool,
+        experimental: bool,
+        acoustic: bool,
+    ) -> Result<Value> {
+        self.semantic_library(Some(id), None)?;
+        let mut w = self.bound_workspace()?;
+        let (p, c, play) = (
+            w.prefs.clone(),
+            w.catalog.clone(),
+            w.semantic.playback.clone(),
+        );
+        let models = serde_json::from_value(w.derived.status()["libraries"][id]["models"].clone())
+            .unwrap_or_default();
+        let config = crate::projects::derived_tags::Config {
+            files,
+            hits,
+            experimental,
+            acoustic,
+            models,
+        };
+        w.derived.start(
+            p,
+            c,
+            play,
+            crate::projects::derived_tags::Action::Configure {
+                library: id.into(),
+                config,
+            },
+        )?;
+        Ok(json!({"library":id,"status":"queued"}))
+    }
     pub fn semantic_library(
         &self,
         library: Option<&str>,
@@ -126,9 +161,14 @@ impl MediaDraft {
                 return Ok(json!({"status":"queued","library":id,"files":files,"hits":hits}));
             }
             state["library_status"] = state["libraries"][id].clone();
+            let mut tags = w.derived.status()["libraries"][id].clone();
+            if let Some(t) = tags.as_object_mut() {
+                t.remove("models");
+            }
+            state["tags"] = tags;
         }
         Ok(
-            json!({"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"]}),
+            json!({"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
         )
     }
     pub fn set_roll_filter(

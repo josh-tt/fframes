@@ -43,6 +43,68 @@ impl Studio {
         }
         if let Some(src) = &b.location {
             let st = &sem["libraries"][&src.library];
+            let tags = &b.tag_state;
+            let cfg = &tags["libraries"][&src.library];
+            actions.push((
+                MatchLabel,
+                format!(
+                    "Tags · {} · {} / {} files",
+                    tags["error"]
+                        .as_str()
+                        .or(tags["status"].as_str())
+                        .unwrap_or("off"),
+                    cfg["indexed"].as_u64().unwrap_or(0),
+                    cfg["total"].as_u64().unwrap_or(0)
+                ),
+            ));
+            if let Some(status) = cfg["auto_status"].as_str() {
+                actions.push((MatchLabel, status.into()));
+            }
+            if let Some(bytes) = tags["bytes"].as_u64() {
+                actions.push((
+                    MatchLabel,
+                    format!("Local tag cache · {:.1} MiB", bytes as f64 / 1_048_576.),
+                ));
+            }
+            for (action, key, title) in [
+                ("tags-files", "files", "Auto · whole files"),
+                ("tags-hits", "hits", "Auto · detected hits"),
+                (
+                    "tags-experimental",
+                    "experimental",
+                    "Allow experimental predictions",
+                ),
+                (
+                    "tags-acoustic",
+                    "acoustic",
+                    "Acoustic · measured properties",
+                ),
+            ] {
+                actions.push((
+                    SemanticAction(action),
+                    format!("{}{title}", if cfg[key] == true { "✓ " } else { "" }),
+                ));
+            }
+            actions.push((SemanticAction("tags-term"), "Edit custom auto tag…".into()));
+            if b.selected.is_some() {
+                actions.push((
+                    SemanticAction("tags-review"),
+                    "Review selected file tag…".into(),
+                ));
+            }
+            actions.push((
+                SemanticAction("tags-model"),
+                "Publish Corpus classifications…".into(),
+            ));
+            if tags["status"] == "running" {
+                actions.push((SemanticAction("tags-cancel"), "Pause tagging".into()));
+            } else {
+                actions.push((SemanticAction("tags-refresh"), "Refresh tags".into()));
+            }
+            actions.push((
+                SemanticAction("tags-clear"),
+                "Clear this library’s derived tags".into(),
+            ));
             for (key, label) in [
                 ("files", "Index whole files"),
                 ("hits", "Index detected hits"),
@@ -196,7 +258,8 @@ impl StudioLayout {
         } else if !b.inspection.is_null() {
             (10 + self.inspection_rows(&b.inspection).len()) as f32 * 27.
         } else if b.inline_pool_menu() {
-            (3 + usize::from(b.location.is_some()) * 3 + usize::from(b.track.is_some()) * 3) as f32
+            (14 + usize::from(b.location.is_some()) * 19 + usize::from(b.track.is_some()) * 3)
+                as f32
                 * 27.
         } else {
             b.entries.len().div_ceil(cols) as f32 * h
@@ -214,6 +277,33 @@ impl StudioLayout {
                 .unwrap_or(""),
             v["status"].as_str().unwrap_or("")
         )];
+        if !v["custom_range"].is_array() {
+            for t in v["derived_tags"].as_array().into_iter().flatten() {
+                let value = if t["confirmed"] == true {
+                    "confirmed".into()
+                } else if let Some(x) = t["value"].as_f64() {
+                    if t["provider"] == "auto" {
+                        format!("experimental · cosine {x:.3}")
+                    } else {
+                        format!(
+                            "{x:.3} {}",
+                            if t["term"].as_str().is_some_and(|s| s.contains('_')) {
+                                "s"
+                            } else {
+                                "Hz"
+                            }
+                        )
+                    }
+                } else {
+                    "classifier".into()
+                };
+                out.push(format!(
+                    "{} · {} · {value}",
+                    t["provider"].as_str().unwrap_or_default(),
+                    t["term"].as_str().unwrap_or_default()
+                ));
+            }
+        }
         if v["online"] == false {
             out.push("Offline · cached measurements".into())
         }
@@ -887,6 +977,16 @@ impl StudioLayout {
                     format!("{}{label}", if q["preset"] == k { "✓ " } else { "" }),
                 );
             }
+            line(
+                MatchText("property_filter"),
+                edit(
+                    "property_filter",
+                    format!(
+                        "Tags / properties · {}",
+                        q["property_filter"].as_str().unwrap_or("")
+                    ),
+                ),
+            );
             if matches!(q["preset"].as_str(), Some("similar" | "layer")) {
                 let sem = &q["semantic"];
                 line(
@@ -914,16 +1014,6 @@ impl StudioLayout {
                             format!(
                                 "Description · {}",
                                 sem["description"].as_str().unwrap_or("")
-                            ),
-                        ),
-                    );
-                    line(
-                        MatchText("property_filter"),
-                        edit(
-                            "property_filter",
-                            format!(
-                                "Property filter · {}",
-                                q["property_filter"].as_str().unwrap_or("")
                             ),
                         ),
                     );
@@ -1845,6 +1935,11 @@ impl StudioLayout {
                 || format!("{label} · {} audio files · {} pending", v.total, v.pending),
                 |s| format!("{label} · {}", s.label()),
             );
+            let line1 = if let Some(d) = &v.derived {
+                format!("Tags {}/{} · {line1}", d.ready, d.total)
+            } else {
+                line1
+            };
             let line2 = format!(
                 "Analysis {}/{} · Metadata {}/{} · {} failed",
                 v.analyzed, v.total, v.metadata, v.total, v.failed

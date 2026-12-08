@@ -126,6 +126,26 @@ impl Studio {
                         !t.state.locked,
                     ));
                 }
+                let tag_settings = song
+                    .doc
+                    .pools
+                    .semantic_roll
+                    .get(&t.id)
+                    .cloned()
+                    .unwrap_or_default();
+                items.push((
+                    SemanticRollField(i, "same_type"),
+                    format!(
+                        "{}Auto tags · same sound type",
+                        if tag_settings.same_type { "✓ " } else { "" }
+                    ),
+                    !t.state.locked,
+                ));
+                items.push((
+                    SemanticRollField(i, "tags"),
+                    format!("Required tags · {}…", tag_settings.required_tags),
+                    !t.state.locked,
+                ));
                 if let Some(s) = song
                     .doc
                     .pools

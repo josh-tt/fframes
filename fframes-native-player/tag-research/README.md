@@ -4,7 +4,7 @@
 
 **Recommendation.** Keep Logic’s familiar browsing groups. Use Battery and Maschine to refine drum articulations, sound effects and character. Preserve the original label and its source alongside each proposed mapping. A user searching for a hi-hat should be able to narrow to open or closed without having to learn a particular vendor’s spelling.
 
-This is a metadata study. No sample audio was read, no predictions were made and no player settings changed. The Maschine factory download was in progress. The Maschine catalog includes Battery and expansions. The counts below do not represent a completed Maschine factory installation.
+The initial inventory used metadata only. The subsequent pilot used cached audio vectors in a disposable database. The Maschine factory download was in progress. The Maschine catalog includes Battery and expansions. The counts below do not represent a completed Maschine factory installation.
 
 ## What the two catalogs actually add
 
@@ -71,3 +71,15 @@ The [Live manual](https://www.ableton.com/en/live-manual/12/working-with-the-bro
 Run `cargo run --release -p fframes-embeddings --example tag_eval -- PROFILE SCRATCH_DB LIBRARY_ID`, then `python3 report.py SCRATCH_DB METADATA_DB LIBRARY_ID` from this directory. Keep the scratch database private. The [comparison](results.csv) covers 38,571 cached Logic file vectors. The first prompt produced 42,769 labels on 33,726 files. The normalized two-prompt mean produced 52,001 on 35,114, abstaining on 3,457. Both use a provisional cosine floor of 0.28 and a single winner among competing sound types. Texture, design and effects can coexist. Overlap counts use exact stamped positive category, subcategory and grouped clues. Unlabelled examples are unknown.
 
 The mean is the experimental recipe. Higher coverage alone cannot establish accuracy. No term has passed independent held-out listening review (at least 30 independent predictions and 90% precision per term and interval type). Split by pack and keep variations together before judging precision, recall and confusions. No hit or Maschine audio quality claims are made.
+
+### Mac performance check
+
+Run the ignored native test `benchmark_cached_tags` with `FFRAMES_SEMANTIC_TEST_HOME` pointing to an installed profile and `FFRAMES_TAG_LIBRARY` set to a catalog ID. It snapshots the embedding database and uses temporary tag storage. The timer starts after copying and reading the catalog. With 38,571 whole files, two runs took 12.27 s during a concurrent build and 3.27 s on the final run. The SQLite file occupied 27,082,752 bytes. Peak resident memory for the complete final test process was 906,067,968 bytes, including model inference and fixture setup.
+
+| Lookup | File count | First call | Warm median |
+| --- | ---: | ---: | ---: |
+| `auto:kick` | 2,535 | 16.2 ms | 16.2 ms |
+| `auto:kick auto:distorted` | 59 | 37.0 ms | 35.7 ms |
+| `auto:metallic` | 2,073 | 13.3 ms | 13.2 ms |
+
+These are indexed tag lookups with catalog stamp checks. The OS cache was not flushed. Browser rendering, duration filtering, playback and Roll are outside the lookup timer.

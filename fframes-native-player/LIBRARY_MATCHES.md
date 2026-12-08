@@ -79,3 +79,17 @@ Use `set-library-match-search` with a single JSON argument. For example:
 Semantic strength defaults to 50% when enabled. At zero the original matching path runs unchanged. With both kinds of evidence, the player blends percentile ranks across eligible candidates. At 100%, cosine alone determines order, with required filters still applied. The displayed semantic cosine can be negative. Combined queries use the normalized sum of audio and text vectors. Results report indexed and eligible file counts. Missing vectors cannot supply semantic matches. Contrast and the two rhythm presets retain their original algorithms.
 
 The [model and license notes](embeddings/NOTICE.md) identify the pinned export and runtime. No user audio or descriptions leave the machine.
+
+## Derived tags
+
+Open a library and choose **…**. Options apply to that entire registered library, including its subfolders. Nested libraries have separate settings. All options start off.
+
+* For CLAP, enable **Semantic · Index whole files** or **Index detected hits**, then turn on the matching **Auto** option and **Allow experimental predictions**. A detected hit needs existing default onset boundaries. No prediction has passed independent listening validation yet. Without experimental permission there are zero pilot predictions.
+* **Acoustic · measured properties** reads cached measurements. V1 uses centroid ≤1200 Hz for dark and ≥3500 Hz for bright, voiced pitch ≤150 Hz for low and ≥600 Hz for high, time to peak ≤10 ms for fast attack and ≥100 ms for slow attack, and peak to last −20 dB crossing ≤150 ms for short release and ≥1 s for long release. Missing and intermediate measurements abstain.
+* **Publish Corpus classifications** accepts saved classifier IDs separated by spaces. Submit an empty list to withdraw. Only rows in this library qualify. Changed dataset membership or measurements invalidate publication. Regression, PCA and clustering outputs are excluded.
+* **Edit custom auto tag** accepts e.g. `industrial=metal machinery grinding|a harsh mechanical drone`. Reuse the ID to edit prompts. Enter `-industrial=` to remove it. The selected file review accepts `+kick`, `-kick` or `~kick` to confirm, reject or reset. Corrections survive refresh and cache clearing and follow the exact stamped interval.
+* **Refresh tags**, **Pause tagging** and **Clear this library’s derived tags** affect local labels. Clearing also disables this library’s providers. The model, embeddings, authored metadata, measurements, Corpus models and songs stay untouched.
+
+Use **Tags / properties** in Find Similar or Layer or type in library search. Examples include `auto:BD`, `auto:closed_hat`, `auto:drums acoustic:bright`, `auto:kick auto:distorted` and `trained:industrial`. Use underscores for spaces. Parent terms include descendants. Use a full ID such as `auto:instrument.kick` for disambiguation. All terms must match one interval. An ordinary search prefers the whole file, then the earliest matching hit. Matching uses the requested file or hit mode. The existing `tag:` syntax stays authored. Semantic strength controls ranking independently. An empty result can mean missing coverage.
+
+Inspection lists provenance and raw values. Cosine similarity is not a probability. The [pilot report](tag-research/README.md#pilot-v1--offline-evaluation) describes current limitations. The local database is `audio-file-derived-tags.sqlite`. Prompt vectors are cached by exact text and model revision. Prompt changes use cached audio vectors.

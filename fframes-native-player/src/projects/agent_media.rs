@@ -659,6 +659,43 @@ mod tests {
             )
             .is_err()
         );
+        let opts =
+            json!({"library_id":id,"files":true,"hits":false,"experimental":true,"acoustic":false});
+        assert!(edit.call("configure_derived_tags", &opts).is_err());
+        assert_eq!(
+            plan.call("configure_derived_tags", &opts).unwrap_err(),
+            "Plan is read-only"
+        );
+        let mut approved = crate::agent::Draft::new(song.clone(), 16., false);
+        approved.media = Some(
+            MediaDraft::new(
+                shared.clone(),
+                vec![Source {
+                    library: id.clone(),
+                    path: String::new(),
+                }],
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            approved.call("configure_derived_tags", &opts).unwrap()["status"],
+            "queued"
+        );
+        while shared
+            .lock()
+            .unwrap()
+            .derived
+            .busy
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            approved
+                .call("get_semantic_library", &json!({"library_id":id}))
+                .unwrap()["tags"]["experimental"],
+            true
+        );
         edit.call("set_semantic_roll", &settings).unwrap();
         assert_eq!(
             edit.call("get_track_roll_source", &json!({"track_id":track}))
@@ -1127,6 +1164,32 @@ fn verify_roll_combinations(semantic: bool) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(w.semantic.status()["libraries"][&lib]["vectors"], 3);
+        let mut op = |value: Value| {
+            w.derived
+                .start(
+                    w.prefs.clone(),
+                    w.catalog.clone(),
+                    w.semantic.playback.clone(),
+                    serde_json::from_value(value).unwrap(),
+                )
+                .unwrap();
+            while w.derived.busy.load(std::sync::atomic::Ordering::Acquire) {
+                assert!(until.elapsed().as_secs() < 90);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(
+                w.derived.status()["status"],
+                "idle",
+                "{}",
+                w.derived.status()
+            );
+        };
+        op(json!({"op":"configure","library":lib,"config":{"files":true,"experimental":true}}));
+        for i in 1..=2 {
+            op(
+                json!({"op":"correct","source":{"library":lib,"path":format!("Allowed/Digging Deep Kick {i:02} 120bpm.wav")},"term":"kick","accept":true}),
+            );
+        }
     }
     w.begin_generation();
     let song = w.song().unwrap().doc.arrangement.clone();
@@ -1286,7 +1349,7 @@ fn verify_roll_combinations(semantic: bool) {
             )
             .unwrap(),
         );
-        let job=plan.call("find_library_matches",&json!({"semantic":{"enabled":true,"strength":100,"description":"bass drum"},"all_libraries":true,"use_analysis":false})).unwrap();
+        let job=plan.call("find_library_matches",&json!({"semantic":{"enabled":true,"strength":100,"description":"bass drum"},"property_filter":"auto:BD","all_libraries":true,"use_analysis":false})).unwrap();
         let start = std::time::Instant::now();
         loop {
             let mut report = plan
@@ -1376,7 +1439,7 @@ fn verify_roll_combinations(semantic: bool) {
             );
         }
         if semantic {
-            d.call("set_semantic_roll",&json!({"track_id":track,"settings":{"enabled":true,"strength":65,"description":if mask==63{"a short bass drum"}else{""}}})).unwrap();
+            d.call("set_semantic_roll",&json!({"track_id":track,"settings":{"enabled":mask!=0,"same_type":mask%2==0,"required_tags":"auto:kick","strength":65,"description":if mask==63{"a short bass drum"}else{""}}})).unwrap();
         }
         d.call(
             "roll_regions",

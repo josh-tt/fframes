@@ -990,8 +990,24 @@ impl App<'_, '_> {
                 self.needs_redraw = true;
                 return Ok(v);
             }
-            GetSemanticLibrary => return Ok(w.semantic.status()),
+            GetSemanticLibrary => {
+                let mut v = w.semantic.status();
+                v["tags"] = w.derived.status();
+                return Ok(v);
+            }
             SemanticLibrary { request } => {
+                let mut req: serde_json::Value =
+                    serde_json::from_str(&request).map_err(|e| e.to_string())?;
+                if req["action"] == "tags" {
+                    req.as_object_mut().unwrap().remove("action");
+                    let op = serde_json::from_value(req).map_err(|e| e.to_string())?;
+                    let (p, c, play) = (
+                        w.prefs.clone(),
+                        w.catalog.clone(),
+                        w.semantic.playback.clone(),
+                    );
+                    return w.derived.start(p, c, play, op);
+                }
                 let action = serde_json::from_str(&request)
                     .map_err(|e| format!("Invalid semantic operation: {e}"))?;
                 let prefs = w.prefs.clone();
@@ -2065,7 +2081,36 @@ impl App<'_, '_> {
                     self.needs_redraw = true;
                     return;
                 }
+                if matches!(action, "tags-term" | "tags-review" | "tags-model") {
+                    let target = if action == "tags-review" {
+                        let Some(src) = w.browser.as_ref().and_then(|b| b.selected.as_ref()) else {
+                            return;
+                        };
+                        src.spec()
+                    } else {
+                        library.unwrap_or_default()
+                    };
+                    self.config.studio.metadata_input =
+                        Some((action.into(), target, String::new()));
+                    self.needs_redraw = true;
+                    return;
+                }
                 let req = match action {
+                    "tags-files" | "tags-hits" | "tags-acoustic" | "tags-experimental" => {
+                        let Some(id) = library else { return };
+                        let tags = w.derived.status();
+                        let st = &tags["libraries"][&id];
+                        let mut config =
+                            json!({"models":st["models"].as_array().cloned().unwrap_or_default()});
+                        for key in ["files", "hits", "acoustic", "experimental"] {
+                            config[key] = json!(
+                                (st[key] == true) ^ (action.strip_prefix("tags-") == Some(key))
+                            );
+                        }
+                        json!({"action":"tags","op":"configure","library":id,"config":config})
+                    }
+                    "tags-clear" => json!({"action":"tags","op":"clear","library":library}),
+                    "tags-refresh" | "tags-cancel" => json!({"action":"tags","op":&action[5..]}),
                     "files" | "hits" => {
                         let Some(id) = library else {
                             return;
@@ -2164,8 +2209,30 @@ impl App<'_, '_> {
             }
             SemanticRollField(i, key) => {
                 if let Some(t) = self.config.studio.arrangement.tracks.get(i) {
-                    self.config.studio.metadata_input =
-                        Some((format!("roll-{key}"), t.id.clone(), String::new()));
+                    let id = t.id.clone();
+                    let settings = host
+                        .lock()
+                        .unwrap()
+                        .song()
+                        .ok()
+                        .and_then(|s| s.doc.pools.semantic_roll.get(&id).cloned())
+                        .unwrap_or_default();
+                    if key == "same_type" {
+                        let mut next = settings;
+                        next.same_type = !next.same_type;
+                        let _ = self.project_command(C::SetSemanticRoll {
+                            track: id,
+                            settings: serde_json::to_string(&next).unwrap(),
+                        });
+                        self.needs_redraw = true;
+                        return;
+                    }
+                    let initial = match key {
+                        "tags" => settings.required_tags,
+                        "description" => settings.description,
+                        _ => String::new(),
+                    };
+                    self.config.studio.metadata_input = Some((format!("roll-{key}"), id, initial));
                     self.needs_redraw = true;
                 }
                 None
@@ -2466,9 +2533,6 @@ impl App<'_, '_> {
                     }
                     MatchToggle("semantic") => {
                         q["semantic"]["enabled"] = json!(q["semantic"]["enabled"] != true);
-                        if q["semantic"]["enabled"] == false {
-                            q["property_filter"] = json!(null);
-                        }
                         Some(C::SetLibraryMatchSearch {
                             query: Some(q.to_string()),
                         })

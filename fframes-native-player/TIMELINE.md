@@ -447,3 +447,9 @@ Use `get-semantic-library` for installation and coverage, and `semantic-library`
 Libraries shows semantic progress on each opted-in folder and its ancestors. The spinning badge follows the active source. The row shows ready files, progress within a file with detected hits, failures, and files awaiting hit detection. Cancelling stops the spinner and retains committed counts. When several sources share a folder, its hit counter tracks one active file until it finishes.
 
 Semantic indexing uses the same low-priority file scheduling as signal analysis. Each indexer uses up to four workers (available parallelism minus one, minimum one). During transport playback each submits at most two files at a time and waits 3 ms before measuring each file. Already submitted work finishes normally. Files over 16 MiB run alone within that indexer. Semantic queries and Roll take priority over background encoding between model windows.
+
+### Derived tags in Roll
+
+In the track Roll menu choose **Auto tags · same sound type** to require the original library asset’s whole-file predicted type. This option does not need a description or semantic ranking. Hat and snare articulations use their parent sound type. **Required tags** accepts space-separated filters such as `auto:kick acoustic:bright` or `trained:industrial`. Combine both controls for tighter filtering. Empty required tags with same type off leave tag filtering disabled. Authored Tags remains independent. Missing coverage stops Roll before arrangement changes. Song history stores the settings and leaves all generated labels on this computer.
+
+Use `set-semantic-roll TRACK '{"enabled":false,"same_type":true,"required_tags":"acoustic:bright"}'` to replace the settings. Read back with `get-track-roll-source TRACK`. See [tag setup and thresholds](LIBRARY_MATCHES.md#derived-tags).

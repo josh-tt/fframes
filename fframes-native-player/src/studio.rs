@@ -4001,6 +4001,10 @@ impl StudioLayout {
                     | "semantic-query"
                     | "roll-strength"
                     | "roll-description"
+                    | "roll-tags"
+                    | "tags-term"
+                    | "tags-review"
+                    | "tags-model"
             )
         {
             let r = self.transport;
@@ -4008,11 +4012,25 @@ impl StudioLayout {
             canvas.draw_str(
                 if matches!(
                     kind.as_str(),
-                    "semantic-query" | "roll-strength" | "roll-description"
+                    "semantic-query"
+                        | "roll-strength"
+                        | "roll-description"
+                        | "roll-tags"
+                        | "tags-term"
+                        | "tags-review"
+                        | "tags-model"
                 ) {
                     let label = match kind.as_str() {
                         "roll-strength" => "Semantic strength (0–100%)",
                         "roll-description" => "Roll description",
+                        "roll-tags" => {
+                            "Required tags · auto:kick acoustic:bright trained:industrial"
+                        }
+                        "tags-term" => "Custom ID=prompt|second prompt · remove with -ID=",
+                        "tags-review" => "Whole file · +kick confirm · -kick reject · ~kick reset",
+                        "tags-model" => {
+                            "Publish classifier IDs separated by spaces · clear to withdraw"
+                        }
                         _ => "Search by sound description",
                     };
                     format!("{label}   {count}▏   Enter to apply · Esc to cancel")

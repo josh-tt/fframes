@@ -1196,19 +1196,25 @@ edit = { tool = "compose_arrangement", args = { tracks = [0, 1], duration_second
 name = "semantic-library"
 domain = "analysis"
 disposition = "Partial"
-note = "Edit can configure file and hit indexing for an entirely approved library. The user manages the machine-wide model and cache in Libraries."
+note = "Edit can configure file, hit and derived tag indexing for an entirely approved library. The user manages the machine-wide model and cache in Libraries."
 edit = { tool = "configure_semantic_library", args = { library_id = "pack", files = true, hits = false } }
 
 [[command]]
 name = "get-semantic-library"
 domain = "analysis"
 disposition = "Available"
-note = "Read model readiness and approved library indexing coverage."
+note = "Read model readiness and approved library embedding and derived tag coverage."
 both = { tool = "get_semantic_library", args = {} }
 
 [[command]]
 name = "set-semantic-roll"
 domain = "library"
 disposition = "Available"
-note = "Stage undoable semantic ranking preferences for an unlocked track."
-edit = { tool = "set_semantic_roll", args = { track_id = "track", settings = { enabled = true, strength = 50, description = "metallic percussion" } } }
+note = "Stage undoable semantic ranking, same_type and required_tags for an unlocked track."
+edit = { tool = "set_semantic_roll", args = { track_id = "track", settings = { enabled = true, strength = 50, description = "metallic percussion", required_tags = "auto:kick", same_type = false } } }
+
+[[provider_only]]
+name = "configure_derived_tags"
+domain = "analysis"
+note = "Edit may configure derived tags for a fully approved library. Require explicit opt-in for experimental terms. Corrections, classifier publication and vocabulary edits stay local to the player."
+edit = { tool = "configure_derived_tags", args = {library_id="pack",files=true,hits=false,experimental=true,acoustic=false} }

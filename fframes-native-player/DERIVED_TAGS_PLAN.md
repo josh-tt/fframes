@@ -1,6 +1,8 @@
 # Derived tags for the native sample library
 
-**Planning snapshot · 8 December 2026 · Proposed, no tagging features shipped by this plan**
+**8 December 2026 · Experimental native implementation**
+
+See [setup and filters](LIBRARY_MATCHES.md#derived-tags), [Roll](TIMELINE.md#derived-tags-in-roll), [session operations](AI_COMMANDS.md#derived-tag-operations) and [evaluation](tag-research/README.md#pilot-v1--offline-evaluation). The sections below preserve the original plan and acceptance targets. Independent listening validation, a complete vendor crosswalk, Windows device tests and a controlled large-library Roll comparison remain open. Hybrid feature training and a persistent Roll vector cache are deferred.
 
 Start with local CLAP auto-tagging. Let producers find and replace sounds by category even when filenames are unhelpful. Keep the familiar language of Logic, Maschine and Ableton in mind. The first deliverable is a small, tested vocabulary and a report on which terms work. The complete dictionary can evolve after launch.
 
@@ -21,7 +23,7 @@ Stage 1 of the separate Roll optimization shipped in `0153be64`. It reads up to 
 
 ## Phase 1 — Choose a producer vocabulary
 
-**Review draft available.** [Battery, Maschine and Logic metadata study](tag-research/README.md) includes a proposed vocabulary, pilot prompts, source mappings and repeatable inventories. No audio evaluation has run.
+**Review draft available.** [Battery, Maschine and Logic metadata study](tag-research/README.md) includes a proposed vocabulary, pilot prompts, source mappings and repeatable inventories. The initial file-vector comparison is available. Listening review remains open.
 
 1. Inventory the actual Logic metadata, including older loop categories, subcategories and descriptors alongside grouped tags. Compare with Maschine types, subtypes and character tags, and Live browser tags using official documentation and available local content. Verify what Live Lite exposes before drawing conclusions about the full vocabulary. Record sources, versions, coverage and gaps. See the [Logic screenshot inventory and local Maschine comparison](LOGIC_TAG_REFERENCE.md). The full Twisted Tools crosswalk, official vocabulary comparisons and Live edition check are pending. Include the [five sound-design categories and starting terms](LOGIC_TAG_REFERENCE.md#sound-design-extension) in the vocabulary review.
 2. Create a crosswalk from source terms to stable internal IDs, display names, synonyms, parent categories and supported evidence sources. Keep source-specific distinctions visible. Review redistribution terms before shipping any third-party lists or descriptions.

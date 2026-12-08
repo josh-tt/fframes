@@ -3174,13 +3174,56 @@ impl<'s, 'media> App<'s, 'media> {
             })?;
             return Ok(());
         }
-        if matches!(kind, "roll-strength" | "roll-description") {
+        if matches!(kind, "tags-term" | "tags-review" | "tags-model") {
+            use serde_json::json;
+            let req = match kind {
+                "tags-term" => {
+                    let (name, prompts) = value
+                        .split_once('=')
+                        .ok_or("Enter ID=prompt|second prompt")?;
+                    let name = name.trim();
+                    let key = name.to_lowercase().replace(' ', "_");
+                    if let Some(key) = key.strip_prefix('-') {
+                        json!({"action":"tags","op":"remove_term","id":format!("custom.{key}")})
+                    } else {
+                        json!({"action":"tags","op":"import","terms":[{"id":format!("custom.{key}"),"display":name,"prompts":prompts.split('|').map(str::trim).collect::<Vec<_>>(),"threshold":0.28}]})
+                    }
+                }
+                "tags-review" => {
+                    let source = crate::projects::library::Source::parse(id)?;
+                    let (a, term) = value
+                        .trim()
+                        .split_at_checked(1)
+                        .ok_or("Enter +kick, -kick or ~kick")?;
+                    let accept = match a {
+                        "+" => Some(true),
+                        "-" => Some(false),
+                        "~" => None,
+                        _ => return Err("Use + to confirm, - to reject or ~ to reset".into()),
+                    };
+                    json!({"action":"tags","op":"correct","source":source,"term":term.trim(),"accept":accept})
+                }
+                _ => {
+                    let v =
+                        self.project_command(crate::session::SessionCommand::GetSemanticLibrary)?;
+                    let st = &v["tags"]["libraries"][id];
+                    json!({"action":"tags","op":"configure","library":id,"config":{"files":st["files"]==true,"hits":st["hits"]==true,"experimental":st["experimental"]==true,"acoustic":st["acoustic"]==true,"models":value.split_whitespace().collect::<Vec<_>>()}})
+                }
+            };
+            self.project_command(crate::session::SessionCommand::SemanticLibrary {
+                request: req.to_string(),
+            })?;
+            return Ok(());
+        }
+        if matches!(kind, "roll-strength" | "roll-description" | "roll-tags") {
             let result =
                 self.project_command(crate::session::SessionCommand::GetTrackRollSource {
                     track: id.into(),
                 })?;
             let mut settings = result["semantic"].clone();
-            if kind == "roll-strength" {
+            if kind == "roll-tags" {
+                settings["required_tags"] = serde_json::json!(value.trim())
+            } else if kind == "roll-strength" {
                 settings["strength"] =
                     serde_json::json!(value.trim().parse::<u8>().map_err(|_| "Enter 0–100")?);
             } else {

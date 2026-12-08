@@ -250,9 +250,9 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-pool [--track ID] [--scope ID/SUBFOLDER] [--inherit]` | For a guided repair, inspect the effective pool first and agree on the target and replacement folders. An explicit track replacement leaves the song pool alone. Repeat scope for multiple folders. No scopes selects an empty pool. Inherit removes a track assignment. |
 | `set-library-rhythm-timing LIBRARY/PATH [BPM] [ORIGIN]` | Set local loop timing in seconds. Omit both numbers to clear. Read back via `get-library-sample-analysis`. |
 | `find-library-matches QUERY_JSON` | Queue a [ranked search](LIBRARY_MATCHES.md). Layer supports brightness and decay. Whole loops support similar_rhythm and interlocking_rhythm. Use all_libraries=true for explicit library-wide scope. |
-| `get-semantic-library` | Read machine-local model status, index progress, file coverage, errors and storage usage. |
-| `semantic-library REQUEST` | JSON action. Use install (also verifies and repairs), remove, index (library ID, files and hits booleans), refresh, retry, clear (library ID) or cancel. |
-| `set-semantic-roll TRACK SETTINGS` | Set a track’s semantic Roll enabled flag, strength (0–100) and optional description as JSON. Read them with `get-track-roll-source`. |
+| `get-semantic-library` | Read model and embedding status plus tags, per-library opt-ins, progress, coverage, bytes and errors. |
+| `semantic-library REQUEST` | JSON action. Use install (also verifies and repairs), remove, index (library ID, files and hits booleans), refresh, retry, clear (library ID), cancel or tags (see Derived tag operations). |
+| `set-semantic-roll TRACK SETTINGS` | Set a track’s semantic Roll enabled flag, strength (0–100) and optional description, same_type and required_tags as JSON. Read them with `get-track-roll-source`. |
 | `get-library-matches ID` | Read progress, effective criteria, coverage, results, and explanations. |
 | `cancel-library-matches ID` | Cancel this request. |
 | `set-library-match-search [QUERY_JSON]` | Start or replace the Libraries panel search. Omit the query to go back. |
@@ -420,3 +420,21 @@ The existing region cap applies after expansion. Patterns allow up to 1,024 hit 
 Initial gains use stereo RMS and a 0.85 source peak cap with a maximum boost of 12 dB. Defaults in dBFS are −17 for drum names containing kick or beat, −26 for other drums and percussion, −20 for bass, −28 for texture/atmosphere and FX, and −24 otherwise. Supply targets_db for per-slot RMS targets. Master starts at −3 dB. Non-silent source checks measure decoded files, not individual post-mix audibility.
 
 Both features default on. Launch the player with `FFRAMES_AGENT_BATCHING=0` to remove the optional requests arrays and reject them at runtime. Original operations like batch_edit_regions and add_audio_tracks remain. Set `FFRAMES_AGENT_COMPOSITION=0` to remove the two composition tools and the blank-song hint independently. Set both to 0 to use the detailed workflow without request arrays. Unset either flag and restart to restore that feature. These are process settings and are never saved in a song.
+
+## Derived tag operations
+
+Use `semantic-library REQUEST` with one JSON object below. Poll `get-semantic-library` under `tags` for completion or errors. Inspect and vocabulary return immediately. Configure replaces all provider settings for the specified registered library. Refresh and cancellation apply to the tag worker. These operations are independent of embedding installation.
+
+```json
+{"action":"tags","op":"configure","library":"pack","config":{"files":true,"hits":false,"experimental":true,"acoustic":true,"models":[]}}
+{"action":"tags","op":"inspect","source":{"library":"pack","path":"Drums/k.wav"}}
+{"action":"tags","op":"vocabulary"}
+{"action":"tags","op":"import","terms":[{"id":"custom.industrial","display":"Industrial","aliases":["Factory"],"prompts":["grinding machinery","harsh mechanical sounds"],"threshold":0.3}]}
+{"action":"tags","op":"remove_term","id":"custom.industrial"}
+{"action":"tags","op":"correct","source":{"library":"pack","path":"Drums/k.wav"},"slice":0,"term":"kick","accept":true}
+{"action":"tags","op":"refresh"}
+{"action":"tags","op":"cancel"}
+{"action":"tags","op":"clear","library":"pack"}
+```
+
+Correction accepts true, false or null to confirm, reject or reset. Omit slice for a whole file. Export custom terms by selecting vocabulary entries with IDs starting with `custom.`. Publish saved classification model IDs in `models`. Use `[]` to withdraw. Search, matching property_filter and Roll required_tags accept `auto:kick`, `acoustic:bright` and `trained:industrial` with intersection semantics. Roll same_type uses the original whole-file type. See [derived tags](LIBRARY_MATCHES.md#derived-tags). Plan and Edit can read coverage for an approved whole library and use filters within approved scopes. Edit can call configure_derived_tags for the entire approved library. User corrections, custom vocabulary, classifier publication and clearing remain player operations.

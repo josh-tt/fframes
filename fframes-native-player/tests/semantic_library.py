@@ -55,6 +55,16 @@ def verify(exe, project, model_profile, root):
         s = cli("get-semantic-library")
         assert s["status"] != "failed", s
         return s if s["status"] in ("complete", "idle", "cancelled") else None
+    def tag(op, **args):
+        result = action("tags", op=op, **args)
+        if op in ("inspect", "vocabulary"):
+            return result
+        def ready():
+            v = cli("get-semantic-library")["tags"]
+            assert v["status"] != "error", v
+            return v if v["status"] == "idle" else None
+        return until(ready)
+
     def search(**fields):
         j = cli("set-library-match-search", json.dumps(dict(all_libraries=True, **fields)))
         job = j.get("id") or cli("get-library-browser")["match_search"]["id"]
@@ -92,6 +102,23 @@ def verify(exe, project, model_profile, root):
                     progress = until(lambda: p if (p := root_progress()) and p["ready"] == 3 else None)
                     assert (progress["ready"], progress["total"], progress["active_source"]) == (3, 3, None)
                     baseline_stamps = stamps()
+                    cfg = dict(files=True, experimental=True)
+                    assert tag("configure", library=lib, config=cfg)["libraries"][lib]["indexed"] == 3
+                    source = dict(library=lib, path="tone-0.wav")
+                    tag("import", terms=[dict(id="custom.beep", display="Beep", prompts=["a beep", "sine wave"], threshold=-1)])
+                    assert any(r["term"] == "custom.beep" for r in tag("inspect", source=source)["labels"])
+                    tag("correct", source=source, term="beep", accept=False)
+                    tag("correct", source=source, term="kick", accept=True)
+                    def filtered(query):
+                        return cli("search-library", "--scope", lib, "--query", query)["total"]
+                    assert filtered("auto:beep") == 2
+                    assert filtered("auto:BD auto:beep") == 0
+                    assert filtered("auto:kick") >= 1
+                    assert filtered("tag:beep") == 0
+                    restricted = search(semantic=dict(enabled=True, strength=100, description="electronic beep"),
+                                        property_filter="auto:beep", use_analysis=False)
+                    assert len(restricted["results"]) == 2
+                    print("Real prompt cache, custom term, corrections and isolated search passed.")
                     v = search(semantic=dict(enabled=True, strength=100, description="an electronic beep"),
                                use_analysis=False)
                     assert len(v["results"]) == 3 and v["coverage"]["matched"] == 3
@@ -100,6 +127,7 @@ def verify(exe, project, model_profile, root):
                     assert not search(**opts)["results"]
                 else:
                     assert stamps() == baseline_stamps
+                    assert filtered("auto:beep") == 2
                     v = search(semantic=dict(enabled=True, strength=100, description="an electronic beep"),
                                use_analysis=False)
                     assert [r["interval"] for r in v["results"]] == expected
