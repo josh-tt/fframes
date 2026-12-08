@@ -97,6 +97,105 @@ fn resolve(ts: &[Term], s: &str) -> Result<String> {
         _ => Err(format!("Ambiguous auto tag {s}. Use its full ID").into()),
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Off,
+    Same,
+    Named(&'static str),
+}
+
+pub(crate) fn menu_terms() -> &'static [Term] {
+    static TERMS: std::sync::OnceLock<Vec<Term>> = std::sync::OnceLock::new();
+    TERMS.get_or_init(tags::pilot)
+}
+
+pub(crate) fn menu_group(mut id: &str) -> &'static str {
+    let terms = menu_terms();
+    while let Some(parent) = terms
+        .iter()
+        .find(|t| t.id == id)
+        .and_then(|t| t.parent.as_deref())
+    {
+        id = parent;
+    }
+    match id {
+        "instrument.drums" | "instrument.percussion" | "part.drum_loop" => "Drums and Percussion",
+        _ if id.starts_with("instrument.") => "Instruments and Voice",
+        _ => "Sound Design",
+    }
+}
+
+fn auto_key(token: &str) -> Option<&str> {
+    token
+        .split_once(':')
+        .filter(|(p, _)| p.eq_ignore_ascii_case("auto"))
+        .map(|(_, k)| k)
+}
+
+impl Choice {
+    pub(crate) fn current(s: &semantic::Settings) -> Option<Self> {
+        let mut keys = s.required_tags.split_whitespace().filter_map(auto_key);
+        let Some(key) = keys.next() else {
+            return Some(if s.same_type { Self::Same } else { Self::Off });
+        };
+        if s.same_type || keys.next().is_some() {
+            return None;
+        }
+        let id = resolve(menu_terms(), &key.to_lowercase()).ok()?;
+        menu_terms()
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| Self::Named(&t.id))
+    }
+
+    pub(crate) fn apply(self, s: &mut semantic::Settings) {
+        s.same_type = self == Self::Same;
+        let mut remaining = s
+            .required_tags
+            .split_whitespace()
+            .filter(|v| auto_key(v).is_none())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if let Self::Named(id) = self {
+            if !remaining.is_empty() {
+                remaining.push(' ');
+            }
+            remaining.push_str("auto:");
+            remaining.push_str(id);
+        }
+        s.required_tags = remaining;
+    }
+}
+
+#[test]
+fn roll_auto_choices_replace_only_auto_rules() {
+    let mut s = semantic::Settings {
+        enabled: true,
+        strength: Some(71),
+        description: "airy".into(),
+        same_type: true,
+        required_tags: "auto:BD acoustic:bright trained:metal AUTO:snare".into(),
+    };
+    assert_eq!(Choice::current(&s), None);
+    for choice in menu_terms()
+        .iter()
+        .map(|t| Choice::Named(&t.id))
+        .chain([Choice::Same, Choice::Off])
+    {
+        choice.apply(&mut s);
+        assert_eq!(Choice::current(&s), Some(choice));
+        assert!(s.required_tags.starts_with("acoustic:bright trained:metal"));
+        assert_eq!((s.amount(), s.description.as_str()), (71, "airy"));
+        s.validate().unwrap();
+    }
+    assert_eq!(s.required_tags, "acoustic:bright trained:metal");
+    s.required_tags = "auto:closed_hat".into();
+    assert_eq!(
+        Choice::current(&s),
+        Some(Choice::Named("articulation.closed_hat"))
+    );
+}
+
 fn descendants(ts: &[Term], id: String) -> BTreeSet<String> {
     let mut set = BTreeSet::from([id]);
     loop {

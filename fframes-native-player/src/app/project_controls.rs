@@ -2207,6 +2207,24 @@ impl App<'_, '_> {
                         inherit: true,
                     })
             }
+            AutoTagChoice(i, choice) => {
+                let Some(t) = self.config.studio.arrangement.tracks.get(i) else {
+                    return;
+                };
+                let track = t.id.clone();
+                let mut settings = host
+                    .lock()
+                    .unwrap()
+                    .song()
+                    .ok()
+                    .and_then(|s| s.doc.pools.semantic_roll.get(&track).cloned())
+                    .unwrap_or_default();
+                choice.apply(&mut settings);
+                Some(C::SetSemanticRoll {
+                    track,
+                    settings: serde_json::to_string(&settings).unwrap(),
+                })
+            }
             SemanticRollField(i, key) => {
                 if let Some(t) = self.config.studio.arrangement.tracks.get(i) {
                     let id = t.id.clone();

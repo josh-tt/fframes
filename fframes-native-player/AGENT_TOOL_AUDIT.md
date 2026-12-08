@@ -241,7 +241,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-media-track-expanded` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `set-media-locate-region` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `get-visible-arrangement` | `get_visible_arrangement` | `get_visible_arrangement` | Available | Timestamped window rows, visible interval and inspector. |
-| `get-interaction` | — | — | Keep out | Pending pointer gestures and unsubmitted fields, including the Required tags draft, are transient. Keep draft actions tied to committed state. |
+| `get-interaction` | — | — | Keep out | Pending pointer gestures and unsubmitted fields, including the Advanced tag filters draft, are transient. Keep draft actions tied to committed state. |
 | `inspect-section` | — | — | Keep out | Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately. |
 | `set-marker-source` | — | — | Keep out | Keep focus, display source, zoom and scroll under UI control. Add explicit navigation separately. |
 | `list-lanes` | `list_lanes` | `list_lanes` | Available | Packed window lanes and contributing clips with native point and range filters. |

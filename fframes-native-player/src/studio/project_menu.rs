@@ -133,17 +133,42 @@ impl Studio {
                     .get(&t.id)
                     .cloned()
                     .unwrap_or_default();
+                #[cfg(any(target_os = "macos", windows))]
+                {
+                    use crate::projects::derived_tags::{Choice, menu_terms};
+                    let current = Choice::current(&tag_settings);
+                    let options = [(Choice::Off, "Off"), (Choice::Same, "Same sound type")]
+                        .into_iter()
+                        .chain(
+                            menu_terms()
+                                .iter()
+                                .map(|t| (Choice::Named(t.id.as_str()), t.display.as_str())),
+                        );
+                    for (choice, name) in options {
+                        let mark = if current == Some(choice) { "✓ " } else { "" };
+                        items.push((
+                            AutoTagChoice(i, choice),
+                            format!("{mark}{name}"),
+                            !t.state.locked,
+                        ));
+                    }
+                }
+                #[cfg(not(any(target_os = "macos", windows)))]
                 items.push((
                     SemanticRollField(i, "same_type"),
                     format!(
-                        "{}Auto tags · same sound type",
+                        "{}Tags (Auto) · Same sound type",
                         if tag_settings.same_type { "✓ " } else { "" }
                     ),
                     !t.state.locked,
                 ));
                 items.push((
                     SemanticRollField(i, "tags"),
-                    format!("Required tags · {}…", tag_settings.required_tags),
+                    if tag_settings.required_tags.is_empty() {
+                        "Advanced tag filters…".into()
+                    } else {
+                        format!("Advanced tag filters · {}…", tag_settings.required_tags)
+                    },
                     !t.state.locked,
                 ));
                 if let Some(s) = song

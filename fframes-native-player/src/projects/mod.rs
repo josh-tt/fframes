@@ -580,6 +580,7 @@ pub(crate) enum MenuAction {
     HeaderRollMenu(usize),
     HeaderDice(usize),
     RollSelected(usize),
+    AutoTagChoice(usize, derived_tags::Choice),
     SemanticRollField(usize, &'static str),
     TrackRollFilter(usize, library::RollFilter, bool),
     TrackRollSource(usize, library::TrackRollSource),

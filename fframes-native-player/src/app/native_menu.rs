@@ -426,6 +426,23 @@ impl NativeMenu {
         let menu = Menu::new();
         self.popup_actions.clear();
         let filters = Submenu::new("Filter by Similar", true);
+        let selected = items
+            .iter()
+            .find_map(|(a, l, _)| {
+                matches!(a, MenuAction::AutoTagChoice(..))
+                    .then(|| l.strip_prefix("✓ "))
+                    .flatten()
+            })
+            .unwrap_or("Custom");
+        let auto = Submenu::new(
+            if selected == "Off" {
+                "Tags (Auto)".into()
+            } else {
+                format!("Tags (Auto) · {selected}")
+            },
+            true,
+        );
+        let mut groups = HashMap::new();
         let libraries = Submenu::new("Track libraries", true);
         for (action, label, enabled) in items {
             if let MenuAction::HeaderLibraryIncluded(_, index, _) = action
@@ -451,11 +468,53 @@ impl NativeMenu {
                 self.popup_actions.insert(item.id().clone(), action);
                 continue;
             }
+            if let MenuAction::AutoTagChoice(_, choice) = action {
+                use crate::projects::derived_tags::Choice;
+                let parent = match choice {
+                    Choice::Off => {
+                        filters.append(&auto).unwrap();
+                        &auto
+                    }
+                    Choice::Same => &auto,
+                    Choice::Named(id) => {
+                        let group = crate::projects::derived_tags::menu_group(id);
+                        groups.entry(group).or_insert_with(|| {
+                            let sub = Submenu::new(group, true);
+                            auto.append(&sub).unwrap();
+                            sub
+                        })
+                    }
+                };
+                let item = muda::CheckMenuItem::new(
+                    label.trim_start_matches("✓ "),
+                    enabled,
+                    label.starts_with("✓ "),
+                    None,
+                );
+                parent.append(&item).unwrap();
+                self.popup_actions.insert(item.id().clone(), action);
+                continue;
+            }
+            if let MenuAction::SemanticRollField(_, "tags") = action {
+                let item = MenuItem::new("Advanced tag filters…", enabled, None);
+                filters.append(&item).unwrap();
+                self.popup_actions.insert(item.id().clone(), action);
+                continue;
+            }
             if let MenuAction::TrackRollFilter(_, filter, enable) = action {
                 if filter == crate::projects::library::RollFilter::Character {
                     menu.append(&filters).unwrap();
                 }
-                let item = muda::CheckMenuItem::new(filter.label(), enabled, !enable, None);
+                let item = muda::CheckMenuItem::new(
+                    if filter == crate::projects::library::RollFilter::Tags {
+                        "Tags (Authored)"
+                    } else {
+                        filter.label()
+                    },
+                    enabled,
+                    !enable,
+                    None,
+                );
                 filters.append(&item).unwrap();
                 self.popup_actions.insert(item.id().clone(), action);
                 continue;

@@ -27,7 +27,7 @@ impl Editor {
         let app = NSApplication::sharedApplication(mtm);
         let parent = app.mainWindow().or_else(|| app.keyWindow())?;
         let sheet = NSAlert::new(mtm);
-        sheet.setMessageText(&NSString::from_str("Required tags"));
+        sheet.setMessageText(&NSString::from_str("Advanced tag filters"));
         let help = "Roll will only use sounds that match every tag. Separate tags with spaces. Leave blank to remove this filter.";
         let message = error.map_or_else(|| help.to_owned(), |e| format!("{e}\n\n{help}"));
         sheet.setInformativeText(&NSString::from_str(&message));

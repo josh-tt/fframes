@@ -603,7 +603,7 @@ both = { tool = "get_visible_arrangement", args = {} }
 name = "get-interaction"
 domain = "workspace"
 disposition = "Keep out"
-note = "Pending pointer gestures and unsubmitted fields, including the Required tags draft, are transient. Keep draft actions tied to committed state."
+note = "Pending pointer gestures and unsubmitted fields, including the Advanced tag filters draft, are transient. Keep draft actions tied to committed state."
 
 [[command]]
 name = "inspect-section"
