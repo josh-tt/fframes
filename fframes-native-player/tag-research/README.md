@@ -63,3 +63,11 @@ python3 inventory.py --library LOGIC_LIBRARY_ID --out /tmp/fframes-tag-compariso
 ```
 
 Compare the new inventories with this snapshot before editing the curated vocabulary or crosswalk. Verify the new factory content root and usable audio separately. Review third-party terminology before distributing any lists. The next evaluation should contrast closed and open hats, sidesticks and rimshots, claps and snaps, cymbal crashes and designed impacts, and instrument tone versus genre. Record abstentions and false positives by pack. Do not choose thresholds from counts alone.
+
+## Pilot v1 · offline evaluation
+
+The [Live manual](https://www.ableton.com/en/live-manual/12/working-with-the-browser/) describes grouped filters, automatic tags and editing. [Pack updates](https://help.ableton.com/hc/en-us/articles/12955161906076-Updated-Packs-in-Live-12) can affect coverage. Live Lite coverage and the complete Twisted Tools crosswalk remain unverified.
+
+Run `cargo run --release -p fframes-embeddings --example tag_eval -- PROFILE SCRATCH_DB LIBRARY_ID`, then `python3 report.py SCRATCH_DB METADATA_DB LIBRARY_ID` from this directory. Keep the scratch database private. The [comparison](results.csv) covers 38,571 cached Logic file vectors. The first prompt produced 42,769 labels on 33,726 files. The normalized two-prompt mean produced 52,001 on 35,114, abstaining on 3,457. Both use a provisional cosine floor of 0.28 and a single winner among competing sound types. Texture, design and effects can coexist. Overlap counts use exact stamped positive category, subcategory and grouped clues. Unlabelled examples are unknown.
+
+The mean is the experimental recipe. Higher coverage alone cannot establish accuracy. No term has passed independent held-out listening review (at least 30 independent predictions and 90% precision per term and interval type). Split by pack and keep variations together before judging precision, recall and confusions. No hit or Maschine audio quality claims are made.

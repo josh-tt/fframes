@@ -1,6 +1,7 @@
 //! Local semantic audio and language embeddings for the native player.
 pub mod pack;
 pub mod storage;
+pub mod tags;
 
 use ort::{session::Session, value::Tensor};
 use std::path::Path;
@@ -129,7 +130,7 @@ impl Encoder {
             .map(|x| i64::from(*x))
             .collect::<Vec<_>>();
         let shape = [1, ids.len()];
-        let sess = Self::session(&mut self.text, &self.dir.join("text.onnx"), false)?;
+        let sess = Self::session(&mut self.text, &self.dir.join("text.onnx"), self.indexing)?;
         let outputs=sess.run(ort::inputs!["input_ids"=>Tensor::from_array((shape,ids))?,"attention_mask"=>Tensor::from_array((shape,mask))?])?;
         normalize(outputs["embedding"].try_extract_tensor::<f32>()?.1.to_vec())
     }

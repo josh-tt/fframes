@@ -1,0 +1,655 @@
+[
+  {
+    "id": "instrument.drums",
+    "display": "Drums",
+    "aliases": [
+      "Drum kit"
+    ],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.kick",
+    "display": "Kick",
+    "aliases": [
+      "Bass drum",
+      "BD"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [
+      "an isolated kick drum hit",
+      "A recording of kick."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.snare",
+    "display": "Snare",
+    "aliases": [
+      "Snare drum",
+      "SD"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [
+      "a snare drum hit with rattling snares",
+      "A recording of snare."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.hat",
+    "display": "Hi-Hat",
+    "aliases": [
+      "Hihat",
+      "Hi Hat",
+      "HH",
+      "HiHats"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [
+      "a hi-hat cymbal being played",
+      "A recording of hi-hat."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "articulation.closed_hat",
+    "display": "Closed Hi-Hat",
+    "aliases": [
+      "Hihat Closed",
+      "Hi-Hat Closed"
+    ],
+    "parent": "instrument.hat",
+    "prompts": [
+      "a short closed hi-hat tick",
+      "A recording of closed hi-hat."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "articulation.open_hat",
+    "display": "Open Hi-Hat",
+    "aliases": [
+      "Hihat Open",
+      "Hi-Hat Open"
+    ],
+    "parent": "instrument.hat",
+    "prompts": [
+      "an open hi-hat cymbal ringing out",
+      "A recording of open hi-hat."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.clap",
+    "display": "Clap",
+    "aliases": [
+      "Claps",
+      "Handclap"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [
+      "a sharp hand clap",
+      "A recording of clap."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.snap",
+    "display": "Snap",
+    "aliases": [
+      "Finger snap"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [
+      "a person snapping their fingers",
+      "A recording of snap."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.tom",
+    "display": "Tom",
+    "aliases": [
+      "Tom-tom"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [
+      "a tom drum being struck",
+      "A recording of tom."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.cymbal",
+    "display": "Cymbal",
+    "aliases": [
+      "Cymbals"
+    ],
+    "parent": "instrument.drums",
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.ride",
+    "display": "Ride",
+    "aliases": [
+      "Ride Cymbal"
+    ],
+    "parent": "instrument.cymbal",
+    "prompts": [
+      "a ride cymbal played with a drumstick",
+      "A recording of ride."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.crash",
+    "display": "Crash",
+    "aliases": [
+      "Crash Cymbal"
+    ],
+    "parent": "instrument.cymbal",
+    "prompts": [
+      "a crash cymbal splash ringing out",
+      "A recording of crash."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "technique.rimshot",
+    "display": "Rimshot",
+    "aliases": [
+      "Snare Rimshot"
+    ],
+    "parent": "instrument.snare",
+    "prompts": [
+      "a sharp snare drum rimshot",
+      "A recording of rimshot."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "technique.sidestick",
+    "display": "Sidestick",
+    "aliases": [
+      "Side Stick",
+      "Snare Side Stick"
+    ],
+    "parent": "instrument.snare",
+    "prompts": [
+      "a dry cross-stick click on a snare rim",
+      "A recording of sidestick."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.percussion",
+    "display": "Percussion",
+    "aliases": [],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.shaker",
+    "display": "Shaker",
+    "aliases": [],
+    "parent": "instrument.percussion",
+    "prompts": [
+      "a handheld percussion shaker rattling",
+      "A recording of shaker."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.tambourine",
+    "display": "Tambourine",
+    "aliases": [],
+    "parent": "instrument.percussion",
+    "prompts": [
+      "a tambourine with jingling metal discs",
+      "A recording of tambourine."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.cowbell",
+    "display": "Cowbell",
+    "aliases": [],
+    "parent": "instrument.percussion",
+    "prompts": [
+      "a cowbell percussion hit",
+      "A recording of cowbell."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.conga",
+    "display": "Conga",
+    "aliases": [],
+    "parent": "instrument.percussion",
+    "prompts": [
+      "a conga hand drum hit",
+      "A recording of conga."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.bell",
+    "display": "Bell",
+    "aliases": [
+      "Bells"
+    ],
+    "parent": "instrument.percussion",
+    "prompts": [
+      "a bell ringing with a clear pitched decay",
+      "A recording of bell."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.bass",
+    "display": "Bass",
+    "aliases": [],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.synth_bass",
+    "display": "Synth Bass",
+    "aliases": [
+      "Synthetic Bass"
+    ],
+    "parent": "instrument.bass",
+    "prompts": [
+      "a low synthesizer bass sound",
+      "A recording of synth bass."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.electric_bass",
+    "display": "Electric Bass",
+    "aliases": [
+      "Bass Guitar"
+    ],
+    "parent": "instrument.bass",
+    "prompts": [
+      "a plucked electric bass guitar",
+      "A recording of electric bass."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.guitar",
+    "display": "Guitar",
+    "aliases": [
+      "Guitars"
+    ],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.acoustic_guitar",
+    "display": "Acoustic Guitar",
+    "aliases": [],
+    "parent": "instrument.guitar",
+    "prompts": [
+      "an acoustic guitar being played",
+      "A recording of acoustic guitar."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.electric_guitar",
+    "display": "Electric Guitar",
+    "aliases": [],
+    "parent": "instrument.guitar",
+    "prompts": [
+      "an amplified electric guitar",
+      "A recording of electric guitar."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.piano",
+    "display": "Piano",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "an acoustic piano being played",
+      "A recording of piano."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.electric_piano",
+    "display": "Electric Piano",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "an electric piano with a soft tine-like attack",
+      "A recording of electric piano."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.organ",
+    "display": "Organ",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a sustained musical organ chord",
+      "A recording of organ."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.strings",
+    "display": "Strings",
+    "aliases": [],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.violin",
+    "display": "Violin",
+    "aliases": [],
+    "parent": "instrument.strings",
+    "prompts": [
+      "a bowed violin playing a note",
+      "A recording of violin."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.brass",
+    "display": "Brass",
+    "aliases": [],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.flute",
+    "display": "Flute",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a flute playing a breathy pitched note",
+      "A recording of flute."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.synth",
+    "display": "Synth",
+    "aliases": [
+      "Synthesizer"
+    ],
+    "parent": null,
+    "prompts": [],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.pad",
+    "display": "Synth Pad",
+    "aliases": [
+      "Pad"
+    ],
+    "parent": "instrument.synth",
+    "prompts": [
+      "a sustained atmospheric synthesizer pad",
+      "A recording of synth pad."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.lead",
+    "display": "Synth Lead",
+    "aliases": [
+      "Lead"
+    ],
+    "parent": "instrument.synth",
+    "prompts": [
+      "a synthesizer playing a lead melody",
+      "A recording of synth lead."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.voice",
+    "display": "Voice",
+    "aliases": [
+      "Vocal",
+      "Vocals"
+    ],
+    "parent": null,
+    "prompts": [
+      "the sound of a human voice",
+      "A recording of voice."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "instrument.choir",
+    "display": "Choir",
+    "aliases": [],
+    "parent": "instrument.voice",
+    "prompts": [
+      "a choir of voices singing together",
+      "A recording of choir."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "part.drum_loop",
+    "display": "Drum Loop",
+    "aliases": [
+      "Drum Pattern"
+    ],
+    "parent": null,
+    "prompts": [
+      "a repeating drum beat with kick and snare",
+      "A recording of drum loop."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "source.machines",
+    "display": "Mechanical",
+    "aliases": [
+      "Machines"
+    ],
+    "parent": null,
+    "prompts": [
+      "mechanical machinery running and clanking",
+      "A recording of mechanical."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "source.nature",
+    "display": "Nature",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "outdoor natural sounds of birds and wind",
+      "A recording of nature."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "source.vehicles",
+    "display": "Vehicles",
+    "aliases": [
+      "Transportation"
+    ],
+    "parent": null,
+    "prompts": [
+      "a motor vehicle engine moving past",
+      "A recording of vehicles."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "texture.noise",
+    "display": "Noise",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a sustained noisy hiss",
+      "A recording of noise."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "texture.crackle",
+    "display": "Crackle",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a series of irregular crackling pops",
+      "A recording of crackle."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "texture.metallic",
+    "display": "Metallic",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a bright metallic ringing sound",
+      "A recording of metallic."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "effect.distortion",
+    "display": "Distortion",
+    "aliases": [
+      "Distorted"
+    ],
+    "parent": null,
+    "prompts": [
+      "a heavily distorted and overdriven sound",
+      "A recording of distortion."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "effect.reverb",
+    "display": "Reverb",
+    "aliases": [
+      "Reverberant"
+    ],
+    "parent": null,
+    "prompts": [
+      "a sound with a long reverberant room tail",
+      "A recording of reverb."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "effect.delay",
+    "display": "Delay",
+    "aliases": [
+      "Echo"
+    ],
+    "parent": null,
+    "prompts": [
+      "a sound followed by distinct repeating echoes",
+      "A recording of delay."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "action.scrape",
+    "display": "Scrape",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "an object scraping along a rough surface",
+      "A recording of scrape."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "action.shatter",
+    "display": "Shatter",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "the sound of glass shattering into pieces",
+      "A recording of shatter."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "motion.whoosh",
+    "display": "Whoosh",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a fast airy whooshing sound",
+      "A recording of whoosh."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "motion.rise",
+    "display": "Rise",
+    "aliases": [
+      "Riser"
+    ],
+    "parent": null,
+    "prompts": [
+      "an electronic sound rising in pitch and intensity",
+      "A recording of rise."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "design.glitch",
+    "display": "Glitch",
+    "aliases": [],
+    "parent": null,
+    "prompts": [
+      "a digital glitch with chopped stuttering audio",
+      "A recording of glitch."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "function.impact",
+    "display": "Impact",
+    "aliases": [
+      "Impacts"
+    ],
+    "parent": null,
+    "prompts": [
+      "a dramatic cinematic impact sound",
+      "A recording of impact."
+    ],
+    "threshold": 0.28
+  },
+  {
+    "id": "function.ambience",
+    "display": "Ambience",
+    "aliases": [
+      "Ambiance"
+    ],
+    "parent": null,
+    "prompts": [
+      "a continuous environmental background ambience",
+      "A recording of ambience."
+    ],
+    "threshold": 0.28
+  }
+]
