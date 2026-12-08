@@ -1189,8 +1189,8 @@ both = { tool = "find_compatible_sounds", args = { bpm = 124, key = "A minor" } 
 [[provider_only]]
 name = "compose_arrangement"
 domain = "regions"
-note = "Expand regular blocks, fractional ranges and optional repeating patterns with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together."
-edit = { tool = "compose_arrangement", args = { tracks = [0, 1], duration_seconds = 16, blocks = [[0], { unit = "beats", start = 0.58, tracks = [1], repeat_every_beats = 2, pattern_beats = [0, {beat = 1.5, gain_db = -3}], variations = [{every = 4, pattern_beats = [0, 1, 1.75]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }
+note = "Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together."
+edit = { tool = "compose_arrangement", args = { tracks = [0, 1], duration_seconds = 16, blocks = [[0], { unit = "bars", start = 1.5, tracks = [1], pattern_unit = "seconds", repeat_every = 1, pattern = [0, {offset = 0.75, duration = 0.2, gain_db = -3}], variations = [{every = 4, pattern = [0, 0.5, 0.875]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }
 
 [[command]]
 name = "semantic-library"

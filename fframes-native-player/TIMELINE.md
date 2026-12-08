@@ -430,7 +430,7 @@ Choose Match from a library sample or the track's original source. In Sample Edi
 
 ### Agent loop arrangement
 
-On a blank song, the Agent can search the approved pool with `find_compatible_sounds` and submit regular blocks or overlapping fractional ranges in bars, beats or seconds for loops and free-time audio through `compose_arrangement`. Optional repeating patterns can vary timing, gain, length and probability by hit, with alternate cycles for fills or rests. The player expands the score into normal tracks, regions, gains, fades and sections. All changes commit through the existing Agent turn and undo together. Existing songs use the detailed editing tools. See [compact composition](AI_COMMANDS.md#compact-composition) for constraints and launch flags.
+On a blank song, the Agent can search the approved pool with `find_compatible_sounds` and submit regular blocks or overlapping fractional ranges in bars, beats or seconds for loops and free-time audio through `compose_arrangement`. Repeating patterns can use fractional bars, meter beats or seconds independently of the outer range. Hit offsets count from zero at each cycle start. The same pattern unit applies to cycle length, hit duration and alternate cycles for fills or rests. Each hit can also vary gain and probability. The player expands the score into normal tracks, regions, gains, fades and sections. All changes commit through the existing Agent turn and undo together. Existing songs use the detailed editing tools. See [compact composition](AI_COMMANDS.md#compact-composition) for constraints and launch flags.
 
 ## Semantic search and track Roll
 

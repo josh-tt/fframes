@@ -407,13 +407,19 @@ Arrays advance by block_bars (positive decimal, default four). Arrays alone cove
 
 Set unit globally or per object. Fractional bars count from 1, meter beats from 0 and seconds from 0 (default). Specify numerator and denominator together or inherit the song meter. A BPM search supplies the tempo, otherwise set bpm or inherit the project tempo. Searches without BPM can be combined with timed sources. Section keys index entries in blocks, including explicit objects. Use every slot, with 1–128 distinct sources, up to 1,024 entries, 16,384 regions and one hour. Failures release staged imports. Further edits can refine the same draft.
 
-A range can alternatively specify `pattern_beats` and `repeat_every_beats` together, omitting `repeat`. Range start and end use the chosen unit. Pattern offsets and cycle lengths always use meter beats. The following example plays a swung pair every beat, with a different fourth beat in each group of four.
+For a repeating pattern, omit `repeat` and supply `pattern_unit`, `repeat_every` and `pattern`. The range uses `unit` for its absolute start and end. Independently choose `bars`, `beats` (meter beats) or `seconds` for the entire pattern, including variations, repetition interval and maximum hit durations. All of these accept fractions. Offsets start at zero in every cycle, including when the pattern uses bars. An offset must be smaller than the repetition interval.
+
+This example repeats every 0.75 seconds from bar 9 up to bar 17. Every fourth cycle replaces the original hits.
 
 ```json
-{"tracks":[0],"unit":"bars","start":1,"end":9,"repeat_every_beats":1,"pattern_beats":[0,{"beat":0.58,"gain_db":-4}],"variations":[{"every":4,"pattern_beats":[0,0.5,{"beat":0.75,"duration_beats":0.2,"probability":0.8}]}],"seed":17}
+{"tracks":[0],"unit":"bars","start":9,"end":17,"pattern_unit":"seconds","repeat_every":0.75,"pattern":[0,{"offset":0.29,"gain_db":-4}],"variations":[{"every":4,"pattern":[0,0.25,{"offset":0.5,"duration":0.2,"probability":0.8}]}],"seed":17}
 ```
 
-Each hit is a zero-based offset below the cycle length or an object with beat and optional gain_db (relative to initial gain), duration_beats (maximum length) and probability (0–1). Fractional offsets control swing and microtiming. Hits may overlap, ending by the source or range end. Variations replace every Nth cycle starting with cycle N. The last matching rule wins and an empty list rests. Probability is deterministic for a seed (default zero), cycle and hit index. Slots sharing a pattern get the same triggers. Change seed for independent decisions. Only the resulting editable regions are stored. No probability rolls occur during playback or redo.
+Each hit is a number or an object with `offset` and optional `gain_db` (relative to initial gain), `duration` and `probability` (0–1). At 120 BPM in 4/4, `pattern_unit: "bars"` with `repeat_every: 0.5` and `pattern: [0, 0.145]` plays the same hits as `pattern_unit: "beats"` with `repeat_every: 2` and `pattern: [0, 0.58]`.
+
+The beat-only shorthand uses `pattern_beats` (also in variations), `repeat_every_beats`, `beat` and `duration_beats`. Omit `pattern_unit` for this form. Do not mix the two forms in one block.
+
+Fractional offsets control swing and microtiming. Hits may overlap, ending by the source or range end. Variations replace every Nth cycle starting with cycle N. The last matching rule wins and an empty list rests. Probability is deterministic for a seed (default zero), cycle and hit index. Slots sharing a pattern get the same triggers. Change seed for independent decisions. Only the resulting editable regions are stored. No probability rolls occur during playback or redo.
 
 The existing region cap applies after expansion. Patterns allow up to 1,024 hit offsets per list, 64 variations per pattern and 262,144 candidate events per score including rests. Every track must receive at least one region after expansion.
 

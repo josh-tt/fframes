@@ -284,5 +284,5 @@ Each command belongs to one domain according to what it controls. Domain does no
 | regions | — | `paste_time_range` | Paste the turn clipboard at explicit seconds or a bar without moving the playhead. |
 | regions | — | `batch_edit_regions` | Apply heterogeneous placements and Inspector edits atomically in one Edit draft. |
 | library | `find_compatible_sounds` | `find_compatible_sounds` | Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Handles are local to this turn. |
-| regions | — | `compose_arrangement` | Expand regular blocks, fractional ranges and optional repeating patterns with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |
+| regions | — | `compose_arrangement` | Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |
 | analysis | — | `configure_derived_tags` | Edit may configure derived tags for a fully approved library. Require explicit opt-in for experimental terms. Corrections, classifier publication and vocabulary edits stay local to the player. |

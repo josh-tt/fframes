@@ -209,10 +209,19 @@ enum Unit {
 }
 impl Unit {
     fn seconds(self, n: f64, grid: fframes::MusicalGrid) -> f64 {
+        let position = if matches!(self, Self::Bars) {
+            n - 1.
+        } else {
+            n
+        };
+        position * self.seconds_per_unit(grid)
+    }
+
+    fn seconds_per_unit(self, grid: fframes::MusicalGrid) -> f64 {
         match self {
-            Self::Bars => (n - 1.) * grid.bar(),
-            Self::Beats => n * grid.beat(),
-            Self::Seconds => n,
+            Self::Bars => grid.bar(),
+            Self::Beats => grid.beat(),
+            Self::Seconds => 1.,
         }
     }
 }
@@ -366,7 +375,7 @@ impl Score {
                     p.expand(
                         window.start,
                         window.end.min(self.duration_seconds),
-                        grid.beat(),
+                        grid,
                         &mut budget,
                         &mut remaining,
                     )
@@ -668,6 +677,34 @@ mod tests {
         assert_eq!(w[2].end, 8.);
         assert_eq!(w[3].start, 0.312);
         assert_eq!(w[3].repeat, Some(true));
+
+        // At 124 BPM in 7/8 a bar contains seven eighth-note meter beats.
+        let patterns: Score = serde_json::from_value(json!({
+            "tracks":[0],"duration_seconds":8,"unit":"bars","numerator":7,"denominator":8,
+            "blocks":[
+                {"start":2,"end":3,"tracks":[0],"pattern_unit":"seconds","repeat_every":1.5,
+                 "pattern":[0,{"offset":0.125,"duration":0.25}]},
+                {"unit":"seconds","start":1.25,"end":4,"tracks":[0],"pattern_unit":"bars",
+                 "repeat_every":0.5,"pattern":[{"offset":0.25,"duration":0.125}]},
+                {"unit":"seconds","start":1.25,"end":4,"tracks":[0],"pattern_unit":"beats",
+                 "repeat_every":3.5,"pattern":[{"offset":1.75,"duration":0.875}]}
+            ]
+        }))
+        .unwrap();
+        let (grid, windows) = patterns.validate(&sounds, Default::default()).unwrap();
+        let timed = windows[0].triggers.as_ref().unwrap();
+        assert_eq!(timed[0].start, grid.bar());
+        assert_eq!(timed[1].start, grid.bar() + 0.125);
+        assert_eq!(timed[1].max_seconds, 0.25);
+        assert_eq!(timed[2].start, grid.bar() + 1.5);
+        let bars = windows[1].triggers.as_ref().unwrap();
+        assert_eq!(bars[0].start, 1.25 + grid.bar() * 0.25);
+        assert_eq!(bars[0].max_seconds, grid.bar() * 0.125);
+        assert_eq!(bars.len(), 3);
+        for (a, b) in bars.iter().zip(windows[2].triggers.as_ref().unwrap()) {
+            assert!((a.start - b.start).abs() < 1e-12);
+            assert!((a.max_seconds - b.max_seconds).abs() < 1e-12);
+        }
         for range in [
             json!({"start":0,"unit":"bars","tracks":[0]}),
             json!({"start":1.5,"end":1.25,"tracks":[0]}),
@@ -783,7 +820,7 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
     );
     assert_eq!(draft.media.as_ref().unwrap().import_checkpoint(), (0, 0, 0));
     assert_eq!(json!(draft.song), json!(song));
-    args["blocks"][1] = json!({"start":8,"tracks":[0,1],"repeat_every_beats":2,"pattern_beats":[0,{"beat":0.58,"duration_beats":0.25,"gain_db":-3}]});
+    args["blocks"][1] = json!({"unit":"bars","start":5,"tracks":[0,1],"pattern_unit":"seconds","repeat_every":1,"pattern":[0,{"offset":0.29,"duration":0.125,"gain_db":-3}]});
     let r = draft.call("compose_arrangement", &args).unwrap();
     assert_eq!(r["regions"], 8);
     assert_eq!(r["pattern_regions"], 4);
@@ -793,6 +830,15 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
     assert!((hits[1].mix.gain_db - hits[0].mix.gain_db + 3.).abs() < 1e-5);
     assert_eq!(draft.song.tracks[0].regions[4].duration, 1.);
     assert_eq!(draft.affected.len(), 8);
+    let edited = hits[1].id.clone();
+    draft
+        .call(
+            "set_region_property",
+            &json!({"regions":[edited],"property":"pan","value":0.375}),
+        )
+        .unwrap();
+    assert_eq!(draft.song.tracks[1].regions[1].mix.pan, 0.375);
+    assert_eq!(draft.song.tracks[1].regions[0].mix.pan, 0.);
     assert!(draft.call("compose_arrangement", &args).is_err());
     let mut w = shared.lock().unwrap();
     draft
