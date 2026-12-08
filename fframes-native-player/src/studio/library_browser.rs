@@ -1841,7 +1841,10 @@ impl StudioLayout {
                 "warning" => "Warning",
                 _ => "Queued",
             };
-            let line1 = format!("{label} · {} audio files · {} pending", v.total, v.pending);
+            let line1 = v.semantic.as_ref().map_or_else(
+                || format!("{label} · {} audio files · {} pending", v.total, v.pending),
+                |s| format!("{label} · {}", s.label()),
+            );
             let line2 = format!(
                 "Analysis {}/{} · Metadata {}/{} · {} failed",
                 v.analyzed, v.total, v.metadata, v.total, v.failed

@@ -61,6 +61,16 @@ impl Store {
         Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn cached_failure(
+        &self,
+        lib: &str,
+        path: &str,
+        stamp: &str,
+        intervals: &str,
+    ) -> Result<Option<bool>> {
+        use rusqlite::OptionalExtension;
+        Ok(self.0.prepare_cached("SELECT error IS NOT NULL FROM files WHERE library=? AND path=? AND stamp=? AND model=? AND preprocess=? AND intervals=?")?.query_row(params![lib,path,stamp,pack::REVISION,PREPROCESS,intervals],|r|r.get(0)).optional()?)
+    }
     pub fn current(&self, lib: &str, path: &str, stamp: &str, intervals: &str) -> Result<bool> {
         Ok(self.0.query_row("SELECT EXISTS(SELECT 1 FROM files WHERE library=? AND path=? AND stamp=? AND model=? AND preprocess=? AND intervals=?)",params![lib,path,stamp,pack::REVISION,PREPROCESS,intervals],|r|r.get(0))?)
     }

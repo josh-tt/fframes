@@ -207,7 +207,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-track-roll-source TRACK SOURCE` | Set `assigned-pool` or `original-library-folder` for this track. Undoable. Does not roll regions or edit pool assignments. |
 | `roll-regions TRACK [--entire-track] [--region ID]` | Specify exactly one target mode. Repeat region for an explicit set on the same track. Returns old/new asset IDs per region, `roll_source`, and `pool_origin` (`song` or `track` for an assigned pool, null for the original library folder). Undo and redo replay exact placements. |
 | `set-roll-menu [TRACK]` | Request the specified track’s header menu in Regions or Tracks. On macOS and Windows the native popup takes pointer and keyboard input until dismissed. Use the direct Roll, Roll source and library commands for unattended actions. |
-| `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder memberships, target pool, its numbered `track_target_label`, and the pool menu. Null when closed. |
+| `get-library-browser` | Read location, breadcrumbs, layout, search, scroll, selected row, folder progress (including optional semantic ready, total, failed, awaiting_hits, paused, active_source, hits_done and hits_total), folder memberships, target pool, its numbered `track_target_label`, and the pool menu. Null when closed. |
 | `navigate-library-folder [FOLDER]` | Open a registered folder by library ID and relative path. Omit the folder to return to the roots. |
 | `set-library-layout LAYOUT` | Choose list or grid. |
 | `set-library-pool-menu BOOL` | Request the pool actions menu. On macOS and Windows it is a native popup. Use the direct assignment, Roll source, and corpus commands for unattended changes. |

@@ -67,7 +67,10 @@ def verify(exe, project, model_profile, root):
         with sqlite3.connect(prefs / "audio-file-embeddings.sqlite") as db:
             return dict(db.execute("SELECT path, stamp FROM files"))
     for attempt in range(2):
-        with subprocess.Popen([exe, song], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as app:
+        # CoreML may leave compiled models behind when the disposable process exits.
+        with tempfile.TemporaryDirectory(dir=root) as tmp, subprocess.Popen(
+            [exe, song], env=dict(env, TMPDIR=tmp), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ) as app:
             try:
                 binding.clear()
                 state=until(lambda: cli("get-project", required=False))
@@ -80,6 +83,14 @@ def verify(exe, project, model_profile, root):
                     until(status)
                     action("index", library=lib, files=True, hits=False)
                     assert until(status)["libraries"][lib]["vectors"] == 3
+                    cli("set-library-browser", "true")
+                    cli("navigate-library-folder")
+                    def root_progress():
+                        return next((row["folder_progress"].get("semantic") for row in
+                                     cli("get-library-browser")["entries"]
+                                     if row["source"]["library"] == lib and row["folder_progress"]), None)
+                    progress = until(lambda: p if (p := root_progress()) and p["ready"] == 3 else None)
+                    assert (progress["ready"], progress["total"], progress["active_source"]) == (3, 3, None)
                     baseline_stamps = stamps()
                     v = search(semantic=dict(enabled=True, strength=100, description="an electronic beep"),
                                use_analysis=False)

@@ -598,6 +598,7 @@ impl Workspace {
         let mut semantic_changed = false;
         if let Some(b) = &mut self.browser {
             semantic_changed = self.semantic.refresh_status(&mut b.semantic_state);
+            semantic_changed |= b.apply_semantic_folders(&self.semantic.folders.lock().unwrap());
         }
         let corpus = self.corpus.poll();
         if corpus && let Some(b) = &mut self.browser {
@@ -1173,12 +1174,69 @@ impl Source {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct FolderProgress {
+    #[serde(skip)]
+    base_state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<super::semantic::progress::Folder>,
     pub total: usize,
     pub analyzed: usize,
     pub metadata: usize,
     pub failed: usize,
     pub pending: usize,
     pub state: &'static str,
+}
+impl Browser {
+    fn apply_semantic_folders(&mut self, snapshot: &super::semantic::progress::Progress) -> bool {
+        if self.folder_generation == Some(snapshot.generation) {
+            return false;
+        }
+        self.folder_generation = Some(snapshot.generation);
+        for entry in &mut self.entries {
+            let Some(p) = &mut entry.folder_progress else {
+                continue;
+            };
+            if p.state == "offline" {
+                continue;
+            }
+            let semantic = snapshot
+                .libraries
+                .get(&entry.source.library)
+                .and_then(|t| t.get(&entry.source.path));
+            if p.semantic.as_ref() == semantic {
+                continue;
+            }
+            p.semantic = semantic.cloned();
+            p.state = p.base_state;
+            let root = entry.source.path.is_empty();
+            let existing = if root {
+                format!(
+                    "Analysis {}/{} · Metadata {}/{} · {} failed",
+                    p.analyzed, p.total, p.metadata, p.total, p.failed
+                )
+            } else {
+                String::new()
+            };
+            entry.metadata_summary = existing;
+            if let Some(s) = semantic {
+                p.state = if s.active_source.is_some() || p.base_state == "working" {
+                    "working"
+                } else if s.failed > 0 || p.failed > 0 || p.base_state == "warning" {
+                    "warning"
+                } else if s.ready < s.total {
+                    "queued"
+                } else {
+                    p.base_state
+                };
+                let mut label = s.label();
+                if !entry.metadata_summary.is_empty() {
+                    label.push_str(" · ");
+                    label.push_str(&entry.metadata_summary);
+                }
+                entry.metadata_summary = label;
+            }
+        }
+        true
+    }
 }
 impl Workspace {
     fn folder_progress(&self, l: &Library, dir: &str) -> Option<FolderProgress> {
@@ -1232,6 +1290,7 @@ impl Workspace {
         } else {
             "complete"
         };
+        v.base_state = v.state;
         Some(v)
     }
 }
@@ -1267,6 +1326,8 @@ pub struct Browser {
     pub plugin_draft: Value,
     pub plugin_info: Value,
     pub semantic_state: Value,
+    #[serde(skip)]
+    folder_generation: Option<u64>,
     pub corpus_open: bool,
     pub corpus_dataset: Option<String>,
     pub corpus_model: Option<String>,
@@ -1577,6 +1638,8 @@ impl Workspace {
         let b = self.browser.as_mut().unwrap();
         b.search_error = None;
         b.entries = entries;
+        b.folder_generation = None;
+        b.apply_semantic_folders(&self.semantic.folders.lock().unwrap());
         b.breadcrumbs = crumbs;
         b.pool = pool;
         b.track_roll_source = roll;
