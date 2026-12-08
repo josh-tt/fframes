@@ -595,12 +595,33 @@ impl Workspace {
             }
         }
         self.semantic.update(&self.prefs, &self.catalog);
-        let mut semantic_changed = false;
-        if let Some(b) = &mut self.browser {
-            semantic_changed = self.semantic.refresh_status(&mut b.semantic_state);
-            semantic_changed |= b.apply_semantic_folders(&self.semantic.folders.lock().unwrap());
-        }
         let corpus = self.corpus.poll();
+        self.derived.update(
+            &self.prefs,
+            &self.catalog,
+            &self.semantic,
+            corpus,
+            self.analysis.jobs_pending > 0,
+        );
+        let mut semantic_changed = self
+            .derived
+            .dirty
+            .swap(false, std::sync::atomic::Ordering::AcqRel);
+        if semantic_changed {
+            let _ = self.refresh_browser();
+        }
+        if let Some(b) = &mut self.browser {
+            let tags = self.derived.status();
+            if b.tag_state != tags {
+                b.tag_state = tags;
+                semantic_changed = true;
+            }
+            semantic_changed |= self.semantic.refresh_status(&mut b.semantic_state);
+            semantic_changed |= b.apply_semantic_folders(
+                &self.semantic.folders.lock().unwrap(),
+                &self.derived.progress.lock().unwrap(),
+            );
+        }
         if corpus && let Some(b) = &mut self.browser {
             b.corpus_state = self.corpus.state.clone();
             if let Some(id) = b.corpus_state["result"]["deleted"].as_str() {
@@ -1017,6 +1038,7 @@ impl Workspace {
         let mut total = 0;
         let (mut eligible, mut ready, mut failed) = (0, 0, 0);
         let q = super::library_filters::Query::parse(query)?;
+        let derived = super::derived_tags::Filter::load(&self.prefs, &self.catalog, query)?;
         if approved {
             for l in &self.catalog.libraries {
                 let dirs = scopes
@@ -1027,7 +1049,8 @@ impl Workspace {
                     continue;
                 }
                 for f in &l.files {
-                    if self.catalog.owns(l, f)
+                    if derived.first(&l.id, f, None).is_some()
+                        && self.catalog.owns(l, f)
                         && dirs.iter().any(|s| under(f, &s.path))
                         && included(scopes, exclusions, &l.id, f)
                     {
@@ -1057,6 +1080,9 @@ impl Workspace {
                             self.analysis.get(l, f),
                             self.enrichment.get(&l.id, f),
                         ) else {
+                            continue;
+                        };
+                        let Some(hit) = derived.first(&l.id, f, hit) else {
                             continue;
                         };
                         if total >= offset && results.len() < limit.min(200) {
@@ -1178,6 +1204,7 @@ pub struct FolderProgress {
     base_state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub semantic: Option<super::semantic::progress::Folder>,
+    pub derived: Option<super::semantic::progress::Folder>,
     pub total: usize,
     pub analyzed: usize,
     pub metadata: usize,
@@ -1186,11 +1213,15 @@ pub struct FolderProgress {
     pub state: &'static str,
 }
 impl Browser {
-    fn apply_semantic_folders(&mut self, snapshot: &super::semantic::progress::Progress) -> bool {
-        if self.folder_generation == Some(snapshot.generation) {
+    fn apply_semantic_folders(
+        &mut self,
+        snapshot: &super::semantic::progress::Progress,
+        tags: &super::semantic::progress::Progress,
+    ) -> bool {
+        if self.folder_generation == Some((snapshot.generation, tags.generation)) {
             return false;
         }
-        self.folder_generation = Some(snapshot.generation);
+        self.folder_generation = Some((snapshot.generation, tags.generation));
         for entry in &mut self.entries {
             let Some(p) = &mut entry.folder_progress else {
                 continue;
@@ -1202,10 +1233,15 @@ impl Browser {
                 .libraries
                 .get(&entry.source.library)
                 .and_then(|t| t.get(&entry.source.path));
-            if p.semantic.as_ref() == semantic {
+            let derived = tags
+                .libraries
+                .get(&entry.source.library)
+                .and_then(|t| t.get(&entry.source.path));
+            if p.semantic.as_ref() == semantic && p.derived.as_ref() == derived {
                 continue;
             }
             p.semantic = semantic.cloned();
+            p.derived = derived.cloned();
             p.state = p.base_state;
             let root = entry.source.path.is_empty();
             let existing = if root {
@@ -1233,6 +1269,18 @@ impl Browser {
                     label.push_str(&entry.metadata_summary);
                 }
                 entry.metadata_summary = label;
+            }
+            if let Some(d) = derived {
+                if d.active_source.is_some() {
+                    p.state = "working"
+                }
+                entry.metadata_summary = format!(
+                    "Tags {}/{}{} · {}",
+                    d.ready,
+                    d.total,
+                    if d.paused { " paused" } else { "" },
+                    entry.metadata_summary
+                );
             }
         }
         true
@@ -1326,8 +1374,9 @@ pub struct Browser {
     pub plugin_draft: Value,
     pub plugin_info: Value,
     pub semantic_state: Value,
+    pub tag_state: Value,
     #[serde(skip)]
-    folder_generation: Option<u64>,
+    folder_generation: Option<(u64, u64)>,
     pub corpus_open: bool,
     pub corpus_dataset: Option<String>,
     pub corpus_model: Option<String>,
@@ -1513,7 +1562,12 @@ impl Workspace {
                 crumbs.push((Some(dir.clone()), part.into()));
             }
         }
-        let query = match super::library_filters::Query::parse(&b.query) {
+        let (query, derived) = match super::library_filters::Query::parse(&b.query).and_then(|q| {
+            Ok((
+                q,
+                super::derived_tags::Filter::load(&self.prefs, &self.catalog, &b.query)?,
+            ))
+        }) {
             Ok(q) => q,
             Err(e) => {
                 let b = self.browser.as_mut().unwrap();
@@ -1524,6 +1578,9 @@ impl Workspace {
         };
         let mut entries = vec![];
         let mut add = |s: Source, is_dir: bool, root_name: &str| {
+            if derived.first(&s.library, &s.path, None).is_none() {
+                return;
+            }
             let relative = match folder {
                 Some(f) if f != &s && contains(f, &s.library, &s.path) => {
                     if f.path.is_empty() {
@@ -1567,6 +1624,9 @@ impl Workspace {
                 },
                 self.enrichment.get(&l.id, &s.path),
             ) else {
+                return;
+            };
+            let Some(hit) = derived.first(&s.library, &s.path, hit) else {
                 return;
             };
             let membership = is_dir.then(|| a.folder_state(&s));
@@ -1639,7 +1699,10 @@ impl Workspace {
         b.search_error = None;
         b.entries = entries;
         b.folder_generation = None;
-        b.apply_semantic_folders(&self.semantic.folders.lock().unwrap());
+        b.apply_semantic_folders(
+            &self.semantic.folders.lock().unwrap(),
+            &self.derived.progress.lock().unwrap(),
+        );
         b.breadcrumbs = crumbs;
         b.pool = pool;
         b.track_roll_source = roll;

@@ -219,6 +219,7 @@ pub(super) fn beat_count_bpm(record: &Record) -> Option<f64> {
 }
 
 pub(super) struct Query {
+    derived: bool,
     base: LibraryQuery,
     tags: Vec<String>,
     plain_terms: Vec<String>,
@@ -239,6 +240,11 @@ impl Query {
             };
             let invalid = || format!("Invalid {field} filter: {value}");
             match field {
+                "auto" | "acoustic" | "trained" => {
+                    if value.is_empty() {
+                        return Err(invalid());
+                    }
+                }
                 "pack" => {
                     if value.is_empty() {
                         return Err(invalid());
@@ -315,12 +321,15 @@ impl Query {
         Ok(Self {
             base: LibraryQuery::new(&words.join(" ")),
             plain_terms: words.iter().map(|w| w.to_lowercase()).collect(),
+            derived: input
+                .split_whitespace()
+                .any(|s| super::derived_tags::token(&s.to_lowercase())),
             tags,
             filters,
         })
     }
     pub fn is_empty(&self) -> bool {
-        self.tags.is_empty() && self.filters.is_empty() && self.base.is_empty()
+        !self.derived && self.tags.is_empty() && self.filters.is_empty() && self.base.is_empty()
     }
     pub fn matched_tags(&self, meta: Option<&Record>) -> Vec<Value> {
         self.tags

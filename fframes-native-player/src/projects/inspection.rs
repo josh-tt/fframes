@@ -102,7 +102,20 @@ impl Workspace {
             .flatten()
             .map(|h| json!([h["start_seconds"], h["end_seconds"]]))
             .collect::<Vec<_>>();
-        let v = json!({"source":s.spec(),"source_stamp":self.catalog.get(&s.library)?.file_stamps.as_ref().and_then(|m|m.get(&s.path)),"slice":hit,"slice_set":set,"default_bounds":raw["audio_file_analysis"]["families"]["timing"]["onset_seconds"],"musical_estimate":raw["musical_estimate"],"source_offset":offset,"start":start,"end":end,"duration":data["families"]["timing"]["duration_seconds"],"bounds":bounds,"families":families,"status":raw["audio_file_analysis_status"],"version":raw["analysis_version"],"error":raw["error"],"online":self.catalog.indexed_path(&s).is_ok(),"metadata":self.library_sample_metadata(&s)?});
+        let mut v = json!({"source":s.spec(),"source_stamp":self.catalog.get(&s.library)?.file_stamps.as_ref().and_then(|m|m.get(&s.path)),"slice":hit,"slice_set":set,"default_bounds":raw["audio_file_analysis"]["families"]["timing"]["onset_seconds"],"musical_estimate":raw["musical_estimate"],"source_offset":offset,"start":start,"end":end,"duration":data["families"]["timing"]["duration_seconds"],"bounds":bounds,"families":families,"status":raw["audio_file_analysis_status"],"version":raw["analysis_version"],"error":raw["error"],"online":self.catalog.indexed_path(&s).is_ok(),"metadata":self.library_sample_metadata(&s)?});
+        if (hit.is_none() || set == Default::default())
+            && let Some(info) = super::derived_tags::inspect(&self.prefs, &self.catalog, &s)
+        {
+            let ix = hit.map_or(-1, |i| i as i64);
+            v["derived_tags"] = json!(
+                info["labels"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r["slice"] == ix)
+                    .collect::<Vec<_>>()
+            );
+        }
         self.select_editor()?;
         let b = self.browser.as_mut().unwrap();
         if b.inspection.is_null() {
