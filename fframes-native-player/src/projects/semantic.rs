@@ -41,7 +41,7 @@ impl Settings {
     }
     pub fn validate(&self) -> std::result::Result<(), String> {
         if self.same_type && self.same_subtype {
-            return Err("Choose either Same sound type or Same subtype".into());
+            return Err("Choose either Same type or Same subtype".into());
         }
         if self.required_tags.len() > 4096
             || !self

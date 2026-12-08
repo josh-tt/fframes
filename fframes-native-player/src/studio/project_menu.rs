@@ -138,7 +138,7 @@ impl Studio {
                     use crate::projects::derived_tags::{Choice, menu_terms};
                     let current = Choice::current(&tag_settings);
                     let [broad, specific] = crate::projects::derived_tags::track_types(&w, &t.id);
-                    let broad = format!("Same sound type · {broad}");
+                    let broad = format!("Same type · {broad}");
                     let specific = format!("Same subtype · {specific}");
                     let options = [
                         (Choice::Off, "Off"),
@@ -164,7 +164,7 @@ impl Studio {
                 items.push((
                     SemanticRollField(i, "same_type"),
                     format!(
-                        "{}Tags (Auto) · Same sound type",
+                        "{}Tags (Auto) · Same type",
                         if tag_settings.same_type { "✓ " } else { "" }
                     ),
                     !t.state.locked,

@@ -992,7 +992,7 @@ pub(super) fn roll(
         let ids = original_terms(&v, &ts, s.same_subtype);
         if ids.is_empty() {
             return Err(if s.same_subtype {
-                "No whole-file subtype for this original. Choose Same sound type or a specific tag."
+                "No whole-file subtype for this original. Choose Same type or a specific tag."
             } else {
                 "No whole-file sound type for the original. Check experimental tag coverage."
             }
