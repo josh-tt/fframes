@@ -83,3 +83,7 @@ Run the ignored native test `benchmark_cached_tags` with `FFRAMES_SEMANTIC_TEST_
 | `auto:metallic` | 2,073 | 13.3 ms | 13.2 ms |
 
 These are indexed tag lookups with catalog stamp checks. The OS cache was not flushed. Browser rendering, duration filtering, playback and Roll are outside the lookup timer.
+
+### Roll comparison
+
+On a disposable Mac project with 50 regions and two original assets, four whole-track Rolls with undo between runs had a median of 1.005 s at 50% semantic strength and a blank description. The same fixture with `auto:drums` required took 0.403 s median. The tag filter narrowed 38,656 candidates to 11,412 for each original before scoring. The frozen library contained 38,571 indexed files and 86 pending files. This measures a deliberately restricted search. It does not imply that the restricted candidate set fits every musical use.

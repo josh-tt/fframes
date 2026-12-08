@@ -2,7 +2,7 @@
 
 **8 December 2026 · Experimental native implementation**
 
-See [setup and filters](LIBRARY_MATCHES.md#derived-tags), [Roll](TIMELINE.md#derived-tags-in-roll), [session operations](AI_COMMANDS.md#derived-tag-operations) and [evaluation](tag-research/README.md#pilot-v1--offline-evaluation). The sections below preserve the original plan and acceptance targets. Independent listening validation, a complete vendor crosswalk, Windows device tests and a controlled large-library Roll comparison remain open. Hybrid feature training and a persistent Roll vector cache are deferred.
+See [setup and filters](LIBRARY_MATCHES.md#derived-tags), [Roll](TIMELINE.md#derived-tags-in-roll), [session operations](AI_COMMANDS.md#derived-tag-operations) and [evaluation](tag-research/README.md#pilot-v1--offline-evaluation). The sections below preserve the original plan and acceptance targets. Independent listening validation, a complete vendor crosswalk and Windows device tests remain open. Hybrid feature training and a persistent Roll vector cache are deferred.
 
 Start with local CLAP auto-tagging. Let producers find and replace sounds by category even when filenames are unhelpful. Keep the familiar language of Logic, Maschine and Ableton in mind. The first deliverable is a small, tested vocabulary and a report on which terms work. The complete dictionary can evolve after launch.
 
