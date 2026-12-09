@@ -20,7 +20,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     let mut v = vec![
         tool(
             "get_semantic_library",
-            "Read machine-wide indexing modes, local model readiness and approved library embedding and derived tag coverage. Respect paused and stopped groups.",
+            "Read machine-wide indexing modes, local model readiness and approved library embedding, harmonic and derived tag coverage. Respect paused and stopped groups.",
             json!({"library_id":s}),
             json!([]),
         ),
@@ -58,7 +58,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     if !read_only {
         v.extend([
         tool("configure_derived_tags","Configure whole-file or hit labels for an approved entire library, using existing vectors and measurements. Experimental predictions need explicit consent.",json!({"library_id":s,"files":b,"hits":b,"experimental":b,"acoustic":b}),json!(["library_id","files","hits","experimental","acoustic"])),
-        tool("configure_semantic_library","Opt an approved whole library into file or hit indexing.",json!({"library_id":s,"files":b,"hits":b}),json!(["library_id","files","hits"])),
+        tool("configure_harmonic_library","On request enable or disable background harmonic analysis for one approved whole library. Requires installed JIT-MPE.",json!({"library_id":s,"enabled":b}),json!(["library_id","enabled"])),tool("configure_semantic_library","Opt an approved whole library into file or hit indexing.",json!({"library_id":s,"files":b,"hits":b}),json!(["library_id","files","hits"])),
         tool("set_semantic_roll","Set ranking, same_type or same_subtype, and required_tags (auto:kick acoustic:bright trained:industrial) for Roll.",json!({"track_id":s,"settings":roll_settings}),json!(["track_id","settings"])),
         tool("audition_library_match","Only on explicit request, play or stop a completed match by search id and zero-based result. Aligned matches tempo by shifting candidate pitch. Omit id for stop.",json!({"id":s,"mode":{"enum":["reference","candidate","together","aligned","stop"]},"result":ix}),json!(["mode"])),
         tool("set_library_rhythm_timing","On explicit request correct local loop timing for a registered library ID/path. Supply BPM and first beat in seconds, or clear=true. Leaves audio and embedded tags unchanged.",json!({"source":s,"bpm":n,"origin":n,"clear":b}),json!(["source"])),
@@ -135,6 +135,17 @@ impl Draft {
                     flag("acoustic")?,
                 )?;
             return Ok(Some(v));
+        }
+        if name == "configure_harmonic_library" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .configure_harmony(
+                        a["library_id"].as_str().ok_or("Missing library")?,
+                        a["enabled"].as_bool().ok_or("Missing enabled")?,
+                    )?,
+            ));
         }
         if name == "configure_semantic_library" {
             return Ok(Some(

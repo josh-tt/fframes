@@ -262,7 +262,7 @@ pub enum SessionCommand {
         #[arg(long)]
         other: Option<String>,
     },
-    /// Manage semantic analysis or derived tags. JSON action indexing with group all, catalog, analysis, semantic or tags and op pause, resume, stop or start. Action tags accepts configure, inspect, vocabulary, import, remove_term, correct, refresh, cancel or clear.
+    /// Manage semantic analysis or derived tags. JSON action indexing with group all, catalog, analysis, semantic, harmonic or tags. Action harmonic accepts op install, verify, enable, disable, refresh, remove or status. Use library with enable or disable and op pause, resume, stop or start. Action tags accepts configure, inspect, vocabulary, import, remove_term, correct, refresh, cancel or clear.
     SemanticLibrary {
         request: String,
     },
@@ -341,6 +341,17 @@ pub enum SessionCommand {
     /// Start a mix report with an optional JSON scope, or show, poll or cancel the active report.
     AnalyzeMix {
         request: Option<String>,
+    },
+    /// Analyze selected regions or JSON regions, asset_id or source. Poll with status, cancel, or JSON op status and paging.
+    AnalyzeHarmony {
+        request: String,
+    },
+    /// Toggle the read-only Arrange harmonic panel. Height is in logical pixels.
+    SetHarmonicView {
+        #[arg(action=clap::ArgAction::Set)]
+        visible: bool,
+        #[arg(long)]
+        height: Option<u16>,
     },
     /// Start rhythm analysis with a JSON source and tempo, or show, poll or cancel the active report.
     AnalyzeRhythmGrid {

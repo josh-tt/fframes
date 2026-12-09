@@ -19,6 +19,7 @@ use crate::controls::{
 };
 use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
+mod harmony;
 mod library_browser;
 mod region_display;
 mod sample_stage;
@@ -60,6 +61,7 @@ pub(crate) struct Studio {
     pub workspace: Option<crate::projects::Shared>,
     pub file_menu: bool,
     pub roll_menu: Option<usize>,
+    pub harmony: harmony::View,
     pub report: crate::projects::measurements::Job,
     pub roll_in_progress: Option<(String, Instant)>,
     pub dice_hover: Option<usize>,
@@ -132,6 +134,8 @@ pub(crate) struct TimelineViewState {
     pub(crate) selected_track_id: Option<fframes::PreviewTrackId>,
     selected_headers: std::collections::BTreeSet<String>,
     header_anchor: Option<String>,
+    pub harmonic_visible: bool,
+    pub harmonic_height: u16,
     pub overview_visible: bool,
     pub overview_style: crate::session::OverviewStyle,
     pub mix_visualizer: bool,
@@ -164,6 +168,8 @@ impl Default for TimelineViewState {
             agent_open: false,
             inspector_open: false,
             inspector_width: 232.,
+            harmonic_visible: false,
+            harmonic_height: 172,
             overview_visible: true,
             overview_style: Default::default(),
             mix_visualizer: false,
@@ -356,6 +362,7 @@ impl Studio {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            harmony: Default::default(),
             report: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
@@ -581,6 +588,7 @@ impl Studio {
             ));
         }
         self.string_owners.take();
+        self.harmony.reset();
         self.arrangement = arrangement.clone();
         self.refresh_metadata();
         Ok(self)
@@ -767,6 +775,7 @@ impl Studio {
         self.inspector_rows.take();
         self.inspector_scroll = 0.;
         self.select_track(row);
+        self.harmony.reset();
         self.timeline_revision += 1;
     }
 
@@ -780,6 +789,7 @@ impl Studio {
             self.inspector_rows.take();
             self.inspector_scroll = 0.;
             self.selection = ids;
+            self.harmony.reset();
             self.timeline_revision += 1;
         }
     }
@@ -906,6 +916,7 @@ impl Studio {
         self.packed_lane_tracks.take();
         self.project_media.invalidate();
         self.string_owners.take();
+        self.harmony.reset();
         self.arrangement = project;
         self.preview_move(0.);
     }
@@ -1398,6 +1409,8 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         #[cfg(not(any(target_os = "macos", windows)))]
         (Control::ToggleArrangeOverview, "Show Overview", 108.),
         #[cfg(not(any(target_os = "macos", windows)))]
+        (Control::ToggleHarmony, "Show Harmonic Analysis", 168.),
+        #[cfg(not(any(target_os = "macos", windows)))]
         (
             Control::ArrangeOverviewStyle(crate::session::OverviewStyle::VideoFrames),
             "Overview Style: Video Frames",
@@ -1660,6 +1673,7 @@ pub(crate) struct StudioLayout {
     pub portrait: bool,
     audio_slots: usize,
     overview_visible: bool,
+    harmonic_height: f32,
     film_height: f32,
     inspector_width: f32,
     track_header_width: f32,
@@ -1711,6 +1725,7 @@ impl StudioLayout {
                 portrait: true,
                 audio_slots: audio_rows.min(if panel >= 260. { 3 } else { 1 }),
                 overview_visible: true,
+                harmonic_height: 0.,
                 film_height: 0.,
                 timeline_cache: None,
                 overview_strings: Default::default(),
@@ -1743,6 +1758,7 @@ impl StudioLayout {
             portrait: false,
             audio_slots,
             overview_visible: true,
+            harmonic_height: 0.,
             film_height,
             timeline_cache: None,
             overview_strings: Default::default(),
@@ -1766,6 +1782,11 @@ impl StudioLayout {
     pub fn apply_view_state(&mut self, state: &TimelineViewState, height: f32, rows: usize) {
         self.overview_strings.get_mut().clear();
         self.live_overview_tile = None;
+        self.harmonic_height = if !self.portrait && state.harmonic_visible {
+            (state.harmonic_height as f32).min(height * 0.45)
+        } else {
+            0.
+        };
         self.overview_visible = state.overview_visible;
         self.timeline_cache = None;
         if !self.portrait {
@@ -1807,6 +1828,7 @@ impl StudioLayout {
             + RULER
             + SCENE_HEIGHT
             + self.film_height
+            + self.harmonic_height
             + 16.;
         let max_top = height - chrome - if rows > 0 { self.zoom.lane } else { 0. };
         let top = requested.clamp(40., max_top.max(40.));
@@ -1844,7 +1866,7 @@ impl StudioLayout {
             self.track_header_width,
             self.timeline.top + TRANSPORT + toolbar_height(self.timeline.width()) + 2.,
             self.timeline.right - self.inspector_width - MARGIN,
-            self.timeline.bottom - 5.,
+            self.harmony_top() - 5.,
         )
     }
 
@@ -2809,6 +2831,7 @@ impl StudioLayout {
             {
                 Active
             }
+            Control::ToggleHarmony if model.state.harmonic_visible => Active,
             Control::ToggleArrangeOverview if model.state.overview_visible => Active,
             Control::ArrangeOverviewStyle(s) if model.state.overview_style == s => Active,
             Control::FollowPlayhead if model.state.follow_playhead => Active,
@@ -3241,6 +3264,13 @@ impl StudioLayout {
             }
         }
         let tracks = self.tracks();
+        if self.harmonic_height > 0. && point.y >= self.harmony_top() - 4. {
+            return Some(if point.y < self.harmony_top() + 6. {
+                Control::HarmonyDivider
+            } else {
+                Control::Bar
+            });
+        }
         if !self.portrait
             && point.y >= tracks.top + RULER
             && (point.x - tracks.left).abs() <= 5.
@@ -3422,6 +3452,7 @@ impl StudioLayout {
             self.draw_sample_stage(&ui, &model.sample_stage);
         }
         self.draw_cached_timeline(&ui, state, model, scroll);
+        self.draw_harmony(&ui, model, state);
         self.draw_live_strings(
             &ui,
             model,
@@ -4851,6 +4882,7 @@ mod tests {
             workspace: None,
             file_menu: false,
             roll_menu: None,
+            harmony: Default::default(),
             report: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
@@ -6136,6 +6168,7 @@ mod tests {
                     )
                     | Control::FollowPlayhead
                     | Control::ProjectMedia
+                    | Control::ToggleHarmony
                     | Control::ToggleArrangeOverview
                     | Control::ArrangeOverviewStyle(_)
                     | Control::ToggleTrackWaveformDisplayNormalization => control,

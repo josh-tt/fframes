@@ -320,6 +320,13 @@ impl StudioLayout {
             if Self::locate_rect(panel).contains(point) {
                 return Some(Control::MediaLocate);
             }
+            if point.y < 40.
+                && point.x >= panel.right - 112.
+                && point.x < panel.right - 36.
+                && model.workspace.is_some()
+            {
+                return Some(Control::MediaHarmony);
+            }
             if point.y < 40. {
                 return Some(Control::MediaBack);
             }
@@ -561,7 +568,17 @@ impl StudioLayout {
         let auto = Self::media_speaker_rect(panel, detail);
         Self::draw_speaker_button(ui, auto, model.media_auto_preview);
         if let Some(key) = &model.media_detail {
-            ui.text("‹  Project Media", 12., 24., 13., TEXT, true);
+            if model.workspace.is_some() {
+                ui.text("Harmony", panel.right - 102., 24., 12., TEXT, true)
+            }
+            ui.clipped_text(
+                "‹  Project Media",
+                Rect::from_ltrb(12., 0., panel.right - 112., 40.),
+                24.,
+                13.,
+                TEXT,
+                true,
+            );
             let entries = model.project_media.entries(&model.arrangement);
             if let Some(e) = entries.iter().find(|e| &e.key == key) {
                 let playing = model.media_playing.as_ref() == Some(key);

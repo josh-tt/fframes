@@ -173,6 +173,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-follow BOOL` | Follow the playhead. |
 | `set-expand BOOL` | Expand the selected row’s display height. |
 | `set-mix-visualizer BOOL [--style STYLE]` | Songs open with Strings. Switch the top picture between the overview and the live song mix. Read `get-session-state.mix_visualizer` for enabled, low/mid/high levels (0–1), track peaks keyed by track ID in Strings, and GPU status. |
+| `set-harmonic-view BOOL [--height PIXELS]` | Show or hide the harmonic roll. Read harmonic_view in session state. |
 | `set-arrange-overview-visible BOOL` | Show or hide the Arrange filmstrip. Read `arrange_overview_visible` in session state. |
 | `set-arrange-overview-style STYLE` | Select `video-frames` or `strings` (song default), including while hidden. Read `arrange_overview_style` in session state. Each entry in `arrange_overview_frame_sizes` gives the cached width and height in pixels, or null while that frame is unavailable. |
 | `set-normalize-display BOOL` | Normalize waveform drawing across views. Audio gain is unchanged. |
@@ -246,6 +247,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-inspection-detail [REQUEST_JSON]` | Request a curve page, range measurement or alternate slice set for the inspected file. No argument cancels. |
 | `audition-library-inspection BOOL` | Play the exact inspected interval or stop independent audition. |
 | `analyze-mix [REQUEST]` | Measure the live mix. Optional JSON scope, or status, show and cancel. |
+| `analyze-harmony REQUEST` | Analyze a JSON source, asset_id, regions or current selection. Poll with status or a JSON op status including notes, offset and limit. Cancel with cancel. |
 | `analyze-rhythm-grid REQUEST` | Measure a library source, project asset or region using a JSON request, or status, show and cancel. |
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Plan and Edit report the effective assignment, inheritance, empty state, local approval, and each included folder’s status (`online`, `library_offline`, `folder_unavailable` or `unknown_library`). |
@@ -462,3 +464,11 @@ Use `semantic-library REQUEST` with one JSON object below. Poll `get-semantic-li
 ```
 
 Correction accepts true, false or null to confirm, reject or reset. Omit slice for a whole file. Export custom terms by selecting vocabulary entries with IDs starting with `custom.`. Publish saved classification model IDs in `models`. Use `[]` to withdraw. Search, matching property_filter and Roll required_tags accept `auto:kick`, `acoustic:bright` and `trained:industrial` with intersection semantics. Roll same_type uses the original whole-file type. See [derived tags](LIBRARY_MATCHES.md#derived-tags). Plan and Edit can read coverage for an approved whole library and use filters within approved scopes. Edit can call configure_derived_tags for the entire approved library. User corrections, custom vocabulary, classifier publication and clearing remain player operations.
+
+## Harmonic analysis
+
+Use `semantic-library` with `{"action":"harmonic","op":"install"}` to install or repair the bundled JIT-MPE model locally. Other operations are `verify`, `remove`, `refresh`, `status`, and `enable` or `disable` with a registered `library` ID. Check `get-semantic-library` under `harmonic` and use the `harmonic` group for indexing controls. Removing the installed model leaves the opt-ins and evidence cache on disk. Reinstalling resumes enabled libraries.
+
+`analyze-harmony '{}'` uses the selected regions. Alternatively pass one of `{"regions":["id1","id2"]}`, `{"asset_id":"id"}` or `{"source":{"library":"id","path":"Keys.wav"}}`. Poll with `analyze-harmony status`. For note detail use `analyze-harmony '{"op":"status","notes":true,"offset":0,"limit":32}'` and follow `next_offset`. Optional start_seconds and end_seconds filter intersecting spans. Use `analyze-harmony cancel` to stop. Showing the panel follows this request until the next region selection. Estimates describe the source before region effects. Single pitches are marked single and unknown combinations are marked ambiguous.
+
+Both Agent modes can call `analyze_harmony` directly with the same targets and paging, including staged imports and draft regions. Pass the same track_id used for a scoped search. `get_semantic_library` reports readiness and optional whole-library coverage. Only Edit may call `configure_harmonic_library` with library_id and enabled for an approved whole library. Hardware and model management stay local. Search with `chord:Am7 contains-note:C4` to require both somewhere in one indexed file, independently of the existing note filter.

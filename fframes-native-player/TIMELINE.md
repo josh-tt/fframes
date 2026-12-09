@@ -471,3 +471,11 @@ Set `same_subtype` true and `same_type` false to preserve the subtype. Use `set-
 ### Agent menu
 
 Choose **Agent → Preset** for Auto (Optimized), Iterative (Optimized) or Iterative (Legacy). Their session values are `preset auto`, `preset iterative` and `preset legacy`. Adjust options in **Agent → Advanced Settings**. Global [Agent experiments](PROJECTS.md#agent-experiments) apply to new requests across songs. Inspect them with `session get-agent-settings` and change them with `session --session-id TOKEN set-agent-settings KEY VALUE`. Settings changes leave the arrangement and undo history intact.
+
+## Harmonic analysis
+
+In **Libraries → …** choose **Install harmonic model (JIT-MPE)**. This copies and verifies bundled weights locally. Open a library and use the same menu to enable background harmonic analysis for that library. Folder progress counts are separate from tags and audio analysis. Pause or stop harmonic indexing independently. Search with `chord:Am7`, `contains-note:C4` or both. Existing `note:` behavior is unchanged. Only completed, enabled library files can match.
+
+Choose **View → Show Harmonic Analysis** and select regions in Arrange. Drag the upper edge of the roll to resize it. The roll starts hidden and analyzes selected sources on demand, even without library indexing. It follows Arrange time, zoom and the playhead. Gaps remain in place. Colors distinguish regions. Hover a note for pitch, tuning, frequency, time, detector strength and sample name. Gray labels indicate single pitches. A question mark means uncertain harmony. Silence and material without stable pitches can be blank.
+
+Use **Harmony** in a Project Media file detail or **Show sample harmonic analysis** in the Libraries menu for a selected sample to inspect the full source in source time. Selecting regions returns to the timeline. The panel accounts for trim, reverse and playback rate before region effects. It does not transcribe MIDI, change the mix or save anything in the song. See [live controls and Agent scopes](AI_COMMANDS.md#harmonic-analysis) and [detector validation](embeddings/jit/README.md).

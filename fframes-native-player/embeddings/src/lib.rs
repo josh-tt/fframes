@@ -1,4 +1,5 @@
 //! Local semantic audio and language embeddings for the native player.
+pub mod harmonic;
 pub mod pack;
 pub mod storage;
 pub mod tags;

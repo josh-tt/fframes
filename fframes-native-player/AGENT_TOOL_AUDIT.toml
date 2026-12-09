@@ -1214,14 +1214,14 @@ edit = { tool = "update_arrangement", args = { duration_seconds = 120, tracks = 
 name = "semantic-library"
 domain = "analysis"
 disposition = "Partial"
-note = "Edit can configure file, hit and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds."
+note = "Edit can configure file, hit, harmonic and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds."
 edit = { tool = "configure_semantic_library", args = { library_id = "pack", files = true, hits = false } }
 
 [[command]]
 name = "get-semantic-library"
 domain = "analysis"
 disposition = "Available"
-note = "Read machine-wide indexing modes, model readiness and approved library embedding and derived tag coverage."
+note = "Read machine-wide indexing modes, model readiness and approved library embedding, harmonic and derived tag coverage."
 both = { tool = "get_semantic_library", args = {} }
 
 [[command]]
@@ -1236,3 +1236,22 @@ name = "configure_derived_tags"
 domain = "analysis"
 note = "Edit may configure derived tags for a fully approved library. Require explicit opt-in for experimental terms. Corrections, classifier publication and vocabulary edits stay local to the player."
 edit = { tool = "configure_derived_tags", args = {library_id="pack",files=true,hits=false,experimental=true,acoustic=false} }
+
+[[command]]
+name = "analyze-harmony"
+domain = "analysis"
+disposition = "Available"
+note = "Read estimated pitched notes and chord spans from a project asset, scoped library sample or draft regions. Live requests return immediately and can be polled or cancelled."
+both = { tool = "analyze_harmony", args = { asset_id = "asset", notes = true } }
+
+[[command]]
+name = "set-harmonic-view"
+domain = "workspace"
+disposition = "Keep out"
+note = "User and direct session control the read-only harmonic roll and divider. Agent reads the underlying evidence via analyze_harmony."
+
+[[provider_only]]
+name = "configure_harmonic_library"
+domain = "analysis"
+note = "Enable or disable harmonic analysis for a whole approved library. Model installation and machine-wide holds stay with the user."
+edit = { tool = "configure_harmonic_library", args = { library_id="pack", enabled=true } }

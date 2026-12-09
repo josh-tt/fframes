@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+microfft = { version = "0.6", features = ["size-16384"] }
 ort = "=2.0.0-rc.15"
 tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
 sha2 = "0.10"

@@ -134,6 +134,12 @@ impl MediaDraft {
         )?;
         Ok(json!({"library":id,"status":"queued"}))
     }
+    pub fn configure_harmony(&self, id: &str, on: bool) -> Result<Value> {
+        self.semantic_library(Some(id), None)?;
+        let mut w = self.bound_workspace()?;
+        let s = w.harmonic_action(&json!({"op":if on{"enable"}else{"disable"},"library":id}))?;
+        Ok(json!({"library":id,"enabled":on,"running":s["running"]}))
+    }
     pub fn semantic_library(
         &self,
         library: Option<&str>,
@@ -168,7 +174,7 @@ impl MediaDraft {
             state["tags"] = tags;
         }
         Ok(
-            json!({"indexing":w.indexing,"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
+            json!({"harmonic":{"installed":w.harmonic.installed,"library":library.map(|l|w.harmonic.status()["libraries"][l].clone())},"indexing":w.indexing,"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
         )
     }
     pub fn set_roll_filter(

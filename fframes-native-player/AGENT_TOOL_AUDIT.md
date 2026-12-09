@@ -111,8 +111,9 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `get-library-sample-analysis` | `get_library_sample_analysis` | `get_library_sample_analysis` | Partial | Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order. |
 | `analyze-mix` | `analyze_mix` | `analyze_mix` | Available | Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. Agent requests can batch up to 64 independent reads in order. |
 | `analyze-rhythm-grid` | `analyze_rhythm_grid` | `analyze_rhythm_grid` | Available | Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order. |
-| `semantic-library` | — | `configure_semantic_library` | Partial | Edit can configure file, hit and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds. |
-| `get-semantic-library` | `get_semantic_library` | `get_semantic_library` | Available | Read machine-wide indexing modes, model readiness and approved library embedding and derived tag coverage. |
+| `semantic-library` | — | `configure_semantic_library` | Partial | Edit can configure file, hit, harmonic and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds. |
+| `get-semantic-library` | `get_semantic_library` | `get_semantic_library` | Available | Read machine-wide indexing modes, model readiness and approved library embedding, harmonic and derived tag coverage. |
+| `analyze-harmony` | `analyze_harmony` | `analyze_harmony` | Available | Read estimated pitched notes and chord spans from a project asset, scoped library sample or draft regions. Live requests return immediately and can be polled or cancelled. |
 
 ## Audio_Processing
 
@@ -268,6 +269,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-controls-visible` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `zoom` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-plugin-interpolation` | — | — | Keep out | The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin. |
+| `set-harmonic-view` | — | — | Keep out | User and direct session control the read-only harmonic roll and divider. Agent reads the underlying evidence via analyze_harmony. |
 
 ## History
 
@@ -289,3 +291,4 @@ Each command belongs to one domain according to what it controls. Domain does no
 | regions | — | `create_arrangement` | Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |
 | regions | — | `update_arrangement` | Add placements on existing or new tracks and copy or move phrases in an Edit draft. Preserve unspecified material, grid and master. Respect track locks and library scope. |
 | analysis | — | `configure_derived_tags` | Edit may configure derived tags for a fully approved library. Require explicit opt-in for experimental terms. Corrections, classifier publication and vocabulary edits stay local to the player. |
+| analysis | — | `configure_harmonic_library` | Enable or disable harmonic analysis for a whole approved library. Model installation and machine-wide holds stay with the user. |

@@ -63,6 +63,45 @@ impl Studio {
             }
             .into(),
         ));
+        let h = &b.harmonic_state;
+        actions.push((
+            SemanticAction("harmonic-install"),
+            if h["installed"] == true {
+                "Verify or repair harmonic model"
+            } else {
+                "Install harmonic model (JIT-MPE)"
+            }
+            .into(),
+        ));
+        if h["installed"] == true {
+            if let Some(src) = &b.location {
+                actions.push(if h["libraries"][&src.library]["enabled"] == true {
+                    (
+                        SemanticAction("harmonic-disable"),
+                        "Disable harmonic analysis for this library".into(),
+                    )
+                } else {
+                    (
+                        SemanticAction("harmonic-enable"),
+                        "Enable harmonic analysis for this library".into(),
+                    )
+                });
+            }
+            if b.selected.is_some() {
+                actions.push((
+                    SemanticAction("inspect-harmony"),
+                    "Show sample harmonic analysis".into(),
+                ));
+            }
+            actions.push((
+                SemanticAction("harmonic-refresh"),
+                "Refresh harmonic analysis".into(),
+            ));
+            actions.push((
+                SemanticAction("harmonic-remove"),
+                "Remove harmonic model".into(),
+            ));
+        }
         if sem["installed"] == true {
             actions.push((SemanticAction("remove"), "Remove semantic model".into()));
         }
@@ -1959,6 +1998,14 @@ impl StudioLayout {
                 || format!("{label} · {} audio files · {} pending", v.total, v.pending),
                 |s| format!("{label} · {}", s.label()),
             );
+            let line1 = if let Some(d) = &v.harmonic {
+                format!(
+                    "Harmony {}/{} · {} failed · {line1}",
+                    d.ready, d.total, d.failed
+                )
+            } else {
+                line1
+            };
             let line1 = if let Some(d) = &v.derived {
                 format!("Tags {}/{} · {line1}", d.ready, d.total)
             } else {

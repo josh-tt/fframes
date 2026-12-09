@@ -139,7 +139,7 @@ impl Draft {
             ""
         };
         let search = format!(
-            "Search the song pool by default.{details}{rhythm} An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples."
+            "Search the song pool by default. Harmonic indexes support chord:Am7 and contains-note:C4.{details}{rhythm} An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples."
         );
         v.push(tool("search_library_samples",&search,json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
         let details = if settings.project_details {
@@ -168,6 +168,7 @@ impl Draft {
             json!({}),
             json!([]),
         ));
+        v.push(tool("analyze_harmony","Estimate timed chords or notes (MIDI pitch, cents and strength) in the current draft selection, region IDs, a project asset or an approved library source. Region times are on the timeline before effects. Set notes true for pitches. Estimates can be ambiguous.",json!({"source":source,"track_id":string,"asset_id":string,"regions":ids,"notes":{"type":"boolean"},"start_seconds":{"type":"number"},"end_seconds":{"type":"number"},"limit":{"type":"integer","minimum":1,"maximum":128},"offset":{"type":"integer","minimum":0}}),json!([])));
         v.push(tool("get_library_sample_analysis","Read cached measurements of an approved library candidate before import. Use the search result identity and the same track scope. Default is a whole-file summary.",json!({"source":source,"track_id":string,"slice":{"type":"integer","minimum":0}}),json!(["source"])));
         v.push(tool("get_library_sample_metadata","Read authored file metadata for an approved candidate before import. Use its search result identity and the same track scope.",json!({"source":source,"track_id":string}),json!(["source"])));
         v.push(tool("list_libraries","List registered library IDs, names, online status and scan progress. Discovery does not grant sample access.",json!({}),json!([])));
@@ -388,6 +389,14 @@ impl Draft {
                 return Ok(json!({"batched":true,"results":results}));
             }
             return Ok(json!({"results":results}));
+        }
+        if name == "analyze_harmony" {
+            return self.media.as_ref().ok_or("Open a project")?.harmony(
+                &self.song,
+                &self.selected,
+                a,
+                stop,
+            );
         }
         if matches!(name, "analyze_mix" | "analyze_rhythm_grid") {
             return self.media.as_ref().ok_or("Open a project")?.measure(

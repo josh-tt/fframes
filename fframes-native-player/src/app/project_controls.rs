@@ -385,6 +385,7 @@ impl App<'_, '_> {
                     | GetLibraryAnalysisCapabilities
                     | AnalyzeMix { .. }
                     | AnalyzeRhythmGrid { .. }
+                    | AnalyzeHarmony { .. }
                     | GetLibrarySampleAnalysis { .. }
                     | ListLibraries
                     | GetLibraryBrowser
@@ -487,6 +488,24 @@ impl App<'_, '_> {
         let mut created_tracks = Vec::new();
         use crate::projects::library::{Source, parse};
         match cmd {
+            AnalyzeHarmony { request } => {
+                let s = &mut self.config.studio;
+                let a: serde_json::Value = match request.as_str() {
+                    "status" | "cancel" => json!({"op":request}),
+                    _ => serde_json::from_str(&request).map_err(|e| e.to_string())?,
+                };
+                match a["op"].as_str() {
+                    Some("cancel") => {
+                        s.harmony.reset();
+                        s.harmony.failure("Cancelled".into(), s.timeline_revision)
+                    }
+                    Some("status") => {}
+                    None => s.request_harmony(&w, a.clone())?,
+                    _ => return Err("Unknown harmonic operation".into()),
+                }
+                self.needs_redraw = true;
+                return s.harmony.page(&a);
+            }
             AnalyzeMix { .. } | AnalyzeRhythmGrid { .. } => {
                 use crate::projects::{measurements::Snapshot, rhythm::Input};
                 let s = &mut self.config.studio;
@@ -993,6 +1012,7 @@ impl App<'_, '_> {
             }
             GetSemanticLibrary => {
                 let mut v = w.semantic.status();
+                v["harmonic"] = w.harmonic.status();
                 v["tags"] = w.derived.status();
                 v["indexing"] = w.indexing_status();
                 return Ok(v);
@@ -1000,6 +1020,13 @@ impl App<'_, '_> {
             SemanticLibrary { request } => {
                 let mut req: serde_json::Value =
                     serde_json::from_str(&request).map_err(|e| e.to_string())?;
+                if req["action"] == "harmonic" {
+                    let v = w.harmonic_action(&req)?;
+                    w.refresh_browser()?;
+                    self.config.studio.harmony.reset();
+                    self.needs_redraw = true;
+                    return Ok(v);
+                }
                 if req["action"] == "indexing" {
                     let group =
                         serde_json::from_value(req["group"].clone()).map_err(|e| e.to_string())?;
@@ -2086,6 +2113,14 @@ impl App<'_, '_> {
                 let location = w.browser.as_ref().and_then(|b| b.location.as_ref());
                 let library = location.map(|s| s.library.clone());
                 let state = w.semantic.status();
+                if action == "inspect-harmony" {
+                    let source = w.browser.as_ref().and_then(|b| b.selected.clone());
+                    drop(w);
+                    if let Some(src) = source {
+                        self.inspect_harmony(json!({"source":src}))
+                    }
+                    return;
+                }
                 if action == "query" {
                     self.config.studio.metadata_input = Some((
                         "semantic-query".into(),
@@ -2110,6 +2145,9 @@ impl App<'_, '_> {
                     return;
                 }
                 let req = match action {
+                    s if s.starts_with("harmonic-") => {
+                        json!({"action":"harmonic","op":&s[9..],"library":library})
+                    }
                     "tags-files" | "tags-hits" | "tags-acoustic" | "tags-experimental" => {
                         let Some(id) = library else { return };
                         let tags = w.derived.status();

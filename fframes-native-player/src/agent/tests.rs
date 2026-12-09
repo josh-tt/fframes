@@ -72,6 +72,7 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "get_project_asset_analysis",
             "get_project_asset_metadata",
             "get_library_analysis_capabilities",
+            "analyze_harmony",
             "get_library_sample_analysis",
             "get_library_sample_metadata",
             "list_libraries",

@@ -124,6 +124,37 @@ impl MediaDraft {
             (details, rhythm),
         )
     }
+    pub(crate) fn harmony(
+        &self,
+        song: &SampleArrangement,
+        selection: &std::collections::BTreeSet<String>,
+        a: &Value,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        if let Some(s) = a.get("source") {
+            self.check_scope(
+                a["track_id"].as_str(),
+                &serde_json::from_value(s.clone()).map_err(|e| e.to_string())?,
+            )?;
+        }
+        let mut targets =
+            super::harmonic::targets(&self.doc, &self.root, &self.catalog, song, selection, a)?;
+        if a.get("source").is_none() {
+            for t in &mut targets {
+                if let Some((file, _, _)) = self
+                    .staged
+                    .iter()
+                    .find(|(_, asset, _)| asset.name == t.name)
+                {
+                    t.file = file.path().to_owned()
+                }
+            }
+        }
+        let p = w.prefs.clone();
+        drop(w);
+        super::harmonic::analyze(&p, &targets, stop)?.page(a)
+    }
     pub(crate) fn measure(
         &self,
         song: &SampleArrangement,
@@ -1596,4 +1627,102 @@ fn benchmark_track_mix_reports() {
     if let Some(file) = std::env::var_os("FFRAMES_MIX_BENCH_REPORT") {
         fs::write(file, serde_json::to_vec(&result).unwrap()).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn harmonic_scopes_and_search() {
+    use std::sync::{Arc, Mutex};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let pack = root.join("pack");
+    fs::create_dir(&pack).unwrap();
+    let audio = (0..44100)
+        .map(|i| {
+            let t = i as f32 / 44100.;
+            [60., 64., 67.]
+                .iter()
+                .map(|n| {
+                    0.14 * (-t).exp()
+                        * (std::f32::consts::TAU * t * 440. * 2f32.powf((n - 69.) / 12.)).sin()
+                })
+                .sum::<f32>()
+        })
+        .collect::<Vec<_>>();
+    fs::write(
+        pack.join("major.wav"),
+        fframes::encode_wav(&audio, &audio, 44100, false),
+    )
+    .unwrap();
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    let id = w.register_library(&pack).unwrap();
+    w.begin_generation();
+    let song = w.song().unwrap().doc.arrangement.clone();
+    let before = w.song().unwrap().bytes.clone();
+    let source = json!({"source":{"library":id,"path":"major.wav"}});
+    let toggle = json!({"library_id":id,"enabled":true});
+    let shared = Arc::new(Mutex::new(w));
+    let draft = |plan, mentions| {
+        let mut d = crate::agent::Draft::new(song.clone(), 16., plan);
+        d.media = Some(MediaDraft::new(shared.clone(), mentions).unwrap());
+        d
+    };
+    let mut blocked = draft(false, vec![]);
+    assert!(blocked.call("analyze_harmony", &source).is_err());
+    assert!(blocked.call("configure_harmonic_library", &toggle).is_err());
+    let scopes = vec![Source {
+        library: id.clone(),
+        path: String::new(),
+    }];
+    let mut plan = draft(true, scopes.clone());
+    let mut edit = draft(false, scopes);
+    assert_eq!(
+        plan.call("configure_harmonic_library", &toggle)
+            .unwrap_err(),
+        "Plan is read-only"
+    );
+    assert!(
+        plan.call("analyze_harmony", &source)
+            .unwrap_err()
+            .contains("Install")
+    );
+    shared
+        .lock()
+        .unwrap()
+        .harmonic_action(&json!({"op":"install"}))
+        .unwrap();
+    edit.call("configure_harmonic_library", &toggle).unwrap();
+    for _ in 0..500 {
+        if !shared.lock().unwrap().harmonic.busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10))
+    }
+    for d in [&mut plan, &mut edit] {
+        let r = d.call("analyze_harmony", &source).unwrap();
+        assert_eq!(r["items"][0]["label"], "C", "{r}");
+        for (term, num) in [
+            ("chord:C contains-note:C4", 1),
+            ("chord:Cm", 0),
+            ("contains-note:F4", 0),
+        ] {
+            let found = d
+                .call("search_library_samples", &json!({"query":term}))
+                .unwrap();
+            assert_eq!(found["total"], num, "{found}");
+        }
+    }
+    let asset = edit.call("import_library_sample", &source).unwrap();
+    assert_eq!(
+        edit.call(
+            "analyze_harmony",
+            &json!({"asset_id":asset["asset_id"],"notes":true,"limit":1})
+        )
+        .unwrap()["next_offset"],
+        1
+    );
+    let w = shared.lock().unwrap();
+    assert_eq!(w.song().unwrap().bytes, before);
 }

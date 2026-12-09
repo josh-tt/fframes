@@ -318,9 +318,26 @@ impl AudioDecoder {
     /// codec delay and resampler phase. Only the interval and one packet are retained.
     pub fn decode_interval(&mut self, range: std::ops::Range<usize>) -> Result<Vec<Vec<f32>>> {
         let mut output = vec![Vec::new(); self.out_channels];
-        let mut chunk = output.clone();
         let mut pos = 0usize;
-        while pos < range.end {
+        self.visit_channels(|chunk| {
+            let n = chunk[0].len();
+            let a = range.start.saturating_sub(pos).min(n);
+            let b = (range.end - pos).min(n);
+            if a < b {
+                for (out, ch) in output.iter_mut().zip(chunk) {
+                    out.extend_from_slice(&ch[a..b])
+                }
+            }
+            pos += n;
+            pos < range.end
+        })?;
+        Ok(output)
+    }
+
+    /// Visit decoded packets in order without retaining the entire file. Return false to stop.
+    pub fn visit_channels(&mut self, mut visit: impl FnMut(&[Vec<f32>]) -> bool) -> Result<()> {
+        let mut chunk = vec![Vec::new(); self.out_channels];
+        loop {
             for ch in &mut chunk {
                 ch.clear();
             }
@@ -344,20 +361,11 @@ impl AudioDecoder {
                     false
                 }
             };
-            let n = chunk[0].len();
-            let a = range.start.saturating_sub(pos).min(n);
-            let b = (range.end - pos).min(n);
-            if a < b {
-                for (out, ch) in output.iter_mut().zip(&chunk) {
-                    out.extend_from_slice(&ch[a..b])
-                }
-            }
-            pos += n;
-            if eof {
+            if !visit(&chunk) || eof {
                 break;
             }
         }
-        Ok(output)
+        Ok(())
     }
 
     /// Decodes the whole file into one mono channel (see `ChannelMode`).

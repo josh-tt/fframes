@@ -684,6 +684,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
+        self.needs_redraw |= self.config.studio.poll_harmony();
         self.needs_redraw |= self.config.studio.report.poll();
         self.finish_ready_roll();
         self.needs_redraw |= self.config.studio.sample_stage.poll();
@@ -1758,6 +1759,16 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_moved(&mut self, position: PhysicalPosition<f64>) {
         self.cursor = position;
+        if self.config.studio.state.harmonic_visible {
+            let p = self.pointer();
+            let prev = self.config.studio.harmony.pointer.take();
+            if self.studio_layout().is_some_and(|l| p.y >= l.harmony_top()) {
+                self.config.studio.harmony.pointer = Some(p);
+                self.needs_redraw = true
+            } else if prev.is_some() {
+                self.needs_redraw = true
+            }
+        }
         self.cursor_inside = true;
         self.last_pointer_activity = Instant::now();
 
@@ -1918,6 +1929,12 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
+        if self.drag == Some(Control::HarmonyDivider)
+            && let Some(w) = &self.window
+        {
+            let h = w.inner_size().to_logical::<f32>(w.scale_factor()).height;
+            self.set_harmonic_view(true, Some((h - self.pointer().y) as u16));
+        }
         if self.drag == Some(Control::PreviewTimelineDivider) {
             let y = self.pointer().y;
             if let Some(window) = &self.window {
@@ -1967,9 +1984,11 @@ impl<'s, 'media> App<'s, 'media> {
                     Some(Control::TrackHeaderDivider | Control::InspectorDivider) => {
                         CursorIcon::EwResize
                     }
-                    Some(Control::PreviewTimelineDivider | Control::GridField(_)) => {
-                        CursorIcon::NsResize
-                    }
+                    Some(
+                        Control::HarmonyDivider
+                        | Control::PreviewTimelineDivider
+                        | Control::GridField(_),
+                    ) => CursorIcon::NsResize,
                     Some(Control::Timeline)
                         if self.studio_layout().is_some_and(|ui| ui.portrait) =>
                     {
@@ -2499,9 +2518,24 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::FollowPlayhead) => {
                 self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
             }
-            Some(c @ (Control::ToggleArrangeOverview | Control::ArrangeOverviewStyle(_))) => {
-                self.toolbar_action(c)
+            Some(Control::MediaHarmony) => {
+                let s = &self.config.studio;
+                if let Some(key) = &s.media_detail
+                    && let Some(id) = s
+                        .project_media
+                        .entries(&s.arrangement)
+                        .iter()
+                        .find(|e| &e.key == key)
+                        .and_then(|e| e.asset_id.clone())
+                {
+                    self.inspect_harmony(serde_json::json!({"asset_id":id}))
+                }
             }
+            Some(
+                c @ (Control::ToggleHarmony
+                | Control::ToggleArrangeOverview
+                | Control::ArrangeOverviewStyle(_)),
+            ) => self.toolbar_action(c),
             Some(Control::ToggleTrackWaveformDisplayNormalization) => {
                 let state = &mut self.config.studio.state;
                 state.track_waveform_display_normalized = !state.track_waveform_display_normalized;
@@ -2517,7 +2551,8 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::History(direction)) => self.apply_history(direction),
             Some(Control::Zoom(action)) => self.apply_zoom(action),
             Some(
-                control @ (Control::PreviewTimelineDivider
+                control @ (Control::HarmonyDivider
+                | Control::PreviewTimelineDivider
                 | Control::TrackHeaderDivider
                 | Control::InspectorDivider),
             ) => self.set_drag(Some(control)),
@@ -3723,8 +3758,33 @@ impl<'s, 'media> App<'s, 'media> {
         }
         self.refresh_lane_view();
     }
+    fn set_harmonic_view(&mut self, visible: bool, height: Option<u16>) {
+        let s = &mut self.config.studio;
+        if !visible {
+            s.harmony.reset()
+        }
+        s.state.harmonic_visible = visible;
+        if let Some(h) = height {
+            s.state.harmonic_height = h.clamp(96, 640)
+        }
+        self.refresh_lane_view()
+    }
+    fn inspect_harmony(&mut self, a: serde_json::Value) {
+        self.set_harmonic_view(true, None);
+        let s = &mut self.config.studio;
+        if let Some(host) = s.workspace.clone() {
+            let w = host.lock().unwrap();
+            if let Err(e) = s.request_harmony(&w, a) {
+                s.harmony.reset();
+                s.harmony.failure(e, s.timeline_revision)
+            }
+        }
+    }
     fn toolbar_action(&mut self, c: Control) {
         match c {
+            Control::ToggleHarmony => {
+                self.set_harmonic_view(!self.config.studio.state.harmonic_visible, None)
+            }
             Control::ToggleArrangeOverview => {
                 self.set_arrange_overview(Some(!self.config.studio.state.overview_visible), None)
             }
@@ -3777,6 +3837,7 @@ impl<'s, 'media> App<'s, 'media> {
             let s = &self.config.studio;
             if let Some(menu) = &mut self.native_menu {
                 menu.sync_view(|c| match c {
+                    Control::ToggleHarmony => (s.state.harmonic_visible, !narrow),
                     Control::ToggleArrangeOverview => (s.state.overview_visible, true),
                     Control::ArrangeOverviewStyle(style) => (s.state.overview_style == style, true),
                     Control::LaneView(v) => (
@@ -4282,6 +4343,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         let now = Instant::now();
         let next_motion_frame = if self.is_animating(now)
             || self.pending_roll.is_some()
+            || self.config.studio.harmony.busy()
             || self.config.studio.report.busy()
             || self.config.studio.sample_stage.pending()
         {

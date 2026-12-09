@@ -240,7 +240,7 @@ impl Query {
             };
             let invalid = || format!("Invalid {field} filter: {value}");
             match field {
-                "auto" | "acoustic" | "trained" => {
+                "auto" | "acoustic" | "trained" | "chord" | "contains-note" => {
                     if value.is_empty() {
                         return Err(invalid());
                     }
@@ -321,9 +321,10 @@ impl Query {
         Ok(Self {
             base: LibraryQuery::new(&words.join(" ")),
             plain_terms: words.iter().map(|w| w.to_lowercase()).collect(),
-            derived: input
-                .split_whitespace()
-                .any(|s| super::derived_tags::token(&s.to_lowercase())),
+            derived: input.split_whitespace().any(|s| {
+                super::derived_tags::token(&s.to_lowercase())
+                    || super::harmonic::is_term(&s.to_lowercase())
+            }),
             tags,
             filters,
         })

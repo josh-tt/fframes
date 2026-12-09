@@ -7,6 +7,7 @@ pub mod document;
 mod file_analysis;
 mod file_metadata;
 mod flucoma_clients;
+pub(crate) mod harmonic;
 pub(crate) mod index_control;
 pub(crate) mod inspection;
 mod key_estimate;
@@ -83,6 +84,7 @@ pub struct Workspace {
     pub(crate) corpus: corpus::Jobs,
     pub(crate) detail: inspection::detail::Jobs,
     pub match_audition: Value,
+    pub(crate) harmonic: harmonic::Jobs,
     pub(crate) semantic: semantic::Jobs,
     pub(crate) derived: derived_tags::Jobs,
     pub matches: matching::Jobs,
@@ -210,6 +212,7 @@ fn append_sample_regions(
 }
 impl Workspace {
     pub fn shutdown_analysis(&mut self) {
+        self.harmonic.shutdown();
         self.analysis.shutdown();
         self.metadata.shutdown();
         if let Some(cache) = &mut self.render_analysis {
@@ -252,6 +255,11 @@ impl Workspace {
             corpus: Default::default(),
             detail: Default::default(),
             match_audition: Value::Null,
+            harmonic: if index_libraries {
+                harmonic::Jobs::new(&prefs)
+            } else {
+                Default::default()
+            },
             semantic: semantic::Jobs::new(&prefs),
             derived: Default::default(),
             matches: Default::default(),
@@ -301,6 +309,12 @@ impl Workspace {
         workspace
             .derived
             .restore_mode(indexing.tags, &workspace.prefs, &workspace.catalog);
+        workspace.harmonic.schedule(
+            &workspace.prefs,
+            &workspace.catalog,
+            workspace.semantic.playback.clone(),
+            indexing.harmonic,
+        );
         let catalog = workspace.catalog.clone();
         for l in &catalog.libraries {
             if l.file_stamps.is_none() {
@@ -319,7 +333,12 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        (self.indexing.semantic != index_control::Mode::Paused && self.semantic.busy())
+        self.harmonic.busy()
+            || self
+                .harmonic
+                .dirty
+                .load(std::sync::atomic::Ordering::Relaxed)
+            || (self.indexing.semantic != index_control::Mode::Paused && self.semantic.busy())
             || (self.indexing.tags != index_control::Mode::Paused
                 && self.derived.busy.load(std::sync::atomic::Ordering::Acquire))
             || self.library_dialog.is_some()

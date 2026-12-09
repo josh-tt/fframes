@@ -781,7 +781,10 @@ fn run(
 
 type Hits = BTreeMap<String, BTreeMap<String, BTreeSet<i64>>>;
 #[derive(Default)]
-pub(super) struct Filter(Option<Hits>);
+pub(super) struct Filter {
+    hits: Option<Hits>,
+    harmony: Option<BTreeMap<String, BTreeSet<String>>>,
+}
 pub(super) fn token(s: &str) -> bool {
     matches!(
         s.split_once(':').map(|v| v.0),
@@ -790,7 +793,10 @@ pub(super) fn token(s: &str) -> bool {
 }
 impl Filter {
     pub fn load(p: &Path, c: &Catalog, input: &str) -> std::result::Result<Self, String> {
-        Self::build(p, c, input).map_err(|e| e.to_string())
+        let mut f = Self::build(p, c, input).map_err(|e| e.to_string())?;
+        f.harmony =
+            super::harmonic::matches(p, c, &input.to_lowercase()).map_err(|e| e.to_string())?;
+        Ok(f)
     }
     fn build(p: &Path, c: &Catalog, input: &str) -> Result<Self> {
         let terms = input
@@ -799,7 +805,7 @@ impl Filter {
             .filter(|v| token(v))
             .collect::<Vec<_>>();
         if terms.is_empty() {
-            return Ok(Self(None));
+            return Ok(Self::default());
         }
         if !p.join(DB).exists() {
             return Err("No derived tag index. Enable tags for a library first.".into());
@@ -879,16 +885,29 @@ impl Filter {
                 result = Some(matches);
             }
         }
-        Ok(Self(result))
+        Ok(Self {
+            hits: result,
+            harmony: None,
+        })
     }
     fn hits(&self, l: &str, p: &str) -> Option<&BTreeSet<i64>> {
-        self.0.as_ref()?.get(l)?.get(p)
+        self.hits.as_ref()?.get(l)?.get(p)
+    }
+    // Harmony is a whole-file constraint. Preserve hit-level tag matching independently.
+    fn matches_harmony(&self, l: &str, p: &str) -> bool {
+        self.harmony
+            .as_ref()
+            .is_none_or(|h| h.get(l).is_some_and(|s| s.contains(p)))
     }
     pub fn allows(&self, l: &str, p: &str, i: i64) -> bool {
-        self.0.is_none() || self.hits(l, p).is_some_and(|v| v.contains(&i))
+        self.matches_harmony(l, p)
+            && (self.hits.is_none() || self.hits(l, p).is_some_and(|v| v.contains(&i)))
     }
     pub fn file(&self, l: &str, p: &str, hits: bool) -> bool {
-        self.0.is_none()
+        if !self.matches_harmony(l, p) {
+            return false;
+        }
+        self.hits.is_none()
             || self.hits(l, p).is_some_and(|v| {
                 if hits {
                     v.range(0..).next().is_some()
@@ -900,7 +919,10 @@ impl Filter {
     // The outer option represents a match. The inner one selects a hit or the whole file.
     #[allow(clippy::option_option)]
     pub fn first(&self, l: &str, p: &str, hit: Option<usize>) -> Option<Option<usize>> {
-        if self.0.is_none() {
+        if !self.matches_harmony(l, p) {
+            return None;
+        }
+        if self.hits.is_none() {
             return Some(hit);
         }
         let set = self.hits(l, p)?;
@@ -1201,7 +1223,7 @@ fn benchmark_cached_tags() -> Result<()> {
         for _ in 0..11 {
             let t = Instant::now();
             let f = Filter::build(p, &c, q)?;
-            count = f.0.unwrap().get(&id).map_or(0, BTreeMap::len);
+            count = f.hits.unwrap().get(&id).map_or(0, BTreeMap::len);
             times.push(t.elapsed());
         }
         let cold = times.remove(0);

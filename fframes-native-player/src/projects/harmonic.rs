@@ -1,0 +1,407 @@
+//! Offline harmonic evidence, separate from authored key, CLAP and FluCoMa.
+mod cache;
+pub(crate) mod music;
+use super::{
+    Workspace, document,
+    document::Result,
+    file_metadata::FileStamp,
+    index_control::Mode,
+    library::{Catalog, Source},
+    semantic::progress::{self, Progress},
+};
+use fframes_embeddings::harmonic as backend;
+use music::Report;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread,
+};
+type Any<T> = fframes_embeddings::Result<T>;
+pub(super) use cache::matches;
+fn file_stamp(p: &Path) -> Any<String> {
+    Ok(serde_json::to_string(
+        &FileStamp::read(p).ok_or("Audio file unavailable")?,
+    )?)
+}
+pub(super) fn is_term(s: &str) -> bool {
+    s.starts_with("chord:") || s.starts_with("contains-note:")
+}
+fn enabled(p: &Path) -> BTreeSet<String> {
+    std::fs::read(p.join("harmonic-libraries.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+#[derive(Default, Debug)]
+pub(crate) struct Jobs {
+    pub progress: Arc<Mutex<Progress>>,
+    pub enabled: BTreeSet<String>,
+    pub installed: bool,
+    seen: Weak<Catalog>,
+    stop: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+    error: Arc<Mutex<Option<String>>>,
+    pub dirty: Arc<AtomicBool>,
+}
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        self.shutdown()
+    }
+}
+impl Jobs {
+    pub fn shutdown(&mut self) {
+        self.stop.store(true, Relaxed);
+        if let Some(t) = self.worker.take() {
+            let _ = t.join();
+        }
+        self.seen = Weak::new()
+    }
+    pub fn new(p: &Path) -> Self {
+        let mut jobs = Self::default();
+        jobs.enabled = enabled(p);
+        jobs.installed = backend::path(p).is_file();
+        jobs
+    }
+    pub fn busy(&self) -> bool {
+        self.worker.as_ref().is_some_and(|h| !h.is_finished())
+    }
+    pub fn status(&self) -> Value {
+        let pg = self.progress.lock().unwrap();
+        let mut libs = json!({});
+        for l in &self.enabled {
+            libs[l] = json!({"enabled":true,"coverage":pg.libraries.get(l).and_then(|t|t.get(""))})
+        }
+        json!({"installed":self.installed,"revision":backend::REV,"running":self.busy(),"libraries":libs,"error":self.error.lock().unwrap().clone()})
+    }
+    pub fn schedule(&mut self, p: &Path, c: &Arc<Catalog>, play: Arc<AtomicBool>, mode: Mode) {
+        if !self.installed
+            || self.enabled.is_empty()
+            || mode != Mode::Enabled
+            || self.seen.ptr_eq(&Arc::downgrade(c))
+        {
+            return;
+        }
+        self.shutdown();
+        self.stop = Default::default();
+        self.seen = Arc::downgrade(c);
+        let (stop, pg, error, dirty, ids, c, p) = (
+            self.stop.clone(),
+            self.progress.clone(),
+            self.error.clone(),
+            self.dirty.clone(),
+            self.enabled.clone(),
+            c.clone(),
+            p.to_owned(),
+        );
+        self.worker = Some(thread::spawn(move || {
+            let result = (|| -> Any<()> {
+                backend::verify(&p)?;
+                let mut db = cache::open(&p)?;
+                let mut net = None;
+                let mut tree = Progress::default();
+                for l in &c.libraries {
+                    if ids.contains(&l.id) {
+                        let t = tree.libraries.entry(l.id.clone()).or_default();
+                        for f in &l.files {
+                            if stop.load(Relaxed) {
+                                return Ok(());
+                            }
+                            if c.owns(l, f) {
+                                progress::ancestors(t, f, |v| v.total += 1)
+                            }
+                        }
+                    }
+                }
+                {
+                    let mut g = pg.lock().unwrap();
+                    tree.generation = g.generation + 1;
+                    *g = tree;
+                }
+                for l in &c.libraries {
+                    if !ids.contains(&l.id) {
+                        continue;
+                    }
+                    for f in &l.files {
+                        while super::semantic::INTERACTIVE.load(Relaxed) > 0 && !stop.load(Relaxed)
+                        {
+                            thread::sleep(std::time::Duration::from_millis(15))
+                        }
+                        if stop.load(Relaxed) {
+                            return Ok(());
+                        }
+                        if !c.owns(l, f) {
+                            continue;
+                        }
+                        let source = Source {
+                            library: l.id.clone(),
+                            path: f.clone(),
+                        };
+                        let one = (|| -> Any<()> {
+                            let file = c.indexed_path(&source)?;
+                            let stamp = file_stamp(&file)?;
+                            let cached:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM members JOIN evidence USING(id) WHERE lib=? AND path=? AND stamp=? AND id LIKE ? AND version=?)",rusqlite::params![l.id,f,stamp,format!("{}:%",backend::REV),cache::LABELS],|r|r.get(0))?;
+                            if !cached {
+                                pg.lock().unwrap().active(&l.id, f, 0, 0);
+                                let mut tick = 0;
+                                let (id, _) = cache::analyze(&mut db, &p, &mut net, &file, || {
+                                    if stop.load(Relaxed) {
+                                        return Err("Cancelled".into());
+                                    }
+                                    tick += 1;
+                                    if tick % 32 == 0 && play.load(Relaxed) {
+                                        thread::sleep(std::time::Duration::from_millis(4))
+                                    }
+                                    Ok(())
+                                })?;
+                                if file_stamp(&file)? != stamp {
+                                    return Err("Source changed".into());
+                                }
+                                db.execute(
+                                    "INSERT OR REPLACE INTO members VALUES(?,?,?,?)",
+                                    rusqlite::params![l.id, f, stamp, id],
+                                )?;
+                            }
+                            Ok(())
+                        })();
+                        if stop.load(Relaxed) {
+                            return Ok(());
+                        }
+                        if let Err(e) = &one {
+                            *error.lock().unwrap() = Some(format!("{f} · {e}"))
+                        }
+                        let mut g = pg.lock().unwrap();
+                        if let Some(t) = g.libraries.get_mut(&l.id) {
+                            progress::ancestors(t, f, |v| {
+                                v.completed(f);
+                                if one.is_ok() {
+                                    v.ready += 1
+                                } else {
+                                    v.failed += 1
+                                }
+                            })
+                        }
+                        g.generation += 1;
+                    }
+                }
+                Ok(())
+            })();
+            pg.lock().unwrap().finish(mode == Mode::Paused);
+            if let Err(e) = result {
+                *error.lock().unwrap() = Some(e.to_string())
+            }
+            dirty.store(true, Relaxed);
+        }));
+    }
+}
+impl Workspace {
+    pub fn harmonic_action(&mut self, a: &Value) -> Result<Value> {
+        let op = a["op"].as_str().unwrap_or("status");
+        let p = &self.prefs;
+        if op != "status" {
+            let mut ids = self.harmonic.enabled.clone();
+            match op {
+                "verify" => backend::verify(p).map_err(|e| e.to_string())?,
+                "install" => {
+                    self.harmonic.shutdown();
+                    backend::install(p).map_err(|e| e.to_string())?;
+                    self.harmonic.installed = true
+                }
+                "remove" => {
+                    self.harmonic.shutdown();
+                    if backend::path(p).exists() {
+                        std::fs::remove_file(backend::path(p)).map_err(|e| e.to_string())?
+                    }
+                    self.harmonic.installed = false;
+                    self.harmonic.progress = Default::default()
+                }
+                "enable" | "disable" => {
+                    let l = a["library"].as_str().ok_or("Choose a library")?;
+                    self.catalog.get(l)?;
+                    if op == "enable" {
+                        if !self.harmonic.installed {
+                            return Err("Install the harmonic model first".into());
+                        }
+                        ids.insert(l.into());
+                    } else {
+                        ids.remove(l);
+                    }
+                    document::atomic(
+                        &p.join("harmonic-libraries.json"),
+                        &serde_json::to_vec(&ids).unwrap(),
+                    )?;
+                    self.harmonic.shutdown();
+                    self.harmonic.enabled = ids;
+                    self.harmonic.progress = Default::default()
+                }
+                "refresh" => self.harmonic.shutdown(),
+                _ => return Err("Unknown harmonic operation".into()),
+            }
+            *self.harmonic.error.lock().unwrap() = None;
+            self.harmonic.schedule(
+                p,
+                &self.catalog,
+                self.semantic.playback.clone(),
+                self.indexing.harmonic,
+            );
+        }
+        Ok(self.harmonic.status())
+    }
+}
+#[derive(Clone, Default)]
+pub(crate) struct Target {
+    pub file: PathBuf,
+    pub name: String,
+    pub region: Option<fframes::SampleRegion>,
+}
+pub(crate) fn analyze(p: &Path, targets: &[Target], stop: &AtomicBool) -> Result<Report> {
+    let _priority = super::semantic::Interactive::begin();
+    (|| -> Any<Report> {
+        if !backend::path(p).exists() {
+            return Err("Install the harmonic model in Libraries".into());
+        }
+        backend::verify(p)?;
+        let mut db = cache::open(p)?;
+        let mut net = None;
+        let mut seen = BTreeMap::new();
+        let mut combined = Report::default();
+        for t in targets {
+            if stop.load(Relaxed) {
+                return Err("Cancelled".into());
+            }
+            if !seen.contains_key(&t.file) {
+                let (_, r) = cache::analyze(&mut db, p, &mut net, &t.file, || {
+                    if stop.load(Relaxed) {
+                        Err("Cancelled".into())
+                    } else {
+                        Ok(())
+                    }
+                })?;
+                seen.insert(t.file.clone(), r);
+            }
+            let r = &seen[&t.file];
+            if let Some(region) = &t.region {
+                combined.project(&r.notes, region)
+            } else {
+                let mut report = r.clone();
+                report.sources.push(t.name.clone());
+                return Ok(report);
+            }
+        }
+        combined.finish();
+        Ok(combined)
+    })()
+    .map_err(|e| e.to_string())
+}
+impl Report {
+    pub fn page(&self, a: &Value) -> Result<Value> {
+        let from = a["start_seconds"].as_f64().unwrap_or(0.);
+        let to = a["end_seconds"].as_f64().unwrap_or(f64::MAX);
+        if from < 0. || from >= to {
+            return Err("Invalid time range".into());
+        }
+        let offset = a["offset"].as_u64().unwrap_or(0) as usize;
+        let limit = a["limit"].as_u64().unwrap_or(32).clamp(1, 128) as usize;
+        let notes: Vec<_> = self
+            .notes
+            .iter()
+            .filter(|n| n.start < to && n.end > from)
+            .collect();
+        let chords: Vec<_> = self
+            .chords
+            .iter()
+            .filter(|n| n.start < to && n.end > from)
+            .collect();
+        let detail = a["notes"] == true;
+        let total = if detail { notes.len() } else { chords.len() };
+        let values = if detail {
+            json!(
+                notes
+                    .iter()
+                    .skip(offset)
+                    .take(limit)
+                    .map(|n| {
+                        let mut v = json!(n);
+                        v["name"] = json!(music::name(n.midi));
+                        v["hz"] = json!(n.hz());
+                        v["sample"] = json!(self.sources.get(n.source));
+                        v["region_id"] = json!(self.region_ids.get(n.source));
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            )
+        } else {
+            json!(chords.iter().skip(offset).take(limit).collect::<Vec<_>>())
+        };
+        Ok(
+            json!({"status":"ready","model":backend::REV,"time":if self.spans.is_empty(){"source"}else{"arrangement before effects"},"source_count":self.sources.len(),"sources":self.sources.iter().take(16).collect::<Vec<_>>(),"note_count":notes.len(),"span_count":chords.len(),"kind":if detail{"notes"}else{"harmony"},"items":values,"next_offset":(offset.saturating_add(limit)<total).then(||offset+limit)}),
+        )
+    }
+}
+pub(crate) fn targets(
+    doc: &document::Document,
+    root: &Path,
+    c: &Catalog,
+    song: &fframes::SampleArrangement,
+    selected: &BTreeSet<String>,
+    a: &Value,
+) -> Result<Vec<Target>> {
+    if ["asset_id", "source", "regions"]
+        .iter()
+        .filter(|k| a.get(**k).is_some())
+        .count()
+        > 1
+    {
+        return Err("Choose one harmonic source".into());
+    }
+    if let Some(v) = a.get("source") {
+        let s: Source = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+        return Ok(vec![Target {
+            file: c.indexed_path(&s)?,
+            name: s.path,
+            region: None,
+        }]);
+    }
+    if let Some(id) = a.get("asset_id") {
+        let asset = doc
+            .assets
+            .iter()
+            .find(|x| x.id == id.as_str().unwrap_or(""))
+            .ok_or("Unknown project asset")?;
+        return Ok(vec![Target {
+            file: root.join(&asset.path),
+            name: asset.name.clone(),
+            region: None,
+        }]);
+    }
+    let ids = if let Some(v) = a.get("regions") {
+        serde_json::from_value(v.clone()).map_err(|e| e.to_string())?
+    } else {
+        selected.clone()
+    };
+    if ids.is_empty() {
+        return Err("Select one or more regions".into());
+    }
+    let mut out = vec![];
+    let assets: BTreeMap<_, _> = doc.assets.iter().map(|x| (&x.name, &x.path)).collect();
+    for r in song
+        .tracks
+        .iter()
+        .flat_map(|t| &t.regions)
+        .filter(|r| ids.contains(&r.id))
+    {
+        out.push(Target {
+            file: root.join(assets.get(&r.sample).ok_or("Unknown region sample")?),
+            name: r.sample.clone(),
+            region: Some(r.clone()),
+        });
+    }
+    if out.len() != ids.len() {
+        return Err("Unknown region".into());
+    }
+    Ok(out)
+}

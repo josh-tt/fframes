@@ -126,6 +126,9 @@ impl NativeMenu {
             view_items.push((c, item, None));
         }
         view.append(&Standard::separator()).unwrap();
+        let harmony = muda::CheckMenuItem::new("Show Harmonic Analysis", open, false, None);
+        view.append(&harmony).unwrap();
+        view_items.push((Control::ToggleHarmony, harmony, None));
         let visibility = muda::CheckMenuItem::new("Show Overview", open, true, None);
         view.append(&visibility).unwrap();
         view_items.push((Control::ToggleArrangeOverview, visibility, None));

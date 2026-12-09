@@ -125,6 +125,7 @@ impl App<'_, '_> {
             | FindLibraryMatches { .. }
             | GetLibraryMatches { .. }
             | AnalyzeMix { .. }
+            | AnalyzeHarmony { .. }
             | AnalyzeRhythmGrid { .. }
             | GetLibrarySampleAnalysis { .. }
             | ListLibraries
@@ -136,6 +137,7 @@ impl App<'_, '_> {
             | GetSessionState
             | ListRegions { .. }
             | GetRegionProperties
+            | SetHarmonicView { .. }
             | SetArrangeOverviewVisible { .. }
             | SetArrangeOverviewStyle { .. }
             | SetNormalizeDisplay { .. } => {}
@@ -173,6 +175,7 @@ impl App<'_, '_> {
             | FindLibraryMatches { .. }
             | GetLibraryMatches { .. }
             | AnalyzeMix { .. }
+            | AnalyzeHarmony { .. }
             | AnalyzeRhythmGrid { .. }
             | GetLibrarySampleAnalysis { .. }
             | ListLibraries
@@ -612,7 +615,7 @@ impl App<'_, '_> {
                     "plugin_automation_lanes":studio.workspace.as_ref().and_then(|host|{
                         let w = host.lock().unwrap();
                         w.sample_editor().map(|b| json!(crate::projects::processing::plugins::automation_lanes(&b.plugin_draft)))
-                    }),"audio_report":{"visible":studio.report.show,"kind":studio.report.state["kind"],"status":studio.report.state["status"]},"sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
+                    }),"harmonic_view":studio.harmonic_info(),"audio_report":{"visible":studio.report.show,"kind":studio.report.state["kind"],"status":studio.report.state["status"]},"sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
@@ -1055,6 +1058,7 @@ impl App<'_, '_> {
                 self.config.studio.state.mix_levels = [0.; 3];
                 self.needs_redraw = true;
             }
+            SetHarmonicView { visible, height } => self.set_harmonic_view(visible, height),
             SetArrangeOverviewVisible { visible } => self.set_arrange_overview(Some(visible), None),
             SetArrangeOverviewStyle { style } => self.set_arrange_overview(None, Some(style)),
             SetNormalizeDisplay { enabled } => {

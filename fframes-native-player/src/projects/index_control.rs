@@ -36,14 +36,16 @@ pub(crate) enum Group {
     Catalog,
     Analysis,
     Semantic,
+    Harmonic,
     Tags,
 }
-pub(crate) const GROUPS: [(Group, &str); 5] = [
+pub(crate) const GROUPS: [(Group, &str); 6] = [
     (Group::All, "All indexing"),
     (Group::Catalog, "Folders and metadata"),
     (Group::Analysis, "Audio analysis and rhythm"),
     (Group::Semantic, "Semantic indexing"),
     (Group::Tags, "Tagging"),
+    (Group::Harmonic, "Harmonic analysis"),
 ];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -52,6 +54,7 @@ pub(crate) struct Controls {
     pub analysis: Mode,
     pub semantic: Mode,
     pub tags: Mode,
+    pub harmonic: Mode,
 }
 impl Controls {
     pub fn load(p: &Path) -> Result<Self> {
@@ -66,6 +69,7 @@ impl Controls {
             (Group::Catalog, &mut self.catalog),
             (Group::Analysis, &mut self.analysis),
             (Group::Tags, &mut self.tags),
+            (Group::Harmonic, &mut self.harmonic),
             (Group::Semantic, &mut self.semantic),
         ] {
             if g != Group::All && g != group {
@@ -110,7 +114,7 @@ impl Workspace {
           "catalog":self.indexing.catalog==Mode::Enabled && (!self.pending.is_empty()||self.metadata.jobs_pending>0),
           "analysis":self.indexing.analysis==Mode::Enabled && self.analysis.jobs_pending>0,
           "semantic":self.indexing.semantic==Mode::Enabled && self.semantic.busy(),
-          "tags":self.indexing.tags==Mode::Enabled && self.derived.busy.load(Ordering::Acquire)
+          "harmonic":self.harmonic.busy(),"tags":self.indexing.tags==Mode::Enabled && self.derived.busy.load(Ordering::Acquire)
         }})
     }
     pub(crate) fn control_indexing(&mut self, group: Group, op: Operation) -> Result<Value> {
@@ -152,6 +156,15 @@ impl Workspace {
         }
         if old.semantic != next.semantic {
             self.semantic.set_mode(next.semantic);
+        }
+        if old.harmonic != next.harmonic {
+            self.harmonic.shutdown();
+            self.harmonic.schedule(
+                &self.prefs,
+                &self.catalog,
+                self.semantic.playback.clone(),
+                next.harmonic,
+            );
         }
         if old.tags != next.tags {
             self.derived.set_mode(next.tags);

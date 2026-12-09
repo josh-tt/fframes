@@ -624,6 +624,12 @@ impl Workspace {
                 let _ = self.refresh_library(&id);
             }
         }
+        self.harmonic.schedule(
+            &self.prefs,
+            &self.catalog,
+            self.semantic.playback.clone(),
+            self.indexing.harmonic,
+        );
         self.semantic.update(&self.prefs, &self.catalog);
         let corpus = self.corpus.poll();
         self.derived.update(
@@ -637,6 +643,10 @@ impl Workspace {
             .derived
             .dirty
             .swap(false, std::sync::atomic::Ordering::AcqRel);
+        semantic_changed |= self
+            .harmonic
+            .dirty
+            .swap(false, std::sync::atomic::Ordering::Relaxed);
         if semantic_changed {
             let _ = self.refresh_browser();
         }
@@ -646,10 +656,14 @@ impl Workspace {
                 b.tag_state = tags;
                 semantic_changed = true;
             }
+            if semantic_changed || b.harmonic_state["installed"] != self.harmonic.installed {
+                b.harmonic_state = self.harmonic.status();
+            }
             semantic_changed |= self.semantic.refresh_status(&mut b.semantic_state);
             semantic_changed |= b.apply_semantic_folders(
                 &self.semantic.folders.lock().unwrap(),
                 &self.derived.progress.lock().unwrap(),
+                &self.harmonic.progress.lock().unwrap(),
             );
         }
         if corpus && let Some(b) = &mut self.browser {
@@ -1241,6 +1255,7 @@ pub struct FolderProgress {
     base_state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub semantic: Option<super::semantic::progress::Folder>,
+    pub harmonic: Option<super::semantic::progress::Folder>,
     pub derived: Option<super::semantic::progress::Folder>,
     pub total: usize,
     pub analyzed: usize,
@@ -1254,11 +1269,14 @@ impl Browser {
         &mut self,
         snapshot: &super::semantic::progress::Progress,
         tags: &super::semantic::progress::Progress,
+        harmony: &super::semantic::progress::Progress,
     ) -> bool {
-        if self.folder_generation == Some((snapshot.generation, tags.generation)) {
+        if self.folder_generation
+            == Some((snapshot.generation, tags.generation, harmony.generation))
+        {
             return false;
         }
-        self.folder_generation = Some((snapshot.generation, tags.generation));
+        self.folder_generation = Some((snapshot.generation, tags.generation, harmony.generation));
         for entry in &mut self.entries {
             let Some(p) = &mut entry.folder_progress else {
                 continue;
@@ -1287,7 +1305,13 @@ impl Browser {
             let tag_display = derived.map(|s| held(s, self.indexing.tags));
             let semantic = sem_display.as_ref();
             let derived = tag_display.as_ref();
-            if p.semantic.as_ref() == semantic
+            let h = harmony
+                .libraries
+                .get(&entry.source.library)
+                .and_then(|t| t.get(&entry.source.path))
+                .map(|s| held(s, self.indexing.harmonic));
+            if p.harmonic == h
+                && p.semantic.as_ref() == semantic
                 && p.derived.as_ref() == derived
                 && self.indexing == Default::default()
             {
@@ -1325,6 +1349,27 @@ impl Browser {
                     label.push_str(&entry.metadata_summary);
                 }
                 entry.metadata_summary = label;
+            }
+            p.harmonic = h;
+            if let Some(d) = &p.harmonic {
+                let state = match self.indexing.harmonic {
+                    Mode::Stopped => " stopped",
+                    Mode::Paused => " paused",
+                    Mode::Enabled => "",
+                };
+                if d.active_source.is_some() {
+                    p.state = "working"
+                } else if p.state != "working" {
+                    if d.failed > 0 {
+                        p.state = "warning"
+                    } else if d.ready < d.total && p.state != "warning" {
+                        p.state = "queued"
+                    }
+                }
+                entry.metadata_summary = format!(
+                    "Harmony {}/{}{state} · {}",
+                    d.ready, d.total, entry.metadata_summary
+                );
             }
             if let Some(d) = derived {
                 if d.active_source.is_some() {
@@ -1437,9 +1482,10 @@ pub struct Browser {
     pub plugin_info: Value,
     pub(crate) indexing: super::index_control::Controls,
     pub semantic_state: Value,
+    pub harmonic_state: Value,
     pub tag_state: Value,
     #[serde(skip)]
-    pub(super) folder_generation: Option<(u64, u64)>,
+    pub(super) folder_generation: Option<(u64, u64, u64)>,
     pub corpus_open: bool,
     pub corpus_dataset: Option<String>,
     pub corpus_model: Option<String>,
@@ -1761,11 +1807,13 @@ impl Workspace {
         let b = self.browser.as_mut().unwrap();
         b.search_error = None;
         b.entries = entries;
+        b.harmonic_state = self.harmonic.status();
         b.folder_generation = None;
         b.indexing = self.indexing;
         b.apply_semantic_folders(
             &self.semantic.folders.lock().unwrap(),
             &self.derived.progress.lock().unwrap(),
+            &self.harmonic.progress.lock().unwrap(),
         );
         b.breadcrumbs = crumbs;
         b.pool = pool;

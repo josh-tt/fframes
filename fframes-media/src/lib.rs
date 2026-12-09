@@ -23,7 +23,7 @@ thread_local! {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod audio_decoder;
+pub mod audio_decoder;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_decoder;
 #[cfg(not(target_arch = "wasm32"))]
