@@ -25,6 +25,8 @@ pub struct Asset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<super::library::Source>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_bpm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processing: Option<serde_json::Value>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -130,6 +132,12 @@ impl Document {
             assets: vec![],
             pools: Default::default(),
             arrangement: SampleArrangement {
+                timing: fframes::TimelineSettings {
+                    beats: true,
+                    auto_match: true,
+                    end_beats: true,
+                    ..Default::default()
+                },
                 master_gain_db: None,
                 music: Some(MusicalGrid::default()),
                 sections: vec![],
@@ -224,11 +232,24 @@ impl Document {
         Asset {
             id: aid.clone(),
             origin: None,
+            loop_bpm: None,
             processing: None,
             name: label,
             path: format!("Samples/{aid}.{ext}"),
         }
     }
+}
+pub(super) fn import_tempo(path: &Path, name: &str) -> Option<f64> {
+    let (props, meta) = fframes::media::audio_file_metadata::read_audio_file_metadata(path).ok()?;
+    super::matching::rhythm::loop_tempo(
+        name,
+        props.duration_seconds?,
+        &serde_json::json!(meta),
+        None,
+        true,
+    )
+    .ok()
+    .map(|t| t.0)
 }
 pub(super) fn checked_file(root: &Path, a: &Asset) -> Result<PathBuf> {
     let p = root.join(&a.path);
@@ -241,7 +262,19 @@ impl Loaded {
     pub fn open(path: &Path) -> Result<Self> {
         let path = project_path(path).canonicalize().map_err(err)?;
         let bytes = fs::read(&path).map_err(err)?;
-        let doc: Document = serde_json::from_slice(&bytes).map_err(err)?;
+        let mut doc: Document = serde_json::from_slice(&bytes).map_err(err)?;
+        if let Some(grid) = doc.arrangement.music {
+            for r in doc
+                .arrangement
+                .tracks
+                .iter_mut()
+                .flat_map(|t| &mut t.regions)
+            {
+                if let Some(q) = r.mix.timing.start_quarters {
+                    r.start = q * grid.quarter();
+                }
+            }
+        }
         doc.validate()?;
         let root = path.parent().unwrap();
         let media = ProjectAudioBank::default();
@@ -258,7 +291,8 @@ impl Loaded {
             media: Arc::new(media),
         })
     }
-    pub fn save(&mut self, next: Document) -> Result<()> {
+    pub fn save(&mut self, mut next: Document) -> Result<()> {
+        next.arrangement.sync_positions();
         next.validate()?;
         let lock = File::options()
             .create(true)
@@ -312,6 +346,7 @@ impl Loaded {
             d.asset(name)
         };
         a.origin = origin;
+        a.loop_bpm = import_tempo(source, name);
         a.processing = None;
         // Copy to a fresh filename first so a failed document write never replaces the old audio.
         if relink.is_some() {

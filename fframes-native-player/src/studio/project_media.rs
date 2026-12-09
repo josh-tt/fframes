@@ -804,6 +804,7 @@ mod tests {
             state: Default::default(),
         };
         let mut song = fframes::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             tracks: vec![
                 lane(

@@ -6,6 +6,13 @@ pub(crate) enum Property {
     Source,
     ChooseSource,
     UseSource,
+    Anchor,
+    Playback,
+    Follow,
+    Bpm,
+    Fit,
+    Position,
+    Length,
     Start,
     Duration,
     Trim(bool),
@@ -129,9 +136,39 @@ fn effect_param<'a>(effect: &'a mut Effect, name: &str) -> Option<&'a mut f32> {
     })
 }
 
-// Rate is the only stored value. Stabilize halfway cases after f32 conversion.
-fn tuning(rate: f32) -> (f64, f64) {
-    let cents = f64::from(rate).log2() * 1200.;
+fn position(g: fframes::MusicalGrid, seconds: f64, start: bool) -> String {
+    let p = g.position(seconds);
+    let base = u64::from(!start);
+    format!("{}.{}.{}", p.bar - base, p.beat - base, p.tick)
+}
+fn parse_position(g: fframes::MusicalGrid, input: &str, start: bool) -> Result<f64, String> {
+    let err = "Enter bars.beats.ticks (960 ticks per quarter)";
+    let v = input
+        .split('.')
+        .map(|s| s.parse::<u32>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| err)?;
+    let [bar, beat, ticks] = v[..] else {
+        return Err(err.into());
+    };
+    let base = u32::from(start);
+    if bar < base
+        || beat < base
+        || beat >= base + u32::from(g.numerator)
+        || ticks >= 3840 / u32::from(g.denominator)
+    {
+        return Err(err.into());
+    }
+    Ok(f64::from(bar - base) * g.bar()
+        + f64::from(beat - base) * g.beat()
+        + f64::from(ticks) * g.quarter() / 960.)
+}
+fn tuning(r: &SampleRegion) -> (f64, f64) {
+    let cents = r
+        .mix
+        .timing
+        .pitch_cents
+        .unwrap_or_else(|| f64::from(r.mix.rate).log2() * 1200.);
     let semitones = ((cents + 50.0001) / 100.).floor();
     (semitones, cents - semitones * 100.)
 }
@@ -144,6 +181,10 @@ impl Property {
             Source
                 | Start
                 | Duration
+                | Bpm
+                | Fit
+                | Position
+                | Length
                 | Trim(_)
                 | Offset
                 | Pan
@@ -164,6 +205,25 @@ impl Property {
             ChooseSource => "Choose…".into(),
             UseSource => "Use".into(),
             Start => r.start.to_string(),
+            Anchor => if r.mix.timing.start_quarters.is_some() {
+                "Beats"
+            } else {
+                "Time"
+            }
+            .into(),
+            Playback => if r.mix.timing.pitch_cents.is_some() {
+                "Stretch"
+            } else {
+                "Repitch"
+            }
+            .into(),
+            Follow => on_off(r.mix.timing.follow_tempo),
+            Bpm => r
+                .mix
+                .timing
+                .source_bpm
+                .map_or("Unknown".into(), |v| v.to_string()),
+            Fit | Position | Length => "—".into(),
             Duration => r.duration.to_string(),
             Trim(_) => "0".into(),
             Offset => r.mix.offset.to_string(),
@@ -171,9 +231,9 @@ impl Property {
             FadeIn => r.mix.fade_in.to_string(),
             FadeOut => r.mix.fade_out.to_string(),
             Rate => r.mix.rate.to_string(),
-            Transpose => tuning(r.mix.rate).0.to_string(),
+            Transpose => tuning(r).0.to_string(),
             FineTune => {
-                let cents = (tuning(r.mix.rate).1 * 100.).round() / 100.;
+                let cents = (tuning(r).1 * 100.).round() / 100.;
                 if cents == 0. {
                     "0".into()
                 } else {
@@ -211,6 +271,16 @@ impl Property {
         current: &str,
         song_seconds: f64,
     ) -> Result<(), String> {
+        self.apply_grid(r, input, current, song_seconds, None)
+    }
+    pub fn apply_grid(
+        self,
+        r: &mut SampleRegion,
+        input: &str,
+        current: &str,
+        song_seconds: f64,
+        grid: Option<fframes::MusicalGrid>,
+    ) -> Result<(), String> {
         use Property::*;
         let number = |lo: f64, hi: f64| {
             input
@@ -234,18 +304,85 @@ impl Property {
             Ok(number(lo, hi)? as f32)
         };
         match self {
-            Source | UseSource => r.sample = input.to_owned(),
+            Source | UseSource => {
+                if r.mix.timing.follow_tempo {
+                    return Err("Turn Follow Tempo off before replacing the source".into());
+                }
+                r.sample = input.to_owned();
+                r.mix.timing.source_bpm = None;
+            }
+            Anchor | Playback | Follow => {
+                let (yes, no) = match self {
+                    Anchor => ("Beats", "Time"),
+                    Playback => ("Stretch", "Repitch"),
+                    _ => ("On", "Off"),
+                };
+                let on = if input.is_empty() {
+                    current != yes
+                } else if self == Follow && matches!(input, "true" | "false") {
+                    input == "true"
+                } else if input.eq_ignore_ascii_case(yes) {
+                    true
+                } else if input.eq_ignore_ascii_case(no) {
+                    false
+                } else {
+                    return Err(format!("Choose {yes} or {no}"));
+                };
+                match self {
+                    Anchor => r.anchor(on, grid)?,
+                    Playback => r.set_stretch(on),
+                    _ => r.follow(on, grid)?,
+                }
+            }
+            Bpm => {
+                r.mix.timing.source_bpm = Some(number(1., 999.)?);
+                r.mix.timing.fit_quarters = None;
+                if r.mix.timing.follow_tempo {
+                    r.follow(true, grid)?;
+                }
+            }
+            Fit => {
+                let g = grid.ok_or("Set tempo first")?;
+                r.set_stretch(true);
+                r.mix.timing.fit_quarters = Some(number(0.0001, 1e6)? * g.bar() / g.quarter());
+                r.follow(true, grid)?;
+            }
+            Position => r.start = parse_position(grid.ok_or("Set tempo first")?, input, true)?,
+            Length | Duration => {
+                let seconds = if self == Duration {
+                    number(0.0001, song_seconds - r.start)?
+                } else {
+                    parse_position(grid.ok_or("Set tempo first")?, input, false)?
+                };
+                if seconds < 0.0001 {
+                    return Err("Length must be positive".into());
+                }
+                if r.mix.timing.pitch_cents.is_some() {
+                    r.resize_stretched(seconds, grid)?
+                } else {
+                    r.duration = seconds;
+                    r.sync_slice();
+                }
+            }
+            Rate if r.mix.timing.pitch_cents.is_some() || r.mix.timing.follow_tempo => {
+                return Err("Rate is derived from the source and target lengths".into());
+            }
+            Transpose | FineTune
+                if r.mix.timing.pitch_cents.is_none() && r.mix.timing.follow_tempo =>
+            {
+                return Err("Choose Stretch for independent tuning".into());
+            }
             ChooseSource => return Err("Select a sample".into()),
             Start => r.start = number(0., song_seconds - r.duration)?,
             Trim(_) => return Err("Use a bounded selection trim".into()),
-            Duration => r.duration = number(0.0001, song_seconds - r.start)?,
+
             Offset => r.mix.offset = number(0., f32::MAX as f64)? as f32,
             Pan => r.mix.pan = number(-1., 1.)? as f32,
             FadeIn => r.mix.fade_in = number(0., song_seconds)? as f32,
             FadeOut => r.mix.fade_out = number(0., song_seconds)? as f32,
             Rate => r.mix.rate = number(0.01, 64.)? as f32,
             Transpose | FineTune => {
-                let (mut semitones, mut cents) = tuning(r.mix.rate);
+                let (mut semitones, mut cents) = tuning(r);
                 if self == Transpose {
                     semitones = number(-80., 72.)?;
                     if semitones.fract() != 0. {
@@ -258,7 +395,11 @@ impl Property {
                 if !(0.01..=64.).contains(&rate) {
                     return Err("Tuning must keep Rate between 0.01× and 64×".into());
                 }
-                r.mix.rate = rate;
+                if r.mix.timing.pitch_cents.is_some() {
+                    r.mix.timing.pitch_cents = Some(semitones * 100. + cents)
+                } else {
+                    r.mix.rate = rate;
+                }
             }
             Voice | Reverse | Mute => {
                 let flag = match self {
@@ -317,6 +458,14 @@ impl Property {
             Earlier(i) => r.mix.effects.swap(i - 1, i),
             Later(i) => r.mix.effects.swap(i, i + 1),
         }
+        if matches!(self, Position | Length | Bpm | Fit | Follow | Duration)
+            && r.start + r.duration > song_seconds + 1e-8
+        {
+            return Err("Extend the song first to fit this region".into());
+        }
+        if matches!(self, Position | Start) && r.mix.timing.start_quarters.is_some() {
+            r.anchor(true, grid)?;
+        }
         Ok(())
     }
 }
@@ -324,7 +473,16 @@ fn on_off(value: bool) -> String {
     if value { "On" } else { "Off" }.into()
 }
 
+#[cfg(test)]
 pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Vec<Row> {
+    rows_grid(regions, sources, choosing, None)
+}
+pub fn rows_grid(
+    regions: &[&SampleRegion],
+    sources: &[String],
+    choosing: bool,
+    grid: Option<fframes::MusicalGrid>,
+) -> Vec<Row> {
     use Property::*;
     if regions.is_empty() {
         return Vec::new();
@@ -338,14 +496,27 @@ pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Ve
         });
     }
     let field = |rows: &mut Vec<Row>, label: &str, p: Property| {
-        let mut value = p.value(regions[0]);
-        if regions[1..].iter().any(|r| p.value(r) != value) {
+        let get = |r: &SampleRegion| match (p, grid) {
+            (Position, Some(g)) => position(g, r.start, true),
+            (Length, Some(g)) => position(g, r.duration, false),
+            (Fit, Some(g)) => format!("{:.6}", r.duration / g.bar()),
+            _ => p.value(r),
+        };
+        let mut value = get(regions[0]);
+        if regions[1..].iter().any(|r| get(r) != value) {
             value = "Mixed".into();
         }
         rows.push(Row {
             label: label.into(),
             value,
-            property: Some(p),
+            property: (!regions.iter().any(|r| match p {
+                Rate => r.mix.timing.follow_tempo || r.mix.timing.pitch_cents.is_some(),
+                Transpose | FineTune => {
+                    r.mix.timing.follow_tempo && r.mix.timing.pitch_cents.is_none()
+                }
+                _ => false,
+            }))
+            .then_some(p),
         });
     };
     heading(&mut rows, "Placement".into());
@@ -368,7 +539,14 @@ pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Ve
     }
     for (label, p) in [
         ("Start s", Start),
+        ("Start BBT", Position),
+        ("Anchor", Anchor),
         ("Duration s", Duration),
+        ("Length BBT", Length),
+        ("Playback", Playback),
+        ("Source BPM", Bpm),
+        ("Follow Tempo", Follow),
+        ("Fit to bars", Fit),
         ("Offset s", Offset),
         ("Rate ×", Rate),
         ("Transpose (st)", Transpose),
@@ -577,6 +755,7 @@ pub(crate) fn trim(r: &mut SampleRegion, left: bool, delta: f64) {
         -delta
     };
     r.duration -= skipped;
+    r.sync_slice();
     if left != r.mix.reverse {
         r.mix.offset = (f64::from(r.mix.offset) + skipped * f64::from(r.mix.rate)).max(0.) as f32;
     }

@@ -157,7 +157,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|---|
 | `search-regions-by-sample-name` | `search_regions_by_sample_name` | `search_regions_by_sample_name` | Available | Search draft placements by sample name. Chat renders live results on demand. |
 | `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. |
-| `place-region` | — | `place_sample_regions` | Available | Place a project asset on an explicit track at one or more positions. |
+| `place-region` | — | `place_sample_regions` | Available | Place by seconds or quarters with optional anchor override. Match recognized loops using the project default or explicit playback and tempo settings. |
 | `reveal-region` | — | — | Explicit live | Already available on clickable result rows. A direct provider action would change selection and optionally transport. |
 | `adjust-region-gain` | — | `adjust_region_gain` | Available | Relative dB on stable IDs, preserving differences. |
 | `set-region-mute` | — | `set_region_property` (`muted`) | Available | Plan reads the mute flag with list_regions. Edit sets it on explicit IDs in the draft. Committing the turn creates one undo step. Track mute is independent. |
@@ -177,7 +177,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. Set copy to duplicate the group. |
 | `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. Plan and Edit can read up to 64 ordered pages per call. Each page includes a cached analysis summary once per sample when available, including up to three CLAP auto-tags. |
 | `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
-| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including Transpose (st) and Fine Tune (¢) linked to Rate, effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI. |
+| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including Anchor, Playback, Source BPM, Follow Tempo, Fit to bars, BBT positions, Transpose and Fine Tune (linked to Rate in Repitch), effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI. |
 | `set-region-gain` | — | `set_region_property` (`gain_db`) | Available | Absolute value on draft region IDs. |
 
 ## Sections
@@ -215,9 +215,10 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `set-grid` | — | `set_musical_grid` | Available | Change the specified grid fields without retiming placements. |
-| `set-tempo` | — | `set_musical_grid` | Available | Change the specified grid fields without retiming placements. |
-| `set-meter` | — | `set_musical_grid` | Available | Change the specified grid fields without retiming placements. |
+| `set-timeline` | — | `set_timeline` | Available | Set placement defaults, automatic loop matching, section or end anchors. |
+| `set-grid` | — | `set_musical_grid` | Available | Tempo moves Beats anchors and refits following loops. Meter preserves quarter positions. |
+| `set-tempo` | — | `set_musical_grid` | Available | Tempo moves Beats anchors and refits following loops. Meter preserves quarter positions. |
+| `set-meter` | — | `set_musical_grid` | Available | Tempo moves Beats anchors and refits following loops. Meter preserves quarter positions. |
 
 ## Workspace
 
@@ -287,7 +288,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | analysis | `get_project_asset_analysis` | `get_project_asset_analysis` | Read measurements by project asset ID from the applied render itself or the indexed source of a library import, including available CLAP terms and scores for imports. Agent requests can batch up to 64 independent reads in order. |
 | regions | — | `paste_time_range` | Paste the turn clipboard at explicit seconds or a bar without moving the playhead. |
 | regions | — | `batch_edit_regions` | Apply heterogeneous placements and Inspector edits atomically in one Edit draft. |
-| library | `find_compatible_sounds` | `find_compatible_sounds` | Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Rows include cached analysis summaries with up to three CLAP auto-tags when available. Handles are local to this turn. |
+| library | `find_compatible_sounds` | `find_compatible_sounds` | Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. BPM is exact by default. Positive bpm_tolerance ranks nearby source tempos by distance before pagination. Rows include cached analysis summaries with up to three CLAP auto-tags when available. Handles are local to this turn. |
 | regions | — | `create_arrangement` | Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |
 | regions | — | `update_arrangement` | Add placements on existing or new tracks and copy or move phrases in an Edit draft. Preserve unspecified material, grid and master. Respect track locks and library scope. |
 | analysis | — | `retry_library_analysis` | Edit invokes semantic-library retry_failed for one approved library and one group. Successful files, other libraries, disabled features and global indexing settings are preserved. |

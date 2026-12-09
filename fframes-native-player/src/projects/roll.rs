@@ -206,6 +206,7 @@ impl RollInput {
             .transpose()?;
         let mut staged = Vec::new();
         let mut chosen = vec![];
+        let mut tempos = BTreeMap::new();
         let mut replacements = BTreeMap::new();
         let tag_settings = doc
             .pools
@@ -431,6 +432,17 @@ impl RollInput {
                     rhythm,
                 )?;
             }
+            let synced: Vec<_> = doc
+                .arrangement
+                .tracks
+                .iter()
+                .flat_map(|t| &t.regions)
+                .filter(|r| {
+                    r.sample == *old
+                        && r.mix.timing.follow_tempo
+                        && selected.iter().any(|(id, _)| id == &r.id)
+                })
+                .collect();
             let (source, path) = loop {
                 if choices.is_empty() {
                     return Err(format!("No alternative for {}", a.name));
@@ -473,6 +485,32 @@ impl RollInput {
                         .map_err(|e| e.to_string())?
                 {
                     continue;
+                }
+                if !synced.is_empty() {
+                    let Ok((props, meta)) =
+                        fframes::media::audio_file_metadata::read_audio_file_metadata(&path)
+                    else {
+                        continue;
+                    };
+                    let Some(seconds) = props.duration_seconds else {
+                        continue;
+                    };
+                    let Ok((bpm, _, _)) = super::matching::rhythm::loop_tempo(
+                        &source.path,
+                        seconds,
+                        &json!(meta),
+                        None,
+                        true,
+                    ) else {
+                        continue;
+                    };
+                    let grid = doc.arrangement.music.ok_or("Missing tempo")?;
+                    if synced.iter().any(|r| {
+                        r.duration * grid.bpm / bpm + f64::from(r.mix.offset) > seconds + 0.0001
+                    }) {
+                        continue;
+                    }
+                    tempos.insert(old.clone(), (bpm, seconds));
                 }
                 break (source.clone(), path);
             };
@@ -522,6 +560,19 @@ impl RollInput {
             if ids.contains(&r.id) {
                 let new = &replacements[&r.sample];
                 changes.push(json!({"region_id":r.id,"old_asset_id":r.sample,"new_asset_id":new}));
+                if r.mix.timing.follow_tempo {
+                    let (bpm, seconds) = tempos[&r.sample];
+                    let length = r.duration;
+                    let span = length * doc.arrangement.music.ok_or("Missing tempo")?.bpm / bpm;
+                    if span + f64::from(r.mix.offset) > seconds + 0.0001 {
+                        return Err("Replacement loop too short for synced region".into());
+                    }
+                    r.mix.timing.source_bpm = Some(bpm);
+                    r.mix.timing.source_seconds = Some(span);
+                    r.follow(true, doc.arrangement.music)?;
+                } else {
+                    r.mix.timing.source_bpm = None;
+                }
                 r.sample = new.clone();
             }
         }

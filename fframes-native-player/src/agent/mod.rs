@@ -473,6 +473,7 @@ impl Chat {
         )?);
         draft.playhead_seconds = t.refs.playhead_seconds;
         draft.snap = t.refs.snap;
+        draft.cycle_beats = t.refs.cycle.as_ref().is_some_and(|c| c["beats"] == true);
         draft.cycle_enabled = t.refs.cycle.as_ref().is_some_and(|c| c["enabled"] == true);
         draft.selected = t.refs.selected.clone();
         draft.cycle = t

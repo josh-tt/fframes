@@ -5,6 +5,8 @@ use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SampleArrangement {
+    #[serde(default)]
+    pub timing: crate::TimelineSettings,
     /// Runtime project master. Portable documents persist this at their top level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_gain_db: Option<f32>,
@@ -161,6 +163,32 @@ impl SampleArrangement {
                 }
                 let source = &region.sample;
                 let mix = &region.mix;
+                let timing = &mix.timing;
+                if timing
+                    .start_quarters
+                    .is_some_and(|q| self.music.is_none() || !q.is_finite() || q < 0.)
+                    || timing
+                        .source_bpm
+                        .is_some_and(|v| !(1. ..=999.).contains(&v))
+                    || timing
+                        .source_seconds
+                        .is_some_and(|v| !v.is_finite() || v <= 0.)
+                    || timing
+                        .fit_quarters
+                        .is_some_and(|v| !v.is_finite() || v <= 0.)
+                    || timing
+                        .pitch_cents
+                        .is_some_and(|v| !(-8000. ..=7200.).contains(&v))
+                    || (timing.follow_tempo
+                        && (self.music.is_none()
+                            || (timing.source_bpm.is_none() && timing.fit_quarters.is_none())))
+                {
+                    return Err(format!("Invalid tempo settings for {}", region.id));
+                }
+                if timing.pitch_cents.is_some() && region.duration.max(region.source_span()) > 600.
+                {
+                    return Err("Stretch supports up to ten minutes per region. Trim the source or use Repitch.".into());
+                }
                 if source.is_empty()
                     || !mix.rate.is_finite()
                     || mix.rate <= 0.
@@ -447,6 +475,7 @@ mod tests {
     #[test]
     fn group_moves_preserve_spacing_and_reject_stale_targets() {
         let mut p = SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: None,

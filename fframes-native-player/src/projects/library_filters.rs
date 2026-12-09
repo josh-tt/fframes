@@ -184,6 +184,37 @@ fn tag_evidence<'a>(meta: Option<&'a Record>, term: &str) -> Option<(&'a str, &'
         .map(|(k, v)| (k.as_str(), v.as_str()))
 }
 
+/// Choose the closest explicit tempo in range. Only fall back to Apple beat
+/// counts when no source supplies an explicit tempo.
+pub(super) fn nearest_bpm(
+    meta: Option<&Record>,
+    extra: Option<&super::metadata_sources::Sources>,
+    lo: f64,
+    hi: f64,
+    target: f64,
+) -> Option<f64> {
+    let embedded = meta.and_then(|r| r.audio_file_metadata.as_ref()?.tags.get("bpm"));
+    let mut tempos = embedded
+        .into_iter()
+        .chain(
+            extra
+                .into_iter()
+                .flat_map(|s| s.values())
+                .filter_map(|f| f.get("bpm")),
+        )
+        .filter_map(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.)
+        .peekable();
+    if tempos.peek().is_none() {
+        return meta
+            .and_then(beat_count_bpm)
+            .filter(|v| (lo..=hi).contains(v));
+    }
+    tempos
+        .filter(|v| (lo..=hi).contains(v))
+        .min_by(|a, b| (a - target).abs().total_cmp(&(b - target).abs()))
+}
+
 /// Apple Loops often supply beat count without a BPM tag. Match the displayed
 /// hundredth of a BPM so a duration rounded to audio frames still matches 124.
 pub(super) fn beat_count_bpm(record: &Record) -> Option<f64> {
@@ -422,24 +453,7 @@ impl Query {
                 }
                 Filter::Number(q, lo, hi) => {
                     let x = match q {
-                        Quantity::Bpm => {
-                            let mut tempos = tag("bpm")
-                                .into_iter()
-                                .chain(
-                                    extra
-                                        .into_iter()
-                                        .flat_map(|s| s.values())
-                                        .filter_map(|f| f.get("bpm").map(String::as_str)),
-                                )
-                                .filter_map(|v| v.trim().parse::<f64>().ok())
-                                .filter(|v| v.is_finite() && *v > 0.)
-                                .peekable();
-                            if tempos.peek().is_some() {
-                                tempos.find(|v| (*lo..=*hi).contains(v))
-                            } else {
-                                meta.and_then(beat_count_bpm)
-                            }
-                        }
+                        Quantity::Bpm => nearest_bpm(meta, extra, *lo, *hi, *lo),
                         Quantity::Duration => meta
                             .and_then(|r| r.audio_file_properties.as_ref()?.duration_seconds)
                             .or_else(|| a?.filter_facts.duration),

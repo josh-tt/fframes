@@ -110,6 +110,8 @@ mod audio_data;
 mod audio_effects;
 mod musical_grid;
 pub use musical_grid::*;
+mod region_timing;
+pub use region_timing::*;
 mod sample_arrangement;
 pub use sample_arrangement::*;
 mod audio_map;
@@ -127,6 +129,8 @@ mod media_provider;
 mod named_range;
 mod scenes;
 mod shader;
+#[cfg(not(target_arch = "wasm32"))]
+mod stretch;
 mod svgr;
 #[cfg(not(target_arch = "wasm32"))]
 mod svgr_image;

@@ -284,7 +284,7 @@ struct PreparedTrack<'m> {
     right: Option<&'m [f32]>,
     /// The track after its effects, one or two channels from `range.start` at the output
     /// rate. `None` for a track without effects, which is read from the file.
-    processed: Option<Vec<Vec<f32>>>,
+    processed: Option<std::sync::Arc<Vec<Vec<f32>>>>,
     /// Gain in dB that `Effect::NormalizeLufs` applied.
     normalize_db: f32,
     /// Output samples.
@@ -528,7 +528,16 @@ impl<'m> AudioMixer<'m> {
             }
 
             let source_rate = f64::from(audio.sample_rate);
-            let speed = f64::from(track.mix.rate);
+            let stretch = track
+                .mix
+                .timing
+                .pitch_cents
+                .filter(|pitch| *pitch != 0. || track.mix.rate != 1.);
+            let speed = if stretch.is_some() {
+                1.
+            } else {
+                f64::from(track.mix.rate)
+            };
             let ratio = source_rate / rate * speed;
             let source_start = f64::from(track.mix.offset) * source_rate;
             let natural_end =
@@ -539,7 +548,7 @@ impl<'m> AudioMixer<'m> {
             )]
             let resampler = (ratio != 1.).then(|| {
                 tables
-                    .entry((audio.sample_rate, track.mix.rate.to_bits()))
+                    .entry((audio.sample_rate, (speed as f32).to_bits()))
                     .or_insert_with(|| {
                         std::sync::Arc::new(SincResampler::new(source_rate * speed, rate))
                     })
@@ -547,32 +556,59 @@ impl<'m> AudioMixer<'m> {
             });
 
             let mut normalize_db = 0.;
-            let processed = (!track.mix.effects.is_empty()).then(|| {
+            let processed = if stretch.is_some() || !track.mix.effects.is_empty() {
+                let length = if stretch.is_some() {
+                    let span = track
+                        .mix
+                        .timing
+                        .source_seconds
+                        .unwrap_or(range.len() as f64 * f64::from(track.mix.rate) / rate);
+                    ((span * rate).round() as usize).max(1)
+                } else {
+                    range.len()
+                };
+                if stretch.is_some() && length.max(range.len()) > sample_rate * 600 + 1 {
+                    missing.push(format!("Stretch range too long for {}", track.file));
+                    continue;
+                }
                 let read = |channel: &[f32]| -> Vec<f32> {
-                    (0..range.len())
+                    (0..length)
                         .map(|i| {
-                            let position = source_position(
-                                source_start,
-                                ratio,
-                                range.len(),
-                                i,
-                                track.mix.reverse,
-                            );
+                            let position =
+                                source_position(source_start, ratio, length, i, track.mix.reverse);
                             read_sample(resampler.as_deref(), channel, position)
                         })
                         .collect()
                 };
-                let mut channels: Vec<Vec<f32>> = std::iter::once(audio.samples.as_ref())
+                let channels: Vec<Vec<f32>> = std::iter::once(audio.samples.as_ref())
                     .chain(audio.right.as_deref())
                     .map(read)
                     .collect();
-                normalize_db = crate::audio_effects::apply_effects(
-                    &track.mix.effects,
-                    sample_rate,
-                    &mut channels,
-                );
-                channels
-            });
+                #[cfg(not(target_arch = "wasm32"))]
+                let mut channels = if let Some(cents) = stretch {
+                    match crate::stretch::prepare(&channels, sample_rate, range.len(), cents) {
+                        Ok(buf) => buf,
+                        Err(e) => {
+                            missing.push(format!("Stretch failed for {}: {e}", track.file));
+                            continue;
+                        }
+                    }
+                } else {
+                    std::sync::Arc::new(channels)
+                };
+                #[cfg(target_arch = "wasm32")]
+                let mut channels = std::sync::Arc::new(channels);
+                if !track.mix.effects.is_empty() {
+                    normalize_db = crate::audio_effects::apply_effects(
+                        &track.mix.effects,
+                        sample_rate,
+                        std::sync::Arc::make_mut(&mut channels),
+                    );
+                }
+                Some(channels)
+            } else {
+                None
+            };
             let stereo = processed
                 .as_ref()
                 .map_or(audio.is_stereo(), |channels| channels.len() == 2);
@@ -862,6 +898,7 @@ impl<'m> AudioMixer<'m> {
             return;
         }
         let raw = self.next_raw.unwrap_or(position);
+        let mut refresh = false;
         for track in &mut self.tracks {
             let Some(id) = &track.region_id else { continue };
             let sounding =
@@ -869,11 +906,14 @@ impl<'m> AudioMixer<'m> {
             if !sounding && let Some(PreparedSourceSwap(mut new)) = ready.remove(id) {
                 new.bus.clone_from(&track.bus);
                 new.muted = track.muted;
-                // Mute may have changed while this source was being prepared.
-                new.mix.muted = track.mix.muted;
+                // A later edit invalidates pending versions before publication.
+                refresh |= track.mix.voice || new.mix.voice || new.mix.duck.is_some();
                 new.duck_under = std::mem::take(&mut track.duck_under);
                 *track = new;
             }
+        }
+        if refresh {
+            self.refresh_ducking();
         }
     }
 
@@ -1346,6 +1386,7 @@ mod tests {
             mix: Default::default(),
         };
         let project = crate::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             tracks: vec![crate::SampleLane {
                 id: "t".into(),
@@ -1393,6 +1434,53 @@ mod tests {
     }
 
     #[test]
+    fn stretched_preview_seek_and_export_match() {
+        let media = Media(HashMap::from([(
+            "tone".into(),
+            audio(
+                (0..RATE).map(|i| (i as f32 * 0.1).sin() * 0.25).collect(),
+                RATE as u32,
+            ),
+        )]));
+        let mut region = crate::SampleRegion {
+            id: "a".into(),
+            start: 0.125,
+            duration: 0.5,
+            sample: "tone".into(),
+            mix: Default::default(),
+        };
+        region.mix.offset = 0.2;
+        region.set_stretch(true);
+        region.resize_stretched(0.75, None).unwrap();
+        region.mix.timing.pitch_cents = Some(300.);
+        let preview = AudioMixer::audition_region(&region, &media, RATE).unwrap();
+        let mut track = AudioTrack::new(
+            "tone",
+            crate::AudioTimestamp::ExactSecond(0.125)..crate::AudioTimestamp::ExactSecond(0.875),
+        );
+        track.mix = region.mix;
+        let map = resolve(AudioMap::from([track]), &media);
+        let mut mix = AudioMixer::new(
+            Some(&map),
+            Some(&media),
+            RATE,
+            0..RATE,
+            RATE,
+            AudioMixOptions {
+                limiter: None,
+                ..Default::default()
+            },
+        );
+        let all = mix.render_all().0;
+        let first = (0.125 * RATE as f64).round() as usize;
+        assert_eq!(&all[first..first + preview.0.len()], preview.0.as_slice());
+        let mut left = [0.; 128];
+        let mut right = [0.; 128];
+        mix.render(RATE / 2, &mut left, &mut right);
+        assert_eq!(left, all[RATE / 2..RATE / 2 + 128]);
+    }
+
+    #[test]
     fn moving_a_processed_region_matches_reopening_the_project() {
         use crate::{SampleArrangement, SampleLane, SampleRegion};
         let media = Media(HashMap::from([
@@ -1426,6 +1514,7 @@ mod tests {
             ],
         };
         let mut project = SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: None,
@@ -1502,6 +1591,7 @@ mod tests {
         assert_ne!(audition.0, audition.1);
         region.start = 0.;
         let song = crate::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             tracks: vec![crate::SampleLane {
                 id: "t".into(),
@@ -1542,6 +1632,7 @@ mod tests {
             mix: Default::default(),
         };
         let project = SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             tracks: vec![SampleLane {
                 id: "track".into(),
@@ -1648,6 +1739,7 @@ mod tests {
         let mut bed = region("bed");
         bed.mix.duck = Some(Default::default());
         let mut project = SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             tracks: vec![SampleLane {
                 id: "track".into(),
@@ -1729,6 +1821,7 @@ mod tests {
             }],
         };
         let mut project = SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: None,

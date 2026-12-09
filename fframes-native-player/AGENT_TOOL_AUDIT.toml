@@ -526,7 +526,7 @@ edit = { tool = "add_audio_tracks", args = { count = 1 } }
 name = "place-region"
 domain = "regions"
 disposition = "Available"
-note = "Place a project asset on an explicit track at one or more positions."
+note = "Place by seconds or quarters with optional anchor override. Match recognized loops using the project default or explicit playback and tempo settings."
 edit = { tool = "place_sample_regions", args = { track_id = "track", asset_id = "asset", start_seconds = [0.0] } }
 
 [[command]]
@@ -759,24 +759,31 @@ disposition = "Explicit live"
 note = "Marks a video scene and seeks. Make both consequences explicit."
 
 [[command]]
+name = "set-timeline"
+domain = "timing"
+disposition = "Available"
+note = "Set placement defaults, automatic loop matching, section or end anchors."
+edit = { tool = "set_timeline", args = { setting = "default_anchor", value = "beats" } }
+
+[[command]]
 name = "set-grid"
 domain = "timing"
 disposition = "Available"
-note = "Change the specified grid fields without retiming placements."
+note = "Tempo moves Beats anchors and refits following loops. Meter preserves quarter positions."
 edit = { tool = "set_musical_grid", args = { bpm = 172, numerator = 4, denominator = 4 } }
 
 [[command]]
 name = "set-tempo"
 domain = "timing"
 disposition = "Available"
-note = "Change the specified grid fields without retiming placements."
+note = "Tempo moves Beats anchors and refits following loops. Meter preserves quarter positions."
 edit = { tool = "set_musical_grid", args = { bpm = 172 } }
 
 [[command]]
 name = "set-meter"
 domain = "timing"
 disposition = "Available"
-note = "Change the specified grid fields without retiming placements."
+note = "Tempo moves Beats anchors and refits following loops. Meter preserves quarter positions."
 edit = { tool = "set_musical_grid", args = { numerator = 7, denominator = 8 } }
 
 [[command]]
@@ -975,7 +982,7 @@ both = { tool = "get_region_properties", args = { regions = ["hit"] } }
 name = "set-region-property"
 domain = "regions"
 disposition = "Available"
-note = "Apply a current inspector row and label, including Transpose (st) and Fine Tune (¢) linked to Rate, effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI."
+note = "Apply a current inspector row and label, including Anchor, Playback, Source BPM, Follow Tempo, Fit to bars, BBT positions, Transpose and Fine Tune (linked to Rate in Repitch), effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI."
 edit = { tool = "apply_region_inspector_row", args = { regions = ["hit"], index = 1, label = "Sample key", value = "Kick.wav" } }
 
 [[command]]
@@ -1195,8 +1202,8 @@ edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ tra
 [[provider_only]]
 name = "find_compatible_sounds"
 domain = "library"
-note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Rows include cached analysis summaries with up to three CLAP auto-tags when available. Handles are local to this turn."
-both = { tool = "find_compatible_sounds", args = { bpm = 124, key = "A minor" } }
+note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. BPM is exact by default. Positive bpm_tolerance ranks nearby source tempos by distance before pagination. Rows include cached analysis summaries with up to three CLAP auto-tags when available. Handles are local to this turn."
+both = { tool = "find_compatible_sounds", args = { bpm = 124, bpm_tolerance = 6, loops_only = true, key = "A minor" } }
 
 [[provider_only]]
 name = "create_arrangement"

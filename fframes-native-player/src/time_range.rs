@@ -40,6 +40,7 @@ impl TimeRangeCopy {
                 let mut c = r.clone();
                 c.start = left - range.start;
                 c.duration = right - left;
+                c.sync_slice();
                 let skipped = if r.mix.reverse {
                     r.start + r.duration - right
                 } else {

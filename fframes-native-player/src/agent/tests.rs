@@ -1068,3 +1068,49 @@ fn plan_configuration_survives_implementation_and_reopen() {
     old.as_object_mut().unwrap().remove("settings");
     assert_eq!(serde_json::from_value::<Turn>(old).unwrap().settings, None);
 }
+
+#[test]
+fn musical_anchors_and_stretch_are_shared_by_chat_and_inspector() {
+    let mut d = Draft::new(song(), 32., false);
+    d.call("set_musical_grid", &json!({"bpm":120})).unwrap();
+    d.call(
+        "set_timeline",
+        &json!({"setting":"default_anchor","value":"beats"}),
+    )
+    .unwrap();
+    let edit = |d: &mut Draft, p: &str, v: serde_json::Value| {
+        d.call(
+            "set_region_property",
+            &json!({"regions":["s"],"property":p,"value":v}),
+        )
+        .unwrap()
+    };
+    edit(&mut d, "anchor", json!("beats"));
+    edit(&mut d, "source_bpm", json!(125));
+    edit(&mut d, "playback", json!("stretch"));
+    edit(&mut d, "follow_tempo", json!(true));
+    edit(&mut d, "transpose", json!(3));
+    d.call("set_musical_grid", &json!({"bpm":100})).unwrap();
+    let r = &d.song.tracks[0].regions[0];
+    assert_eq!(r.start, 1.2);
+    assert_eq!(r.duration, 0.5);
+    assert_eq!(r.mix.timing.pitch_cents, Some(300.));
+    let mut plan = Draft::new(d.song.clone(), 32., true);
+    let rows = plan
+        .call("get_region_properties", &json!({"regions":["s"]}))
+        .unwrap();
+    assert!(
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["label"] == "Playback" && r["value"] == "Stretch")
+    );
+    assert!(
+        plan.call(
+            "set_timeline",
+            &json!({"setting":"auto_match","value":"on"})
+        )
+        .is_err()
+    );
+}

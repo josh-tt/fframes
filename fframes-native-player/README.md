@@ -14,6 +14,7 @@ Start with [Portable song projects](PROJECTS.md) to build and open the player, c
 | How can I find related sounds or work with a dataset? | [Library matches](LIBRARY_MATCHES.md) and [corpus tools](CORPUS_TOOLS.md) |
 | How do I layer sounds or replace loops by rhythm? | [Layer preferences, rhythm matching and Roll](RHYTHM_MATCHING_PLAN.md) |
 | What can the Sample Editor do to audio? | [Audio processing jobs](AUDIO_PROCESSING.md) |
+| How do regions follow tempo or keep their pitch? | [Time, Beats and loop matching](TIMELINE_TIMEBASE_PLAN.md) |
 
 ## Plans and deferred work
 

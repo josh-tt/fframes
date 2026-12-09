@@ -153,7 +153,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `move-section-boundary ID SECONDS` | Move the boundary at the start of that song section. The neighboring section shares the boundary. |
 | `set-tempo BPM` | Set tempo independently of the time signature. |
 | `set-meter NUMERATOR DENOMINATOR` | Set the time signature independently of tempo. |
-| `set-grid BPM NUMERATOR DENOMINATOR` | Save fixed quarter-note tempo and meter. Region times remain in seconds. |
+| `set-grid BPM NUMERATOR DENOMINATOR [--extend]` | Move Beats anchors and refit following regions. Explicitly allow extension to preserve overhanging tails with --extend. |
+| `set-timeline SETTING VALUE [--section-id ID]` | Change default_anchor, end_anchor or section_anchor (beats/time), or auto_match (on/off). Read timeline in get-session-state. |
 | `undo` | Undo the last available arrangement history entry. |
 | `redo` | Reapply an undone entry. |
 
@@ -198,7 +199,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `relink-asset ASSET_ID PATH` | Replace the asset file while retaining all region references. |
 | `add-audio-track [NAME]` | Create and select one empty audio track. |
 | `add-audio-tracks COUNT` | Append empty audio tracks together, select the first, and return `created_track_ids`. One undo step. The sidebar tool `add_audio_tracks` accepts a count and an optional name for a single track. |
-| `place-region ASSET_ID TRACK_ID SECONDS` | Create and select a region at an exact position. |
+| `place-region ASSET_ID TRACK_ID SECONDS [--anchor beats|time]` | Create and select a region at an exact position. |
 | `set-file-menu BOOL` | Open or close the project chooser. |
 
 ### Sample libraries
@@ -278,7 +279,7 @@ Read `get-region-properties` after selecting regions. Use the returned **zero-ba
 | Task | Existing mechanism |
 | --- | --- |
 | Swap the selected samples | Set the **Sample key** row to a key that resolves to preloaded audio in the project media provider. **Load sample** also opens the source chooser, whose rows can be applied through the same command. |
-| Edit placement or playback | Start s, Duration s, Offset s, Rate ×, Transpose (st) in whole semitones and Fine Tune (¢) in cents (both change playback rate), Pan, Fade in s, Fade out s, Fade curve. For a group move that preserves spacing, use `move-regions`. |
+| Edit placement or playback | Start s, Start BBT, Anchor (Beats/Time), Duration s, Length BBT, Playback (Stretch/Repitch), Source BPM, Follow Tempo (On/Off), Fit to bars, Offset s, Rate ×, Transpose (st) in whole semitones and Fine Tune (¢) in cents (independent of speed in Stretch), Pan, Fade in s, Fade out s, Fade curve. For a group move that preserves spacing, use `move-regions`. |
 | Edit voice or ducking | Dedicated boolean setters. With ducking enabled across the selection the inspector exposes depth, attack, hold, release, and merge gap. |
 | Process audio | Add, remove, reorder and edit stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, and LUFS normalization. Available parameters depend on effect type and the selected chains. See the [row definitions](src/region_inspector.rs). |
 
@@ -391,6 +392,12 @@ Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an
 
 Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.
 
+### Timing in the Agent
+
+Plan and Edit can inspect timing with `get_song` and `list_regions`. Edit uses `set_timeline` for defaults and anchors and `set_musical_grid` for tempo and meter. For `place_sample_regions`, send either `start_seconds` or `start_quarters`. In 4/4, bar 5 starts at quarter offset 16. Both forms inherit the placement default unless `anchor` is explicit. A seconds-based arrangement can therefore still follow tempo later. Use `anchor: "time"` to pin a cue to picture.
+
+Use `playback`, `source_bpm`, `follow_tempo`, `fit_bars`, `transpose` and `fine_tune` for explicit playback choices. Use `set_region_property` for existing regions and `batch_edit_regions` for individual edits in one transaction. Check resolved starts and durations in the draft before committing.
+
 ## Draft analysis and batch edits
 
 Plan and Edit can call `analyze_mix` against the current draft, including staged media. Omit arguments for the whole song. Supply one of `cycle:true`, `section_id` or a range in `start_seconds` and `end_seconds`. Optional `track_ids` restrict audible tracks before the master. Reports include post-limiter level measurements and section comparisons, stereo correlation, and relative band powers with Hz edges. Undefined measurements are null. Silence ranges and section times use song seconds. Analyze at most 30 minutes per request.
@@ -403,7 +410,9 @@ Edit alone offers `batch_edit_regions`. Give a batch_id and 1–4096 edits. Crea
 
 Enable **Agent → Advanced Settings → High-Level Composition** to use these tools. Regular blocks and ranges can repeat whole samples with **Rhythmic Patterns** off. Enable **Rhythmic Patterns** to repeat a sequence of individually timed hits. **Pattern Variations** lets you replace the hits on selected cycles. Automatic Level Balancing enables initial gain adjustments and `targets_db`. Automatic Mix Check measures the master after placement. Each is independently optional within its parent feature.
 
-Both modes can use `find_compatible_sounds` for any audio in the approved pool or explicit library mentions. Search by query, optional BPM, exact key (except drums and percussion), genres, offset and limit (1–200). Omit BPM for unmetered sounds. Only `loops_only:true` requires a BPM and whole 4/4 bars (1–32 bars, tolerance 0.01 beat). Rows contain a turn-local ID, filename stem, matched loop quarter notes or null, category, key, genre and duration in seconds when available. An optional eighth field contains cached source analysis. Search again after Plan. The Agent judges musical fit.
+Both modes can use `find_compatible_sounds` for any audio in the approved pool or explicit library mentions. Search by query, optional BPM, exact key (except drums and percussion), genres, offset and limit (1–200). Omit BPM for unmetered sounds. `loops_only:true` requires a BPM and whole 4/4 bars (1–32 bars, tolerance 0.01 beat). Rows contain a turn-local ID, filename stem, matched loop quarter notes or null, category, key, genre and duration in seconds when available. Cached source analysis follows when available.
+
+BPM alone searches exactly. With `{"bpm":120,"bpm_tolerance":6,"loops_only":true}`, Plan and Edit search 114 through 126 BPM inclusive, nearest first, with stable catalogue order for ties. A positive tolerance requires a preferred BPM and adds the actual source BPM immediately after duration, before optional analysis. Zero keeps the exact search format. The source tempo determines loop length. The preferred tempo supplies the composition tempo if no explicit tempo overrides it and selected preferences agree. Enable Match loops to repeat off-tempo loops in a compact arrangement. Search again after Plan. The Agent judges musical fit.
 
 Both `find_compatible_sounds` and `list_regions` use the same whole-source summary. The first placement of each sample on each region page carries it in `analysis`. Fields in order are maximum frame loudness in dB, mean spectral centroid in Hz, onset count, BPM, first bar of sixteenth-note energy (16 digits from 0 to 9), estimated key followed by JIT-MPE pitch range with up to four confident chord labels, then an optional array of up to three CLAP auto-tag IDs. The first three values are rounded. Missing values are null, trailing nulls and empty summaries are omitted. JIT `none` means no stable notes. Enhanced Search Metadata and Detailed Project Assets control the audio, harmonic and auto-tag fields for their respective tools. Automatic Rhythm Details controls the BPM and accent fields. Reads use existing caches. For timed notes and chords reflecting region edits, use `analyze_harmony`. For detailed accents use `analyze_rhythm_grid`.
 

@@ -92,6 +92,7 @@ impl MediaDraft {
             limit,
             self.settings.search_metadata,
             self.settings.rhythm,
+            None,
         )
     }
     pub fn search(
@@ -100,8 +101,9 @@ impl MediaDraft {
         query: &str,
         offset: usize,
         limit: usize,
+        preferred: Option<(f64, f64)>,
     ) -> Result<Value> {
-        self.search_with_details(track, query, offset, limit, true, true)
+        self.search_with_details(track, query, offset, limit, true, true, preferred)
     }
     fn search_with_details(
         &self,
@@ -111,6 +113,7 @@ impl MediaDraft {
         limit: usize,
         details: bool,
         rhythm: bool,
+        preferred: Option<(f64, f64)>,
     ) -> Result<Value> {
         let w = self.bound_workspace()?;
         let (_, inc, exc, approved) = self.rules(track, true);
@@ -123,6 +126,7 @@ impl MediaDraft {
             limit,
             self.pool_view(&w, track, true),
             (details, rhythm),
+            preferred,
         )
     }
     pub(crate) fn harmony(
@@ -438,6 +442,7 @@ impl MediaDraft {
                 .and_then(|v| v.to_str())
                 .ok_or("Invalid filename")?,
         );
+        asset.loop_bpm = document::import_tempo(&path, &asset.name);
         asset.origin = Some(source);
         let mut tmp = tempfile::Builder::new()
             .suffix(&format!(
@@ -509,7 +514,19 @@ impl MediaDraft {
             return Err("Relink the missing sample".into());
         };
         let len = length.unwrap_or(data.samples.len() as f64 / data.sample_rate as f64);
-        super::append_sample_regions(song, duration, track, &a.name, starts, len)
+        super::append_sample_regions(
+            song,
+            duration,
+            track,
+            &a.name,
+            starts,
+            len,
+            if length.is_none() {
+                w.loop_bpm(a, len)
+            } else {
+                None
+            },
+        )
     }
     pub fn commit(
         &mut self,

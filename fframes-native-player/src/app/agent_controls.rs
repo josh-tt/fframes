@@ -134,7 +134,7 @@ impl App<'_, '_> {
         let playhead_seconds = self.transport_seconds();
         let snap = self.effective_snap();
         let cycle = studio.cycle_range.as_ref().map(
-            |r| json!({"start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled}),
+            |r| json!({"start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled,"beats":studio.cycle_beats}),
         );
         let chat = self.agent.chat.as_mut().unwrap();
         match cmd {

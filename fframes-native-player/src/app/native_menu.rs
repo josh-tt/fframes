@@ -81,6 +81,28 @@ impl NativeMenu {
             SpliceFolder,
         );
         let arrange = Submenu::new("Arrange", true);
+        let timing = Submenu::new("Timing", open);
+        for (key, label) in [
+            ("default_anchor", "New Regions"),
+            ("auto_match", "Match Loops"),
+            ("end_anchor", "Song End"),
+            ("section_anchor", "Selected Section"),
+        ] {
+            let values = if key == "auto_match" {
+                [("on", "On"), ("off", "Off")]
+            } else {
+                [("beats", "Beats"), ("time", "Time")]
+            };
+            for (value, text) in values {
+                add(
+                    &timing,
+                    &format!("{label} · {text}"),
+                    open,
+                    TimelineSetting(key, value),
+                );
+            }
+        }
+        arrange.append(&timing).unwrap();
         add(
             &arrange,
             "Create Arrangement Section at Playhead…",

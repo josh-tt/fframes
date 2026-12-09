@@ -72,7 +72,7 @@ impl Draft {
                     .as_ref()
                     .map(|m| m.asset_names().into_values().map(str::to_string).collect())
                     .unwrap_or_default();
-                let rows=crate::region_inspector::rows(&regions,&sources,false).into_iter().enumerate().map(|(i,r)|json!({"index":i,"label":r.label,"value":r.value,"actionable":r.property.is_some()})).collect::<Vec<_>>();
+                let rows=crate::region_inspector::rows_grid(&regions,&sources,false,self.song.music).into_iter().enumerate().map(|(i,r)|json!({"index":i,"label":r.label,"value":r.value,"actionable":r.property.is_some()})).collect::<Vec<_>>();
                 json!({"region_ids":ids,"regions":regions,"rows":rows})
             }
             _ => {

@@ -1,4 +1,4 @@
-//! Fixed-tempo coordinates for an arrangement whose placements are stored in seconds.
+//! Fixed-tempo coordinates shared by musical placements and the seconds-based mixer.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

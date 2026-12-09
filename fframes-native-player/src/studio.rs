@@ -105,6 +105,7 @@ pub(crate) struct Studio {
     pub snap: fframes::SnapDivision,
     pub grid_edit: Option<GridEdit>,
     pub cycle_drag: Option<CycleDrag>,
+    pub cycle_beats: bool,
     pub cycle_range: Option<Range<f64>>,
     pub index: TimelineIndex,
     pub show_video_scenes: bool,
@@ -349,6 +350,7 @@ impl Studio {
             grid_edit: None,
             selected_section: None,
             metadata_input: None,
+            cycle_beats: false,
             cycle_range: None,
             cycle_drag: None,
             state: TimelineViewState::default(),
@@ -738,6 +740,45 @@ impl Studio {
         self.timeline_revision += 1;
     }
 
+    pub fn timeline_setting(&self, k: &str) -> (&'static str, &'static str) {
+        let t = &self.arrangement.timing;
+        match k {
+            "auto_match" => {
+                if t.auto_match {
+                    ("Match loops: On", "off")
+                } else {
+                    ("Match loops: Off", "on")
+                }
+            }
+            "end_anchor" => {
+                if t.end_beats {
+                    ("End: Beats", "time")
+                } else {
+                    ("End: Time", "beats")
+                }
+            }
+            "section_anchor" => {
+                if self
+                    .selected_section
+                    .as_ref()
+                    .and_then(|id| t.section_beats.get(id))
+                    .copied()
+                    .unwrap_or(t.beats)
+                {
+                    ("Section: Beats", "time")
+                } else {
+                    ("Section: Time", "beats")
+                }
+            }
+            _ => {
+                if t.beats {
+                    ("New: Beats", "time")
+                } else {
+                    ("New: Time", "beats")
+                }
+            }
+        }
+    }
     pub fn property_rows(&self) -> &[crate::region_inspector::Row] {
         self.inspector_rows.get_or_init(|| {
             let selected = self
@@ -747,7 +788,12 @@ impl Studio {
                 .flat_map(|t| &t.regions)
                 .filter(|r| self.selection.contains(&r.id))
                 .collect::<Vec<_>>();
-            crate::region_inspector::rows(&selected, &self.available_sources, self.choosing_source)
+            crate::region_inspector::rows_grid(
+                &selected,
+                &self.available_sources,
+                self.choosing_source,
+                self.arrangement.music,
+            )
         })
     }
 
@@ -1438,6 +1484,10 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::PlayFromCycleStart, "Play from Cycle Start", 142.),
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
+        (Control::TimingOption("default_anchor"), "New", 90.),
+        (Control::TimingOption("auto_match"), "Match loops", 116.),
+        (Control::TimingOption("end_anchor"), "End", 84.),
+        (Control::TimingOption("section_anchor"), "Section", 106.),
         (Control::SectionLaunch, "Section Launch", 164.),
         (Control::TrimEdge(true), "Trim Start…", 88.),
         (Control::TrimEdge(false), "Trim End…", 82.),
@@ -1485,16 +1535,21 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
     ];
     let row_height = if width < 600. { 24. } else { 28. };
     let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
-    items.into_iter().map(move |(control, label, w)| {
-        if x > 4. && x + w > width - 4. {
-            x = 4.;
-            y += row_height;
-        }
-        let button_width = w - 1.;
-        let rect = Rect::from_xywh(x, y, button_width, row_height - 2.);
-        x += w;
-        (control, label, rect)
-    })
+    items
+        .into_iter()
+        .filter(move |(control, _, _)| {
+            width >= 1200. || !matches!(control, Control::TimingOption(_))
+        })
+        .map(move |(control, label, w)| {
+            if x > 4. && x + w > width - 4. {
+                x = 4.;
+                y += row_height;
+            }
+            let button_width = w - 1.;
+            let rect = Rect::from_xywh(x, y, button_width, row_height - 2.);
+            x += w;
+            (control, label, rect)
+        })
 }
 fn toolbar_height(width: f32) -> f32 {
     toolbar_buttons(width, 0.).last().unwrap().2.bottom + 1.
@@ -2688,7 +2743,7 @@ impl StudioLayout {
             if rect.bottom <= visible.top || rect.top >= visible.bottom {
                 continue;
             }
-            if row.property.is_none() {
+            if row.property.is_none() && row.value.is_empty() {
                 ui.clipped_text(&row.label, rect, rect.top + 17., 12., TEXT, true);
             } else {
                 let split = rect.left + rect.width() * 0.51;
@@ -2737,6 +2792,13 @@ impl StudioLayout {
             Control::AgentPane if model.state.agent_open => Active,
             Control::ProjectMedia if model.state.media_open => Active,
             Control::ToggleInspector if model.state.inspector_open => Active,
+            Control::TimingOption(k)
+                if model.workspace.is_none()
+                    || model.arrangement.music.is_none()
+                    || k == "section_anchor" && model.selected_section.is_none() =>
+            {
+                Disabled
+            }
             Control::Ruler | Control::Snap | Control::SectionLaunch
                 if model.arrangement.music.is_none() =>
             {
@@ -3997,6 +4059,7 @@ impl StudioLayout {
             ui.round(rect, background, rect.height() / 2.);
             let dynamic;
             let label = match control {
+                Control::TimingOption(k) => model.timeline_setting(k).0,
                 Control::Ruler => {
                     if model.beat_ruler {
                         "Ruler: Bars & Beats"
@@ -4869,6 +4932,7 @@ mod tests {
             grid_edit: None,
             selected_section: None,
             metadata_input: None,
+            cycle_beats: false,
             cycle_range: None,
             cycle_drag: None,
             state: TimelineViewState::default(),
@@ -5325,6 +5389,7 @@ mod tests {
     fn snapped_group_drag_preserves_timing_and_undo_across_tracks() {
         let mut model = studio();
         let mut project = fframes::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: Some(Default::default()),
@@ -5483,6 +5548,7 @@ mod tests {
     #[test]
     fn track_header_selection_respects_exclusive_cycle_edges() {
         let arrangement = fframes::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             tracks: vec![fframes::SampleLane {
                 id: "a".into(),
@@ -5539,6 +5605,7 @@ mod tests {
     #[test]
     fn header_ranges_keep_anchor_and_leave_region_selection_intact() {
         let song = fframes::SampleArrangement {
+            timing: Default::default(),
             tracks: ["a", "b", "c", "d", "e"]
                 .map(|id| fframes::SampleLane {
                     id: id.into(),
@@ -5590,6 +5657,7 @@ mod tests {
             regions: vec![],
         };
         let arrangement = fframes::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: None,
@@ -5647,6 +5715,7 @@ mod tests {
     fn tracks_share_the_named_rows_and_seek_over_the_waveform() {
         let mut model = studio();
         let arrangement = fframes::SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: None,

@@ -55,6 +55,7 @@ pub(crate) enum Control {
     TrackHeaderDivider,
     InspectorDivider,
     MixerField(&'static str),
+    TimingOption(&'static str),
     Ruler,
     Snap,
     SectionLaunch,

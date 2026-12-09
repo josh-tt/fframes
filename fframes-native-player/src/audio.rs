@@ -393,7 +393,16 @@ impl AudioOutput {
                 .map(|t| (t.id.clone(), (t.state.gain_db, t.state.pan))),
         );
         control.muted = Some(muted);
+        control.swap_serial += 1;
+        let serial = control.swap_serial;
         for r in regions {
+            if r.mix.timing.pitch_cents.is_some() {
+                control.edits.remove(&r.id);
+                control.swap_versions.insert(r.id.clone(), serial);
+                control.swaps.insert(r.id.clone(), (serial, r));
+                self.shared.prepare_wakeup.notify_all();
+                continue;
+            }
             control.swap_versions.remove(&r.id);
             control.swaps.remove(&r.id);
             control.edits.insert(r.id.clone(), r);

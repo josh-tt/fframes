@@ -50,9 +50,15 @@ pub(super) fn schemas() -> Vec<Value> {
             json!([]),
         ),
         tool(
+            "set_timeline",
+            "Change future placement defaults, loop matching, song end or a section anchor. Use on/off for auto_match and beats/time otherwise.",
+            json!({"setting":{"enum":["default_anchor","end_anchor","auto_match","section_anchor"]},"value":{"enum":["beats","time","on","off"]},"section_id":id}),
+            json!(["setting", "value"]),
+        ),
+        tool(
             "set_musical_grid",
-            "Set tempo, meter, or both. Supply bpm or both meter fields. Placements stay at their times in seconds.",
-            json!({"bpm":{"type":"number","minimum":1,"maximum":999},"numerator":{"type":"integer","minimum":1,"maximum":64},"denominator":{"enum":[1,2,4,8,16,32]}}),
+            "Set tempo, meter, or both. Supply bpm or both meter fields. Beats anchors move with tempo. Time anchors stay fixed. Use extend only when extending the song is intended.",
+            json!({"extend":{"type":"boolean"},"bpm":{"type":"number","minimum":1,"maximum":999},"numerator":{"type":"integer","minimum":1,"maximum":64},"denominator":{"enum":[1,2,4,8,16,32]}}),
             json!([]),
         ),
         tool(
@@ -105,7 +111,7 @@ pub(super) fn schemas() -> Vec<Value> {
         ),
         tool(
             "apply_region_inspector_row",
-            "Transpose (st) and Fine Tune (¢) change playback speed and pitch together. Apply a native inspector action including effect parameters, addition, order and removal. Use the index and label returned by get_region_properties for these exact IDs. For source replacement use the Sample key row with a registered project sample name.",
+            "Transpose (st) and Fine Tune (¢) preserve duration in Stretch. In Repitch they set Rate. Apply a native inspector action including effect parameters, addition, order and removal. Use the index and label returned by get_region_properties for these exact IDs. For source replacement use the Sample key row with a registered project sample name.",
             json!({"regions":ids,"index":{"type":"integer","minimum":0},"label":id,"value":{"type":"string"}}),
             json!(["regions", "index", "label"]),
         ),
@@ -250,6 +256,15 @@ impl Draft {
                     json!({"tracks":tracks,"changed":changed})
                 }
             }
+            "set_timeline" => {
+                self.song.set_timeline(
+                    text("setting")?,
+                    text("value")?,
+                    a["section_id"].as_str(),
+                )?;
+                self.structural_edit = true;
+                json!(self.song.timing)
+            }
             "set_musical_grid" => {
                 let mut g = self.song.music.unwrap_or_default();
                 if let Some(b) = a.get("bpm") {
@@ -266,8 +281,23 @@ impl Draft {
                     _ => return Err("Specify tempo or both meter fields".into()),
                 }
                 g.validate()?;
+                let (next, end) =
+                    self.song
+                        .retime(g, self.duration, a["extend"].as_bool().unwrap_or(false))?;
                 self.metadata_changed |= self.song.music != Some(g);
-                self.song.music = Some(g);
+                self.structural_edit |=
+                    self.song.music.is_some_and(|old| old.bpm != g.bpm) || end != self.duration;
+
+                if self.cycle_beats
+                    && let Some(c) = &mut self.cycle
+                    && let Some(old) = self.song.music
+                {
+                    let scale = old.bpm / g.bpm;
+                    c.start *= scale;
+                    c.end *= scale;
+                }
+                self.duration = end;
+                self.song = next;
                 json!(g)
             }
             "rename_arrangement_section" | "move_section_boundary" => {
@@ -376,7 +406,8 @@ impl Draft {
                         .as_ref()
                         .map(|m| m.asset_names().into_values().map(str::to_owned).collect())
                         .unwrap_or_default();
-                    let rows = region_inspector::rows(&regions, &sources, false);
+                    let rows =
+                        region_inspector::rows_grid(&regions, &sources, false, self.song.music);
                     let i: usize = serde_json::from_value(a["index"].clone())
                         .map_err(|_| "Expected row index")?;
                     let label = text("label")?;
@@ -427,7 +458,7 @@ impl Draft {
                         if let Some((left, delta)) = trim {
                             region_inspector::trim(r, left, delta)
                         } else {
-                            p.apply(r, value, &row.value, self.duration)?;
+                            p.apply_grid(r, value, &row.value, self.duration, next.music)?;
                         }
                     }
                     next.validate()?;

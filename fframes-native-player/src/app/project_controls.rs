@@ -140,6 +140,7 @@ pub(crate) struct Resume {
     seconds: f64,
     playing: bool,
     cycle: Option<std::ops::Range<f64>>,
+    cycle_bpm: Option<f64>,
     enabled: bool,
     snap: fframes::SnapDivision,
     beats: bool,
@@ -251,6 +252,7 @@ impl App<'_, '_> {
             seconds: self.transport_seconds(),
             playing: self.clock.is_playing(),
             cycle: s.cycle_range.clone(),
+            cycle_bpm: s.arrangement.music.filter(|_| s.cycle_beats).map(|g| g.bpm),
             enabled: self.cycle_enabled,
             snap: s.snap,
             beats: s.beat_ruler,
@@ -292,7 +294,13 @@ impl App<'_, '_> {
                     s.media_auto_preview = r.auto;
                     s.media_locate_region = r.locate;
                     s.inspector_scroll = r.inspector;
+                    s.cycle_beats = r.cycle_bpm.is_some();
+                    let scale = r
+                        .cycle_bpm
+                        .zip(s.arrangement.music)
+                        .map_or(1., |(bpm, g)| bpm / g.bpm);
                     s.cycle_range = r.cycle.and_then(|v| {
+                        let v = v.start * scale..v.end * scale;
                         let end = v.end.min(s.duration_seconds());
                         (end > v.start).then_some(v.start..end)
                     });
@@ -311,7 +319,7 @@ impl App<'_, '_> {
                     if let Some(input) = r.sample_view {
                         s.sample_stage.show(input);
                     }
-                    seek = Some((r.seconds, r.playing));
+                    seek = Some((r.seconds.min(s.duration_seconds()), r.playing));
                 } else {
                     // Only fresh song windows start in Strings. Preserve the user's
                     // view on edit reloads and the picture in standalone video previews.
@@ -1473,10 +1481,14 @@ impl App<'_, '_> {
                 self.remember_transport(&mut w);
             }
             PlaceRegion {
+                anchor,
                 asset_id,
                 track_id,
                 seconds,
-            } => created = Some(w.place(&asset_id, &track_id, seconds)?),
+            } => {
+                created =
+                    Some(w.place_anchored(&asset_id, &track_id, seconds, anchor.as_deref())?)
+            }
             _ => return Err("Unknown project command".into()),
         }
         self.needs_redraw = true;
@@ -1606,6 +1618,11 @@ impl App<'_, '_> {
                 .pick_file()
         };
         let cmd = match a {
+            TimelineSetting(setting, value) => Some(C::SetTimeline {
+                setting: setting.into(),
+                value: value.into(),
+                section_id: self.config.studio.selected_section.clone(),
+            }),
             Measure("cancel") => {
                 self.config.studio.report.cancel();
                 self.needs_redraw = true;
@@ -3037,6 +3054,7 @@ impl App<'_, '_> {
                         source().map(|path| C::RelinkAsset { asset_id, path })
                     } else {
                         s.active_arrangement_track().map(|t| C::PlaceRegion {
+                            anchor: None,
                             asset_id,
                             track_id: t.id.clone(),
                             seconds: self.transport_seconds(),

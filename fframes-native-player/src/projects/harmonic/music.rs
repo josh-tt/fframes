@@ -239,7 +239,11 @@ impl Report {
     }
     pub fn project(&mut self, notes: &[Note], r: &fframes::SampleRegion) {
         let rate = f64::from(r.mix.rate);
-        let shift = 12. * rate.log2();
+        let shift = r
+            .mix
+            .timing
+            .pitch_cents
+            .map_or_else(|| 12. * rate.log2(), |v| v / 100.);
         let off = f64::from(r.mix.offset);
         let source = self.sources.len();
         self.region_ids.push(r.id.clone());

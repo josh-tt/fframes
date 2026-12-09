@@ -83,50 +83,11 @@ fn pattern(
     manual: Option<(f64, f64)>,
     use_names: bool,
 ) -> std::result::Result<Pattern, &'static str> {
-    let props = &meta["apple"]["loop_properties"];
-    let num = |v: &Value| {
-        v.as_str()
-            .and_then(|s| s.parse::<f64>().ok())
-            .or_else(|| v.as_f64())
-    };
-    if props["time_signature"].as_str().is_some_and(|s| s != "4/4") {
-        return Err("requires 4/4");
-    }
-    if meta["apple"]["tag_groups"]["Content Type"]
-        .as_array()
-        .is_some_and(|a| {
-            a.iter().any(|v| {
-                matches!(
-                    v["label"].as_str(),
-                    Some("One Shot" | "One-shot" | "One Shot Sample")
-                )
-            })
-        })
-    {
-        return Err("one-shot");
-    }
-    let (bpm, origin, tempo_source) = if let Some((b, o)) = manual {
-        (b, o, "corrected")
-    } else if let Some(b) = num(&meta["tags"]["bpm"]) {
-        (b, 0., "embedded BPM")
-    } else if let Some(n) = num(&props["beat_count"]) {
-        (60. * n / seconds, 0., "embedded beat count")
-    } else if let Some(b) = filename(path).filter(|_| use_names) {
-        (b, 0., "filename")
-    } else {
-        return Err("unknown tempo");
-    };
-    if !(20.0..=400.).contains(&bpm) || origin < 0. || origin >= seconds {
-        return Err("invalid timing");
-    }
-    let bars = seconds * bpm / 240.;
-    if bars.round() < 1. || (bars - bars.round()).abs() * 240. / bpm > 0.035 {
-        return Err("not a whole 4/4 loop");
-    }
+    let (bpm, origin, tempo_source) = loop_tempo(path, seconds, meta, manual, use_names)?;
     if x.is_empty() {
         return Err("silent");
     }
-    let n = bars.round() as usize * 16;
+    let n = (seconds * bpm / 240.).round() as usize * 16;
     let mut energy = vec![0f64; n.min(256)];
     for (i, &v) in x.iter().enumerate() {
         let step = step_index(i, bpm, origin, n);
@@ -672,4 +633,57 @@ mod tests {
         assert_eq!(filename("128bpm_120bpm.wav"), None);
         assert_eq!(filename("Drums 120 BPM.wav"), Some(120.));
     }
+}
+
+pub(in crate::projects) fn loop_tempo(
+    path: &str,
+    seconds: f64,
+    meta: &Value,
+    manual: Option<(f64, f64)>,
+    use_names: bool,
+) -> std::result::Result<(f64, f64, &'static str), &'static str> {
+    let props = &meta["apple"]["loop_properties"];
+    let num = |v: &Value| {
+        v.as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .or_else(|| v.as_f64())
+    };
+    if props["time_signature"].as_str().is_some_and(|s| s != "4/4") {
+        return Err("requires 4/4");
+    }
+    if meta["apple"]["tag_groups"]["Content Type"]
+        .as_array()
+        .is_some_and(|a| {
+            a.iter().any(|v| {
+                matches!(
+                    v["label"].as_str(),
+                    Some("One Shot" | "One-shot" | "One Shot Sample")
+                )
+            })
+        })
+    {
+        return Err("one-shot");
+    }
+    let (bpm, origin, tempo_source) = if let Some((b, o)) = manual {
+        (b, o, "corrected")
+    } else if let Some(b) = num(&meta["tags"]["bpm"]) {
+        (b, 0., "embedded BPM")
+    } else if let Some(n) = num(&props["beat_count"]) {
+        (60. * n / seconds, 0., "embedded beat count")
+    } else if let Some(b) = filename(path).filter(|_| use_names) {
+        (b, 0., "filename")
+    } else {
+        return Err("unknown tempo");
+    };
+    if !(20.0..=400.).contains(&bpm) || origin < 0. || origin >= seconds {
+        return Err("invalid timing");
+    }
+    if !seconds.is_finite() || seconds <= 0. {
+        return Err("invalid duration");
+    }
+    let bars = seconds * bpm / 240.;
+    if bars.round() < 1. || (bars - bars.round()).abs() * 240. / bpm > 0.035 {
+        return Err("not a whole 4/4 loop");
+    }
+    Ok((bpm, origin, tempo_source))
 }

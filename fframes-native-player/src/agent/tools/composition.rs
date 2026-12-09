@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct Sound {
     source: Source,
+    preferred_bpm: Option<f64>,
     bpm: Option<f64>,
     loop_beats: Option<usize>,
     seconds: Option<f64>,
@@ -23,8 +24,8 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     let bpm = json!({"type":"number","minimum":1,"maximum":999});
     v.push(json!({
         "name":"find_compatible_sounds",
-        "description":format!("Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds, optional analysis]. {SUMMARY_FIELDS} IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement."),
-        "inputSchema":{"type":"object","properties":{"bpm":bpm,"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
+        "description":format!("Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. With Match loops enabled, set bpm_tolerance (e.g. 8 for ±8 BPM) to include nearby tempos, closest first. Zero or omitted is exact. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds, source BPM when tolerance > 0, optional analysis]. {SUMMARY_FIELDS} IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement."),
+        "inputSchema":{"type":"object","properties":{"bpm":bpm,"bpm_tolerance":{"type":"number","minimum":0,"maximum":998},"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
     }));
     if read_only {
         return;
@@ -50,7 +51,7 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     }
     v.push(json!({
         "name":"create_arrangement",
-        "description":format!("Build an editable song on a blank single-track draft. tracks lists distinct source IDs in mixer order. Use every slot. If all blocks are regular, cover the full duration. Set bpm and meter or inherit project grid and selected loop tempo. {description}"),
+        "description":format!("Build an editable song on a blank single-track draft. tracks lists distinct source IDs in mixer order. Use every slot. If all blocks are regular, cover the full duration. Set bpm and meter or inherit project grid and selected loop tempo. Match loops uses Stretch for recognized loops across tempos. {description}"),
         "inputSchema":{"type":"object","properties":{"tracks":ids,"blocks":{"type":"array","items":{"oneOf":[ids,range,pattern]},"minItems":1,"maxItems":1024},"duration_seconds":{"type":"number","exclusiveMinimum":0,"maximum":3600},"block_bars":{"type":"number","exclusiveMinimum":0},"unit":unit,"bpm":bpm,"numerator":{"type":"integer","minimum":1,"maximum":64},"denominator":{"enum":[1,2,4,8,16,32]},"sections":{"type":"object","additionalProperties":{"type":"string"}},"targets_db":{"type":"array","items":{"type":"number","minimum":-60,"maximum":-6}}},"required":["tracks","blocks","duration_seconds"],"additionalProperties":false}
     }));
     let entry = v.last_mut().unwrap();
@@ -71,6 +72,8 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Find {
+    #[serde(default)]
+    bpm_tolerance: f64,
     bpm: Option<f64>,
     #[serde(default)]
     loops_only: bool,
@@ -98,7 +101,12 @@ impl Find {
         let seconds = row["measurements"]["duration_seconds"]
             .as_f64()
             .filter(|n| n.is_finite() && *n > 0.);
-        let loop_beats = self.bpm.zip(seconds).and_then(|(bpm, secs)| {
+        let source_bpm = if self.bpm_tolerance > 0. {
+            Some(row["source_bpm"].as_f64()?)
+        } else {
+            self.bpm
+        };
+        let loop_beats = source_bpm.zip(seconds).and_then(|(bpm, secs)| {
             let beats = secs * bpm / 60.;
             let whole = beats.round() as usize;
             (matches!(tag("time_signature"), "" | "4/4")
@@ -134,7 +142,8 @@ impl Find {
         }
         Some(Sound {
             source: serde_json::from_value(row.clone()).ok()?,
-            bpm: self.bpm,
+            bpm: source_bpm,
+            preferred_bpm: self.bpm,
             loop_beats,
             seconds,
             category: category.into(),
@@ -154,8 +163,16 @@ impl Draft {
         {
             return Err("Expected 1–200 results and 1–999 BPM. loops_only requires bpm.".into());
         }
+        if !(0.0..=998.).contains(&f.bpm_tolerance) || (f.bpm_tolerance > 0. && f.bpm.is_none()) {
+            return Err("Use bpm_tolerance between 0 and 998 with a preferred bpm".into());
+        }
+        let preferred = f
+            .bpm
+            .filter(|_| f.bpm_tolerance > 0.)
+            .map(|b| (b, f.bpm_tolerance));
         let media = self.media.as_ref().ok_or("Open a project")?;
         let query = match f.bpm {
+            Some(_) if preferred.is_some() => f.query.clone(),
             Some(bpm) => format!("bpm:{bpm} {}", f.query),
             None => f.query.clone(),
         };
@@ -167,7 +184,7 @@ impl Draft {
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
-            let page = media.search(None, &query, offset, 200)?;
+            let page = media.search(None, &query, offset, 200, preferred)?;
             let rows = page["results"].as_array().ok_or("Missing search results")?;
             for row in rows {
                 let Some(sound) = f.candidate(row) else {
@@ -180,11 +197,11 @@ impl Draft {
                 if results.len() == limit {
                     return Ok(json!({"bpm":f.bpm,"results":results,"next_offset":matched-1}));
                 }
-                let id = if let Some(i) = self
-                    .sounds
-                    .iter()
-                    .position(|s| s.source == sound.source && s.bpm == sound.bpm)
-                {
+                let id = if let Some(i) = self.sounds.iter().position(|s| {
+                    s.source == sound.source
+                        && s.bpm == sound.bpm
+                        && s.preferred_bpm == sound.preferred_bpm
+                }) {
                     i
                 } else {
                     self.sounds.push(sound);
@@ -203,6 +220,9 @@ impl Draft {
                     s.genre,
                     s.seconds
                 ]);
+                if preferred.is_some() {
+                    candidate.as_array_mut().unwrap().push(json!(s.bpm));
+                }
                 if let Some(summary) = media.sound_summary(row, &s.source, readers.as_ref()) {
                     candidate.as_array_mut().unwrap().push(summary);
                 }
@@ -306,20 +326,9 @@ impl Score {
             if !sources.insert(&s.source) {
                 return Err("Choose distinct sources".into());
             }
-            if let Some(bpm) = s.bpm {
-                if tempo.is_some_and(|t| t != bpm) {
-                    return Err(
-                        "Choose one source tempo. Omit bpm when searching for free-time sounds."
-                            .into(),
-                    );
-                }
-                tempo = Some(bpm);
+            if let Some(bpm) = s.preferred_bpm {
+                tempo = Some(tempo.map_or(bpm, |old| if old == bpm { bpm } else { grid.bpm }));
             }
-        }
-        if self.bpm.zip(tempo).is_some_and(|(a, b)| a != b) {
-            return Err(
-                "Source tempo differs from requested BPM. Stretching is unavailable.".into(),
-            );
         }
         grid.bpm = self.bpm.or(tempo).unwrap_or(grid.bpm);
         match (self.numerator, self.denominator) {
@@ -534,7 +543,7 @@ impl Draft {
             (current, score.windows(current, true)?)
         } else {
             let validated = score.validate(&self.sounds, current)?;
-            song.music = Some(validated.0);
+            song = song.retime(validated.0, self.duration, false)?.0;
             if self.settings.balance {
                 song.master_gain_db = Some(-3.);
             }
@@ -573,10 +582,12 @@ impl Draft {
                             .sounds
                             .get(*id)
                             .ok_or("Use source IDs from find_compatible_sounds in this turn")?;
-                        if sound.bpm.is_some_and(|b| b != bpm) {
+                        if sound.loop_beats.is_some()
+                            && !song.timing.auto_match
+                            && sound.bpm.is_some_and(|b| b != bpm)
+                        {
                             return Err(
-                                "Source tempo differs from the project. Stretching is unavailable."
-                                    .into(),
+                                "Enable Match loops to use loops at a different tempo.".into()
                             );
                         }
                         let scope =
@@ -670,6 +681,18 @@ impl Draft {
                             .regions
                             .last_mut()
                             .ok_or("Placement failed")?;
+                        if song.timing.auto_match
+                            && window.triggers.is_none()
+                            && window.repeat != Some(false)
+                            && let Some(beats) = loop_beats
+                        {
+                            let q = beats as f64;
+                            let span = seconds * len / (q * grid.quarter());
+                            region.mix.timing.source_bpm = Some(60. * q / seconds);
+                            region.set_stretch(true);
+                            region.mix.timing.source_seconds = Some(span);
+                            region.follow(true, Some(grid))?;
+                        }
                         region.mix.gain_db = (gain + delta).clamp(-96., 24.);
                         region.mix.fade_in = 0.002_f32.min(len as f32 / 2.);
                         region.mix.fade_out = if start + len >= duration - 1e-8 {
@@ -799,6 +822,7 @@ mod tests {
                     library: "id".into(),
                     path: i.to_string(),
                 },
+                preferred_bpm: Some(if i == 2 { 120. } else { 124. }),
                 bpm: Some(if i == 2 { 120. } else { 124. }),
                 loop_beats: Some(4),
                 seconds: Some(2.),
@@ -905,10 +929,65 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
         assert!(start.elapsed().as_secs() < 30);
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    let csv = root.join("tempos.csv");
+    std::fs::write(
+        &csv,
+        "path,bpm\nAllowed/Bass.wav,125\nAllowed/Beat.wav,120\nExcluded.wav,121\n",
+    )
+    .unwrap();
+    let preview = w
+        .preview_metadata_source(&lib, "csv", Some(&csv), "path")
+        .unwrap();
+    w.attach_metadata_source(&lib, preview["preview_id"].as_str().unwrap())
+        .unwrap();
     w.begin_generation();
     let song = w.song().unwrap().doc.arrangement.clone();
     let shared = Arc::new(Mutex::new(w));
-    // Untagged, irregular material can be found without a BPM or a loop classification.
+    for plan in [true, false] {
+        let mut d = Draft::new(song.clone(), 32., plan);
+        d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+        let find = "find_compatible_sounds";
+        assert!(d.call(find, &json!({"bpm_tolerance":4})).is_err());
+        assert!(
+            d.call(find, &json!({"bpm":121,"bpm_tolerance":-1}))
+                .is_err()
+        );
+        let exact = d.call(find, &json!({"bpm":121})).unwrap();
+        assert_eq!(exact["total"], 0);
+        let mut args = json!({"bpm":121,"bpm_tolerance":4,"limit":1});
+        let first = d.call(find, &args).unwrap();
+        assert_eq!(first["results"][0][1], "Beat");
+        assert_eq!(first["results"][0][7], 120.);
+        assert_eq!(first["next_offset"], 1);
+        args["offset"] = json!(1);
+        let second = d.call(find, &args).unwrap();
+        assert_eq!(second["results"][0][7], 125.);
+        assert_eq!(second["total"], 2);
+        let loops = d
+            .call(
+                find,
+                &json!({"bpm":121,"bpm_tolerance":4,"loops_only":true}),
+            )
+            .unwrap();
+        assert_eq!(loops["total"], 1);
+        assert_eq!(loops["results"][0][0], first["results"][0][0]);
+        assert_eq!(loops["results"][0][2], 4);
+        if !plan {
+            d.song.timing.auto_match = true;
+            d.settings.balance = false;
+            d.settings.mix_check = false;
+            d.call(
+                "create_arrangement",
+                &json!({"duration_seconds":240./121.,"tracks":[0],"blocks":[[0]]}),
+            )
+            .unwrap();
+            assert_eq!(d.song.music.unwrap().bpm, 121.);
+            let r = &d.song.tracks[0].regions[0];
+            assert_eq!(r.mix.timing.source_bpm, Some(120.));
+            assert!((r.duration - 240. / 121.).abs() < 1e-8);
+        }
+    }
+    // A search without BPM also includes irregular material.
     let mut free = Draft::new(song.clone(), 32., false);
     free.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
     let found = free
@@ -949,6 +1028,7 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
                 library: lib.clone(),
                 path: p.into(),
             },
+            preferred_bpm: Some(120.),
             bpm: Some(120.),
             loop_beats: Some(4),
             seconds: Some(2.),

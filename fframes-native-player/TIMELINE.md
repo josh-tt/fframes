@@ -33,13 +33,24 @@ Use **View → Show Overview** to hide or show the Arrange filmstrip. Songs open
 
 ### Musical time
 
-Editable arrangements can save a fixed `music` grid with quarter-note `bpm`, `numerator`, and `denominator`. Metro Contact opens at 120 BPM in 4/4. A project without a grid opens in Time. Changes use the project save path. Existing placements, source trims, song duration, and marked time ranges keep their times.
+Editable arrangements can save a fixed `music` grid with quarter-note `bpm`, `numerator`, and `denominator`. Metro Contact opens at 120 BPM in 4/4. A project without a grid opens in Time. Changes use the project save path. Projects saved without timing settings keep their original positions in seconds and start with loop matching off. New musical projects default to Beats for new placements and the song end, with Match loops enabled.
 
 Tempo and meter appear beside the timecode. Drag tempo up or down in 1 BPM steps (hold Shift before dragging for 0.1 BPM). Drag meter to adjust its numerator, or Shift-drag for its denominator. Double-click either field and type a replacement, then press Enter to save or Escape to cancel. The transport shows the nearest whole BPM. Double-clicking reveals the exact stored tempo, including decimals. Drags preview the value and save on release. Each changed drag, submitted value, or live grid command takes one Undo step. The live commands are `set-tempo BPM` and `set-meter NUMERATOR DENOMINATOR`. Use `set-grid` to set both.
 
-**Ruler** switches between Time and Bars & Beats. **Snap** cycles through Off, Bar, Beat, 1/8, 1/16, 1/32, 1/8 Triplet, and Adaptive. Adaptive selects the finest straight subdivision, beat, or bar with at least 14 logical pixels of spacing, falling back to a bar at wide zoom. Fixed divisions stay fixed. Both controls are available after setting a grid. Metro Contact opens in Bars & Beats with Adaptive Snap and Bar section launches. Other hosts default to Snap Off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. Inspector times remain exact seconds. I and O follow Snap, while marking sections or selected regions uses their actual edges.
+**Ruler** switches between Time and Bars & Beats. **Snap** cycles through Off, Bar, Beat, 1/8, 1/16, 1/32, 1/8 Triplet, and Adaptive. Adaptive selects the finest straight subdivision, beat, or bar with at least 14 logical pixels of spacing, falling back to a bar at wide zoom. Fixed divisions stay fixed. Both controls are available after setting a grid. Metro Contact opens in Bars & Beats with Adaptive Snap and Bar section launches. Other hosts default to Snap Off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. The Inspector accepts seconds and musical positions. I and O follow Snap, while marking sections or selected regions uses their actual edges.
 
-The session reports `music`, `ruler`, `snap`, and musical positions for the playhead and marked bounds. Bars and denominator beats start at 1; ticks start at 0 with 960 ticks per quarter. An inclusive request for bars 9–12 spans 9.1 through 13.1 exclusive. Cycle seconds are authoritative. Its frame fields round outward for picture coverage.
+The session reports `music`, `ruler`, `snap`, and musical positions for the playhead and marked bounds. Bars and denominator beats start at 1; ticks start at 0 with 960 ticks per quarter. An inclusive request for bars 9–12 spans 9.1 through 13.1 exclusive. A cycle marked in bars follows tempo. A cycle entered in seconds stays at its time bounds. Its frame fields round outward for picture coverage.
+
+### Region timing and loop matching
+
+Use the Arrange timing controls or **Arrange → Timing**. **New** sets the default anchor for future placements. **End** controls the song end and **Section** controls the section start. **Match loops** fits recognized whole loops to the song on placement. Changing that preference leaves existing audio alone.
+
+- **Anchor** in Placement determines where a region starts. Beats keeps the quarter-note position, including off-grid timing. Time keeps elapsed seconds. Switch anchors at the current position without snapping. Edit **Start s** or **Start BBT** and **Duration s** or **Length BBT**. BBT means bars, beats and ticks.
+- **Follow Tempo** controls length independently. Enable it with **Source BPM** or use **Fit to bars** to specify the musical span of the current source slice. A kick can start on a beat and keep its natural duration. Meter changes regroup quarter notes.
+- **Stretch** keeps pitch independent of length. **Repitch** links pitch to speed. While Repitch follows tempo its tuning is calculated. Disable Follow Tempo to edit the speed manually.
+- Changing the tempo stages one edit. Unlock affected tracks first. If audio would extend past the end, allow extension explicitly or adjust the end before retrying.
+
+Live examples include `session set-timeline default_anchor beats`, `session set-timeline auto_match on`, `session set-timeline end_anchor time`, `session set-timeline section_anchor beats --section-id ID` and `session set-grid 120 4 4 --extend`. Inspect `get-session-state` and `get-region-properties` for the resulting settings. See [timing examples and limits](TIMELINE_TIMEBASE_PLAN.md).
 
 ### Cycle range
 
@@ -136,7 +147,7 @@ Scroll inside the inspector to edit the selected regions’ properties. Track de
 | Region setting | Inspector behavior |
 | --- | --- |
 | Sample | Choose a loaded project sample or enter its exact media key. |
-| Placement | Edit start, duration, source offset (seconds), and tape-style playback rate. Transpose (st) and Fine Tune (¢) edit the same Rate × value. The region’s duration stays explicit. |
+| Placement | Edit start, anchor, length, source offset, playback and tempo matching. Transpose (st) and Fine Tune (¢) control pitch independently in Stretch and share Rate × in manual Repitch. |
 | Stereo and fades | Edit pan (−1 to 1), fade-in and fade-out seconds. Click Fade curve to cycle the four shapes. |
 | Voice and ducking | Toggle voice or ducking. Enabling ducking across the selection exposes depth, attack, hold, release, and merge gap. |
 | Ordered effects | Click **+** beside stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, or LUFS normalization. Each numbered instance exposes its parameters, order, and removal. With a mixed selection, a slot exposes parameters when every selected region has the same effect type at that position. Adding always appends to each region’s own chain. |

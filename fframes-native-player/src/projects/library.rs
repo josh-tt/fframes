@@ -1069,6 +1069,7 @@ impl Workspace {
             limit,
             self.pool_info(track, overrides)?,
             (true, true),
+            None,
         )
     }
     pub(super) fn search_rules(
@@ -1081,7 +1082,9 @@ impl Workspace {
         limit: usize,
         pool: Value,
         (details, rhythm): (bool, bool),
+        preferred: Option<(f64, f64)>,
     ) -> Result<Value> {
+        let mut matches = Vec::new();
         let mut results = vec![];
         let summary_db = std::cell::OnceCell::new();
         let mut bands_left = 5;
@@ -1136,41 +1139,73 @@ impl Workspace {
                         let Some(hit) = derived.first(&l.id, f, hit) else {
                             continue;
                         };
-                        if total >= offset && results.len() < limit.min(200) {
-                            let mut row = json!({"library":l.id,"path":f});
-                            if let Some(fields) = self.enrichment.get(&l.id, f) {
-                                row["additional_metadata"] = json!(fields);
-                            }
-                            let tags = q.matched_tags(r);
-                            if !tags.is_empty() {
-                                row["matched_tags"] = json!(tags);
-                            }
-                            if let Some(i) = hit {
-                                row["first_matching_slice_index"] = json!(i);
-                            }
-                            let source = Source {
-                                library: l.id.clone(),
-                                path: f.clone(),
+                        let bpm = if let Some((target, tolerance)) = preferred {
+                            let Some(bpm) = super::library_filters::nearest_bpm(
+                                r,
+                                self.enrichment.get(&l.id, f),
+                                target - tolerance,
+                                target + tolerance,
+                                target,
+                            ) else {
+                                continue;
                             };
-                            if details || rhythm {
-                                let mut extra = json!({});
-                                let db =
-                                    summary_db.get_or_init(|| super::derived_features::open(self));
-                                super::derived_features::attach(
-                                    self,
-                                    db.as_ref(),
-                                    &source,
-                                    &mut extra,
-                                    Some(&mut bands_left),
-                                );
-                                super::derived_features::include(&mut row, extra, details, rhythm);
-                            }
-                            results.push(row);
+                            Some(bpm)
+                        } else {
+                            None
+                        };
+                        if preferred.is_some()
+                            || (total >= offset && matches.len() < limit.min(200))
+                        {
+                            matches.push((l, f, r, hit, bpm));
                         }
                         total += 1;
                     }
                 }
             }
+        }
+        // Keep catalogue order for ties and enrich only the requested page.
+        let skip = if let Some((target, _)) = preferred {
+            matches.sort_by(|a, b| {
+                (a.4.unwrap() - target)
+                    .abs()
+                    .total_cmp(&(b.4.unwrap() - target).abs())
+            });
+            offset
+        } else {
+            0
+        };
+        for (l, f, r, hit, bpm) in matches.into_iter().skip(skip).take(limit.min(200)) {
+            let mut row = json!({"library":l.id,"path":f});
+            if let Some(fields) = self.enrichment.get(&l.id, f) {
+                row["additional_metadata"] = json!(fields);
+            }
+            let tags = q.matched_tags(r);
+            if !tags.is_empty() {
+                row["matched_tags"] = json!(tags);
+            }
+            if let Some(i) = hit {
+                row["first_matching_slice_index"] = json!(i);
+            }
+            let source = Source {
+                library: l.id.clone(),
+                path: f.clone(),
+            };
+            if details || rhythm {
+                let mut extra = json!({});
+                let db = summary_db.get_or_init(|| super::derived_features::open(self));
+                super::derived_features::attach(
+                    self,
+                    db.as_ref(),
+                    &source,
+                    &mut extra,
+                    Some(&mut bands_left),
+                );
+                super::derived_features::include(&mut row, extra, details, rhythm);
+            }
+            if let Some(bpm) = bpm {
+                row["source_bpm"] = json!(bpm);
+            }
+            results.push(row);
         }
         Ok(
             json!({"pool":pool,"results":results,"total":total,"offset":offset,"audio_file_analysis_progress":{"total":eligible,"ready":measured,"failed":analysis_failed,"pending":eligible-measured-analysis_failed},"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),

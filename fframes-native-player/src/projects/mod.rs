@@ -12,8 +12,8 @@ pub(crate) mod index_control;
 pub(crate) mod inspection;
 mod key_estimate;
 pub mod library;
-mod library_status;
 mod library_filters;
+mod library_status;
 pub mod matching;
 pub(crate) mod measurements;
 pub(crate) mod metadata_sources;
@@ -79,7 +79,8 @@ pub struct Workspace {
     pub(crate) restored_track_selection: Option<Vec<String>>,
     pub(crate) restored_region_selection: Option<std::collections::BTreeSet<String>>,
     pub(crate) time_range_clipboard: Option<crate::time_range::TimeRangeCopy>,
-    pub(crate) resume_transport: Option<(f64, bool, Option<std::ops::Range<f64>>, bool)>,
+    pub(crate) resume_transport:
+        Option<(f64, bool, Option<std::ops::Range<f64>>, bool, Option<f64>)>,
     agent_jobs: agent_media::jobs::Access,
     pub(crate) processing: processing::Jobs,
     pub(crate) corpus: corpus::Jobs,
@@ -178,6 +179,7 @@ fn append_sample_regions(
     key: &str,
     starts: &[f64],
     len: f64,
+    bpm: Option<f64>,
 ) -> Result<Vec<String>> {
     if starts.is_empty()
         || starts.len() > 4096
@@ -186,6 +188,23 @@ fn append_sample_regions(
         || starts.iter().any(|&v| v < 0.0 || !(v + len).is_finite())
     {
         return Err("Supply 1–4096 finite start times and a positive region duration".into());
+    }
+    let mut template = SampleRegion {
+        id: String::new(),
+        sample: key.into(),
+        start: 0.,
+        duration: len,
+        mix: Default::default(),
+    };
+    template.mix.timing.source_bpm = bpm;
+    if song.timing.auto_match
+        && song.music.is_some()
+        && let Some(source) = bpm
+    {
+        // Whole loops may be a fraction of a sample long or short after decoding.
+        template.mix.timing.fit_quarters = Some((len * source / 60.).round());
+        template.set_stretch(true);
+        template.follow(true, song.music)?;
     }
     let lane = song
         .tracks
@@ -201,12 +220,16 @@ fn append_sample_regions(
             let id = id();
             lane.regions.push(SampleRegion {
                 id: id.clone(),
-                sample: key.into(),
                 start,
-                duration: len,
-                mix: Default::default(),
+                ..template.clone()
             });
-            *duration = duration.max(start + len);
+            if song.timing.beats
+                && let Some(g) = song.music
+            {
+                lane.regions.last_mut().unwrap().mix.timing.start_quarters =
+                    Some(start / g.quarter());
+            }
+            *duration = duration.max(start + template.duration);
             id
         })
         .collect())
@@ -558,7 +581,34 @@ impl Workspace {
         self.reload = true;
         Ok(ids)
     }
+    fn loop_bpm(&self, a: &document::Asset, seconds: f64) -> Option<f64> {
+        if let Some(bpm) = a.loop_bpm {
+            return Some(bpm);
+        }
+        let meta = a
+            .origin
+            .as_ref()
+            .and_then(|s| {
+                self.metadata
+                    .get(self.catalog.get(&s.library).ok()?, &s.path)
+            })
+            .and_then(|r| r.audio_file_metadata.as_ref())
+            .and_then(|m| serde_json::to_value(m).ok())
+            .unwrap_or_default();
+        matching::rhythm::loop_tempo(&a.name, seconds, &meta, None, true)
+            .ok()
+            .map(|t| t.0)
+    }
     pub fn place(&mut self, asset: &str, track: &str, start: f64) -> Result<String> {
+        self.place_anchored(asset, track, start, None)
+    }
+    pub fn place_anchored(
+        &mut self,
+        asset: &str,
+        track: &str,
+        start: f64,
+        anchor: Option<&str>,
+    ) -> Result<String> {
         let s = self.song()?;
         let a = s
             .doc
@@ -578,8 +628,19 @@ impl Workspace {
             asset,
             &[start],
             duration,
+            self.loop_bpm(a, duration),
         )?
         .remove(0);
+        if let Some(anchor) = anchor {
+            let g = next.arrangement.music;
+            next.arrangement
+                .tracks
+                .iter_mut()
+                .flat_map(|t| &mut t.regions)
+                .find(|r| r.id == rid)
+                .unwrap()
+                .anchor(anchor == "beats", g)?;
+        }
         self.edit(next)?;
         self.track = Some(track.into());
         self.selection = Some(rid.clone());
@@ -613,6 +674,7 @@ impl Workspace {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuAction {
+    TimelineSetting(&'static str, &'static str),
     SongLibraries,
     TrackLibraries,
     LibraryTrackTarget,
@@ -714,5 +776,54 @@ impl Workspace {
     }
     pub fn needs_reload(&self) -> bool {
         self.reload
+    }
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    #[test]
+    fn placement_uses_project_anchor_and_only_matches_identified_loops() {
+        let mut song = SampleArrangement {
+            music: Some(fframes::MusicalGrid::default()),
+            timing: fframes::TimelineSettings {
+                beats: true,
+                auto_match: true,
+                end_beats: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let lane = append_audio_tracks(&mut song, 1, None).unwrap().remove(0);
+        let mut end = 32.;
+        append_sample_regions(
+            &mut song,
+            &mut end,
+            &lane,
+            "loop",
+            &[8., 16.],
+            7.68,
+            Some(125.),
+        )
+        .unwrap();
+        append_sample_regions(&mut song, &mut end, &lane, "hit", &[8.001], 0.2, None).unwrap();
+        let (next, end) = song
+            .retime(
+                fframes::MusicalGrid {
+                    bpm: 100.,
+                    ..Default::default()
+                },
+                end,
+                false,
+            )
+            .unwrap();
+        let regions = &next.tracks[0].regions;
+        assert_eq!(end, 38.4);
+        assert_eq!((regions[0].start, regions[0].duration), (9.6, 9.6));
+        assert_eq!(regions[0].mix.timing.pitch_cents, Some(0.));
+        assert_eq!(regions[1].start, 19.2);
+        assert_eq!(regions[2].duration, 0.2);
+        assert!(!regions[2].mix.timing.follow_tempo);
+        assert!((regions[2].start - 9.6012).abs() < 1e-9);
     }
 }

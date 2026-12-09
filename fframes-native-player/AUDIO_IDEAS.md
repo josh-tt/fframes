@@ -41,4 +41,15 @@ The library inspector already returns pitch, confidence and envelope curves. The
 - Compare the same Cycle range with and without selected tracks. Start with the existing mix analyzer for loudness and peaks, then audition what changed. Spectral and attack measurements may help pinpoint passages worth hearing.
 - Let chat resolve a reference such as a track or Cycle to live project IDs or bounds. Explore submitting many existing region edits as one undoable action for fills. A cached analysis should be available to any agent without requiring a user-installed Python runtime.
 - Explore MIDI trigger export derived from audio regions, with track names, tempo, meter and a sample or slice map. One intact drum loop produces one trigger unless we separately transcribe the hits inside it. Audio stems preserve processing that MIDI alone cannot express.
-- Revisit a playable sampler when pads, pitched notes, velocity, note release or MIDI recording become important. Source separation is a separate possibility for imported mixed recordings. Project tracks can already be rendered in isolation.
+- Revisit a playable sampler when pads, pitched notes, velocity, note release or MIDI recording become important.
+
+## Stem separation for imported mixes
+
+Test local separation of a mixed recording into vocals, drums, bass, guitar, piano and other instruments. Existing project tracks can already be rendered in isolation.
+
+- **Apple Silicon:** [BS-RoFormer-SW for mlx-audio-separator](https://huggingface.co/ssmall256/mlx-audio-separator/blob/main/cards/bs-roformer-sw.md) runs locally in MLX with FP32 weights and produces stereo stems at 44.1 kHz.
+- **CPU baseline:** [josh-tt/bs-roformer-infer](https://github.com/josh-tt/bs-roformer-infer) supports CPU and CUDA. Select `device="cpu"` explicitly and use the default six-stem BS-RoFormer-SW model. The additional instrumental mix is derived.
+
+For a first comparison, render a known multitrack project to a stereo mix and keep the isolated tracks as listening references. Try the same 30-second excerpt across chunk boundaries, then a full six-minute song. Record hardware, model and weight revisions, overlap, elapsed time and peak memory. Check stem alignment, bleed, transient loss and audible seams. Compare the summed stems with the original mix.
+
+**Open licensing question.** Verify the pretrained weights’ provenance and redistribution terms before bundling. The CPU package’s MIT license covers its code. The checkpoint license is listed as unknown.

@@ -269,6 +269,8 @@ pub struct TrackMix {
     pub voice: bool,
     /// Playback speed of the file, `1.0` is the original speed and pitch.
     pub rate: f32,
+    #[serde(skip_serializing_if = "crate::RegionTiming::is_default")]
+    pub timing: crate::RegionTiming,
     /// Read the placed source interval backwards before applying effects.
     pub reverse: bool,
     /// Silence this placement independently of its owning track.
@@ -289,6 +291,7 @@ impl Default for TrackMix {
             duck: None,
             voice: false,
             rate: 1.,
+            timing: Default::default(),
             reverse: false,
             muted: false,
             effects: Vec::new(),

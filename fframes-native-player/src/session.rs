@@ -547,7 +547,10 @@ pub enum SessionCommand {
     AddAudioTrack {
         name: Option<String>,
     },
+    /// Place a sample at seconds, optionally overriding its saved start anchor.
     PlaceRegion {
+        #[arg(long,value_parser=["beats","time"])]
+        anchor: Option<String>,
         asset_id: String,
         track_id: String,
         seconds: f64,
@@ -738,9 +741,20 @@ pub enum SessionCommand {
     },
     /// Save quarter-note BPM and the numerator and denominator of the meter.
     SetGrid {
+        /// Explicitly extend the song if fixed audio would overrun the new end.
+        #[arg(long)]
+        #[serde(default)]
+        extend: bool,
         bpm: f64,
         numerator: u8,
         denominator: u8,
+    },
+    /// Set default_anchor, end_anchor, section_anchor (beats/time), or auto_match (on/off).
+    SetTimeline {
+        setting: String,
+        value: String,
+        #[arg(long)]
+        section_id: Option<String>,
     },
     /// Set quarter-note tempo without changing the time signature.
     SetTempo {

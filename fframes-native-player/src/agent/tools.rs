@@ -25,6 +25,7 @@ pub struct Draft {
     pub(super) snap: fframes::SnapDivision,
     pub(super) playhead_seconds: Option<f64>,
     pub(super) cycle_enabled: bool,
+    pub(super) cycle_beats: bool,
     pub(crate) metadata_changed: bool,
     pub(crate) mixer_changed: bool,
     pub selection_changed: bool,
@@ -70,6 +71,7 @@ impl Draft {
             snap: Default::default(),
             playhead_seconds: None,
             cycle_enabled: false,
+            cycle_beats: false,
             metadata_changed: false,
             mixer_changed: false,
             selection_changed: false,
@@ -206,7 +208,7 @@ impl Draft {
             v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(super::batch::schema());
-            v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
+            v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Both units inherit the project anchor unless overridden. Whole recognized loops use the song’s Match loops preference. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"anchor":{"enum":["beats","time"]},"source_bpm":{"type":"number"},"playback":{"enum":["stretch","repitch"]},"follow_tempo":{"type":"boolean"},"fit_bars":{"type":"number"},"transpose":{"type":"integer"},"fine_tune":{"type":"number"},"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
             v.push(tool("select_all_regions","Select every region on every track, including locked tracks, regardless of Cycle or viewport.",json!({}),json!([])));
@@ -244,7 +246,7 @@ impl Draft {
                 json!({"regions":ids,"db":{"type":"number"}}),
                 json!(["regions", "db"]),
             ));
-            v.push(tool("set_region_property","Set an absolute region property by stable ID. Voice and ducking accept booleans. Fade curves are linear, equal_power, s_curve or exponential.",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","start","duration","offset","fade_in","fade_out","muted","reverse","voice","ducking","fade_curve"]},"value":{"type":["number","boolean","string"]}}),json!(["regions","property","value"])));
+            v.push(tool("set_region_property","Set an absolute region property by stable ID. Anchor is beats/time, playback is stretch/repitch. fit_bars enables Stretch and tempo following. Follow_tempo, voice and ducking accept booleans. Fade curves are linear, equal_power, s_curve or exponential.",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","anchor","playback","follow_tempo","source_bpm","fit_bars","transpose","fine_tune","start","duration","offset","fade_in","fade_out","muted","reverse","voice","ducking","fade_curve"]},"value":{"type":["number","boolean","string"]}}),json!(["regions","property","value"])));
         }
         if settings.composition {
             composition::advertise(&mut v, read_only, settings);
@@ -486,7 +488,7 @@ impl Draft {
         }
         if name == "get_song" {
             return Ok(
-                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"master_gain_db":self.song.master_gain_db.unwrap_or(0.),"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"position":i+1,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
+                json!({"project": self.media.as_ref().map(|m|m.project_identity()), "selected_region_ids":self.selected,"master_gain_db":self.song.master_gain_db.unwrap_or(0.),"captured_playhead_seconds":self.playhead_seconds,"cycle_enabled":self.cycle_enabled,"cycle":self.cycle,"duration_seconds":self.duration,"music":self.song.music,"timeline":self.song.timing,"sections":self.song.sections,"tracks":self.song.tracks.iter().enumerate().map(|(i,t)|json!({"id":t.id,"position":i+1,"label":format!("A{}",i+1),"name":t.name,"state":t.state,"region_count":t.regions.len()})).collect::<Vec<_>>()}),
             );
         }
         if matches!(
@@ -518,6 +520,8 @@ impl Draft {
             serde_json::from_value(a.get("regions").cloned().unwrap_or(json!([])))
                 .map_err(|_| "Expected region IDs")?;
         if name == "list_regions" {
+            self.song.sync_positions();
+            let grid = self.song.music;
             let mut rows = self
                 .song
                 .tracks
@@ -527,7 +531,7 @@ impl Draft {
                     t.regions
                         .iter()
                         .filter(|r| ids.is_empty() || ids.contains(&r.id))
-                        .map(move |r| json!({"track":t.id,"region":r}))
+                        .map(move |r| json!({"track":t.id,"region":r,"anchor":if r.mix.timing.start_quarters.is_some(){"beats"}else{"time"},"playback":if r.mix.timing.pitch_cents.is_some(){"stretch"}else{"repitch"},"position":grid.map(|g|g.position(r.start))}))
                 })
                 .skip(a["offset"].as_u64().unwrap_or(0) as usize)
                 .take(100)
@@ -647,9 +651,11 @@ impl Draft {
                 for n in &mut starts {
                     *n *= unit;
                 }
+                let mut next = self.song.clone();
+                let mut end = self.duration;
                 let ids = self.media.as_ref().ok_or("Open a project")?.place(
-                    &mut self.song,
-                    &mut self.duration,
+                    &mut next,
+                    &mut end,
                     a["track_id"].as_str().ok_or("Missing track_id")?,
                     a["asset_id"].as_str().ok_or("Missing asset_id")?,
                     &starts,
@@ -657,6 +663,19 @@ impl Draft {
                         .map(|v| v.as_f64().ok_or("Invalid duration"))
                         .transpose()?,
                 )?;
+                let lane = next
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.id == a["track_id"])
+                    .ok_or("Unknown track")?;
+                end = self.duration;
+                for r in lane.regions.iter_mut().rev().take(ids.len()) {
+                    super::batch::timing(r, next.music, a, true)?;
+                    end = end.max(r.start + r.duration);
+                }
+                next.validate()?;
+                self.song = next;
+                self.duration = end;
                 self.affected.extend(ids.iter().cloned());
                 self.structural_edit = true;
                 self.media_edit = true;
@@ -885,6 +904,13 @@ impl Draft {
                     Some("fade_curve") => Property::Curve,
                     Some("pan") => Property::Pan,
                     Some("rate") => Property::Rate,
+                    Some("anchor") => Property::Anchor,
+                    Some("playback") => Property::Playback,
+                    Some("follow_tempo") => Property::Follow,
+                    Some("source_bpm") => Property::Bpm,
+                    Some("fit_bars") => Property::Fit,
+                    Some("transpose") => Property::Transpose,
+                    Some("fine_tune") => Property::FineTune,
                     Some("start") => Property::Start,
                     Some("duration") => Property::Duration,
                     Some("offset") => Property::Offset,
@@ -899,7 +925,7 @@ impl Draft {
                 if input.is_empty() {
                     return Err("Specify an explicit value".into());
                 }
-                p.apply(r, &input, "", self.duration)?;
+                p.apply_grid(r, &input, "", self.duration, next.music)?;
             }
         } else {
             return Err("Unsupported tool".into());

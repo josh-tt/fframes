@@ -25,3 +25,7 @@ FFmpeg defaults to LGPL 2.1 or later. Enabling GPL components makes that FFmpeg 
 ## Release sign-off
 
 - [ ] Record the decision for each dependency, package version, platform, build configuration, shipped notices and source location. Review any unresolved distribution questions with licensing counsel before publishing installers. Recheck when dependencies or packaging change.
+
+## Native time stretching
+
+- [ ] Include the [binding, Stretch and Linear notices](../fframes/SIGNALSMITH_LICENSES.md) in distributed builds. Recheck these notices whenever the pinned dependency changes.

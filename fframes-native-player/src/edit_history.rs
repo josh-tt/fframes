@@ -425,6 +425,7 @@ mod tests {
             regions: vec![],
         };
         let mut before = SampleArrangement {
+            timing: Default::default(),
             master_gain_db: None,
             sections: Vec::new(),
             music: None,

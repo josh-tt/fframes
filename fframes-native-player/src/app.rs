@@ -295,7 +295,12 @@ impl<'s, 'media> App<'s, 'media> {
             .workspace
             .as_ref()
             .and_then(|w| w.lock().unwrap().resume_transport.take());
-        if let Some((seconds, playing, range, enabled)) = resume {
+        if let Some((seconds, playing, range, enabled, old_bpm)) = resume {
+            app.config.studio.cycle_beats = old_bpm.is_some();
+            let scale = old_bpm
+                .zip(app.config.studio.arrangement.music)
+                .map_or(1., |(old, g)| old / g.bpm);
+            let range = range.map(|r| r.start * scale..r.end * scale);
             let duration = app.config.studio.duration_seconds();
             app.config.studio.cycle_range = range
                 .map(|r| r.start..r.end.min(duration))
@@ -345,7 +350,9 @@ impl<'s, 'media> App<'s, 'media> {
             .cycle_range
             .clone()
             .unwrap_or(0.0..self.config.studio.duration_seconds());
+        let beats = self.config.studio.cycle_beats;
         self.mark_cycle_at(Some(range), seconds);
+        self.config.studio.cycle_beats = beats;
     }
 
     fn effective_snap(&self) -> fframes::SnapDivision {
@@ -397,6 +404,7 @@ impl<'s, 'media> App<'s, 'media> {
         if range.is_none() {
             self.cycle_enabled = false;
         }
+        self.config.studio.cycle_beats = false;
         self.config.studio.cycle_range = range;
         self.config.studio.timeline_revision += 1;
         self.seek_seconds(seconds, self.clock.is_playing());
@@ -2113,6 +2121,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
                     | Control::ToggleTrackWaveformDisplayNormalization
+                    | Control::TimingOption(_)
                     | Control::Ruler
                     | Control::SectionLaunch
                     | Control::Snap
@@ -2282,6 +2291,12 @@ impl<'s, 'media> App<'s, 'media> {
                         self.apply_property(i, "");
                     }
                 }
+            }
+            Some(Control::TimingOption(key)) => {
+                let s = &self.config.studio;
+                let id = s.selected_section.clone();
+                let (_, next) = s.timeline_setting(key);
+                self.region_save_error = self.save_timeline(key, next, id.as_deref()).err();
             }
             Some(Control::Ruler) => {
                 self.config.studio.beat_ruler = !self.config.studio.beat_ruler;
@@ -2605,7 +2620,17 @@ impl<'s, 'media> App<'s, 'media> {
             self.region_save_error = Some(format!("Unknown sample: {}", input));
             return false;
         }
-        let duration = self.config.duration_in_frames as f64 / self.config.fps as f64;
+        let duration = studio
+            .workspace
+            .as_ref()
+            .and_then(|w| {
+                w.lock()
+                    .unwrap()
+                    .song()
+                    .ok()
+                    .map(|s| s.doc.duration_seconds)
+            })
+            .unwrap_or(self.config.duration_in_frames as f64 / self.config.fps as f64);
         let mut project = studio.arrangement.clone();
         let trim = if let crate::region_inspector::Property::Trim(left) = property {
             match input
@@ -2632,7 +2657,9 @@ impl<'s, 'media> App<'s, 'media> {
             let before = r.clone();
             if let Some((left, delta)) = trim {
                 crate::region_inspector::trim(r, left, delta)
-            } else if let Err(error) = property.apply(r, input, &row.value, duration) {
+            } else if let Err(error) =
+                property.apply_grid(r, input, &row.value, duration, project.music)
+            {
                 self.region_save_error = Some(error);
                 return false;
             }
@@ -2795,6 +2822,12 @@ impl<'s, 'media> App<'s, 'media> {
             self.clock.is_playing(),
             self.config.studio.cycle_range.clone(),
             self.cycle_enabled,
+            self.config
+                .studio
+                .arrangement
+                .music
+                .filter(|_| self.config.studio.cycle_beats)
+                .map(|g| g.bpm),
         ));
     }
     fn can_select_all_regions(&self) -> bool {
@@ -3479,13 +3512,64 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(true)
     }
 
+    fn save_timeline(
+        &mut self,
+        setting: &str,
+        value: &str,
+        id: Option<&str>,
+    ) -> Result<(), String> {
+        let mut next = self.config.studio.arrangement.clone();
+        next.set_timeline(setting, value, id)?;
+        if next.timing == self.config.studio.arrangement.timing {
+            return Ok(());
+        }
+        let w = self
+            .config
+            .studio
+            .workspace
+            .clone()
+            .ok_or("Open an editable project")?;
+        let mut w = w.lock().unwrap();
+        let end = w.song()?.doc.duration_seconds;
+        w.save_structural_edit(&next, end)?;
+        self.remember_transport(&mut w);
+        Ok(())
+    }
     fn save_grid(&mut self, grid: fframes::MusicalGrid) -> Result<(), String> {
+        match self.change_grid(grid, false) {
+            Err(e)
+                if e.starts_with("Extend song")
+                    && rfd::MessageDialog::new()
+                        .set_title("Extend song?")
+                        .set_description(&e)
+                        .set_buttons(rfd::MessageButtons::OkCancel)
+                        .show()
+                        == rfd::MessageDialogResult::Ok =>
+            {
+                self.change_grid(grid, true)
+            }
+            result => result,
+        }
+    }
+    fn change_grid(&mut self, grid: fframes::MusicalGrid, extend: bool) -> Result<(), String> {
         if !self.config.studio.editable_arrangement {
             return Err("Project has no editable arrangement".into());
         }
         grid.validate()?;
         let before = self.config.studio.arrangement.music;
         if before != Some(grid) {
+            if let Some(w) = self.config.studio.workspace.clone() {
+                let mut w = w.lock().unwrap();
+                let duration = w.song()?.doc.duration_seconds;
+                let (project, end) = self
+                    .config
+                    .studio
+                    .arrangement
+                    .retime(grid, duration, extend)?;
+                w.save_structural_edit(&project, end)?;
+                self.remember_transport(&mut w);
+                return Ok(());
+            }
             let mut project = self.config.studio.arrangement.clone();
             project.music = Some(grid);
             if !self.commit_arrangement(project, Vec::new()) {
@@ -3528,10 +3612,11 @@ impl<'s, 'media> App<'s, 'media> {
     }
     fn commit_arrangement(
         &mut self,
-        project: fframes::SampleArrangement,
+        mut project: fframes::SampleArrangement,
         moves: Vec<fframes::RegionPosition>,
     ) -> bool {
         self.needs_redraw = true;
+        project.sync_positions();
         if let Err(error) = (self.config.save_regions)(&project) {
             eprintln!("could not save arrangement edit: {error}");
             self.region_save_error = Some(error);
@@ -3630,6 +3715,7 @@ impl<'s, 'media> App<'s, 'media> {
                         range,
                         (edit.mode == CycleDragMode::Create).then_some(true),
                     );
+                    self.config.studio.cycle_beats = self.config.studio.beat_ruler;
                 }
             } else if self
                 .config
@@ -4791,6 +4877,7 @@ mod tests {
             .is_err()
         );
         app.session_command(SetGrid {
+            extend: false,
             bpm: 120.,
             numerator: 3,
             denominator: 4,
@@ -4839,6 +4926,7 @@ mod tests {
         let mut app = paused_app(&scheduler);
         app.config.studio.editable_arrangement = true;
         app.session_command(SetGrid {
+            extend: false,
             bpm: 119.875,
             numerator: 6,
             denominator: 8,
@@ -5246,6 +5334,7 @@ mod tests {
         app.toggle_play();
         app.launch_section("a").unwrap();
         app.session_command(SetGrid {
+            extend: false,
             bpm: 121.,
             numerator: 4,
             denominator: 4,

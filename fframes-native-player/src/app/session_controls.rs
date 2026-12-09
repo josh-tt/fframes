@@ -606,7 +606,7 @@ impl App<'_, '_> {
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
                     json!({"master_gain_db":studio.arrangement.master_gain_db.unwrap_or(0.),"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_track_ids":studio.selected_track_ids(),"selected_region_ids":studio.selection,
-                    "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"toolbar_focus":self.toolbar_focus.and_then(crate::studio::transport_buttons::label),"keyboard_focus":if self.toolbar_focus.is_some(){json!("toolbar")}else if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
+                    "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"toolbar_focus":self.toolbar_focus.and_then(crate::studio::transport_buttons::label),"keyboard_focus":if self.toolbar_focus.is_some(){json!("toolbar")}else if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"timeline":studio.arrangement.timing,"cycle_beats":studio.cycle_beats,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "time_range_clipboard":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().time_range_clipboard.as_ref().map(|c|json!({"start_seconds":c.range.start,"end_seconds":c.range.end,"region_count":c.count()}))),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
@@ -627,29 +627,44 @@ impl App<'_, '_> {
                     "tracks":tracks }),
                 );
             }
+            SetTimeline {
+                setting,
+                value,
+                section_id,
+            } => self.save_timeline(&setting, &value, section_id.as_deref())?,
             SetGrid {
+                extend,
                 bpm,
                 numerator,
                 denominator,
             } => {
-                self.save_grid(fframes::MusicalGrid {
-                    bpm,
-                    numerator,
-                    denominator,
-                })?;
+                self.change_grid(
+                    fframes::MusicalGrid {
+                        bpm,
+                        numerator,
+                        denominator,
+                    },
+                    extend,
+                )?;
             }
-            SetTempo { bpm } => self.save_grid(fframes::MusicalGrid {
-                bpm,
-                ..studio.arrangement.music.unwrap_or_default()
-            })?,
+            SetTempo { bpm } => self.change_grid(
+                fframes::MusicalGrid {
+                    bpm,
+                    ..studio.arrangement.music.unwrap_or_default()
+                },
+                false,
+            )?,
             SetMeter {
                 numerator,
                 denominator,
-            } => self.save_grid(fframes::MusicalGrid {
-                numerator,
-                denominator,
-                ..studio.arrangement.music.unwrap_or_default()
-            })?,
+            } => self.change_grid(
+                fframes::MusicalGrid {
+                    numerator,
+                    denominator,
+                    ..studio.arrangement.music.unwrap_or_default()
+                },
+                false,
+            )?,
             SetRuler { ruler } => {
                 let beats = match ruler.as_str() {
                     "time" => false,
@@ -711,6 +726,7 @@ impl App<'_, '_> {
                     f64::from(last) * grid.bar(),
                     None,
                 )?;
+                self.config.studio.cycle_beats = true;
             }
             SetCycleSection { ref name } | SetCycleScene { ref name } => {
                 let arrangement = matches!(command, SetCycleSection { .. })
@@ -723,7 +739,15 @@ impl App<'_, '_> {
                         .position(|s| &s.id == name || &s.name == name)
                         .ok_or("Unknown arrangement section")?;
                     let range = studio.section_bounds(i);
+                    let beats = studio
+                        .arrangement
+                        .timing
+                        .section_beats
+                        .get(&studio.arrangement.sections[i].id)
+                        .copied()
+                        .unwrap_or(studio.arrangement.timing.beats);
                     self.mark_cycle_at(Some(range.clone()), range.start);
+                    self.config.studio.cycle_beats = beats;
                     return self.session_command(GetSessionState);
                 }
 
