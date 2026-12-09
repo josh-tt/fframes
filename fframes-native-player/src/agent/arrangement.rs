@@ -105,7 +105,7 @@ pub(super) fn schemas() -> Vec<Value> {
         ),
         tool(
             "apply_region_inspector_row",
-            "Apply a native inspector action including effect parameters, addition, order and removal. Use the index and label returned by get_region_properties for these exact IDs. For source replacement use the Sample key row with a registered project sample name.",
+            "Transpose (st) and Fine Tune (¢) change playback speed and pitch together. Apply a native inspector action including effect parameters, addition, order and removal. Use the index and label returned by get_region_properties for these exact IDs. For source replacement use the Sample key row with a registered project sample name.",
             json!({"regions":ids,"index":{"type":"integer","minimum":0},"label":id,"value":{"type":"string"}}),
             json!(["regions", "index", "label"]),
         ),

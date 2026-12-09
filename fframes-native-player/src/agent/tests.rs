@@ -579,6 +579,8 @@ fn batch_two_edits_use_native_values_and_captured_transport() {
         );
     }
     for (label, v) in [
+        ("Transpose (st)", "2"),
+        ("Fine Tune (¢)", "-15"),
         ("Depth dB", "-6"),
         ("High-pass", ""),
         ("Frequency Hz", "120"),
@@ -598,6 +600,7 @@ fn batch_two_edits_use_native_values_and_captured_transport() {
         );
     }
     let mix = &d.song.tracks[0].regions[0].mix;
+    assert!((mix.rate - (185_f32 / 1200.).exp2()).abs() < 1e-6);
     assert!(
         mix.voice
             && mix.fade_curve == fframes::FadeCurve::Linear

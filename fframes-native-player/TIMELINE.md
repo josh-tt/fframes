@@ -136,7 +136,7 @@ Scroll inside the inspector to edit the selected regions’ properties. Track de
 | Region setting | Inspector behavior |
 | --- | --- |
 | Sample | Choose a loaded project sample or enter its exact media key. |
-| Placement | Edit start, duration, source offset (seconds), and tape-style playback rate. The region’s duration stays explicit. |
+| Placement | Edit start, duration, source offset (seconds), and tape-style playback rate. Transpose (st) and Fine Tune (¢) edit the same Rate × value. The region’s duration stays explicit. |
 | Stereo and fades | Edit pan (−1 to 1), fade-in and fade-out seconds. Click Fade curve to cycle the four shapes. |
 | Voice and ducking | Toggle voice or ducking. Enabling ducking across the selection exposes depth, attack, hold, release, and merge gap. |
 | Ordered effects | Click **+** beside stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, or LUFS normalization. Each numbered instance exposes its parameters, order, and removal. With a mixed selection, a slot exposes parameters when every selected region has the same effect type at that position. Adding always appends to each region’s own chain. |

@@ -975,7 +975,7 @@ both = { tool = "get_region_properties", args = { regions = ["hit"] } }
 name = "set-region-property"
 domain = "regions"
 disposition = "Available"
-note = "Apply a current inspector row and label, including effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI."
+note = "Apply a current inspector row and label, including Transpose (st) and Fine Tune (¢) linked to Rate, effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI."
 edit = { tool = "apply_region_inspector_row", args = { regions = ["hit"], index = 1, label = "Sample key", value = "Kick.wav" } }
 
 [[command]]

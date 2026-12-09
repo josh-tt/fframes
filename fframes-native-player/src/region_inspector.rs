@@ -15,6 +15,8 @@ pub(crate) enum Property {
     FadeOut,
     Curve,
     Rate,
+    Transpose,
+    FineTune,
     Reverse,
     Mute,
     Voice,
@@ -127,6 +129,13 @@ fn effect_param<'a>(effect: &'a mut Effect, name: &str) -> Option<&'a mut f32> {
     })
 }
 
+// Rate is the only stored value. Stabilize halfway cases after f32 conversion.
+fn tuning(rate: f32) -> (f64, f64) {
+    let cents = f64::from(rate).log2() * 1200.;
+    let semitones = ((cents + 50.0001) / 100.).floor();
+    (semitones, cents - semitones * 100.)
+}
+
 impl Property {
     pub fn takes_input(self) -> bool {
         use Property::*;
@@ -141,6 +150,8 @@ impl Property {
                 | FadeIn
                 | FadeOut
                 | Rate
+                | Transpose
+                | FineTune
                 | DuckParam(_)
                 | EffectParam(..)
         )
@@ -160,6 +171,15 @@ impl Property {
             FadeIn => r.mix.fade_in.to_string(),
             FadeOut => r.mix.fade_out.to_string(),
             Rate => r.mix.rate.to_string(),
+            Transpose => tuning(r.mix.rate).0.to_string(),
+            FineTune => {
+                let cents = (tuning(r.mix.rate).1 * 100.).round() / 100.;
+                if cents == 0. {
+                    "0".into()
+                } else {
+                    cents.to_string()
+                }
+            }
             Curve => format!("{:?}", r.mix.fade_curve),
             Mute => on_off(r.mix.muted),
             Reverse => on_off(r.mix.reverse),
@@ -224,6 +244,22 @@ impl Property {
             FadeIn => r.mix.fade_in = number(0., song_seconds)? as f32,
             FadeOut => r.mix.fade_out = number(0., song_seconds)? as f32,
             Rate => r.mix.rate = number(0.01, 64.)? as f32,
+            Transpose | FineTune => {
+                let (mut semitones, mut cents) = tuning(r.mix.rate);
+                if self == Transpose {
+                    semitones = number(-80., 72.)?;
+                    if semitones.fract() != 0. {
+                        return Err("Enter whole semitones".into());
+                    }
+                } else {
+                    cents = number(-100., 100.)?;
+                }
+                let rate = ((semitones * 100. + cents) / 1200.).exp2() as f32;
+                if !(0.01..=64.).contains(&rate) {
+                    return Err("Tuning must keep Rate between 0.01× and 64×".into());
+                }
+                r.mix.rate = rate;
+            }
             Voice | Reverse | Mute => {
                 let flag = match self {
                     Reverse => &mut r.mix.reverse,
@@ -335,6 +371,8 @@ pub fn rows(regions: &[&SampleRegion], sources: &[String], choosing: bool) -> Ve
         ("Duration s", Duration),
         ("Offset s", Offset),
         ("Rate ×", Rate),
+        ("Transpose (st)", Transpose),
+        ("Fine Tune (¢)", FineTune),
         ("Reverse", Reverse),
         ("Mute", Mute),
         ("Pan", Pan),
@@ -411,6 +449,25 @@ mod tests {
             sample: "kick.wav".into(),
             mix: Default::default(),
         }
+    }
+
+    #[test]
+    fn tuning_tracks_rate_and_preserves_the_other_component() {
+        use Property::*;
+        let mut r = hit();
+        Transpose.apply(&mut r, "12", "", 10.).unwrap();
+        assert_eq!(r.mix.rate, 2.);
+        FineTune.apply(&mut r, "-15", "", 10.).unwrap();
+        Transpose.apply(&mut r, "2", "", 10.).unwrap();
+        assert_eq!(FineTune.value(&r), "-15");
+        assert!((r.mix.rate - (185_f32 / 1200.).exp2()).abs() < 1e-6);
+        Rate.apply(&mut r, "0.5", "", 10.).unwrap();
+        assert_eq!(Transpose.value(&r), "-12");
+        assert_eq!(FineTune.value(&r), "0");
+        assert!(Transpose.apply(&mut r, "1.5", "", 10.).is_err());
+        Rate.apply(&mut r, "64", "", 10.).unwrap();
+        assert!(FineTune.apply(&mut r, "1", "", 10.).is_err());
+        assert_eq!(r.mix.rate, 64.);
     }
 
     #[test]

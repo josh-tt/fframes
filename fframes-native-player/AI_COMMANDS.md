@@ -278,7 +278,7 @@ Read `get-region-properties` after selecting regions. Use the returned **zero-ba
 | Task | Existing mechanism |
 | --- | --- |
 | Swap the selected samples | Set the **Sample key** row to a key that resolves to preloaded audio in the project media provider. **Load sample** also opens the source chooser, whose rows can be applied through the same command. |
-| Edit placement or playback | Start s, Duration s, Offset s, Rate ×, Pan, Fade in s, Fade out s, Fade curve. For a group move that preserves spacing, use `move-regions`. |
+| Edit placement or playback | Start s, Duration s, Offset s, Rate ×, Transpose (st) in whole semitones and Fine Tune (¢) in cents (both change playback rate), Pan, Fade in s, Fade out s, Fade curve. For a group move that preserves spacing, use `move-regions`. |
 | Edit voice or ducking | Dedicated boolean setters. With ducking enabled across the selection the inspector exposes depth, attack, hold, release, and merge gap. |
 | Process audio | Add, remove, reorder and edit stereo width, high-pass, low-pass, low shelf, high shelf, bell EQ, compressor, and LUFS normalization. Available parameters depend on effect type and the selected chains. See the [row definitions](src/region_inspector.rs). |
 

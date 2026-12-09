@@ -177,7 +177,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `move-regions` | — | `move_regions` | Available | Move a group by selected anchor and signed row offset with native bounds, locks and optional snap. Set copy to duplicate the group. |
 | `list-regions` | `list_regions` | `list_regions` | Available | Paged draft read by track or exact IDs. Plan and Edit can read up to 64 ordered pages per call. Each page includes a cached analysis summary once per sample when available, including up to three CLAP auto-tags. |
 | `get-region-properties` | `get_region_properties` | `get_region_properties` | Available | Draft values and native inspector actions for exact IDs or the captured selection, including mixed values. |
-| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI. |
+| `set-region-property` | — | `apply_region_inspector_row` | Available | Apply a current inspector row and label, including Transpose (st) and Fine Tune (¢) linked to Rate, effect edits and Trim start/end signed deltas in seconds. Source changes use the project sample key. The picker itself remains in the UI. |
 | `set-region-gain` | — | `set_region_property` (`gain_db`) | Available | Absolute value on draft region IDs. |
 
 ## Sections
