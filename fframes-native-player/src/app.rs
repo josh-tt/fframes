@@ -1,5 +1,9 @@
 mod agent_controls;
 #[cfg(any(target_os = "macos", windows))]
+mod inspector_web;
+#[cfg(any(target_os = "macos", windows))]
+mod library_web;
+#[cfg(any(target_os = "macos", windows))]
 mod native_menu;
 pub(crate) mod project_controls;
 #[cfg(target_os = "macos")]
@@ -1824,31 +1828,8 @@ impl<'s, 'media> App<'s, 'media> {
                 } else {
                     (d.initial + dy * 0.25).clamp(-96., 24.)
                 };
-                #[cfg(feature = "audio")]
-                if let Some(audio) = self.audio {
-                    if d.kind == "master_level" {
-                        audio.mix_levels([], Some(d.value))
-                    } else if let Some(t) = self
-                        .config
-                        .studio
-                        .arrangement
-                        .tracks
-                        .iter()
-                        .find(|t| t.id == d.id)
-                    {
-                        let g = if d.kind == "track_level" {
-                            d.value
-                        } else {
-                            t.state.gain_db
-                        };
-                        let p = if d.kind == "track_pan" {
-                            d.value
-                        } else {
-                            t.state.pan
-                        };
-                        audio.mix_levels([(d.id.clone(), (g, p))], None)
-                    }
-                }
+                let (kind, id, value) = (d.kind, d.id.clone(), d.value);
+                self.preview_mixer_level(kind, &id, value);
                 self.config.studio.timeline_revision += 1;
                 self.needs_redraw = true;
             }
@@ -3645,6 +3626,33 @@ impl<'s, 'media> App<'s, 'media> {
         Ok(())
     }
 
+    fn preview_mixer_level(&self, kind: &str, id: &str, value: f32) {
+        #[cfg(feature = "audio")]
+        if let Some(audio) = self.audio {
+            if kind == "master_level" {
+                audio.mix_levels([], Some(value))
+            } else if let Some(t) = self
+                .config
+                .studio
+                .arrangement
+                .tracks
+                .iter()
+                .find(|t| t.id == id)
+            {
+                let g = if kind == "track_level" {
+                    value
+                } else {
+                    t.state.gain_db
+                };
+                let p = if kind == "track_pan" {
+                    value
+                } else {
+                    t.state.pan
+                };
+                audio.mix_levels([(id.to_owned(), (g, p))], None)
+            }
+        }
+    }
     fn publish_mixer(&mut self) {
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
@@ -3723,6 +3731,35 @@ impl<'s, 'media> App<'s, 'media> {
         true
     }
 
+    fn drop_library_region(
+        &mut self,
+        source: crate::projects::library::Source,
+        track_id: String,
+        seconds: f64,
+    ) {
+        use crate::session::SessionCommand::{ImportLibrarySample, PlaceRegion};
+        self.region_save_error = self
+            .project_command(ImportLibrarySample {
+                scope: vec![source.library.clone()],
+                library: source.library,
+                path: source.path,
+                track: None,
+            })
+            .and_then(|result| {
+                let asset_id = result["created_id"]
+                    .as_str()
+                    .ok_or("Sample import returned no asset")?
+                    .to_owned();
+                self.project_command(PlaceRegion {
+                    asset_id,
+                    track_id,
+                    seconds,
+                    anchor: None,
+                })
+            })
+            .err();
+        self.needs_redraw = true;
+    }
     fn on_pointer_released(&mut self) {
         self.pressed = None;
         if self.drag == Some(Control::LibraryDivider)
@@ -3739,27 +3776,7 @@ impl<'s, 'media> App<'s, 'media> {
                     .studio_layout()
                     .and_then(|l| l.sample_drop_at(point, &self.config.studio))
             {
-                use crate::session::SessionCommand::{ImportLibrarySample, PlaceRegion};
-                self.region_save_error = self
-                    .project_command(ImportLibrarySample {
-                        scope: vec![source.library.clone()],
-                        library: source.library,
-                        path: source.path,
-                        track: None,
-                    })
-                    .and_then(|result| {
-                        let asset_id = result["created_id"]
-                            .as_str()
-                            .ok_or("Sample import returned no asset")?
-                            .to_owned();
-                        self.project_command(PlaceRegion {
-                            asset_id,
-                            track_id,
-                            seconds,
-                            anchor: None,
-                        })
-                    })
-                    .err();
+                self.drop_library_region(source, track_id, seconds);
                 self.needs_redraw = true;
                 return;
             }
@@ -4536,6 +4553,11 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         }
         self.tick();
         self.tick_agent();
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.tick_library_web();
+            self.tick_inspector_web();
+        }
 
         let now = Instant::now();
         let next_motion_frame = if self.is_animating(now)

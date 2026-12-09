@@ -130,6 +130,8 @@ impl StudioLayout {
     }
 
     fn visible_inspector(&self, model: &Studio, panel: Rect) -> Value {
+        let geometry = model.inspector_web_geometry.as_ref().map(|g| &g["bounds"]);
+        let shown = |key: &str, native: bool| geometry.map_or(native, |g| g.get(key).is_some());
         let mut rows = Vec::new();
         let mut mixer_rows = Self::mixer_rows(model, panel).into_iter();
         if let Some((kind, label, value, r)) = mixer_rows.next() {
@@ -177,17 +179,49 @@ impl StudioLayout {
                     ("Source", 29., 39.),
                     ("Gain", 80., 48.),
                 ] {
-                    if content.top + offset + height > panel.top
-                        && content.top + offset < panel.bottom
-                    {
+                    if shown(
+                        label,
+                        content.top + offset + height > panel.top
+                            && content.top + offset < panel.bottom,
+                    ) {
                         rows.push(json!({"label":label}));
                     }
                 }
             }
             for (i, r) in model.property_rows().iter().enumerate() {
                 let rect = Self::property_rect(content, i);
-                if rect.bottom > panel.top && rect.top < panel.bottom {
+                if shown(
+                    &format!("p{i}"),
+                    rect.bottom > panel.top && rect.top < panel.bottom,
+                ) {
                     rows.push(json!({"index":i,"label":r.label,"value":r.value}));
+                }
+            }
+        }
+        if let Some(g) = geometry {
+            for row in &mut rows {
+                let key = row["index"]
+                    .as_u64()
+                    .map(|i| format!("p{i}"))
+                    .unwrap_or_else(|| {
+                        row["control"]
+                            .as_str()
+                            .or(row["label"].as_str())
+                            .unwrap_or("")
+                            .to_owned()
+                    });
+                if let Some(r) = g[&key]
+                    .as_array()
+                    .filter(|r| r.len() == 4 && r.iter().all(|x| x.is_number()))
+                {
+                    let x = outer.left.trunc() + 4.;
+                    let y = outer.top.trunc();
+                    row["bounds"] = json!([
+                        x + r[0].as_f64().unwrap() as f32,
+                        y + r[1].as_f64().unwrap() as f32,
+                        x + r[2].as_f64().unwrap() as f32,
+                        y + r[3].as_f64().unwrap() as f32
+                    ]);
                 }
             }
         }

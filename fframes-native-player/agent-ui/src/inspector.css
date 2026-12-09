@@ -1,0 +1,129 @@
+html,
+body,
+#root {
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  color-scheme: dark;
+}
+body {
+  background: #171717;
+  color: #fafafa;
+  font:
+    12px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 12px 0 10px;
+  gap: 3px;
+}
+h3 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 6px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row,
+.source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-height: 22px;
+}
+.row span,
+.source span {
+  color: #aaa;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .value,
+.row input {
+  width: 48%;
+  flex: none;
+  background: #0e0e0e;
+  border-radius: 4px;
+  min-height: 21px;
+  height: 21px;
+  text-align: left;
+  color: inherit;
+  padding: 1px 4px;
+  font: inherit;
+  border: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: none;
+}
+.row input:focus-visible,
+.value:focus-visible {
+  outline: 1px solid #aaa;
+}
+button:disabled {
+  opacity: 0.48;
+}
+.pool {
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.regions {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.regions .row {
+  margin-bottom: 3px;
+}
+.regions h3 {
+  margin-top: 10px;
+}
+.source {
+  margin-top: 8px;
+}
+.gain {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 0;
+}
+.gain .row {
+  flex: 1;
+  min-width: 0;
+}
+.source + div {
+  overflow-wrap: anywhere;
+}
+p[role="alert"] {
+  color: #f1b68a;
+}
+
+.track-title {
+  justify-content: flex-start;
+  font-weight: 600;
+}
+.track-title span {
+  color: inherit;
+}
+.track-title span::after {
+  content: " ·";
+}
+.track-title .value {
+  background: transparent;
+  width: auto;
+}
+.row button,
+.row input {
+  min-width: 0;
+}

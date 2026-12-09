@@ -482,6 +482,14 @@ impl StudioLayout {
         m: &Studio,
         b: &Browser,
     ) -> Vec<(MenuAction, String, Rect)> {
+        self.browser_actions(m, b, false)
+    }
+    pub(crate) fn browser_actions(
+        &self,
+        m: &Studio,
+        b: &Browser,
+        all: bool,
+    ) -> Vec<(MenuAction, String, Rect)> {
         use MenuAction::*;
         let Some(p) = self.media_panel() else {
             return vec![];
@@ -491,7 +499,7 @@ impl StudioLayout {
         let mut out = vec![];
         let mut add = |a, t: String, x, y, width, height| {
             let r = Rect::from_xywh(x, y, width, height);
-            if r.bottom > top && r.top < p.bottom - 6. {
+            if all || r.bottom > top && r.top < p.bottom - 6. {
                 out.push((a, t, r))
             }
         };
@@ -561,7 +569,12 @@ impl StudioLayout {
                 w - 16.,
                 22.,
             );
-            let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
+            let mut y = Self::LIBRARY_ROWS_TOP
+                - if all {
+                    0.
+                } else {
+                    b.scroll.min(self.library_scroll_limit(b))
+                };
             let mut row = |a, t: String| {
                 if y + 25. > Self::LIBRARY_ROWS_TOP {
                     if let LaneMode(index, current, _) = a {
@@ -855,7 +868,12 @@ impl StudioLayout {
                 w - 16.,
                 24.,
             );
-            let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
+            let mut y = Self::LIBRARY_ROWS_TOP
+                - if all {
+                    0.
+                } else {
+                    b.scroll.min(self.library_scroll_limit(b))
+                };
             let mut item = |a, t: String| {
                 if y + 25. > Self::LIBRARY_ROWS_TOP {
                     add(a, t, 8., y, w - 16., 25.)
@@ -977,7 +995,12 @@ impl StudioLayout {
                     22.,
                 )
             }
-            let mut y = Self::LIBRARY_ROWS_TOP - b.scroll.min(self.library_scroll_limit(b));
+            let mut y = Self::LIBRARY_ROWS_TOP
+                - if all {
+                    0.
+                } else {
+                    b.scroll.min(self.library_scroll_limit(b))
+                };
             let mut line = |a, t: String| {
                 if y >= Self::LIBRARY_ROWS_TOP {
                     add(a, t, 8., y, w - 16., 24.)

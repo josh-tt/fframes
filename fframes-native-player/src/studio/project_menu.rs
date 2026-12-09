@@ -586,7 +586,9 @@ impl StudioLayout {
                 SURFACE,
             );
             let workspace = host.lock().unwrap();
-            if let Some(b) = &workspace.browser {
+            if !m.library_web_visible
+                && let Some(b) = &workspace.browser
+            {
                 self.draw_libraries(ui, m, b, workspace.auditioning.is_some(), hovered);
             }
         }

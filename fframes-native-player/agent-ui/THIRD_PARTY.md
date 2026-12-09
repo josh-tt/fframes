@@ -13,3 +13,5 @@ Use the shared Rhea registry components and follow the demo layout. Sample cards
 follow the [inline citation demo](https://ui.shadcn.com/docs/ai-elements/base/inline-citation)
 and [tooltip demo](https://ui.shadcn.com/docs/components/base/tooltip), with
 click-to-pin and explicit audio actions specific to the editor.
+
+The separate Libraries entry embeds React and TanStack Virtual (MIT) in libraries.html. Rust sends the visible range and a few extra rows for scrolling. The [shadcn Scroll Area](https://ui.shadcn.com/docs/components/base/scroll-area) provides styled scrolling; [TanStack Virtual](https://tanstack.com/virtual/latest/docs/introduction) supplies list virtualization. Libraries uses the browser scroll container and does not load the Agent transcript.

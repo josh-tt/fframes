@@ -32,6 +32,14 @@ pub(crate) struct Usage {
 }
 
 impl ProjectMedia {
+    pub(crate) fn placement_label(
+        grid: Option<fframes::MusicalGrid>,
+        beat_ruler: bool,
+        start: f64,
+        duration: f64,
+    ) -> String {
+        PlacementTime::new(grid, beat_ruler, start, duration).primary
+    }
     pub fn from_provider<'m>(media: Option<&'m dyn MediaProvider<'m>>) -> Self {
         Self {
             declared: Default::default(),
@@ -550,6 +558,9 @@ impl StudioLayout {
         })
     }
     pub(super) fn draw_project_media(&self, ui: &Ink, model: &Studio) {
+        if model.library_web_visible {
+            return;
+        }
         if model
             .workspace
             .as_ref()

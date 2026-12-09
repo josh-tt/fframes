@@ -1,0 +1,463 @@
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { ProjectPane, EditorPane } from "./media-panes";
+import { createRoot } from "react-dom/client";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  Folder,
+  AudioLines,
+  Volume2,
+  List,
+  Grid2x2,
+  Settings2,
+  Search,
+  Plus,
+  MoreHorizontal,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import {
+  Breadcrumb,
+  BreadcrumbList,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+  BreadcrumbEllipsis,
+} from "@/components/ui/breadcrumb";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
+const send = (op, data = {}) =>
+  window.ipc?.postMessage(JSON.stringify({ op, ...data }));
+function Path({ parts }) {
+  const end = parts.length - 1,
+    collapsed = parts.length > 3;
+  return (
+    <Breadcrumb aria-label="Library path">
+      <BreadcrumbList>
+        {parts.map((name, i) => {
+          if (collapsed && i > 1 && i < end) return null;
+          return (
+            <Fragment key={i}>
+              {i > 0 && <BreadcrumbSeparator />}
+              <BreadcrumbItem className="min-w-0 max-w-full">
+                {i === end ? (
+                  <BreadcrumbPage className="truncate">{name}</BreadcrumbPage>
+                ) : collapsed && i === 1 ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger aria-label="Parent folders">
+                      <BreadcrumbEllipsis />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      {parts.slice(1, end).map((p, n) => (
+                        <DropdownMenuItem
+                          key={n}
+                          onClick={() => send("crumb", { i: n + 1 })}
+                        >
+                          {p}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : (
+                  <BreadcrumbLink
+                    render={<button type="button" />}
+                    onClick={() => send("crumb", { i })}
+                  >
+                    {name}
+                  </BreadcrumbLink>
+                )}
+              </BreadcrumbItem>
+            </Fragment>
+          );
+        })}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
+function Libraries({ s }) {
+  const [query, setQuery] = useState(""),
+    scroller = useRef(null),
+    drag = useRef(null),
+    search = useRef(null),
+    edit = useRef(0);
+  useEffect(() => {
+    if (s.ack >= edit.current) setQuery(s.query);
+  }, [s.query, s.ack]);
+  const cols = s?.cols || 1,
+    h = s?.grid ? 94 : 42;
+  const virtual = useVirtualizer({
+    count: Math.ceil((s?.total || 0) / cols),
+    getScrollElement: () => scroller.current,
+    estimateSize: () => h,
+    overscan: 4,
+  });
+  const items = virtual.getVirtualItems(),
+    first = (items[0]?.index || 0) * cols,
+    last = ((items.at(-1)?.index ?? 0) + 1) * cols;
+  useLayoutEffect(() => {
+    if (s) send("range", { first, last });
+  }, [first, last, s?.total, cols]);
+  useLayoutEffect(() => {
+    if (
+      s &&
+      scroller.current &&
+      Math.abs(scroller.current.scrollTop - s.scroll) > 1
+    )
+      scroller.current.scrollTop = s.scroll;
+  }, [s?.scroll, s?.location, s?.query]);
+  useEffect(() => {
+    virtual.measure();
+  }, [cols, h]);
+  useEffect(() => {
+    if (s?.focus) search.current?.focus();
+    else if (document.activeElement === search.current) search.current?.blur();
+  }, [s?.focus]);
+  const [active, setActive] = useState(0);
+  const pendingFocus = useRef(null),
+    scope = JSON.stringify([s?.location, s?.query]);
+  function go(index) {
+    if (!s?.total) return;
+    const n = Math.max(0, Math.min(index, s.total - 1));
+    setActive(n);
+    pendingFocus.current = n;
+    virtual.scrollToIndex(Math.floor(n / cols), { align: "auto" });
+    focusPending();
+  }
+  function focusPending() {
+    if (pendingFocus.current == null) return;
+    const el = scroller.current?.querySelector(
+      '[data-index="' + pendingFocus.current + '"]'
+    );
+    if (el) {
+      pendingFocus.current = null;
+      el.focus({ preventScroll: true });
+    }
+  }
+  useLayoutEffect(() => {
+    const had =
+      scroller.current?.contains(document.activeElement) ||
+      pendingFocus.current != null;
+    pendingFocus.current = had ? 0 : null;
+    setActive(0);
+  }, [scope]);
+  useLayoutEffect(focusPending);
+  function keys(e, i, folder, d) {
+    if (e.altKey || e.metaKey || e.ctrlKey) return;
+    const page =
+      Math.max(1, Math.floor(scroller.current.clientHeight / h)) * cols;
+    const to = {
+      ArrowDown: i + cols,
+      ArrowUp: i - cols,
+      Home: 0,
+      End: s.total - 1,
+      PageDown: i + page,
+      PageUp: i - page,
+    };
+    if (cols > 1) {
+      to.ArrowLeft = i - 1;
+      to.ArrowRight = i + 1;
+    }
+    if (e.key in to) {
+      e.preventDefault();
+      go(to[e.key]);
+      return;
+    }
+    if (e.key === "ArrowLeft" && s.crumbs.length > 1) {
+      e.preventDefault();
+      pendingFocus.current = 0;
+      send("back");
+    }
+    if (e.key === "ArrowRight" && folder) {
+      e.preventDefault();
+      pendingFocus.current = 0;
+      send("folder", d);
+    }
+  }
+  if (!s) return null;
+  function button(op, label, icon) {
+    const chosen = {
+      grid: s.grid,
+      list: !s.grid,
+      song: !s.targetTrack,
+      track: s.targetTrack,
+    }[op];
+    return (
+      <Button
+        size={typeof icon === "string" ? "xs" : "icon-xs"}
+        variant={chosen ? "secondary" : "ghost"}
+        aria-pressed={chosen}
+        aria-label={label}
+        onClick={() => send(op)}
+      >
+        <span className="truncate">{icon}</span>
+      </Button>
+    );
+  }
+  function row(i) {
+    const r = s.rows[i - s.first];
+    if (!r) return null;
+    const d = { i, source: r.source },
+      folder = r.membership != null,
+      p = r.folder_progress,
+      summary = r.library_offline
+        ? "Offline · cached metadata"
+        : p
+          ? `Analysis ${p.analyzed}/${p.total} · Metadata ${p.metadata}/${p.total} · ${p.failed} failed`
+          : r.metadata_summary;
+    const state = r.library_offline ? "offline" : p?.state;
+    const status = {
+      offline: "Offline",
+      warning: p?.failed ? `${p.failed} failed` : "Needs attention",
+      working: "Indexing…",
+      queued: "Queued",
+      paused: "Paused",
+      stopped: "Stopped",
+    }[state];
+    const detail = folder ? status || "" : summary;
+    const tab =
+      (active >= first && active < last ? active : first) === i ? 0 : -1;
+    return (
+      <Item
+        role="listitem"
+        size="xs"
+        aria-posinset={i + 1}
+        aria-setsize={s.total}
+        className={
+          "entry " +
+          (s.selected?.library === r.source.library &&
+          s.selected?.path === r.source.path
+            ? "selected"
+            : "")
+        }
+        key={JSON.stringify(r.source)}
+      >
+        <button
+          className="main"
+          data-index={i}
+          tabIndex={
+            (active >= first && active < last ? active : first) === i ? 0 : -1
+          }
+          onFocus={() => setActive(i)}
+          onKeyDown={e => keys(e, i, folder, d)}
+          aria-description={r.name + " " + summary}
+          onClick={e => {
+            if (folder || e.detail === 0) send(folder ? "folder" : "listen", d);
+          }}
+          onPointerDown={e => {
+            if (!folder && e.button === 0) {
+              drag.current = { x: e.clientX, y: e.clientY };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }
+          }}
+          onPointerCancel={() => (drag.current = null)}
+          onPointerUp={e => {
+            const start = drag.current;
+            drag.current = null;
+            if (!start || folder) return;
+            if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5)
+              send("drop", { ...d, x: e.clientX, y: e.clientY });
+            else send("listen", d);
+          }}
+        >
+          <ItemMedia variant="icon" className="icon">
+            {folder ? <Folder /> : <AudioLines />}
+          </ItemMedia>
+          <ItemContent
+            className={folder ? "folder-content min-w-0" : "min-w-0"}
+          >
+            <ItemTitle className="title">
+              {folder ? r.name : r.name.split("/").at(-1)}
+            </ItemTitle>
+            {detail && (
+              <ItemDescription className="summary" data-state={state}>
+                {detail}
+              </ItemDescription>
+            )}
+          </ItemContent>
+        </button>
+        <ItemActions>
+          {folder ? (
+            <Checkbox
+              tabIndex={tab}
+              checked={r.membership === "full"}
+              indeterminate={r.membership === "partial"}
+              aria-label={`Include ${r.name} in ${s.targetTrack ? s.track : "song pool"}`}
+              onCheckedChange={() => send("include", d)}
+            />
+          ) : (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Sample options"
+              tabIndex={tab}
+              onClick={() => send("options", d)}
+            >
+              <MoreHorizontal />
+            </Button>
+          )}
+        </ItemActions>
+      </Item>
+    );
+  }
+  return (
+    <>
+      <header>
+        <div className="search">
+          <Search aria-hidden="true" />
+          <Input
+            onKeyDown={e => {
+              if (e.key === "ArrowDown" && s.total) {
+                e.preventDefault();
+                go(0);
+              }
+            }}
+            onFocus={() => send("focus", { active: true })}
+            onBlur={() => send("focus", { active: false })}
+            ref={search}
+            aria-label="Search libraries"
+            placeholder="Search libraries…"
+            aria-description="Search by name, note:A4 or bpm:170..174"
+            value={query}
+            onChange={e => {
+              setQuery(e.target.value);
+              send("query", { q: e.target.value, seq: ++edit.current });
+            }}
+          />
+        </div>
+        {button("add", "Add library", <Plus />)}
+        {button("pool", "Library options", <MoreHorizontal />)}
+      </header>
+      <div className="pool-bar">
+        <label htmlFor="pool-target">Include in</label>
+        <NativeSelect
+          id="pool-target"
+          size="sm"
+          value={s.targetTrack ? "track" : "song"}
+          onChange={e => send(e.target.value)}
+        >
+          <NativeSelectOption value="song">Song pool</NativeSelectOption>
+          <NativeSelectOption value="track">
+            {s.track}
+            {s.inherited ? " · Inherited" : ""}
+          </NativeSelectOption>
+        </NativeSelect>
+        <span className="spacer" />
+        {s.auditioning && button("stop", "Stop preview", <Volume2 />)}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label="View options"
+            render={<Button variant="ghost" size="icon-xs" />}
+          >
+            <Settings2 size={16} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {["list", "grid"].map(k => (
+              <DropdownMenuItem key={k} onClick={() => send(k)}>
+                {k === "list" ? <List /> : <Grid2x2 />}
+                {k === "list" ? "List" : "Grid"}
+                {(k === "grid") === s.grid ? " ✓" : ""}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <div className="section">
+        {s.crumbs.length > 1 ? (
+          <Path parts={s.crumbs} />
+        ) : (
+          <span>{s.query ? "Search results" : "Library folders"}</span>
+        )}
+        <span className="count" aria-label={s.total + " entries"}>
+          {s.total.toLocaleString()}
+        </span>
+      </div>
+      <div
+        className="scroll"
+        role="list"
+        aria-label="Library results"
+        ref={scroller}
+        onScroll={e => send("scroll", { y: e.currentTarget.scrollTop })}
+      >
+        {(s.pending || s.error || !s.total) && (
+          <p>{s.pending ? "Searching…" : s.error || "No matches"}</p>
+        )}
+        <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
+          {items.map(v => (
+            <div
+              className={"stripe " + (s.grid ? "grid" : "")}
+              key={v.index}
+              style={{
+                transform: `translateY(${v.start}px)`,
+                height: h,
+                gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`,
+              }}
+            >
+              {Array.from(
+                { length: Math.min(cols, s.total - v.index * cols) },
+                (_, j) => row(v.index * cols + j)
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+function MediaSidebar() {
+  const [s, set] = useState(null);
+  useEffect(() => {
+    window.libraryUpdate = set;
+    send("ready");
+    return () => delete window.libraryUpdate;
+  }, []);
+  const tab = s?.tab || "libraries";
+  return (
+    <Tabs
+      value={tab}
+      onValueChange={t => send("tab", { tab: t })}
+      className="media-tabs"
+    >
+      <TabsList variant="line" aria-label="Media browser">
+        {[
+          ["libraries", "Libraries"],
+          ["project", "Project"],
+          ["editor", "Sample Editor"],
+        ].map(([v, label]) => (
+          <TabsTrigger key={v} value={v}>
+            {label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      {s && (
+        <TabsContent className="pane-content" value={tab} key={tab}>
+          {tab === "editor" ? (
+            <EditorPane s={s} />
+          ) : tab === "project" ? (
+            <ProjectPane s={s} />
+          ) : (
+            <Libraries s={s} />
+          )}
+        </TabsContent>
+      )}
+    </Tabs>
+  );
+}
+createRoot(document.getElementById("root")).render(<MediaSidebar />);

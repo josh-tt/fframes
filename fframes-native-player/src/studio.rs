@@ -82,6 +82,8 @@ pub(crate) struct Studio {
     pub media_locate_region: bool,
     pub media_playing_region: Option<String>,
     pub media_playing: Option<String>,
+    pub library_web_visible: bool,
+    pub inspector_web_geometry: Option<serde_json::Value>,
     pub library_search_focused: bool,
     pub media_scroll: f32,
     available_sources: Vec<String>,
@@ -388,6 +390,8 @@ impl Studio {
             media_locate_region: false,
             media_playing_region: None,
             media_playing: None,
+            library_web_visible: false,
+            inspector_web_geometry: None,
             library_search_focused: false,
             media_scroll: 0.,
             available_sources,
@@ -1431,6 +1435,7 @@ const SCENE_COLORS: [Color; 6] = [
 const AUDIO: Color = Color::from_rgb(45, 45, 45);
 type ToolbarItem = (Control, &'static str, f32);
 
+const ARRANGE_TOOLBAR_PADDING: f32 = 8.;
 const NATIVE_TOOLBAR: &[ToolbarItem] = &[
     (
         Control::ArrangeMenu(crate::controls::ArrangeGroup::Edit),
@@ -1589,7 +1594,28 @@ fn toolbar_buttons(
     ];
     let items = if native { NATIVE_TOOLBAR } else { INLINE };
     let row_height = if width < 600. { 24. } else { 28. };
-    let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
+    // Leave room for the two Arrange pane toggles and up to four lane views on the right.
+    let shared_row = native
+        && width
+            >= 4.
+                + NATIVE_TOOLBAR.iter().map(|i| i.2).sum::<f32>()
+                + 8.
+                + 2. * 36.
+                + 4. * transport_buttons::VIEW_TAB_WIDTH
+                + 6.
+                + MARGIN;
+    let (mut x, mut y) = (
+        4.,
+        top + if shared_row {
+            ARRANGE_TOOLBAR_PADDING + 1.
+        } else if native {
+            ARRANGE_TOOLBAR_PADDING + 28. + ARRANGE_TOOLBAR_PADDING
+        } else if width < 1100. {
+            33.
+        } else {
+            1.
+        },
+    );
     items
         .iter()
         .copied()
@@ -1608,7 +1634,12 @@ fn toolbar_buttons(
         })
 }
 fn toolbar_height(width: f32, native: bool) -> f32 {
-    toolbar_buttons(width, 0., native).last().unwrap().2.bottom + 1.
+    let bottom = toolbar_buttons(width, 0., native).last().unwrap().2.bottom;
+    if native {
+        bottom.max(ARRANGE_TOOLBAR_PADDING + 28.) + ARRANGE_TOOLBAR_PADDING + 1.
+    } else {
+        bottom + 1.
+    }
 }
 const TRANSPORT: f32 = 50.;
 const RULER: f32 = 22.;
@@ -2592,6 +2623,9 @@ impl StudioLayout {
         panel
     }
     pub fn inspector_scroll_limit(&self, model: &Studio) -> f32 {
+        if let Some(g) = &model.inspector_web_geometry {
+            return g["limit"].as_f64().unwrap_or(0.) as f32;
+        }
         if model.selected_section.is_some() {
             return 0.;
         }
@@ -3063,16 +3097,22 @@ impl StudioLayout {
         .enumerate()
         .filter(|_| !self.portrait)
         .map(move |(i, (c, l))| {
-            (
-                c,
-                l,
-                Rect::from_xywh(
-                    left + self.panel_button_stride() * i as f32,
-                    y,
-                    self.panel_button_stride().min(28.),
-                    28.,
-                ),
-            )
+            let stride = self.panel_button_stride();
+            let (x, y) = if self.media_chat_in_transport() {
+                match c {
+                    Control::ProjectMedia | Control::AgentPane => {
+                        let n = if c == Control::ProjectMedia { 2. } else { 1. };
+                        (
+                            self.buttons()[3].1.left - n * stride,
+                            self.transport.center_y() - 14.,
+                        )
+                    }
+                    _ => (left + (i - 1) as f32 * stride, y),
+                }
+            } else {
+                (left + i as f32 * stride, y)
+            };
+            (c, l, Rect::from_xywh(x, y, stride.min(28.), 28.))
         })
     }
     pub(crate) fn toolbar_focus_order(&self, m: &Studio) -> Vec<Control> {
@@ -3094,11 +3134,21 @@ impl StudioLayout {
         }
     }
 
+    fn media_chat_in_transport(&self) -> bool {
+        let buttons = self.buttons();
+        self.native_arrange_menus
+            && buttons[3].1.left - 2. * self.panel_button_stride() >= buttons[2].1.right + 4.
+    }
+
     fn panel_buttons_width(&self) -> f32 {
         if self.portrait {
             0.
         } else {
-            4. * self.panel_button_stride()
+            (if self.media_chat_in_transport() {
+                2.
+            } else {
+                4.
+            }) * self.panel_button_stride()
         }
     }
 
@@ -3116,14 +3166,18 @@ impl StudioLayout {
             } else {
                 0.
             };
-        let narrow = self.transport.width() < 1100.;
-        let right = if narrow {
+        let narrow = self.native_arrange_menus || self.transport.width() < 1100.;
+        let right = if self.native_arrange_menus {
+            self.transport.right - MARGIN
+        } else if narrow {
             self.transport.right - 6.
         } else {
             self.buttons()[3].1.left - 8.
         };
         let y = if self.portrait {
             self.stage.top + 8.
+        } else if self.native_arrange_menus {
+            self.transport.bottom + ARRANGE_TOOLBAR_PADDING
         } else if narrow {
             self.transport.bottom + 2.
         } else {
@@ -4439,6 +4493,13 @@ impl StudioLayout {
             ),
             LINE,
         );
+        if self.native_arrange_menus && !self.portrait {
+            let bottom = self.transport.bottom + toolbar_height(self.transport.width(), true);
+            ui.fill(
+                Rect::from_xywh(self.transport.left, bottom - 1., self.transport.width(), 1.),
+                LINE,
+            );
+        }
         if let Some((r, label)) = focus_tip.or(tip) {
             let w = font.measure_str(label, None).0 + 16.;
             let x = (r.center_x() - w / 2.).clamp(2., (self.timeline.right - w - 2.).max(2.));
@@ -5018,7 +5079,9 @@ impl StudioLayout {
         if let Some(panel) = self.inspector() {
             canvas.save();
             canvas.clip_rect(panel, None, false);
-            self.draw_inspector(ui, model, panel);
+            if model.inspector_web_geometry.is_none() {
+                self.draw_inspector(ui, model, panel);
+            }
             canvas.restore();
         }
     }
@@ -5227,6 +5290,8 @@ mod tests {
             media_locate_region: false,
             media_playing_region: None,
             media_playing: None,
+            library_web_visible: false,
+            inspector_web_geometry: None,
             library_search_focused: false,
             media_scroll: 0.,
             available_sources: Vec::new(),
@@ -6638,6 +6703,42 @@ mod tests {
         model.snap = SnapDivision::Beat;
         model.arrangement.music = None;
         assert_eq!(layout.pointer_seek_seconds(point, &model), raw);
+    }
+
+    #[test]
+    fn native_arrange_toolbar_shares_the_row_when_it_fits() {
+        let mut model = studio();
+        model.arrangement.music = Some(Default::default());
+        for width in [800., 1000., 1092., 1200.] {
+            let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
+            layout.native_arrange_menus = true;
+            let p = layout.panel_buttons(&model).collect::<Vec<_>>();
+            let headers = p[1].2;
+            assert_eq!(
+                headers.top - layout.transport.bottom,
+                ARRANGE_TOOLBAR_PADDING
+            );
+            if width >= 1000. {
+                let divider = layout.transport.bottom + toolbar_height(width, true) - 1.;
+                assert_eq!(divider - headers.bottom, ARRANGE_TOOLBAR_PADDING);
+            }
+            for (c, _, r) in [p[0], p[3]] {
+                assert_eq!(r.center_y(), layout.transport.center_y());
+                assert_eq!(
+                    layout.hit(r.center(), &model),
+                    Some(layout.text_button_state(c, &model).hit(c))
+                );
+            }
+            for (control, _, r) in layout.toolbar() {
+                if width >= 1000. {
+                    assert_eq!(r.center_y(), headers.center_y());
+                    assert!(r.right < headers.left);
+                } else {
+                    assert!(r.top > headers.bottom);
+                }
+                assert_eq!(layout.hit(r.center(), &model), Some(control));
+            }
+        }
     }
 
     #[test]

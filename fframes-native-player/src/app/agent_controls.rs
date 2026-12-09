@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use std::sync::mpsc;
 #[derive(Default)]
 pub(crate) struct AgentPanel {
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) inspector: super::inspector_web::InspectorWeb,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) libraries: super::library_web::LibraryWeb,
     chat: Option<Chat>,
     error: Option<String>,
     last_undo: Option<String>,
