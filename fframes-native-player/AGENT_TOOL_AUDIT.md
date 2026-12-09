@@ -194,6 +194,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|---|
 | `navigate` | — | — | Explicit live | Transport changes are immediate. Offer deliberately outside draft commit, only on request. |
 | `set-cycle-scene` | — | — | Explicit live | Marks a video scene and seeks. Make both consequences explicit. |
+| `set-snap-playhead` | — | `set_snap_playhead` | Available | Edit toggles grid snapping for pointer seeks in the live Arrange view. Both modes read snap_playhead and effective_snap with get_session_state. Exact navigation keeps its target. |
 | `set-cycle-range` | — | — | Explicit live | Changes the user’s transport loop. Expose only for explicit Cycle requests. |
 | `move-cycle` | — | — | Explicit live | Changes the user’s transport loop. Expose only for explicit Cycle requests. |
 | `resize-cycle` | — | — | Explicit live | Changes the user’s transport loop. Expose only for explicit Cycle requests. |
@@ -263,7 +264,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-arrange-overview-style` | — | — | Keep out | Songs open with Strings. The user or a direct session command can switch to Video Frames. |
 | `set-normalize-display` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-agent-pane` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
-| `set-inspector` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
+| `set-track-headers` | — | `set_track_headers` | Available | Edit shows or hides Arrange track headers in the live window. Plan and Edit read the state with get_session_state. |
+| `set-inspector` | — | `set_inspector` | Available | Edit shows or hides the live Arrange Inspector. Plan and Edit read the state with get_session_state. |
 | `set-layout` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-fullscreen` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-focus-view` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |

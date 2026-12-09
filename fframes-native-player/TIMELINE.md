@@ -37,13 +37,15 @@ Editable arrangements can save a fixed `music` grid with quarter-note `bpm`, `nu
 
 Tempo and meter appear beside the timecode. Drag tempo up or down in 1 BPM steps (hold Shift before dragging for 0.1 BPM). Drag meter to adjust its numerator, or Shift-drag for its denominator. Double-click either field and type a replacement, then press Enter to save or Escape to cancel. The transport shows the nearest whole BPM. Double-clicking reveals the exact stored tempo, including decimals. Drags preview the value and save on release. Each changed drag, submitted value, or live grid command takes one Undo step. The live commands are `set-tempo BPM` and `set-meter NUMERATOR DENOMINATOR`. Use `set-grid` to set both.
 
-**Ruler** switches between Time and Bars & Beats. **Snap** cycles through Off, Bar, Beat, 1/8, 1/16, 1/32, 1/8 Triplet, and Adaptive. Adaptive selects the finest straight subdivision, beat, or bar with at least 14 logical pixels of spacing, falling back to a bar at wide zoom. Fixed divisions stay fixed. Both controls are available after setting a grid. Metro Contact opens in Bars & Beats with Adaptive Snap and Bar section launches. Other hosts default to Snap Off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. The Inspector accepts seconds and musical positions. I and O follow Snap, while marking sections or selected regions uses their actual edges.
+**Ruler** switches between Time and Bars & Beats. **Snap** opens a menu with Off, Bar, Beat, 1/8, 1/16, 1/32, 1/8 Triplet, and Adaptive. Players without native menus cycle through the same divisions. Adaptive selects the finest straight subdivision, beat, or bar with at least 14 logical pixels of spacing, falling back to a bar at wide zoom. Fixed divisions stay fixed. Both controls are available after setting a grid. Metro Contact opens in Bars & Beats with Adaptive Snap and Bar section launches. Other hosts default to Snap Off. Zoom controls label density independently. A group drag snaps the grabbed region and shifts the other regions equally. A vertical-only move preserves timing. The Inspector accepts seconds and musical positions. I and O follow Snap, while marking sections or selected regions uses their actual edges.
+
+**Snap Playhead to Grid** is a checkbox in the Snap menu and defaults off. Players without native menus show it beside Snap. It applies the selected or effective Adaptive division when clicking or scrubbing the ruler or clicking empty Arrange space. Snap Off leaves these actions free. Exact seeks, section launches, and region navigation keep their target times. The live session uses `set-snap-playhead BOOL`. Edit chat can call `set_snap_playhead`, and both modes can read `snap_playhead` and `effective_snap` through `get_session_state`.
 
 The session reports `music`, `ruler`, `snap`, and musical positions for the playhead and marked bounds. Bars and denominator beats start at 1; ticks start at 0 with 960 ticks per quarter. An inclusive request for bars 9–12 spans 9.1 through 13.1 exclusive. A cycle marked in bars follows tempo. A cycle entered in seconds stays at its time bounds. Its frame fields round outward for picture coverage.
 
 ### Region timing and loop matching
 
-Use the Arrange timing controls or **Arrange → Timing**. **New** sets the default anchor for future placements. **End** controls the song end and **Section** controls the section start. **Match loops** fits recognized whole loops to the song on placement. Changing that preference leaves existing audio alone.
+In the native menus, **Region → Anchor New Regions By** sets the anchor for future placements, and **Region → Match New Loops to Song Tempo** fits recognized whole loops on placement. Changing either preference leaves existing regions alone. **Arrange → Anchor Song End By** controls the song end. **Arrange → Sections → Anchor Selected Section By** controls the selected section’s start. Players without native menus use the inline Arrange timing controls.
 
 - **Anchor** in Placement determines where a region starts. Beats keeps the quarter-note position, including off-grid timing. Time keeps elapsed seconds. Switch anchors at the current position without snapping. Edit **Start s** or **Start BBT** and **Duration s** or **Length BBT**. BBT means bars, beats and ticks.
 - **Follow Tempo** controls length independently. Enable it with **Source BPM** or use **Fit to bars** to specify the musical span of the current source slice. A kick can start on a beat and keep its natural duration. Meter changes regroup quarter notes.
@@ -316,7 +318,17 @@ String markers use color, shape and position: an off-white dot below marks the s
 
 Strings shows the selected track number and name on the left and its sample at the playhead on the right. Hovering another string temporarily shows that track instead. Leaving it restores the current selection. In gaps the label holds the last region’s sample on that track. Before the first region it is blank. Seeking or cycling resolves the label at the new position. For overlaps the newest start is shown, followed by +N for the other regions. Hovering leaves selection and playback unchanged. Inspect the same information with `get-track-string-info TRACK`.
 
+## Arrange menus
+
+On macOS and Windows, project windows group Arrange actions into **Edit**, **Cycle**, **Track**, **Region**, **View**, and **Analyze** popups above the ruler. Ruler and Snap stay visible beside them. The native menu bar also has a **Region** menu and groups **Cycle**, **Sections**, and **Analyze** under **Arrange**. Use Tab and Enter to open a focused toolbar menu. Existing shortcuts and session commands use the same actions. Standalone previews and platforms without native menus keep the inline controls.
+
+## Arrange panels
+
+Use **Track Headers** (the left panel icon next to **Inspector**) to hide or show the left track column. Showing it again restores its width. The matching controls are in **View** and the live session commands are `set-track-headers BOOL` and `set-inspector BOOL`. Edit chat can call `set_track_headers` and `set_inspector`. Both chat modes can read `track_headers_visible` and `inspector_visible` with `get_session_state`.
+
 ## Agent sidebar
+
+In landscape view, Agent opens a full-height column on the right. Arrange, transport and the Inspector fit to its left. Click **Agent** to toggle the sidebar, or use `set-agent-pane BOOL` and check `get-session-state.agent_pane_open` in a live session.
 
 In Arrange, mark the source with Cycle and click **Copy Cycle Range**. Cycle may be off. Locate the playhead and click **Paste at Playhead** to add editable regions on their original tracks. Regions crossing an edge are trimmed. Existing destination material stays in place. Copy leaves history unchanged, and a single Undo removes the paste and restores the project length. Use `copy-cycle-range` and `paste-at-playhead` for the same controls through the live session.
 

@@ -1,5 +1,8 @@
 //! Platform menu lifetime follows the attached project window.
+mod arrange;
+
 use super::*;
+use crate::controls::ArrangeGroup;
 use crate::projects::MenuAction;
 use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem as Standard, Submenu};
 use std::collections::HashMap;
@@ -14,6 +17,8 @@ pub(crate) struct NativeMenu {
     folder_commands: HashMap<muda::MenuId, crate::session::SessionCommand>,
     recent_ids: Vec<muda::MenuId>,
     popup_actions: HashMap<muda::MenuId, MenuAction>,
+    arrange_items: arrange::Items,
+    arrange_popup: arrange::Items,
     #[cfg(windows)]
     hwnd: isize,
 }
@@ -62,9 +67,6 @@ impl NativeMenu {
         add(&file, "Save As…", open, SaveAs);
         add(&file, "Import Audio…", open, Import);
         add(&file, "Import Audio as WAV…", open, ImportWav);
-        add(&track, "Add Audio Track", open, AddSingleAudioTrack);
-        add(&track, "Add Audio Tracks…", open, PromptAudioTrackCount);
-        add(&track, "Delete Selected Tracks", open, DeleteSelectedTracks);
         let libraries = Submenu::new("Libraries", true);
         add(
             &libraries,
@@ -73,7 +75,6 @@ impl NativeMenu {
             LibraryRegister,
         );
         add(&libraries, "Song Libraries…", open, SongLibraries);
-        add(&track, "Sample Libraries…", open, TrackLibraries);
         add(
             &libraries,
             "Link Splice Download Folder…",
@@ -81,63 +82,28 @@ impl NativeMenu {
             SpliceFolder,
         );
         let arrange = Submenu::new("Arrange", true);
-        let timing = Submenu::new("Timing", open);
-        for (key, label) in [
-            ("default_anchor", "New Regions"),
-            ("auto_match", "Match Loops"),
-            ("end_anchor", "Song End"),
-            ("section_anchor", "Selected Section"),
-        ] {
-            let values = if key == "auto_match" {
-                [("on", "On"), ("off", "Off")]
-            } else {
-                [("beats", "Beats"), ("time", "Time")]
-            };
-            for (value, text) in values {
-                add(
-                    &timing,
-                    &format!("{label} · {text}"),
-                    open,
-                    TimelineSetting(key, value),
-                );
-            }
-        }
-        arrange.append(&timing).unwrap();
-        add(
-            &arrange,
-            "Create Arrangement Section at Playhead…",
-            open,
-            CreateArrangementSectionAtPlayhead,
-        );
-        for (key, label) in [
-            ("song", "Analyze Mix…"),
-            ("cycle", "Analyze Cycle…"),
-            ("selected", "Analyze Selected Tracks…"),
-            ("section", "Analyze Selected Section…"),
-            ("range", "Analyze Selection Range…"),
-            ("region", "Rhythm Grid…"),
-            ("cancel", "Cancel Analysis"),
-        ] {
-            add(&arrange, label, open, Measure(key));
-        }
+        let region = Submenu::new("Region", true);
         let view = Submenu::new("View", true);
-        use crate::studio::TimelineViewMode::*;
-        let mut view_items = Vec::new();
-        for c in [
-            Control::ProjectMedia,
-            Control::ToggleInspector,
-            Control::AgentPane,
-            Control::LaneView(Regions),
-            Control::LaneView(Tracks),
-            Control::LaneView(PackedLanes),
-            Control::LaneView(Stems),
-            Control::Cycle,
-            Control::Focus,
-            Control::Fullscreen,
+        let mut arrange_items = arrange::Items::new();
+        let mut fill = |parent: &Submenu, entries| {
+            arrange::append(entries, |item| parent.append(item), &mut arrange_items)
+        };
+        fill(&track, arrange::entries(ArrangeGroup::Track));
+        fill(&region, arrange::entries(ArrangeGroup::Region));
+        fill(&view, arrange::entries(ArrangeGroup::View));
+        for (label, entries) in [
+            ("Cycle", arrange::entries(ArrangeGroup::Cycle)),
+            ("Sections", arrange::SECTIONS),
+            ("Anchor Song End By", arrange::SONG_END),
+            ("Analyze", arrange::entries(ArrangeGroup::Analyze)),
         ] {
-            if matches!(c, Control::Cycle | Control::LaneView(Regions)) {
-                view.append(&Standard::separator()).unwrap();
-            }
+            let submenu = Submenu::new(label, open);
+            fill(&submenu, entries);
+            arrange.append(&submenu).unwrap();
+        }
+        let mut view_items = Vec::new();
+        view.append(&Standard::separator()).unwrap();
+        for c in [Control::Focus, Control::Fullscreen] {
             let item = muda::CheckMenuItem::new(
                 crate::studio::transport_buttons::label(c).unwrap(),
                 open,
@@ -147,34 +113,17 @@ impl NativeMenu {
             view.append(&item).unwrap();
             view_items.push((c, item, None));
         }
-        view.append(&Standard::separator()).unwrap();
-        let harmony = muda::CheckMenuItem::new("Show Harmonic Analysis", open, false, None);
-        view.append(&harmony).unwrap();
-        view_items.push((Control::ToggleHarmony, harmony, None));
-        let visibility = muda::CheckMenuItem::new("Show Overview", open, true, None);
-        view.append(&visibility).unwrap();
-        view_items.push((Control::ToggleArrangeOverview, visibility, None));
-        let styles = Submenu::new("Overview Style", open);
-        let frames = muda::CheckMenuItem::new("Video Frames", open, true, None);
-        styles.append(&frames).unwrap();
-        let strings = muda::CheckMenuItem::new("Strings", open, false, None);
-        styles.append(&strings).unwrap();
-        view_items.push((
-            Control::ArrangeOverviewStyle(crate::session::OverviewStyle::Strings),
-            strings,
-            None,
-        ));
-        view.append(&styles).unwrap();
-        view_items.push((
-            Control::ArrangeOverviewStyle(crate::session::OverviewStyle::VideoFrames),
-            frames,
-            None,
-        ));
         root.append(&file).unwrap();
+        let edit = Submenu::new("Edit", true);
+        let edit_entries = arrange::entries(ArrangeGroup::Edit);
         #[cfg(target_os = "macos")]
         {
             // AppKit dispatches these selectors to the focused text responder.
-            let edit = Submenu::new("Edit", true);
+            arrange::append(
+                &edit_entries[..3],
+                |item| edit.append(item),
+                &mut arrange_items,
+            );
             use muda::accelerator::{Accelerator, Code, Modifiers};
             let shortcut = |id, label, key| {
                 MenuItem::with_id(
@@ -194,9 +143,10 @@ impl NativeMenu {
                 &shortcut("edit-select-all", "Select All", Code::KeyA),
             ])
             .unwrap();
-            root.append(&edit).unwrap();
         }
-        root.append_items(&[&track, &arrange, &view, &libraries])
+        #[cfg(windows)]
+        arrange::append(edit_entries, |item| edit.append(item), &mut arrange_items);
+        root.append_items(&[&edit, &track, &region, &arrange, &view, &libraries])
             .unwrap();
         let agent = AgentMenu::install(&root);
         #[cfg(windows)]
@@ -222,12 +172,28 @@ impl NativeMenu {
             folder_commands: Default::default(),
             recent_ids: Vec::new(),
             popup_actions: HashMap::new(),
+            arrange_items,
+            arrange_popup: Vec::new(),
             #[cfg(windows)]
             hwnd,
         };
         menu.update_recent(w);
         Ok(menu)
     }
+    pub(super) fn sync_arrange(
+        &mut self,
+        layout: Option<&crate::studio::StudioLayout>,
+        model: &crate::studio::Studio,
+        cycle: bool,
+    ) {
+        arrange::sync(&mut self.arrange_items, layout, model, cycle);
+    }
+
+    pub(super) fn arrange_action(&self, id: &muda::MenuId) -> Option<arrange::Action> {
+        arrange::action(&self.arrange_items, id)
+            .or_else(|| arrange::action(&self.arrange_popup, id))
+    }
+
     pub(super) fn sync_agent(&self) {
         self.agent.sync();
     }

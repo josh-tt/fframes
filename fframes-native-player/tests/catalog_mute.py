@@ -119,6 +119,28 @@ def run(exe, root):
         baseline = project.read_bytes()
         before = states()
         assert before == {"hit":False,"untouched":False}
+        call("set-track-headers", "true")
+        call("set-inspector", "false")
+        for mode in ["plan", "edit"]:
+            switches = ["--plan"] if mode == "plan" else []
+            call("send-agent-message", *switches, "Check Arrange panel controls")
+            panels_turn = until(completed)
+            assert panels_turn["answer"] == "Checked Arrange panel controls."
+            assert not panels_turn["affected"] and project.read_bytes() == baseline
+            panels = call("get-session-state")
+            assert panels["track_headers_open"] == (mode == "plan")
+            assert panels["inspector"] == (mode == "edit")
+            assert panels["snap_playhead"] == (mode == "edit")
+            assert not panels["can_undo"]
+        # The pointer preference leaves explicit time navigation exact.
+        call("seek", "0.137")
+        assert abs(call("get-session-state")["playhead_seconds"] - 0.137) < 1e-8
+        call("seek", "0")
+        assert not call("set-snap-playhead", "false")["snap_playhead"]
+        call("set-track-headers", "true")
+        call("set-inspector", str(initial_view["inspector"]).lower())
+        assert view() == initial_view
+        print("Plan read both Arrange panels and rejected visibility edits. Edit toggled both without changing the song or undo history.", flush=True)
         call("send-agent-message","Read the project @library:Pack/Approved")
         readonly = until(completed)
         assert not readonly["affected"] and view()==initial_view and project.read_bytes()==baseline

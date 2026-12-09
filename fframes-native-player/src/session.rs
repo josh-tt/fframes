@@ -774,6 +774,11 @@ pub enum SessionCommand {
     SetSnap {
         division: String,
     },
+    /// Use the current Snap grid when seeking with the Arrange pointer.
+    SetSnapPlayhead {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
     /// Mark an exact half-open range in seconds.
     SetCycleRange {
         start: f64,
@@ -951,6 +956,12 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
+    /// Show or hide the left track headers in Arrange.
+    SetTrackHeaders {
+        #[arg(action=clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    /// Show or hide the Arrange Inspector on the right.
     SetInspector {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,

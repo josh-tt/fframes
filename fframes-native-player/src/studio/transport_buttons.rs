@@ -49,7 +49,7 @@ pub(crate) fn icon(
 pub(crate) fn glyph(canvas: &Canvas, c: Control, on: bool, r: Rect, size: f32, color: Color) {
     let index = match c {
         Control::ProjectMedia => 0,
-        Control::ToggleInspector => 1,
+        Control::ToggleTrackHeaders | Control::ToggleInspector => 1,
         Control::AgentPane => 2,
         Control::Cycle => 3,
         Control::Focus => 4,
@@ -71,12 +71,17 @@ pub(crate) fn glyph(canvas: &Canvas, c: Control, on: bool, r: Rect, size: f32, c
         .set_stroke_join(PaintJoin::Round);
     canvas.translate((r.center_x() - size / 2., r.center_y() - size / 2.));
     canvas.scale((size / 24., size / 24.));
+    if c == Control::ToggleTrackHeaders {
+        canvas.translate((24., 0.));
+        canvas.scale((-1., 1.));
+    }
     ICONS.with(|icons| canvas.draw_path(&icons[index], &p));
     canvas.restore();
 }
 pub(crate) fn label(c: Control) -> Option<&'static str> {
     Some(match c {
         Control::ProjectMedia => "Media",
+        Control::ToggleTrackHeaders => "Track Headers",
         Control::ToggleInspector => "Inspector",
         Control::AgentPane => "Agent",
         Control::Cycle => "Cycle",

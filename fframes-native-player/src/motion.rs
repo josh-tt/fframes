@@ -159,9 +159,17 @@ impl Timing {
 }
 
 /// The buttons that have a hover and a press of their own.
-const BUTTONS: [Control; 47] = [
+const BUTTONS: [Control; 56] = [
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::Edit),
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::Cycle),
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::Track),
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::Region),
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::View),
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::Analyze),
+    Control::ArrangeMenu(crate::controls::ArrangeGroup::Snap),
     Control::Ruler,
     Control::Snap,
+    Control::SnapPlayhead,
     Control::CopyCycleRange,
     Control::CopySelectedRegions,
     Control::TrimEdge(true),
@@ -181,6 +189,7 @@ const BUTTONS: [Control; 47] = [
     Control::SetCycleToSelectedRegions,
     Control::ProjectMedia,
     Control::AgentPane,
+    Control::ToggleTrackHeaders,
     Control::ToggleInspector,
     Control::GainDown,
     Control::GainUp,

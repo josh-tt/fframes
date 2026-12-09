@@ -799,6 +799,13 @@ disposition = "Keep out"
 note = "Editor display and snapping preferences. Draft placements already accept precise coordinates."
 
 [[command]]
+name = "set-snap-playhead"
+domain = "transport"
+disposition = "Available"
+note = "Edit toggles grid snapping for pointer seeks in the live Arrange view. Both modes read snap_playhead and effective_snap with get_session_state. Exact navigation keeps its target."
+edit = { tool = "set_snap_playhead", args = { enabled = true } }
+
+[[command]]
 name = "set-cycle-range"
 domain = "transport"
 disposition = "Explicit live"
@@ -1065,10 +1072,18 @@ disposition = "Keep out"
 note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
 
 [[command]]
+name = "set-track-headers"
+domain = "workspace"
+disposition = "Available"
+note = "Edit shows or hides Arrange track headers in the live window. Plan and Edit read the state with get_session_state."
+edit = { tool = "set_track_headers", args = { enabled = false } }
+
+[[command]]
 name = "set-inspector"
 domain = "workspace"
-disposition = "Keep out"
-note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+disposition = "Available"
+note = "Edit shows or hides the live Arrange Inspector. Plan and Edit read the state with get_session_state."
+edit = { tool = "set_inspector", args = { enabled = true } }
 
 [[command]]
 name = "set-layout"

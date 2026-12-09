@@ -606,7 +606,7 @@ impl App<'_, '_> {
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
                     json!({"master_gain_db":studio.arrangement.master_gain_db.unwrap_or(0.),"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_track_ids":studio.selected_track_ids(),"selected_region_ids":studio.selection,
-                    "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"toolbar_focus":self.toolbar_focus.and_then(crate::studio::transport_buttons::label),"keyboard_focus":if self.toolbar_focus.is_some(){json!("toolbar")}else if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"timeline":studio.arrangement.timing,"cycle_beats":studio.cycle_beats,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"effective_snap":self.effective_snap().label(),
+                    "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"toolbar_focus":self.toolbar_focus.and_then(crate::studio::transport_buttons::label),"keyboard_focus":if self.toolbar_focus.is_some(){json!("toolbar")}else if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"timeline":studio.arrangement.timing,"cycle_beats":studio.cycle_beats,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"snap_playhead":studio.state.snap_playhead,"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "time_range_clipboard":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().time_range_clipboard.as_ref().map(|c|json!({"start_seconds":c.range.start,"end_seconds":c.range.end,"region_count":c.count()}))),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
@@ -617,7 +617,7 @@ impl App<'_, '_> {
                         w.sample_editor().map(|b| json!(crate::projects::processing::plugins::automation_lanes(&b.plugin_draft)))
                     }),"harmonic_view":studio.harmonic_info(),"audio_report":{"visible":studio.report.show,"kind":studio.report.state["kind"],"status":studio.report.state["status"]},"sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
-                    "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"agent_pane_open":studio.state.agent_open,
+                    "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"inspector_visible":self.studio_open && self.studio_layout().and_then(|l|l.inspector()).is_some(),"track_headers_open":studio.state.track_headers_open,"track_headers_visible":self.studio_open && self.studio_layout().is_some_and(|l|l.track_headers_visible()),"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
                     "layout":{"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
                     "video_scenes":scenes,"arrangement_sections":sections,"sections":if sections.is_empty(){scenes}else{sections},
@@ -686,6 +686,7 @@ impl App<'_, '_> {
                 }
                 self.config.studio.snap = snap;
             }
+            SetSnapPlayhead { enabled } => self.set_snap_playhead(enabled),
             SetCycleRange {
                 start,
                 end,
@@ -1089,10 +1090,8 @@ impl App<'_, '_> {
                 self.config.studio.state.track_waveform_display_normalized = enabled
             }
             SetAgentPane { enabled } => self.set_agent_pane(enabled),
-            SetInspector { enabled } => {
-                self.config.studio.state.inspector_open = enabled;
-                self.refresh_lane_view();
-            }
+            SetTrackHeaders { enabled } => self.set_track_headers(enabled),
+            SetInspector { enabled } => self.set_inspector(enabled),
             SetLayout {
                 header_width,
                 inspector_width,

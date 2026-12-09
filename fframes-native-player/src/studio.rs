@@ -152,6 +152,9 @@ pub(crate) struct TimelineViewState {
     pub scroll: StudioScroll,
     pub media_open: bool,
     pub agent_open: bool,
+    pub native_arrange_menus: bool,
+    pub snap_playhead: bool,
+    pub track_headers_open: bool,
     pub inspector_open: bool,
     pub inspector_width: f32,
     pub track_header_width: f32,
@@ -167,6 +170,9 @@ impl Default for TimelineViewState {
             header_anchor: None,
             media_open: false,
             agent_open: false,
+            native_arrange_menus: false,
+            snap_playhead: false,
+            track_headers_open: true,
             inspector_open: false,
             inspector_width: 232.,
             harmonic_visible: false,
@@ -1421,9 +1427,54 @@ const SCENE_COLORS: [Color; 6] = [
     Color::from_rgb(250, 66, 62),
 ];
 const AUDIO: Color = Color::from_rgb(45, 45, 45);
-fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'static str, Rect)> {
+type ToolbarItem = (Control, &'static str, f32);
+
+const NATIVE_TOOLBAR: &[ToolbarItem] = &[
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::Edit),
+        "Edit ▾",
+        53.,
+    ),
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::Cycle),
+        "Cycle ▾",
+        60.,
+    ),
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::Track),
+        "Track ▾",
+        60.,
+    ),
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::Region),
+        "Region ▾",
+        70.,
+    ),
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::View),
+        "View ▾",
+        57.,
+    ),
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::Analyze),
+        "Analyze ▾",
+        76.,
+    ),
+    (Control::Ruler, "Ruler", 132.),
+    (
+        Control::ArrangeMenu(crate::controls::ArrangeGroup::Snap),
+        "Snap ▾",
+        145.,
+    ),
+];
+
+fn toolbar_buttons(
+    width: f32,
+    top: f32,
+    native: bool,
+) -> impl Iterator<Item = (Control, &'static str, Rect)> {
     use ViewportAction::*;
-    let items = [
+    const INLINE: &[ToolbarItem] = &[
         (Control::History(Direction::Undo), "Undo", 50.),
         (Control::History(Direction::Redo), "Redo", 50.),
         (Control::CopyCycleRange, "Copy Cycle Range", 112.),
@@ -1484,6 +1535,7 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
         (Control::PlayFromCycleStart, "Play from Cycle Start", 142.),
         (Control::Ruler, "Ruler", 128.),
         (Control::Snap, "Snap", 112.),
+        (Control::SnapPlayhead, "Snap Playhead to Grid", 143.),
         (Control::TimingOption("default_anchor"), "New", 90.),
         (Control::TimingOption("auto_match"), "Match loops", 116.),
         (Control::TimingOption("end_anchor"), "End", 84.),
@@ -1533,10 +1585,12 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             190.,
         ),
     ];
+    let items = if native { NATIVE_TOOLBAR } else { INLINE };
     let row_height = if width < 600. { 24. } else { 28. };
     let (mut x, mut y) = (4., top + 1. + if width < 1100. { 32. } else { 0. });
     items
-        .into_iter()
+        .iter()
+        .copied()
         .filter(move |(control, _, _)| {
             width >= 1200. || !matches!(control, Control::TimingOption(_))
         })
@@ -1551,8 +1605,8 @@ fn toolbar_buttons(width: f32, top: f32) -> impl Iterator<Item = (Control, &'sta
             (control, label, rect)
         })
 }
-fn toolbar_height(width: f32) -> f32 {
-    toolbar_buttons(width, 0.).last().unwrap().2.bottom + 1.
+fn toolbar_height(width: f32, native: bool) -> f32 {
+    toolbar_buttons(width, 0., native).last().unwrap().2.bottom + 1.
 }
 const TRANSPORT: f32 = 50.;
 const RULER: f32 = 22.;
@@ -1721,6 +1775,8 @@ impl TimelineViewport {
 
 pub(crate) struct StudioLayout {
     pub stage: Rect,
+    window_width: f32,
+    native_arrange_menus: bool,
     timeline: Rect,
     /// The pill of the focus view that brings the studio back.
     restore: Rect,
@@ -1774,6 +1830,8 @@ impl StudioLayout {
             };
             return Some(Self {
                 stage: Rect::from_ltrb(panel, 0., width, bottom),
+                window_width: width,
+                native_arrange_menus: false,
                 timeline: Rect::from_ltrb(0., 0., panel, bottom),
                 transport,
                 restore,
@@ -1791,22 +1849,13 @@ impl StudioLayout {
                 zoom: TimelineViewport::default(),
             });
         }
-        let audio_slots = audio_rows.min(if height >= 600. {
-            3
-        } else {
-            usize::from(height >= 340.)
-        });
+        let audio_slots = Self::default_audio_slots(height, audio_rows);
         let film_height = Self::overview_height(height);
-        let timeline_y = height
-            - TRANSPORT
-            - toolbar_height(width)
-            - RULER
-            - SCENE_HEIGHT
-            - film_height
-            - 16.
-            - LANE * audio_slots as f32;
+        let timeline_y = Self::default_stage_height(width, height, audio_slots, false).max(40.);
         Some(Self {
             stage: Rect::from_ltrb(0., 0., width, timeline_y),
+            window_width: width,
+            native_arrange_menus: false,
             timeline: Rect::from_ltrb(0., timeline_y, width, height),
             restore,
             transport: Rect::from_xywh(0., timeline_y, width, TRANSPORT),
@@ -1823,6 +1872,25 @@ impl StudioLayout {
             track_header_width: 138.,
             zoom: TimelineViewport::default(),
         })
+    }
+
+    fn default_audio_slots(height: f32, rows: usize) -> usize {
+        rows.min(if height >= 600. {
+            3
+        } else {
+            usize::from(height >= 340.)
+        })
+    }
+
+    fn default_stage_height(width: f32, height: f32, slots: usize, native: bool) -> f32 {
+        height
+            - TRANSPORT
+            - toolbar_height(width, native)
+            - RULER
+            - SCENE_HEIGHT
+            - Self::overview_height(height)
+            - 16.
+            - LANE * slots as f32
     }
 
     fn overview_height(height: f32) -> f32 {
@@ -1854,21 +1922,41 @@ impl StudioLayout {
         if self.portrait {
             return;
         }
+        self.native_arrange_menus = state.native_arrange_menus;
+        // Reserve the Agent column before sizing Arrange and its Inspector.
+        let width = self.window_width;
+        let sidebar = (width * 0.34).clamp(176., 420.).min(width * 0.4);
+        self.timeline.right = width
+            - if state.agent_open {
+                sidebar.min(width - 220.)
+            } else {
+                0.
+            };
+        self.stage.left = if state.media_open { sidebar } else { 0. };
+        self.stage.right = self.timeline.right;
         self.inspector_width = if state.inspector_open && self.timeline.width() >= 480. {
             self.clamp_inspector_width(state.inspector_width)
         } else {
             0.
         };
         self.set_track_header_width(state.track_header_width);
-        let width = self.timeline.width();
-        // Both drawers use the Library width. Keep picture space on narrow windows.
-        let sidebar = (width * 0.34).clamp(176., 420.).min(width * 0.4);
-        self.stage.left = if state.media_open { sidebar } else { 0. };
-        self.stage.right = width - if state.agent_open { sidebar } else { 0. };
+        if !state.track_headers_open {
+            self.track_header_width = 0.;
+        }
         self.zoom = state.viewport;
+        let default_height = if self.native_arrange_menus {
+            Self::default_stage_height(
+                self.timeline.width(),
+                height,
+                Self::default_audio_slots(height, rows),
+                true,
+            )
+        } else {
+            self.stage.bottom
+        };
         let stage_height = state
             .preview_height_fraction
-            .map_or(self.stage.bottom, |fraction| height * fraction);
+            .map_or(default_height, |fraction| height * fraction);
         self.set_stage_height(stage_height, rows);
     }
 
@@ -1879,7 +1967,7 @@ impl StudioLayout {
         }
         let height = self.timeline.bottom;
         let chrome = TRANSPORT
-            + toolbar_height(self.timeline.width())
+            + toolbar_height(self.timeline.width(), self.native_arrange_menus)
             + RULER
             + SCENE_HEIGHT
             + self.film_height
@@ -1903,6 +1991,10 @@ impl StudioLayout {
         self.track_header_width
     }
 
+    pub(crate) fn track_headers_visible(&self) -> bool {
+        !self.portrait && self.track_header_width > 0.
+    }
+
     fn tracks(&self) -> Rect {
         if self.portrait {
             let top = if self.transport.top == 0. {
@@ -1919,7 +2011,10 @@ impl StudioLayout {
         }
         Rect::from_ltrb(
             self.track_header_width,
-            self.timeline.top + TRANSPORT + toolbar_height(self.timeline.width()) + 2.,
+            self.timeline.top
+                + TRANSPORT
+                + toolbar_height(self.timeline.width(), self.native_arrange_menus)
+                + 2.,
             self.timeline.right - self.inspector_width - MARGIN,
             self.harmony_top() - 5.,
         )
@@ -2774,10 +2869,7 @@ impl StudioLayout {
         ui.canvas.restore();
     }
 
-    pub(crate) fn inspector_toggle_available(&self, model: &Studio) -> bool {
-        self.text_button_state(Control::ToggleInspector, model) != TextButtonState::Disabled
-    }
-    fn text_button_state(&self, control: Control, model: &Studio) -> TextButtonState {
+    pub(crate) fn text_button_state(&self, control: Control, model: &Studio) -> TextButtonState {
         use TextButtonState::*;
         match control {
             Control::ToggleInspector
@@ -2789,8 +2881,10 @@ impl StudioLayout {
             {
                 Disabled
             }
+            Control::SnapPlayhead if model.state.snap_playhead => Active,
             Control::AgentPane if model.state.agent_open => Active,
             Control::ProjectMedia if model.state.media_open => Active,
+            Control::ToggleTrackHeaders if model.state.track_headers_open => Active,
             Control::ToggleInspector if model.state.inspector_open => Active,
             Control::TimingOption(k)
                 if model.workspace.is_none()
@@ -2901,25 +2995,48 @@ impl StudioLayout {
             _ => Normal,
         }
     }
-    fn toolbar(&self) -> impl Iterator<Item = (Control, &'static str, Rect)> + '_ {
-        toolbar_buttons(self.transport.width(), self.transport.bottom).filter(|_| !self.portrait)
+    pub(crate) fn toolbar(&self) -> impl Iterator<Item = (Control, &'static str, Rect)> + '_ {
+        toolbar_buttons(
+            self.transport.width(),
+            self.transport.bottom,
+            self.native_arrange_menus,
+        )
+        .filter(|_| !self.portrait)
     }
 
     pub(crate) fn agent_panel(&self) -> Option<Rect> {
-        (!self.portrait && self.stage.right < self.timeline.right)
-            .then(|| Rect::from_ltrb(self.stage.right, 0., self.timeline.right, self.stage.bottom))
+        (!self.portrait && self.timeline.right < self.window_width).then(|| {
+            Rect::from_ltrb(
+                self.timeline.right,
+                0.,
+                self.window_width,
+                self.timeline.bottom,
+            )
+        })
     }
     fn panel_buttons(&self, model: &Studio) -> impl Iterator<Item = (Control, &'static str, Rect)> {
         let (left, y) = self.view_button_geometry(model);
         [
             (Control::ProjectMedia, "Media"),
+            (Control::ToggleTrackHeaders, "Track Headers"),
             (Control::ToggleInspector, "Inspector"),
             (Control::AgentPane, "Agent"),
         ]
         .into_iter()
         .enumerate()
         .filter(|_| !self.portrait)
-        .map(move |(i, (c, l))| (c, l, Rect::from_xywh(left + 36. * i as f32, y, 28., 28.)))
+        .map(move |(i, (c, l))| {
+            (
+                c,
+                l,
+                Rect::from_xywh(
+                    left + self.panel_button_stride() * i as f32,
+                    y,
+                    self.panel_button_stride().min(28.),
+                    28.,
+                ),
+            )
+        })
     }
     pub(crate) fn toolbar_focus_order(&self, m: &Studio) -> Vec<Control> {
         self.panel_buttons(m)
@@ -2927,10 +3044,29 @@ impl StudioLayout {
             .map(|(c, _, _)| c)
             .chain(self.lane_buttons(m).map(|(v, _, _)| Control::LaneView(v)))
             .chain([Control::Cycle, Control::Focus, Control::Fullscreen])
+            .chain(self.toolbar().filter_map(|(c, _, _)| {
+                matches!(c, Control::ArrangeMenu(_) | Control::SnapPlayhead).then_some(c)
+            }))
             .collect()
     }
+    fn panel_button_stride(&self) -> f32 {
+        if self.transport.width() < 300. {
+            24.
+        } else {
+            36.
+        }
+    }
+
+    fn panel_buttons_width(&self) -> f32 {
+        if self.portrait {
+            0.
+        } else {
+            4. * self.panel_button_stride()
+        }
+    }
+
     fn view_button_geometry(&self, model: &Studio) -> (f32, f32) {
-        let panels = if self.portrait { 0. } else { 108. };
+        let panels = self.panel_buttons_width();
         let width = panels
             + model
                 .views
@@ -2963,7 +3099,7 @@ impl StudioLayout {
         model: &'a Studio,
     ) -> impl Iterator<Item = (TimelineViewMode, &'static str, Rect)> + 'a {
         let (left, y) = self.view_button_geometry(model);
-        let mut left = left + 3. + if self.portrait { 0. } else { 108. };
+        let mut left = left + 3. + self.panel_buttons_width();
         model
             .views
             .iter()
@@ -3076,6 +3212,32 @@ impl StudioLayout {
         let fraction = (self.time_axis(point) - left) / width.max(1.);
         (f64::from(self.zoom.start + fraction * self.zoom.span) * model.duration_seconds())
             .clamp(0., model.duration_seconds())
+    }
+
+    fn playhead_snap_division(&self, model: &Studio) -> fframes::SnapDivision {
+        if model.state.snap_playhead && model.arrangement.music.is_some() {
+            self.effective_snap(model)
+        } else {
+            fframes::SnapDivision::Off
+        }
+    }
+
+    pub(crate) fn pointer_seek_seconds(&self, point: Point, model: &Studio) -> f64 {
+        let seconds = self.pointer_seconds(point, model);
+        model
+            .snap_time(seconds, self.playhead_snap_division(model))
+            .clamp(0., model.duration_seconds())
+    }
+
+    /// A scrub can land between video frames when snapping to musical time.
+    pub(crate) fn scrub_position(&self, point: Point, model: &Studio) -> f64 {
+        let duration = model.index.duration_in_frames;
+        if self.playhead_snap_division(model) == fframes::SnapDivision::Off {
+            self.frame_at(self.time_axis(point), duration) as f64
+        } else {
+            (self.pointer_seek_seconds(point, model) * model.index.fps as f64)
+                .min(duration.saturating_sub(1) as f64)
+        }
     }
 
     fn musical_ticks(
@@ -3333,7 +3495,7 @@ impl StudioLayout {
                 Control::Bar
             });
         }
-        if !self.portrait
+        if self.track_headers_visible()
             && point.y >= tracks.top + RULER
             && (point.x - tracks.left).abs() <= 5.
             && (tracks.top..=tracks.bottom).contains(&point.y)
@@ -4075,6 +4237,10 @@ impl StudioLayout {
                     dynamic = format!("Section Launch: {:?}", model.launch_quantization);
                     &dynamic
                 }
+                Control::ArrangeMenu(crate::controls::ArrangeGroup::Snap) => {
+                    dynamic = format!("Snap: {} ▾", model.snap.label());
+                    &dynamic
+                }
                 Control::Snap => {
                     dynamic = format!("Snap: {}", model.snap.label());
                     &dynamic
@@ -4566,7 +4732,7 @@ impl StudioLayout {
                     TEXT.with_a(27),
                 );
             }
-            if model.view().kind != TimelineViewMode::PackedLanes {
+            if self.track_headers_visible() && model.view().kind != TimelineViewMode::PackedLanes {
                 let mut label_end = track.left - 4.;
                 let mut label = lane.label.clone();
                 if let Some((index, t)) = lane
@@ -4632,7 +4798,7 @@ impl StudioLayout {
                     TEXT,
                     false,
                 );
-            } else {
+            } else if self.track_headers_visible() {
                 let label = if model.audio_rows() > self.audio_slots {
                     format!("A{}/{}", row + 1, model.audio_rows())
                 } else {
@@ -6033,7 +6199,7 @@ mod tests {
     }
 
     #[test]
-    fn agent_pane_only_reserves_picture_space() {
+    fn agent_pane_reserves_a_full_height_column() {
         for width in [320., 800., 1200.] {
             let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
             let mut state = TimelineViewState {
@@ -6051,18 +6217,61 @@ mod tests {
             state.agent_open = true;
             layout.apply_view_state(&state, 720., 8);
             let panel = layout.agent_panel().unwrap();
-            assert!((panel.width() - layout.media_panel().unwrap().width()).abs() < 0.001);
+            if width >= 800. {
+                assert!((panel.width() - layout.media_panel().unwrap().width()).abs() < 0.001);
+                assert_eq!(layout.inspector().unwrap().right, panel.left);
+            }
+            assert_eq!(panel.top, 0.);
+            assert_eq!(panel.right, width);
             assert_eq!(panel.left, layout.stage.right);
-            assert_eq!(panel.bottom, layout.timeline.top);
+            assert_eq!(panel.left, layout.timeline.right);
+            assert_eq!(panel.left, layout.transport.right);
+            assert_eq!(panel.bottom, 720.);
             assert!(layout.stage.width() > 0.);
-            assert_eq!(
-                (layout.timeline, layout.media_panel(), layout.inspector()),
-                (original.1, original.2, original.3)
-            );
+            assert!(layout.tracks().width() > 0.);
+            layout.apply_view_state(&state, 720., 8);
+            assert_eq!(layout.agent_panel(), Some(panel));
             state.agent_open = false;
             layout.apply_view_state(&state, 720., 8);
-            assert_eq!(layout.stage, original.0);
+            assert_eq!(layout.agent_panel(), None);
+            assert_eq!(layout.stage.right, original.0.right);
+            assert_eq!(layout.timeline.right, original.1.right);
+            assert_eq!(
+                layout.media_panel().unwrap().width(),
+                original.2.unwrap().width()
+            );
+            assert_eq!(
+                layout.inspector().map(|r| r.right),
+                original.3.map(|r| r.right)
+            );
         }
+    }
+
+    #[test]
+    fn hiding_track_headers_reclaims_width_and_removes_the_divider() {
+        let mut model = studio();
+        model.state.inspector_open = true;
+        model.state.track_header_width = 180.;
+        let mut layout = StudioLayout::new(1000., 760., 8, 16. / 9.).unwrap();
+        layout.apply_view_state(&model.state, 760., 8);
+        let tracks = layout.tracks();
+        let inspector = layout.inspector();
+
+        model.state.track_headers_open = false;
+        layout.apply_view_state(&model.state, 760., 8);
+        assert!(!layout.track_headers_visible());
+        assert_eq!(layout.tracks().left, 0.);
+        assert_eq!(layout.tracks().right, tracks.right);
+        assert_eq!(layout.inspector(), inspector);
+        let y = tracks.top + RULER + SCENE_HEIGHT + 5.;
+        assert_ne!(
+            layout.hit(Point::new(1., y), &model),
+            Some(Control::TrackHeaderDivider)
+        );
+
+        model.state.track_headers_open = true;
+        layout.apply_view_state(&model.state, 760., 8);
+        assert_eq!(layout.tracks(), tracks);
     }
 
     #[test]
@@ -6239,6 +6448,7 @@ mod tests {
                         | ViewportAction::TallerRows
                         | ViewportAction::ShorterRows,
                     )
+                    | Control::SnapPlayhead
                     | Control::FollowPlayhead
                     | Control::ProjectMedia
                     | Control::ToggleHarmony
@@ -6249,6 +6459,74 @@ mod tests {
                 };
                 assert_eq!(layout.hit(rect.center(), &model), Some(expected));
             }
+        }
+    }
+
+    #[test]
+    fn pointer_seeks_snap_only_when_enabled_and_preserve_subframe_time() {
+        use fframes::SnapDivision;
+        let mut model = studio();
+        model.arrangement.music = Some(fframes::MusicalGrid {
+            bpm: 120.,
+            ..Default::default()
+        });
+        model.snap = SnapDivision::Sixteenth;
+        let layout = StudioLayout::new(1200., 720., 8, 16. / 9.).unwrap();
+        let point = Point::new(
+            layout.seconds_position(0.61, &model),
+            layout.tracks().top + 2.,
+        );
+        let raw = layout.pointer_seconds(point, &model);
+        assert!((raw - 0.61).abs() < 1e-5);
+        assert_eq!(layout.pointer_seek_seconds(point, &model), raw);
+        assert_eq!(
+            layout.scrub_position(point, &model),
+            layout.frame_at(point.x, model.index.duration_in_frames) as f64,
+        );
+
+        model.state.snap_playhead = true;
+        assert_eq!(layout.pointer_seek_seconds(point, &model), 0.625);
+        assert_eq!(
+            layout.scrub_position(point, &model),
+            0.625 * model.index.fps as f64
+        );
+        model.snap = SnapDivision::Adaptive;
+        assert_eq!(
+            layout.pointer_seek_seconds(point, &model),
+            model.snap_time(raw, layout.effective_snap(&model)),
+        );
+        model.snap = SnapDivision::Off;
+        assert_eq!(layout.pointer_seek_seconds(point, &model), raw);
+        model.snap = SnapDivision::Beat;
+        model.arrangement.music = None;
+        assert_eq!(layout.pointer_seek_seconds(point, &model), raw);
+    }
+
+    #[test]
+    fn native_arrange_menus_leave_the_ruler_and_snap_reachable() {
+        use crate::controls::ArrangeGroup::*;
+        let mut model = studio();
+        model.arrangement.music = Some(Default::default());
+        model.state.agent_open = true;
+        for width in [320., 800., 1200.] {
+            let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
+            layout.apply_view_state(&model.state, 720., 8);
+            let inline_height = toolbar_height(layout.timeline.width(), false);
+            model.state.native_arrange_menus = true;
+            layout.apply_view_state(&model.state, 720., 8);
+            let buttons = layout.toolbar().collect::<Vec<_>>();
+            let expected = [Edit, Cycle, Track, Region, View, Analyze]
+                .map(Control::ArrangeMenu)
+                .into_iter()
+                .chain([Control::Ruler, Control::ArrangeMenu(Snap)]);
+            assert!(buttons.iter().map(|b| b.0).eq(expected));
+            assert!(toolbar_height(layout.timeline.width(), true) < inline_height);
+            for (control, _, bounds) in buttons {
+                assert!(bounds.right <= layout.timeline.right);
+                assert!(bounds.bottom <= layout.tracks().top);
+                assert_eq!(layout.hit(bounds.center(), &model), Some(control));
+            }
+            model.state.native_arrange_menus = false;
         }
     }
 
@@ -6279,8 +6557,8 @@ mod tests {
                 assert_eq!(pair[1].2.left - pair[0].2.right, 0.);
             }
             let panels = layout.panel_buttons(&model).collect::<Vec<_>>();
-            let [media, inspector, agent] = panels.as_slice() else {
-                panic!("Expected three pane toggles")
+            let [media, headers, inspector, agent] = panels.as_slice() else {
+                panic!("Expected four pane toggles")
             };
             {
                 assert_eq!(agent.0, Control::AgentPane);
@@ -6291,7 +6569,7 @@ mod tests {
                 );
                 assert!(media.2.right <= inspector.2.left && media.2.right <= buttons[0].2.left);
                 assert_eq!(inspector.2.center_y(), buttons[0].2.center_y());
-                for (c, _, r) in [inspector, media, agent] {
+                for (c, _, r) in [inspector, media, headers, agent] {
                     assert_eq!(
                         layout.hit(r.center(), &model),
                         Some(layout.text_button_state(*c, &model).hit(*c))

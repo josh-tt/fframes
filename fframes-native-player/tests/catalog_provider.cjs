@@ -48,6 +48,29 @@ async function main() {
       assert(["running","cancelling"].includes(v.status),JSON.stringify(v));await wait(30);}
     throw Error("Job timed out");
   }
+  if (input.request === "Check Arrange panel controls") {
+    const before = await observed("get_session_state");
+    assert.equal(before.track_headers_open, true);
+    assert.equal(before.inspector, false);
+    assert.equal(before.snap_playhead, false);
+    for (const [name, enabled, key] of [
+      ["set_track_headers", false, "track_headers_open"],
+      ["set_inspector", true, "inspector"],
+      ["set_snap_playhead", true, "snap_playhead"],
+    ]) {
+      assert.equal(tools.some(tool => tool.name === name), mode === "edit");
+      if (mode === "plan") {
+        const result = await call(name, {enabled});
+        assert(result.isError);
+        assert.equal((await observed("get_session_state"))[key], before[key]);
+      } else {
+        assert.equal((await get(name, {enabled}))[key], enabled);
+        assert.equal((await observed("get_session_state"))[key], enabled);
+      }
+    }
+    say("Checked Arrange panel controls.");
+    return;
+  }
   if(input.request==="Refresh the registered pack") {
     assert.equal(mode,"edit");
     const pool=await get("get_library_pool",{track_id:"dest"});

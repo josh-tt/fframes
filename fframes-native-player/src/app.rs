@@ -190,7 +190,8 @@ pub(crate) struct App<'s, 'media> {
     scene_press_axis: f32,
     modifiers: winit::keyboard::ModifiersState,
     /// The newest destination under the pointer while a native frame is being prepared.
-    scrub_target: Option<usize>,
+    // Exact frame position of the latest ruler pointer, including fractional frames.
+    scrub_target: Option<f64>,
     studio_open: bool,
     track_list_focused: bool,
     media_focused: bool,
@@ -417,14 +418,17 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn seek_seconds(&mut self, seconds: f64, playing: bool) {
+        self.seek_position(seconds * self.config.fps as f64, playing);
+    }
+
+    fn seek_position(&mut self, exact: f64, playing: bool) {
         self.scrub_target = None;
         let cycle = self.active_cycle(playing);
         let fps = self.config.fps as f64;
 
         self.clear_pending_indicator();
-        let cycle = cycle.filter(|&(_, end)| seconds < end);
+        let cycle = cycle.filter(|&(_, end)| exact < end * fps);
         self.cycle_wrap_active = cycle.is_some();
-        let exact = seconds * fps;
         let position = exact.floor() as u64;
         let frame_cycle = cycle.map(|(a, b)| crate::scheduler::FrameCycle {
             start: a * fps,
@@ -457,12 +461,15 @@ impl<'s, 'media> App<'s, 'media> {
     }
 
     fn playhead(&self) -> usize {
-        self.scrub_target.unwrap_or_else(|| self.current_frame())
+        self.scrub_target.map_or_else(
+            || self.current_frame(),
+            |position| position.floor() as usize,
+        )
     }
 
     fn transport_seconds(&self) -> f64 {
         if let Some(frame) = self.scrub_target {
-            return frame as f64 / self.config.fps as f64;
+            return frame / self.config.fps as f64;
         }
         self.scheduler.transport_frame(
             self.clock.exact_position(),
@@ -776,9 +783,12 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn finish_scrub(&mut self, frame: usize) {
         if let Some(target) = self.scrub_target.take() {
-            if target != frame {
-                self.seek_to(target as u64, false);
-                self.scrub_target = Some(target);
+            let target_frame = target.floor() as usize;
+            if target_frame != frame || self.clock.exact_position() != target {
+                self.seek_position(target, false);
+                if target_frame != frame {
+                    self.scrub_target = Some(target);
+                }
             }
             self.needs_redraw = true;
         }
@@ -1516,6 +1526,21 @@ impl<'s, 'media> App<'s, 'media> {
             Err("Audio output unavailable".into())
         }
     }
+    fn set_snap_playhead(&mut self, enabled: bool) {
+        self.config.studio.state.snap_playhead = enabled;
+        self.needs_redraw = true;
+    }
+
+    fn set_track_headers(&mut self, open: bool) {
+        self.config.studio.state.track_headers_open = open;
+        self.refresh_lane_view();
+    }
+
+    fn set_inspector(&mut self, open: bool) {
+        self.config.studio.state.inspector_open = open;
+        self.refresh_lane_view();
+    }
+
     fn set_agent_pane(&mut self, open: bool) {
         self.config.studio.state.agent_open = open;
         self.refresh_lane_view();
@@ -1737,21 +1762,20 @@ impl<'s, 'media> App<'s, 'media> {
         };
         if self.drag == Some(Control::Timeline) {
             if let Some(ui) = self.studio_layout() {
-                let frame =
-                    ui.frame_at(ui.time_axis(self.pointer()), self.config.duration_in_frames);
+                let target = ui.scrub_position(self.pointer(), &self.config.studio);
                 // Finish the in-flight frame before requesting the newest pointer
                 // position. Starting a fresh generation on every move can starve it.
                 if self.scrub_target.is_none() {
                     if !self.clock.is_playing()
                         && self.current.is_some()
-                        && frame == self.current_frame()
-                        && self.clock.position() == frame as u64
+                        && target.floor() as usize == self.current_frame()
+                        && self.clock.exact_position() == target
                     {
                         return;
                     }
-                    self.seek_to(frame as u64, false);
+                    self.seek_position(target, false);
                 }
-                self.scrub_target = Some(frame);
+                self.scrub_target = Some(target);
                 self.needs_redraw = true;
             }
             return;
@@ -2121,10 +2145,12 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::FollowPlayhead
                     | Control::ToggleSelectedTrackHeight
                     | Control::ToggleTrackWaveformDisplayNormalization
+                    | Control::ArrangeMenu(_)
                     | Control::TimingOption(_)
                     | Control::Ruler
                     | Control::SectionLaunch
                     | Control::Snap
+                    | Control::SnapPlayhead
                     | Control::GoToCycleStart
                     | Control::PlayFromCycleStart
                     | Control::SelectedTrackFlag(_)
@@ -2140,6 +2166,7 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::SetCycleToSelectedRegions
                     | Control::AgentPane
                     | Control::ProjectMedia
+                    | Control::ToggleTrackHeaders
                     | Control::ToggleInspector
                     | Control::GainDown
                     | Control::GainUp
@@ -2149,45 +2176,16 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::Focus
             )
         });
+        if control.is_some_and(|c| self.activate_arrange_control(c)) {
+            return;
+        }
         match control {
-            Some(control @ (Control::GoToCycleStart | Control::PlayFromCycleStart)) => {
-                let _ = self.seek_cycle_start(
-                    control == Control::PlayFromCycleStart || self.clock.is_playing(),
-                );
-            }
-            Some(Control::DeleteSelectedTracks) => self.prompt_delete_tracks(),
-            Some(Control::DeleteSelectedRegions) => {
-                self.region_save_error = self.delete_selected_regions().err();
-                self.needs_redraw = true;
-            }
-            Some(Control::DuplicateSelectedRegions) => {
-                self.region_save_error = self.duplicate_selection(None).err();
-                self.needs_redraw = true;
-            }
-            Some(Control::CopySelectedRegions) => {
-                self.region_save_error = self.copy_selected_regions().err();
-                self.needs_redraw = true;
-            }
-            Some(Control::SelectAllRegions) => {
-                self.region_save_error = self.select_all_regions().err();
-            }
-            Some(Control::SelectRegionsInCycle) => {
-                self.region_save_error = self.select_regions_in_cycle().err();
-                self.needs_redraw = true;
-            }
-            Some(Control::CopyCycleRange) => {
-                self.region_save_error = self.copy_marked_range().err();
-                self.needs_redraw = true;
-            }
-            Some(Control::PasteAtPlayhead) => {
-                self.region_save_error = self.paste_at_playhead().err();
-                self.needs_redraw = true;
-            }
-            Some(Control::SetCycleToSelectedRegions) => self.set_cycle_to_selected_regions(),
+            Some(c @ (Control::ArrangeMenu(_) | Control::SnapPlayhead)) => self.toolbar_action(c),
             Some(Control::ProjectAction(action)) => self.project_menu_action(action),
             Some(
                 c @ (Control::AgentPane
                 | Control::ProjectMedia
+                | Control::ToggleTrackHeaders
                 | Control::ToggleInspector
                 | Control::Cycle
                 | Control::Focus
@@ -2337,42 +2335,6 @@ impl<'s, 'media> App<'s, 'media> {
                     self.set_drag(Some(Control::GridField(field)));
                 }
                 self.needs_redraw = true;
-            }
-            Some(Control::TrimEdge(left)) => {
-                let s = &mut self.config.studio;
-                if let Some(i) = s
-                    .property_rows()
-                    .iter()
-                    .position(|r| r.property == Some(crate::region_inspector::Property::Trim(left)))
-                {
-                    s.state.inspector_open = true;
-                    s.inspector_scroll = i as f32 * 26.;
-                    s.property_input = Some((i, String::new()));
-                    self.needs_redraw = true;
-                }
-            }
-            Some(Control::SelectedTrackFlag(button)) => {
-                let s = &self.config.studio;
-                self.region_save_error = self
-                    .set_track_states(
-                        &s.selected_track_ids(),
-                        button.patch(!s.all_flagged(button)),
-                    )
-                    .err();
-            }
-            Some(Control::MoveSelectedTracks(direction)) => {
-                self.region_save_error = self.move_selected_tracks(direction).err();
-            }
-            Some(Control::MoveTrack) | Some(Control::MixerField("track_position")) => {
-                if let Some(t) = self.config.studio.active_arrangement_track()
-                    && !t.state.locked
-                {
-                    let id = t.id.clone();
-                    self.config.studio.state.inspector_open = true;
-                    self.config.studio.metadata_input =
-                        Some(("track_position".into(), id, String::new()));
-                    self.needs_redraw = true;
-                }
             }
             Some(Control::MixerField(kind)) => self.begin_mixer_edit(kind),
             Some(Control::EnterGain) => self.config.studio.gain_input = Some(String::new()),
@@ -2530,9 +2492,6 @@ impl<'s, 'media> App<'s, 'media> {
                         != crate::studio::TimelineViewMode::PackedLanes;
                 }
             }
-            Some(Control::FollowPlayhead) => {
-                self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
-            }
             Some(Control::MediaHarmony) => {
                 let s = &self.config.studio;
                 if let Some(key) = &s.media_detail
@@ -2551,33 +2510,113 @@ impl<'s, 'media> App<'s, 'media> {
                 | Control::ToggleArrangeOverview
                 | Control::ArrangeOverviewStyle(_)),
             ) => self.toolbar_action(c),
-            Some(Control::ToggleTrackWaveformDisplayNormalization) => {
-                let state = &mut self.config.studio.state;
-                state.track_waveform_display_normalized = !state.track_waveform_display_normalized;
-            }
-            Some(Control::ToggleSelectedTrackHeight)
-                if self.config.studio.selected_row().is_some() =>
-            {
-                self.config.studio.state.selected_track_height_expanded =
-                    !self.config.studio.state.selected_track_height_expanded;
-                self.reveal_track_row(self.config.studio.selected_row().unwrap());
-            }
-            Some(Control::ToggleSelectedTrackHeight) => {}
-            Some(Control::History(direction)) => self.apply_history(direction),
-            Some(Control::Zoom(action)) => self.apply_zoom(action),
             Some(
                 control @ (Control::HarmonyDivider
                 | Control::PreviewTimelineDivider
                 | Control::TrackHeaderDivider
                 | Control::InspectorDivider),
             ) => self.set_drag(Some(control)),
-            Some(Control::Bar) => {}
             Some(Control::PlayPause) => self.toggle_play(),
+            Some(_) => {}
             // Clicking the video itself toggles playback too
             None => self.toggle_play_with_flash(),
         }
         self.follow_motion();
         self.needs_redraw = true;
+    }
+
+    fn activate_arrange_control(&mut self, control: Control) -> bool {
+        match control {
+            control @ (Control::GoToCycleStart | Control::PlayFromCycleStart) => {
+                let _ = self.seek_cycle_start(
+                    control == Control::PlayFromCycleStart || self.clock.is_playing(),
+                );
+            }
+            Control::DeleteSelectedTracks => self.prompt_delete_tracks(),
+            Control::DeleteSelectedRegions => {
+                self.region_save_error = self.delete_selected_regions().err();
+                self.needs_redraw = true;
+            }
+            Control::DuplicateSelectedRegions => {
+                self.region_save_error = self.duplicate_selection(None).err();
+                self.needs_redraw = true;
+            }
+            Control::CopySelectedRegions => {
+                self.region_save_error = self.copy_selected_regions().err();
+                self.needs_redraw = true;
+            }
+            Control::SelectAllRegions => {
+                self.region_save_error = self.select_all_regions().err();
+            }
+            Control::SelectRegionsInCycle => {
+                self.region_save_error = self.select_regions_in_cycle().err();
+                self.needs_redraw = true;
+            }
+            Control::CopyCycleRange => {
+                self.region_save_error = self.copy_marked_range().err();
+                self.needs_redraw = true;
+            }
+            Control::PasteAtPlayhead => {
+                self.region_save_error = self.paste_at_playhead().err();
+                self.needs_redraw = true;
+            }
+            Control::SetCycleToSelectedRegions => self.set_cycle_to_selected_regions(),
+            Control::TrimEdge(left) => {
+                let s = &mut self.config.studio;
+                if let Some(i) = s
+                    .property_rows()
+                    .iter()
+                    .position(|r| r.property == Some(crate::region_inspector::Property::Trim(left)))
+                {
+                    s.state.inspector_open = true;
+                    s.inspector_scroll = i as f32 * 26.;
+                    s.property_input = Some((i, String::new()));
+                    self.refresh_lane_view();
+                }
+            }
+            Control::SelectedTrackFlag(button) => {
+                let s = &self.config.studio;
+                self.region_save_error = self
+                    .set_track_states(
+                        &s.selected_track_ids(),
+                        button.patch(!s.all_flagged(button)),
+                    )
+                    .err();
+            }
+            Control::MoveSelectedTracks(direction) => {
+                self.region_save_error = self.move_selected_tracks(direction).err();
+            }
+            Control::MoveTrack | Control::MixerField("track_position") => {
+                if let Some(t) = self.config.studio.active_arrangement_track()
+                    && !t.state.locked
+                {
+                    let id = t.id.clone();
+                    self.config.studio.state.inspector_open = true;
+                    self.config.studio.metadata_input =
+                        Some(("track_position".into(), id, String::new()));
+                    self.refresh_lane_view();
+                }
+            }
+            Control::FollowPlayhead => {
+                self.config.studio.state.follow_playhead = !self.config.studio.state.follow_playhead
+            }
+            Control::ToggleTrackWaveformDisplayNormalization => {
+                let state = &mut self.config.studio.state;
+                state.track_waveform_display_normalized = !state.track_waveform_display_normalized;
+            }
+            Control::ToggleSelectedTrackHeight if self.config.studio.selected_row().is_some() => {
+                self.config.studio.state.selected_track_height_expanded =
+                    !self.config.studio.state.selected_track_height_expanded;
+                self.reveal_track_row(self.config.studio.selected_row().unwrap());
+            }
+            Control::ToggleSelectedTrackHeight => {}
+            Control::History(direction) => self.apply_history(direction),
+            Control::Zoom(action) => self.apply_zoom(action),
+            _ => return false,
+        }
+        self.follow_motion();
+        self.needs_redraw = true;
+        true
     }
 
     fn bounded_trim(&self, left: bool, delta: f64) -> Result<f64, String> {
@@ -3736,7 +3775,7 @@ impl<'s, 'media> App<'s, 'media> {
             );
             if let Some(ui) = self.studio_layout() {
                 self.seek_seconds(
-                    ui.pointer_seconds(self.pointer(), &self.config.studio),
+                    ui.pointer_seek_seconds(self.pointer(), &self.config.studio),
                     self.clock.is_playing(),
                 );
             }
@@ -3753,7 +3792,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.config.studio.set_region_selection(Default::default());
                 if let Some(ui) = self.studio_layout() {
                     self.seek_seconds(
-                        ui.pointer_seconds(self.pointer(), &self.config.studio),
+                        ui.pointer_seek_seconds(self.pointer(), &self.config.studio),
                         self.clock.is_playing(),
                     );
                 }
@@ -3868,6 +3907,16 @@ impl<'s, 'media> App<'s, 'media> {
     }
     fn toolbar_action(&mut self, c: Control) {
         match c {
+            Control::SnapPlayhead => {
+                self.set_snap_playhead(!self.config.studio.state.snap_playhead)
+            }
+            Control::ArrangeMenu(group) => {
+                #[cfg(any(target_os = "macos", windows))]
+                self.show_arrange_menu(group);
+                #[cfg(not(any(target_os = "macos", windows)))]
+                let _ = group;
+                self.pressed = None;
+            }
             Control::ToggleHarmony => {
                 self.set_harmonic_view(!self.config.studio.state.harmonic_visible, None)
             }
@@ -3878,9 +3927,11 @@ impl<'s, 'media> App<'s, 'media> {
             Control::ProjectMedia => {
                 self.set_project_media_view(Some(!self.config.studio.state.media_open), None, None)
             }
+            Control::ToggleTrackHeaders => {
+                self.set_track_headers(!self.config.studio.state.track_headers_open);
+            }
             Control::ToggleInspector => {
-                self.config.studio.state.inspector_open = !self.config.studio.state.inspector_open;
-                self.refresh_lane_view();
+                self.set_inspector(!self.config.studio.state.inspector_open);
             }
             Control::AgentPane => self.set_agent_pane(!self.config.studio.state.agent_open),
             Control::Cycle => self.toggle_cycle(),
@@ -3916,28 +3967,16 @@ impl<'s, 'media> App<'s, 'media> {
         #[cfg(any(target_os = "macos", windows))]
         {
             let full = self.is_fullscreen();
-            let layout = self.studio_layout();
-            let narrow = layout.is_none_or(|l| l.portrait);
-            let inspector_enabled =
-                layout.is_some_and(|l| l.inspector_toggle_available(&self.config.studio));
+            let layout = self
+                .presenter
+                .as_ref()
+                .and_then(|p| p.studio_layout.as_ref());
             let s = &self.config.studio;
             if let Some(menu) = &mut self.native_menu {
+                menu.sync_arrange(layout.filter(|_| self.studio_open), s, self.cycle_enabled);
                 menu.sync_view(|c| match c {
-                    Control::ToggleHarmony => (s.state.harmonic_visible, !narrow),
-                    Control::ToggleArrangeOverview => (s.state.overview_visible, true),
-                    Control::ArrangeOverviewStyle(style) => (s.state.overview_style == style, true),
-                    Control::LaneView(v) => (
-                        s.view_mode() == v,
-                        s.has_custom_lanes() && s.supports_view(v),
-                    ),
-                    Control::ProjectMedia => (s.state.media_open, !narrow),
-                    Control::ToggleInspector => {
-                        (s.state.inspector_open, !narrow && inspector_enabled)
-                    }
-                    Control::AgentPane => (s.state.agent_open, !narrow),
                     Control::Focus => (!self.studio_open, true),
                     Control::Fullscreen => (full, true),
-                    Control::Cycle => (self.cycle_enabled, true),
                     _ => unreachable!(),
                 });
             }
@@ -4019,6 +4058,8 @@ impl<'s, 'media> App<'s, 'media> {
         #[cfg(any(target_os = "macos", windows))]
         {
             self.native_menu = surface.menu;
+            self.config.studio.state.native_arrange_menus = self.native_menu.is_some();
+            self.refresh_lane_view();
         }
         self.current = surface.frame;
         if self.config.studio.thumbnails.len() == surface.thumbnails.len() {
@@ -4040,6 +4081,7 @@ impl<'s, 'media> App<'s, 'media> {
                 &window,
                 &w.lock().unwrap(),
             )?);
+            self.config.studio.state.native_arrange_menus = true;
         }
         self.presenter = Some(Presenter::new(window.clone(), &self.config)?);
         self.window = Some(window);
@@ -4156,6 +4198,12 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     self.needs_redraw = true;
                 } else if let Some(c) = self.native_menu.as_mut().and_then(|m| m.view_action(&id)) {
                     self.toolbar_action(c);
+                } else if let Some(action) = self
+                    .native_menu
+                    .as_ref()
+                    .and_then(|m| m.arrange_action(&id))
+                {
+                    self.activate_native_arrange_action(action);
                 } else if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {
                     self.project_menu_action(a);
                 }
@@ -5486,26 +5534,37 @@ mod tests {
         let scheduler = Scheduler::new(100, 3, false, 0, false);
         let mut app = paused_app(&scheduler);
         app.seek_to(10, false);
-        app.scrub_target = Some(20);
+        app.scrub_target = Some(20.);
         // A stale completion (even at the same position) and a failed lookahead
         // frame must not advance the pending scrub.
         for (position, epoch) in [(10, 1), (11, 2)] {
             app.frame_ready(FrameReady::Failed { position, epoch });
             assert_eq!(app.clock.position(), 10);
-            assert_eq!(app.scrub_target, Some(20));
+            assert_eq!(app.scrub_target, Some(20.));
         }
         app.frame_ready(FrameReady::Failed {
             position: 10,
             epoch: 2,
         });
         assert_eq!(app.clock.position(), 20);
-        assert_eq!(app.scrub_target, Some(20));
+        assert_eq!(app.scrub_target, Some(20.));
         app.frame_ready(FrameReady::Failed {
             position: 20,
             epoch: 3,
         });
         assert_eq!(app.scrub_target, None);
         assert!(scheduler.is_current_seek(20, 3));
+    }
+
+    #[test]
+    fn a_pending_scrub_preserves_fractional_frame_position() {
+        let scheduler = Scheduler::new(100, 3, false, 0, false);
+        let mut app = paused_app(&scheduler);
+        app.seek_position(18.25, false);
+        app.scrub_target = Some(18.75);
+        app.finish_scrub(18);
+        assert_eq!(app.clock.exact_position(), 18.75);
+        assert_eq!(app.scrub_target, None);
     }
 
     #[test]

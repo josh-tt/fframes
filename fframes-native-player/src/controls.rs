@@ -43,6 +43,17 @@ impl TrackButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrangeGroup {
+    Edit,
+    Cycle,
+    Track,
+    Region,
+    View,
+    Analyze,
+    Snap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Control {
     Back,
     PlayPause,
@@ -50,6 +61,7 @@ pub(crate) enum Control {
     Seek,
     Timeline,
     ArrangeSeek,
+    ArrangeMenu(ArrangeGroup),
     LaneView(crate::studio::TimelineViewMode),
     PreviewTimelineDivider,
     TrackHeaderDivider,
@@ -58,6 +70,7 @@ pub(crate) enum Control {
     TimingOption(&'static str),
     Ruler,
     Snap,
+    SnapPlayhead,
     SectionLaunch,
     GridField(crate::musical_controls::GridField),
     GoToCycleStart,
@@ -75,6 +88,7 @@ pub(crate) enum Control {
     SelectRegionsInCycle,
     PasteAtPlayhead,
     SetCycleToSelectedRegions,
+    ToggleTrackHeaders,
     ToggleInspector,
     GainDown,
     GainUp,

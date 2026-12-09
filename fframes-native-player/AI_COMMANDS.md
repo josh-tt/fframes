@@ -168,6 +168,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-marker-source SOURCE` | Show sections or scenes in the marker row when available. |
 | `set-ruler RULER` | time or bars_beats. Changes the display. |
 | `set-snap DIVISION` | Off, Adaptive, Bar, Beat, 1/8, 1/16, 1/32, or "1/8 Triplet". Session state reports the selected and effective divisions. |
+| `set-snap-playhead BOOL` | Use the current Snap grid for ruler clicks, scrubbing, and empty Arrange clicks. Defaults off. Read `get-session-state.snap_playhead`. Exact seeks are unaffected. |
 | `zoom ACTION` | `wider-regions` / `narrower-regions` change horizontal time magnification. `taller-rows` / `shorter-rows` change row height. Also accepts `earlier`, `later`, and `reset`. All are view-only. |
 | `set-viewport START SPAN LANE` | Restore normalized horizontal start and span and logical row height. Manual positioning disengages Follow. |
 | `set-scroll [--first-row N] [--inspector PX]` | Position the arrange list or scroll the open inspector independently. |
@@ -179,6 +180,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-arrange-overview-style STYLE` | Select `video-frames` or `strings` (song default), including while hidden. Read `arrange_overview_style` in session state. Each entry in `arrange_overview_frame_sizes` gives the cached width and height in pixels, or null while that frame is unavailable. |
 | `set-normalize-display BOOL` | Normalize waveform drawing across views. Audio gain is unchanged. |
 | `set-agent-pane BOOL` | Open or close the empty Agent sidebar. Read `get-session-state.agent_pane_open`. |
+| `set-track-headers BOOL` | Show or hide the left Arrange track headers. Read `get-session-state.track_headers_visible`. |
 | `set-inspector BOOL` | Show or hide the inspector. |
 | `set-layout [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. |
 | `set-fullscreen BOOL` | Enter or leave fullscreen. |

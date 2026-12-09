@@ -205,6 +205,27 @@ impl Draft {
         v.extend(super::library_tools::schemas(read_only));
         v.extend(super::job_tools::schemas(read_only));
         if !read_only {
+            for (name, description) in [
+                (
+                    "set_track_headers",
+                    "Show or hide the left track headers in the live Arrange view.",
+                ),
+                (
+                    "set_inspector",
+                    "Show or hide the right Inspector in the live Arrange view.",
+                ),
+                (
+                    "set_snap_playhead",
+                    "Enable or disable snapping the playhead to the current grid when clicking or scrubbing in Arrange. Exact navigation remains available.",
+                ),
+            ] {
+                v.push(tool(
+                    name,
+                    description,
+                    json!({"enabled":{"type":"boolean"}}),
+                    json!(["enabled"]),
+                ));
+            }
             v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(super::batch::schema());
@@ -543,6 +564,36 @@ impl Draft {
         }
         if self.plan {
             return Err("Plan is read-only".into());
+        }
+        if matches!(
+            name,
+            "set_track_headers" | "set_inspector" | "set_snap_playhead"
+        ) {
+            use crate::session::SessionCommand;
+            let enabled = a["enabled"].as_bool().ok_or("Expected boolean enabled")?;
+            let command = match name {
+                "set_track_headers" => SessionCommand::SetTrackHeaders { enabled },
+                "set_inspector" => SessionCommand::SetInspector { enabled },
+                _ => SessionCommand::SetSnapPlayhead { enabled },
+            };
+            let state = self
+                .media
+                .as_ref()
+                .ok_or("Open a project")?
+                .window_command(command)?;
+            if name == "set_snap_playhead" {
+                return Ok(json!({
+                    "snap_playhead": state["snap_playhead"],
+                    "snap": state["snap"],
+                    "effective_snap": state["effective_snap"],
+                }));
+            }
+            return Ok(json!({
+                "track_headers_open": state["track_headers_open"],
+                "track_headers_visible": state["track_headers_visible"],
+                "inspector": state["inspector"],
+                "inspector_visible": state["inspector_visible"],
+            }));
         }
         if name == "batch_edit_regions" {
             let id = a["batch_id"]

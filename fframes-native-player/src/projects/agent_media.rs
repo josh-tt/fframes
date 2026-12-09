@@ -234,7 +234,7 @@ impl MediaDraft {
         }
         Ok(w)
     }
-    pub fn window_read(&self, command: crate::session::SessionCommand) -> Result<Value> {
+    pub fn window_command(&self, command: crate::session::SessionCommand) -> Result<Value> {
         use crate::session::SessionCommand::*;
         if !matches!(
             command,
@@ -244,10 +244,13 @@ impl MediaDraft {
                 | ListLanes { .. }
                 | GetAgentActivity { .. }
                 | ListAgentTurnRegions { .. }
+                | SetTrackHeaders { .. }
+                | SetInspector { .. }
+                | SetSnapPlayhead { .. }
         ) {
-            return Err("Not a supported Agent window read".into());
+            return Err("Not a supported Agent window command".into());
         }
-        // Release the workspace lock before asking the window thread to read it.
+        // Release the workspace lock before calling the window thread.
         let prefs = self.bound_workspace()?.prefs.clone();
         crate::session::request_bound(
             &prefs,

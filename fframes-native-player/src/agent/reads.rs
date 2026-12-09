@@ -112,7 +112,7 @@ impl Draft {
                     },
                     _ => return Ok(None),
                 };
-                let mut value = media()?.window_read(command)?;
+                let mut value = media()?.window_command(command)?;
                 if name == "get_session_state" {
                     let mut summary = json!({});
                     for key in [
@@ -129,9 +129,14 @@ impl Draft {
                         "sample_editor_view",
                         "focus_view",
                         "inspector",
+                        "inspector_visible",
+                        "track_headers_open",
+                        "track_headers_visible",
                         "media_pane",
                         "ruler",
                         "snap",
+                        "effective_snap",
+                        "snap_playhead",
                     ] {
                         summary[key] = value[key].take();
                     }
