@@ -1,6 +1,7 @@
 //! Project-owned imports remain temporary until the complete chat edit commits.
 pub(super) mod jobs;
 mod library_operations;
+mod summaries;
 use super::{
     Shared, Workspace,
     document::{self, Document, Result},
@@ -747,6 +748,12 @@ mod tests {
         );
         let opts =
             json!({"library_id":id,"files":true,"hits":false,"experimental":true,"acoustic":false});
+        let retry = json!({"library_id":id,"group":"audio"});
+        assert!(edit.call("retry_library_analysis", &retry).is_err());
+        assert_eq!(
+            plan.call("retry_library_analysis", &retry).unwrap_err(),
+            "Plan is read-only"
+        );
         assert!(edit.call("configure_derived_tags", &opts).is_err());
         assert_eq!(
             plan.call("configure_derived_tags", &opts).unwrap_err(),
@@ -762,6 +769,10 @@ mod tests {
                 }],
             )
             .unwrap(),
+        );
+        assert_eq!(
+            approved.call("retry_library_analysis", &retry).unwrap()["queued"],
+            0
         );
         {
             use super::super::index_control::{Group, Operation};
@@ -1714,7 +1725,26 @@ fn harmonic_scopes_and_search() {
             assert_eq!(found["total"], num, "{found}");
         }
     }
+    let find = |d: &mut crate::agent::Draft| {
+        d.call("find_compatible_sounds", &json!({})).unwrap()["results"][0][7].clone()
+    };
+    let summary = find(&mut plan);
+    assert_eq!(summary[6], "C4-G4 C");
+    assert_eq!(summary, find(&mut edit));
     let asset = edit.call("import_library_sample", &source).unwrap();
+    let track = edit.song.tracks[0].id.clone();
+    edit.call(
+        "place_sample_regions",
+        &json!({"asset_id":asset["asset_id"],"track_id":track,"start_seconds":[0.,2.]}),
+    )
+    .unwrap();
+    let rows = edit.call("list_regions", &json!({})).unwrap();
+    assert_eq!(rows[0]["analysis"], summary);
+    assert!(rows[1].get("analysis").is_none());
+    assert_eq!(
+        edit.call("list_regions", &json!({"offset":1})).unwrap()[0]["analysis"],
+        summary
+    );
     assert_eq!(
         edit.call(
             "analyze_harmony",

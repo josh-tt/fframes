@@ -1020,6 +1020,12 @@ impl App<'_, '_> {
             SemanticLibrary { request } => {
                 let mut req: serde_json::Value =
                     serde_json::from_str(&request).map_err(|e| e.to_string())?;
+                if req["action"] == "retry_failed" {
+                    return w.retry_library_failed(
+                        req["library"].as_str().ok_or("Missing library")?,
+                        req["group"].as_str().ok_or("Missing group")?,
+                    );
+                }
                 if req["action"] == "harmonic" {
                     let v = w.harmonic_action(&req)?;
                     w.refresh_browser()?;
@@ -1551,7 +1557,23 @@ impl App<'_, '_> {
                 return;
             };
             b.show_pool_menu(false);
-            self.config.studio.library_pool_actions(b)
+            let items = self.config.studio.library_pool_actions(b);
+            let library = b
+                .location
+                .as_ref()
+                .filter(|_| b.metadata_choices.is_none())
+                .map(|s| s.library.clone());
+            let status = if let Some(id) = library {
+                w.library_status_menu(&id)
+            } else if b.metadata_choices.is_none() {
+                vec![(
+                    crate::projects::MenuAction::MatchLabel,
+                    "Open a library to see its status and retry failures".into(),
+                )]
+            } else {
+                Vec::new()
+            };
+            (items, status)
         };
         let rect = self.studio_layout().and_then(|l| l.media_panel()).map(|p| {
             let r = StudioLayout::library_pool_button(
@@ -1561,13 +1583,7 @@ impl App<'_, '_> {
             (r.left, r.bottom)
         });
         if let (Some(win), Some(menu), Some((x, y))) = (&self.window, &mut self.native_menu, rect) {
-            menu.actions_popup(
-                win,
-                items.into_iter().map(|(a, l)| (a, l, true)).collect(),
-                Default::default(),
-                x,
-                y,
-            );
+            menu.library_popup(win, items.0, items.1, x, y);
         }
         self.needs_redraw = true;
     }
@@ -2145,6 +2161,9 @@ impl App<'_, '_> {
                     return;
                 }
                 let req = match action {
+                    s if s.starts_with("retry-") => {
+                        json!({"action":"retry_failed","group":&s[6..],"library":library})
+                    }
                     s if s.starts_with("harmonic-") => {
                         json!({"action":"harmonic","op":&s[9..],"library":library})
                     }

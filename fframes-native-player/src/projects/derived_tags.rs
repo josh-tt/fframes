@@ -260,6 +260,85 @@ fn retire(db: &Connection, lib: &str, path: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
+/// One read-only connection per page. A busy or missing cache never stalls the draft.
+pub(super) struct AutoTags(Connection);
+impl AutoTags {
+    pub(super) fn open(prefs: &Path) -> Option<Self> {
+        let db = read(&prefs.join(DB)).ok()?;
+        db.busy_timeout(std::time::Duration::ZERO).ok()?;
+        Some(Self(db))
+    }
+
+    // Classification already applied each term's threshold. current_labels also
+    // removes rejections and restores explicitly confirmed terms without a score.
+    fn ranked(
+        &self,
+        source: &Source,
+        stamp: &str,
+        slice: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<(String, Option<f64>, bool)>> {
+        self.0
+            .prepare_cached(
+                "SELECT term,score,reviewed FROM current_labels
+            WHERE lib=? AND path=? AND stamp=? AND slice=? AND provider='auto'
+            ORDER BY reviewed DESC, score DESC, term LIMIT ?",
+            )?
+            .query_map(
+                params![source.library, source.path, stamp, slice, limit],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?
+            .collect()
+    }
+    pub(super) fn summary(&self, c: &Catalog, source: &Source) -> Option<Value> {
+        let tags = self
+            .ranked(source, &semantic::catalog_stamp(c, source)?, -1, 3)
+            .ok()?;
+        (!tags.is_empty())
+            .then(|| Value::Array(tags.into_iter().map(|t| Value::String(t.0)).collect()))
+    }
+    pub(super) fn details(
+        &self,
+        c: &Catalog,
+        source: &Source,
+        slice: Option<usize>,
+    ) -> Option<Value> {
+        let index = match slice {
+            Some(i) => i64::try_from(i).ok()?,
+            None => -1,
+        };
+        let tags = self
+            .ranked(source, &semantic::catalog_stamp(c, source)?, index, -1)
+            .ok()?;
+        (!tags.is_empty()).then(||Value::Array(tags.into_iter().map(|(term,score,confirmed)|json!({"term":term,"cosine":score,"confirmed":confirmed})).collect()))
+    }
+}
+
+#[test]
+fn cached_auto_tags_rank_only_current_reviewed_or_classified_terms() {
+    let dir = tempfile::tempdir().unwrap();
+    open(dir.path()).unwrap().execute_batch("
+    INSERT INTO intervals VALUES ('l','a','v',-1,0,10,''),('l','a','v',0,0,5,'');
+    INSERT INTO labels VALUES ('l','a',-1,'auto','low',0.31),('l','a',-1,'auto','high',0.7),
+    ('l','a',-1,'auto','b',0.5),('l','a',-1,'auto','a',0.5),('l','a',-1,'auto','rejected',0.9),
+    ('l','a',0,'auto','hit',0.99),('l','a',-1,'acoustic','bright',100);
+    INSERT INTO corrections VALUES ('l','a','v',-1,0,10,'rejected',0),('l','a','v',-1,0,10,'confirmed',1);
+    ").unwrap();
+    let db = AutoTags::open(dir.path()).unwrap();
+    let src = Source {
+        library: "l".into(),
+        path: "a".into(),
+    };
+    let rows = db.ranked(&src, "v", -1, 3).unwrap();
+    assert_eq!(
+        rows.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(),
+        ["confirmed", "high", "a"]
+    );
+    assert_eq!(db.ranked(&src, "v", -1, -1).unwrap().len(), 5);
+    assert!(db.ranked(&src, "stale", -1, 3).unwrap().is_empty());
+    assert_eq!(db.ranked(&src, "v", 0, -1).unwrap()[0].0, "hit");
+}
+
 pub(super) fn inspect(p: &Path, c: &Catalog, src: &Source) -> Option<Value> {
     info(&read(&p.join(DB)).ok()?, src, c).ok()
 }

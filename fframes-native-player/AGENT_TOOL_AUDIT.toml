@@ -337,7 +337,7 @@ edit = { tool = "set_library_rhythm_timing", args = { source = "pack/loop.wav", 
 name = "get-library-sample-analysis"
 domain = "analysis"
 disposition = "Partial"
-note = "Measurements for an approved candidate, whole-file summary or one slice. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order."
+note = "Measurements for an approved candidate, whole-file summary or one slice, including cached CLAP terms and scores when present. Arbitrary filesystem paths and bulk slices stay outside chat. Agent requests can batch up to 64 independent reads in order."
 both = { tool = "get_library_sample_analysis", args = { requests = [ { source = { library = "pack", path = "kick.wav" }, slice = 0 } ] } }
 
 [[command]]
@@ -961,7 +961,7 @@ edit = { tool = "move_regions", args = { regions = ["hit", "h3"], anchor = "hit"
 name = "list-regions"
 domain = "regions"
 disposition = "Available"
-note = "Paged draft read by track or exact IDs. Plan and Edit can read up to 64 ordered pages per call."
+note = "Paged draft read by track or exact IDs. Plan and Edit can read up to 64 ordered pages per call. Each page includes a cached analysis summary once per sample when available, including up to three CLAP auto-tags."
 both = { tool = "list_regions", args = { requests = [ { regions = ["hit"] } ] } }
 
 [[command]]
@@ -1129,7 +1129,7 @@ both = { tool = "get_project_asset_metadata", args = { requests = [ { asset_id =
 [[provider_only]]
 name = "get_project_asset_analysis"
 domain = "analysis"
-note = "Read measurements by project asset ID from the applied render itself or the indexed source of a library import. Agent requests can batch up to 64 independent reads in order."
+note = "Read measurements by project asset ID from the applied render itself or the indexed source of a library import, including available CLAP terms and scores for imports. Agent requests can batch up to 64 independent reads in order."
 both = { tool = "get_project_asset_analysis", args = { requests = [ { asset_id = "asset" } ] } }
 
 [[provider_only]]
@@ -1195,7 +1195,7 @@ edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ tra
 [[provider_only]]
 name = "find_compatible_sounds"
 domain = "library"
-note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Handles are local to this turn."
+note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Rows include cached analysis summaries with up to three CLAP auto-tags when available. Handles are local to this turn."
 both = { tool = "find_compatible_sounds", args = { bpm = 124, key = "A minor" } }
 
 [[provider_only]]
@@ -1214,7 +1214,7 @@ edit = { tool = "update_arrangement", args = { duration_seconds = 120, tracks = 
 name = "semantic-library"
 domain = "analysis"
 disposition = "Partial"
-note = "Edit can configure file, hit, harmonic and derived tag indexing for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds."
+note = "Edit can configure file, hit, harmonic and derived tag indexing and retry failed analysis for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds."
 edit = { tool = "configure_semantic_library", args = { library_id = "pack", files = true, hits = false } }
 
 [[command]]
@@ -1230,6 +1230,12 @@ domain = "library"
 disposition = "Available"
 note = "Stage undoable semantic ranking, same_type or same_subtype, and required_tags for an unlocked track."
 edit = { tool = "set_semantic_roll", args = { track_id = "track", settings = { enabled = true, strength = 50, description = "metallic percussion", required_tags = "", same_type = false, same_subtype = true } } }
+
+[[provider_only]]
+name = "retry_library_analysis"
+domain = "analysis"
+note = "Edit invokes semantic-library retry_failed for one approved library and one group. Successful files, other libraries, disabled features and global indexing settings are preserved."
+edit = { tool = "retry_library_analysis", args = { library_id = "pack", group = "semantic" } }
 
 [[provider_only]]
 name = "configure_derived_tags"

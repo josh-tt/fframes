@@ -439,6 +439,97 @@ impl NativeMenu {
             })
             .collect()
     }
+    pub(super) fn library_popup(
+        &mut self,
+        window: &Window,
+        items: Vec<(MenuAction, String)>,
+        status: Vec<(MenuAction, String)>,
+        x: f32,
+        y: f32,
+    ) {
+        use MenuAction::*;
+        let menu = muda::Menu::new();
+        self.popup_actions.clear();
+        let mut groups = [
+            ("Library status", status),
+            ("Manage library", vec![]),
+            ("CLAP · sound search", vec![]),
+            ("Auto tags", vec![]),
+            ("Harmony · JIT", vec![]),
+            ("Song and track pools", vec![]),
+            ("Indexing · all libraries", vec![]),
+            ("Manage models", vec![]),
+        ];
+        let mut direct = Vec::new();
+        for (action, label) in items {
+            let group = match action {
+                LibraryPickMetadataSource(_)
+                | CorpusOpen(_)
+                | SemanticAction("query" | "inspect-harmony") => {
+                    direct.push((action, label));
+                    continue;
+                }
+                LibraryRefresh | LibraryLocate | LibraryRemove | LibraryMetadataSource => 1,
+                SemanticAction(
+                    "install" | "remove" | "harmonic-install" | "harmonic-remove" | "cancel",
+                ) => 7,
+                SemanticAction("harmonic-refresh" | "tags-refresh" | "retry")
+                | IndexControl(..) => 6,
+                SemanticAction(k) if k.starts_with("tags-") => 3,
+                SemanticAction(k) if k.starts_with("harmonic-") => 4,
+                SemanticAction(_) => 2,
+                _ => 5,
+            };
+            groups[group].1.push((action, label));
+        }
+        for (name, rows) in groups {
+            if rows.is_empty() {
+                continue;
+            }
+            let sub = Submenu::new(name, true);
+            for (action, label) in rows {
+                let enabled = action != MatchLabel;
+                let id = if matches!(
+                    action,
+                    SemanticAction(
+                        "files"
+                            | "hits"
+                            | "tags-files"
+                            | "tags-hits"
+                            | "tags-experimental"
+                            | "tags-acoustic"
+                    ) | TrackRollSource(..)
+                ) {
+                    let item = muda::CheckMenuItem::new(
+                        label.trim_start_matches("✓ "),
+                        enabled,
+                        label.starts_with("✓ "),
+                        None,
+                    );
+                    sub.append(&item).unwrap();
+                    item.id().clone()
+                } else {
+                    let item = MenuItem::new(label, enabled, None);
+                    sub.append(&item).unwrap();
+                    item.id().clone()
+                };
+                if enabled {
+                    self.popup_actions.insert(id, action);
+                }
+            }
+            menu.append(&sub).unwrap();
+        }
+        for (action, label) in direct {
+            let item = MenuItem::new(label, true, None);
+            menu.append(&item).unwrap();
+            self.popup_actions.insert(item.id().clone(), action);
+        }
+        Self::popup_at(
+            window,
+            &menu,
+            Some(muda::dpi::LogicalPosition::new(x, y).into()),
+        );
+    }
     pub(super) fn actions_popup(
         &mut self,
         window: &Window,

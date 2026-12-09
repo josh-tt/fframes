@@ -262,6 +262,7 @@ pub enum SessionCommand {
         #[arg(long)]
         other: Option<String>,
     },
+    /// Retry only failed files with action retry_failed, library ID in library, group audio, metadata, semantic or harmonic.
     /// Manage semantic analysis or derived tags. JSON action indexing with group all, catalog, analysis, semantic, harmonic or tags. Action harmonic accepts op install, verify, enable, disable, refresh, remove or status. Use library with enable or disable and op pause, resume, stop or start. Action tags accepts configure, inspect, vocabulary, import, remove_term, correct, refresh, cancel or clear.
     SemanticLibrary {
         request: String,

@@ -841,6 +841,14 @@ fn offline_library_reports_location_and_removes_only_the_registration() {
     let error = w.start_scan(&source).unwrap_err();
     assert!(error.contains(source.to_str().unwrap()) && error.contains("reconnect"));
     w.navigate_folder(Some(root)).unwrap();
+    let file = &w.browser.as_ref().unwrap().entries[0];
+    assert!(file.library_offline && file.metadata_summary.starts_with("Offline"));
+    assert!(file.folder_progress.is_none());
+    fs::rename(&moved, &source).unwrap();
+    w.refresh_browser().unwrap();
+    let file = &w.browser.as_ref().unwrap().entries[0];
+    assert!(!file.library_offline && !file.metadata_summary.contains("Offline"));
+    fs::rename(&source, &moved).unwrap();
     w.remove_library(&lib).unwrap();
     assert!(w.browser.as_ref().unwrap().entries.is_empty());
     assert!(w.browser.as_ref().unwrap().location.is_none());

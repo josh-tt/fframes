@@ -140,6 +140,10 @@ impl MediaDraft {
         let s = w.harmonic_action(&json!({"op":if on{"enable"}else{"disable"},"library":id}))?;
         Ok(json!({"library":id,"enabled":on,"running":s["running"]}))
     }
+    pub fn retry_library_analysis(&self, id: &str, group: &str) -> Result<Value> {
+        self.semantic_library(Some(id), None)?;
+        self.bound_workspace()?.retry_library_failed(id, group)
+    }
     pub fn semantic_library(
         &self,
         library: Option<&str>,

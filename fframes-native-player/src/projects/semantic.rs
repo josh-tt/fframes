@@ -71,6 +71,10 @@ pub enum Action {
         hits: bool,
     },
     Retry,
+    #[serde(skip)]
+    RetryLibrary {
+        library: String,
+    },
     Clear {
         library: String,
     },
@@ -354,6 +358,10 @@ fn run_job(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .ok();
+    let retry = match action {
+        Action::RetryLibrary { library } => Some(library),
+        _ => None,
+    };
     let mut pending = std::collections::BTreeMap::<String, Vec<_>>::new();
     let mut snapshot = std::collections::BTreeMap::new();
     for (library, files, hits) in db.libraries()? {
@@ -386,14 +394,15 @@ fn run_job(
                 Some(st) => db.cached_failure(&library, path, st, &signature)?,
                 None => None,
             };
+            let retry_failed = retry == Some(&library) && cached == Some(true);
             let waiting = hits && bounds.is_empty();
             ancestors(&mut tree, path, |f| {
                 f.total += 1;
-                f.failed += usize::from(cached == Some(true));
+                f.failed += usize::from(cached == Some(true) && !retry_failed);
                 f.ready += usize::from(cached == Some(false) && !waiting);
-                f.awaiting_hits += usize::from(waiting && cached != Some(true));
+                f.awaiting_hits += usize::from(waiting && (cached != Some(true) || retry_failed));
             });
-            if cached.is_none()
+            if (retry_failed || (retry.is_none() && cached.is_none()))
                 && let Some(stamp) = stamp
             {
                 pending
@@ -410,6 +419,9 @@ fn run_job(
         f.generation += 1;
     }
     for (library, files, hits) in db.libraries()? {
+        if retry.is_some_and(|target| target != &library) {
+            continue;
+        }
         if let Action::Index {
             library: target, ..
         } = action

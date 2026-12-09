@@ -114,7 +114,7 @@ impl Record {
 }
 type Row = (String, Option<FileStamp>, Record);
 enum Job {
-    Scan(Arc<Catalog>, String, bool),
+    Scan(Arc<Catalog>, String, bool, Option<Vec<String>>),
     Derive(Arc<Catalog>, String),
 }
 #[derive(Debug)]
@@ -278,7 +278,7 @@ impl FileCache {
                         }
                         continue;
                     }
-                    let Some(Job::Scan(catalog, key, retry)) = job else {
+                    let Some(Job::Scan(catalog, key, retry, only)) = job else {
                         if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             break;
                         }
@@ -314,6 +314,7 @@ impl FileCache {
                         &catalog,
                         &key,
                         retry,
+                        only.as_deref(),
                         &tx,
                         analysis,
                         &current,
@@ -379,6 +380,26 @@ impl FileCache {
                 || self.active_folder.is_some())
     }
     pub fn schedule(&mut self, c: Arc<Catalog>, key: String, retry: bool) {
+        self.enqueue(c, key, retry, None)
+    }
+    pub(super) fn retry_failed(&mut self, c: Arc<Catalog>, key: &str) -> Result<usize> {
+        let l = c.get(key)?;
+        let paths: Vec<_> = l
+            .files
+            .iter()
+            .filter(|p| c.owns(l, p) && self.status(l, p) == "failed")
+            .cloned()
+            .collect();
+        let n = paths.len();
+        if n > 0 {
+            self.enqueue(c, key.into(), true, Some(paths));
+            if let Some(e) = self.errors.get(key) {
+                return Err(e.clone());
+            }
+        }
+        Ok(n)
+    }
+    fn enqueue(&mut self, c: Arc<Catalog>, key: String, retry: bool, only: Option<Vec<String>>) {
         self.errors.remove(&key);
         if self.analysis_reader.is_some() {
             self.dirty.insert(key.clone());
@@ -387,7 +408,7 @@ impl FileCache {
         if self
             .jobs
             .as_ref()
-            .is_some_and(|jobs| jobs.send(Job::Scan(c, key.clone(), retry)).is_ok())
+            .is_some_and(|jobs| jobs.send(Job::Scan(c, key.clone(), retry, only)).is_ok())
         {
             self.jobs_pending += 1
         } else {
@@ -617,6 +638,7 @@ fn process(
     c: &Catalog,
     key: &str,
     retry: bool,
+    only: Option<&[String]>,
     tx: &mpsc::Sender<Update>,
     analysis: bool,
     running: &std::sync::Mutex<Option<(String, String)>>,
@@ -748,7 +770,7 @@ fn process(
             idle.push(index);
             Ok(result)
         };
-        for p in l.files.iter().filter(|p| c.owns(l, p)) {
+        for p in only.unwrap_or(&l.files).iter().filter(|p| c.owns(l, p)) {
             // Publish files already in flight before parking. Otherwise Stop after
             // Pause can appear to advance the counter when the queue drains.
             if suspended.load(std::sync::atomic::Ordering::Acquire) {
@@ -788,14 +810,20 @@ fn process(
                 .execute(params![key, p, sig, v, raw])
                 .map_err(err)?;
             }
-            let cached = saved
-                .and_then(|(v, s)| {
-                    serde_json::from_str::<Record>(&s).ok().map(|mut r| {
-                        r.stale_version = (v != version).then_some(v);
-                        r
-                    })
+            let cached = saved.and_then(|(v, s)| {
+                serde_json::from_str::<Record>(&s).ok().map(|mut r| {
+                    r.stale_version = (v != version).then_some(v);
+                    r
                 })
-                .filter(|r| !retry || r.error.is_none());
+            });
+            if only.is_some()
+                && !cached
+                    .as_ref()
+                    .is_some_and(|r| r.error.is_some() && r.stale_version.is_none())
+            {
+                continue;
+            }
+            let cached = cached.filter(|r| !retry || r.error.is_none());
             if let Some(old) = cached.as_ref().filter(|r| r.stale_version.is_some()) {
                 tx.send(Update::Rows(
                     key.into(),

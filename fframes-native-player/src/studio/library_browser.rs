@@ -95,7 +95,7 @@ impl Studio {
             }
             actions.push((
                 SemanticAction("harmonic-refresh"),
-                "Refresh harmonic analysis".into(),
+                "Refresh harmony in all enabled libraries".into(),
             ));
             actions.push((
                 SemanticAction("harmonic-remove"),
@@ -109,27 +109,6 @@ impl Studio {
             let st = &sem["libraries"][&src.library];
             let tags = &b.tag_state;
             let cfg = &tags["libraries"][&src.library];
-            actions.push((
-                MatchLabel,
-                format!(
-                    "Tags · {} · {} / {} files",
-                    tags["error"]
-                        .as_str()
-                        .or(tags["status"].as_str())
-                        .unwrap_or("off"),
-                    cfg["indexed"].as_u64().unwrap_or(0),
-                    cfg["total"].as_u64().unwrap_or(0)
-                ),
-            ));
-            if let Some(status) = cfg["auto_status"].as_str() {
-                actions.push((MatchLabel, status.into()));
-            }
-            if let Some(bytes) = tags["bytes"].as_u64() {
-                actions.push((
-                    MatchLabel,
-                    format!("Local tag cache · {:.1} MiB", bytes as f64 / 1_048_576.),
-                ));
-            }
             for (action, key, title) in [
                 ("tags-files", "files", "Auto · whole files"),
                 ("tags-hits", "hits", "Auto · detected hits"),
@@ -163,7 +142,10 @@ impl Studio {
             if tags["status"] != "running"
                 && b.indexing.tags == crate::projects::index_control::Mode::Enabled
             {
-                actions.push((SemanticAction("tags-refresh"), "Refresh tags".into()));
+                actions.push((
+                    SemanticAction("tags-refresh"),
+                    "Refresh tags in all enabled libraries".into(),
+                ));
             }
             actions.push((
                 SemanticAction("tags-clear"),
@@ -185,40 +167,25 @@ impl Studio {
                 SemanticAction("query"),
                 "Search by sound description…".into(),
             ));
-            if let Some(n) = st["indexed"].as_u64() {
-                actions.push((
-                    MatchLabel,
-                    format!(
-                        "{n} indexed · {} pending · {} errors · {} vectors",
-                        st["pending"], st["errors"], st["vectors"]
-                    ),
-                ));
-            }
             actions.push((
                 SemanticAction("clear"),
                 "Clear this library’s semantic index".into(),
             ));
         }
-        if b.indexing.semantic == crate::projects::index_control::Mode::Enabled {
-            actions.push((SemanticAction("retry"), "Refresh semantic index".into()));
+        if b.indexing.semantic == crate::projects::index_control::Mode::Enabled
+            && sem["libraries"].as_object().is_some_and(|libraries| {
+                libraries
+                    .values()
+                    .any(|v| v["errors"].as_u64().unwrap_or_default() > 0)
+            })
+        {
+            actions.push((
+                SemanticAction("retry"),
+                "Retry failed CLAP files in all libraries".into(),
+            ));
         }
         if sem["status"] == "installing" {
             actions.push((SemanticAction("cancel"), "Cancel model download".into()));
-        }
-        if let Some(bytes) = sem["storage_bytes"].as_u64() {
-            actions.push((
-                MatchLabel,
-                format!("Semantic cache · {:.1} MiB", bytes as f64 / 1048576.),
-            ));
-        }
-        if let Some(n) = sem["processed"].as_u64().or(sem["bytes"].as_u64()) {
-            actions.push((MatchLabel, format!("Progress · {n} / {}", sem["total"])));
-        }
-        if let Some(status) = sem["status"].as_str() {
-            actions.push((
-                MatchLabel,
-                format!("Semantic · {}", sem["error"].as_str().unwrap_or(status)),
-            ));
         }
         if b.location.is_some() {
             actions.push((LibraryMetadataSource, "Add metadata source…".into()));
@@ -1833,61 +1800,65 @@ impl StudioLayout {
                         let c = icon.center();
                         ui.round(Rect::from_xywh(c.x - 9., c.y - 6., 8., 5.), QUIET, 1.);
                         ui.round(Rect::from_xywh(c.x - 9., c.y - 3., 18., 11.), QUIET, 2.);
-                        if let Some(v) = &b.entries[i].folder_progress {
-                            let (x, y) = (c.x + 8., c.y + 7.);
-                            let amber = Color::from_rgb(238, 184, 95);
-                            let color = match v.state {
-                                "complete" => Color::from_rgb(142, 206, 172),
-                                "warning" | "offline" => amber,
-                                _ => TEXT,
-                            };
-                            ui.canvas.draw_circle((x, y), 6.5, &Ink::paint(AUDIO));
-                            let mut pen = Ink::paint(color);
-                            pen.set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
-                                .set_stroke_width(1.4);
-                            let line = |a: f32, b: f32, c: f32, d: f32| {
-                                ui.canvas.draw_line((x + a, y + b), (x + c, y + d), &pen);
-                            };
-                            match v.state {
-                                "working" => {
-                                    static START: std::sync::OnceLock<std::time::Instant> =
-                                        std::sync::OnceLock::new();
-                                    let phase = START
-                                        .get_or_init(std::time::Instant::now)
-                                        .elapsed()
-                                        .as_secs_f32()
-                                        * 300.;
-                                    ui.canvas.draw_arc(
-                                        Rect::from_xywh(x - 4.5, y - 4.5, 9., 9.),
-                                        phase % 360.,
-                                        255.,
-                                        false,
-                                        &pen,
-                                    );
-                                }
-                                "complete" => {
-                                    line(-4., 0., -1., 3.);
-                                    line(-1., 3., 4., -3.);
-                                }
-                                "warning" | "offline" => {
-                                    line(0., -5., 5., 4.);
-                                    line(5., 4., -5., 4.);
-                                    line(-5., 4., 0., -5.);
-                                    line(0., -1.5, 0., 1.);
-                                    line(0., 2., 0., 2.8);
-                                }
-                                _ => {
-                                    ui.canvas.draw_circle((x, y), 4.5, &pen);
-                                    line(0., -3., 0., 0.);
-                                    line(0., 0., 2.5, 1.5);
-                                }
-                            }
-                            if hovered == Some(Control::ProjectAction(a)) {
-                                tip = Some((r, v));
-                            }
-                        }
                     } else {
                         Self::draw_audio_glyph(ui, icon, grid);
+                    }
+                    let amber = Color::from_rgb(238, 184, 95);
+                    let offline = b.entries[i].library_offline;
+                    let progress = b.entries[i].folder_progress.as_ref();
+                    if let Some(state) = progress.map(|p| p.state).or(offline.then_some("offline"))
+                    {
+                        let c = icon.center();
+                        let (x, y) = (c.x + 8., c.y + 7.);
+                        let color = match state {
+                            "complete" => Color::from_rgb(142, 206, 172),
+                            "warning" | "offline" => amber,
+                            _ => TEXT,
+                        };
+                        ui.canvas.draw_circle((x, y), 6.5, &Ink::paint(AUDIO));
+                        let mut pen = Ink::paint(color);
+                        pen.set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                            .set_stroke_width(1.4);
+                        let line = |a: f32, b: f32, c: f32, d: f32| {
+                            ui.canvas.draw_line((x + a, y + b), (x + c, y + d), &pen);
+                        };
+                        match state {
+                            "working" => {
+                                static START: std::sync::OnceLock<std::time::Instant> =
+                                    std::sync::OnceLock::new();
+                                let phase = START
+                                    .get_or_init(std::time::Instant::now)
+                                    .elapsed()
+                                    .as_secs_f32()
+                                    * 300.;
+                                ui.canvas.draw_arc(
+                                    Rect::from_xywh(x - 4.5, y - 4.5, 9., 9.),
+                                    phase % 360.,
+                                    255.,
+                                    false,
+                                    &pen,
+                                );
+                            }
+                            "complete" => {
+                                line(-4., 0., -1., 3.);
+                                line(-1., 3., 4., -3.);
+                            }
+                            "warning" | "offline" => {
+                                line(0., -5., 5., 4.);
+                                line(5., 4., -5., 4.);
+                                line(-5., 4., 0., -5.);
+                                line(0., -1.5, 0., 1.);
+                                line(0., 2., 0., 2.8);
+                            }
+                            _ => {
+                                ui.canvas.draw_circle((x, y), 4.5, &pen);
+                                line(0., -3., 0., 0.);
+                                line(0., 0., 2.5, 1.5);
+                            }
+                        }
+                        if hovered == Some(Control::ProjectAction(a)) {
+                            tip = progress.map(|v| (r, v));
+                        }
                     }
                     let x = if grid { r.left + 4. } else { icon.right + 6. };
                     ui.clipped_text(
@@ -1915,7 +1886,7 @@ impl StudioLayout {
                         Rect::from_ltrb(x, r.top, r.right - 3., r.bottom),
                         r.bottom - 3.,
                         10.,
-                        QUIET,
+                        if offline { amber } else { QUIET },
                         false,
                     );
                 }
@@ -2018,7 +1989,7 @@ impl StudioLayout {
             let (line1, line2) = if v.state == "offline" {
                 (
                     "Folder unavailable at its saved location".into(),
-                    "Open the folder, then choose … → Locate folder…".into(),
+                    "Open library → … → Manage library → Locate folder…".into(),
                 )
             } else {
                 (line1, line2)

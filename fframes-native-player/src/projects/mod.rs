@@ -12,6 +12,7 @@ pub(crate) mod index_control;
 pub(crate) mod inspection;
 mod key_estimate;
 pub mod library;
+mod library_status;
 mod library_filters;
 pub mod matching;
 pub(crate) mod measurements;

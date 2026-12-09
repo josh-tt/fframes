@@ -74,6 +74,9 @@ impl Cache {
         }
     }
     pub fn detail(&self, path: &Path) -> Result<Value> {
+        self.read_detail(path, true)
+    }
+    pub(super) fn read_detail(&self, path: &Path, schedule: bool) -> Result<Value> {
         let mut v = json!({"analysis_source":"project_render","analysis_version":file_analysis::VERSION,
             "current_analysis_version":file_analysis::VERSION,"audio_file_analysis_status":"pending",
             "audio_file_analysis":null,"musical_estimate":null,"error":null});
@@ -110,7 +113,7 @@ impl Cache {
                     ) {
                         v[k] = val;
                     }
-                } else {
+                } else if schedule {
                     self.schedule(path.to_owned());
                 }
             }

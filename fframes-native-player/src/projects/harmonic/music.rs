@@ -221,22 +221,20 @@ impl Report {
             }
         }
     }
+    pub(crate) fn stable_chords(&self) -> impl Iterator<Item = &Chord> {
+        self.chords.iter().filter(|c| {
+            !c.single
+                && !c.ambiguous
+                && c.label != "?"
+                && c.strength >= 0.58
+                && c.end - c.start >= 0.159
+        })
+    }
     pub fn terms(&self) -> BTreeSet<String> {
         self.notes
             .iter()
             .map(|n| format!("n{}", n.midi))
-            .chain(
-                self.chords
-                    .iter()
-                    .filter(|c| {
-                        !c.single
-                            && !c.ambiguous
-                            && c.label != "?"
-                            && c.strength >= 0.58
-                            && c.end - c.start >= 0.159
-                    })
-                    .map(|c| format!("c{}", c.label)),
-            )
+            .chain(self.stable_chords().map(|c| format!("c{}", c.label)))
             .collect()
     }
     pub fn project(&mut self, notes: &[Note], r: &fframes::SampleRegion) {

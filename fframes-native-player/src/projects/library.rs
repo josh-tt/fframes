@@ -532,6 +532,11 @@ impl Workspace {
     ) -> Result<Value> {
         let mut v = analysis_view(self.library_sample_analysis(source)?, slice, summary_only)?;
         v["rhythm_timing"] = self.rhythm_timing(source);
+        if let Some(tags) = super::derived_tags::AutoTags::open(&self.prefs)
+            .and_then(|db| db.details(&self.catalog, source, slice))
+        {
+            v["clap_auto_tags"] = tags;
+        }
         Ok(v)
     }
     fn indexed_sample(&self, s: &Source) -> Result<&Library> {
@@ -1394,8 +1399,8 @@ impl Browser {
     }
 }
 impl Workspace {
-    fn folder_progress(&self, l: &Library, dir: &str) -> Option<FolderProgress> {
-        if dir.is_empty() && !l.root.is_dir() {
+    fn folder_progress(&self, l: &Library, dir: &str, offline: bool) -> Option<FolderProgress> {
+        if offline {
             return Some(FolderProgress {
                 state: "offline",
                 ..Default::default()
@@ -1454,6 +1459,7 @@ pub struct BrowserEntry {
     pub source: Source,
     pub name: String,
     pub metadata_summary: String,
+    pub library_offline: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_progress: Option<FolderProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1686,6 +1692,7 @@ impl Workspace {
             }
         };
         let mut entries = vec![];
+        let mut offline = BTreeMap::new();
         let mut add = |s: Source, is_dir: bool, root_name: &str| {
             if derived.first(&s.library, &s.path, None).is_none() {
                 return;
@@ -1739,14 +1746,23 @@ impl Workspace {
                 return;
             };
             let membership = is_dir.then(|| a.folder_state(&s));
-            let progress = is_dir.then(|| self.folder_progress(l, &s.path)).flatten();
+            // Check each visible library once, even for large cross-library searches.
+            let library_offline = *offline.entry(&l.id).or_insert_with(|| !l.root.is_dir());
+            let progress = is_dir
+                .then(|| self.folder_progress(l, &s.path, library_offline))
+                .flatten();
             entries.push(BrowserEntry {
                 source: s.clone(),
                 name,
                 membership,
                 first_matching_slice_index: hit,
-                metadata_summary: if progress.as_ref().is_some_and(|p| p.state == "offline") {
-                    "Folder unavailable · Open folder for library options".into()
+                library_offline,
+                metadata_summary: if library_offline {
+                    if s.path.is_empty() {
+                        "Offline · Open library to locate folder…".into()
+                    } else {
+                        "Offline · Library folder unavailable".into()
+                    }
                 } else if is_dir && relative.is_empty() {
                     progress.as_ref().map_or_else(String::new, |p| {
                         format!(

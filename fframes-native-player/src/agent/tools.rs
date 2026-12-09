@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 mod composition;
 
+const SUMMARY_FIELDS: &str = "Cached whole-source summary [max frame dB, centroid Hz, onset count, BPM, first bar 16th energies 0-9, estimated key, JIT-MPE note range then up to four confident chord changes or none for no stable pitches, up to 3 CLAP auto-tag IDs (estimates)]. Missing fields null or omitted at end. Details via get_project_asset_analysis or get_library_sample_analysis (all cached auto-tags and scores), analyze_harmony and analyze_rhythm_grid.";
+
 use super::settings::AgentSettings;
 
 pub struct Draft {
@@ -119,7 +121,9 @@ impl Draft {
             ),
             tool(
                 "list_regions",
-                "Read up to 100 draft regions per page, optionally filtered by track ID or exact region IDs.",
+                &format!(
+                    "Read up to 100 draft regions per page, optionally filtered by track ID or exact region IDs. First occurrence per sample may include analysis. {SUMMARY_FIELDS}"
+                ),
                 json!({"track":string,"regions":ids,"offset":{"type":"integer","minimum":0}}),
                 json!([]),
             ),
@@ -514,7 +518,7 @@ impl Draft {
             serde_json::from_value(a.get("regions").cloned().unwrap_or(json!([])))
                 .map_err(|_| "Expected region IDs")?;
         if name == "list_regions" {
-            let rows = self
+            let mut rows = self
                 .song
                 .tracks
                 .iter()
@@ -528,7 +532,10 @@ impl Draft {
                 .skip(a["offset"].as_u64().unwrap_or(0) as usize)
                 .take(100)
                 .collect::<Vec<_>>();
-            return Ok(json!(rows));
+            if let Some(media) = &self.media {
+                media.summarize_regions(&mut rows);
+            }
+            return Ok(Value::Array(rows));
         }
         if self.plan {
             return Err("Plan is read-only".into());

@@ -22,7 +22,7 @@ use std::{
     thread,
 };
 type Any<T> = fframes_embeddings::Result<T>;
-pub(super) use cache::matches;
+pub(super) use cache::{SummaryReader, matches};
 fn file_stamp(p: &Path) -> Any<String> {
     Ok(serde_json::to_string(
         &FileStamp::read(p).ok_or("Audio file unavailable")?,
@@ -42,6 +42,7 @@ pub(crate) struct Jobs {
     pub progress: Arc<Mutex<Progress>>,
     pub enabled: BTreeSet<String>,
     pub installed: bool,
+    failures: Arc<Mutex<BTreeSet<(String, String)>>>,
     seen: Weak<Catalog>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
@@ -79,10 +80,46 @@ impl Jobs {
         json!({"installed":self.installed,"revision":backend::REV,"running":self.busy(),"libraries":libs,"error":self.error.lock().unwrap().clone()})
     }
     pub fn schedule(&mut self, p: &Path, c: &Arc<Catalog>, play: Arc<AtomicBool>, mode: Mode) {
+        self.run(p, c, play, mode, None)
+    }
+    pub(super) fn retry_failed(
+        &mut self,
+        p: &Path,
+        c: &Arc<Catalog>,
+        play: Arc<AtomicBool>,
+        lib: &str,
+    ) -> Result<usize> {
+        if self.busy()
+            || !self.installed
+            || !self.enabled.contains(lib)
+            || !self.seen.ptr_eq(&Arc::downgrade(c))
+        {
+            return Err("Wait for harmonic indexing to complete on this library".into());
+        }
+        let n = self
+            .failures
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, _)| id == lib)
+            .count();
+        if n > 0 {
+            self.run(p, c, play, Mode::Enabled, Some(lib.to_owned()));
+        }
+        Ok(n)
+    }
+    fn run(
+        &mut self,
+        p: &Path,
+        c: &Arc<Catalog>,
+        play: Arc<AtomicBool>,
+        mode: Mode,
+        retry: Option<String>,
+    ) {
         if !self.installed
             || self.enabled.is_empty()
             || mode != Mode::Enabled
-            || self.seen.ptr_eq(&Arc::downgrade(c))
+            || (retry.is_none() && self.seen.ptr_eq(&Arc::downgrade(c)))
         {
             return;
         }
@@ -98,32 +135,39 @@ impl Jobs {
             c.clone(),
             p.to_owned(),
         );
+        let failures = self.failures.clone();
+        if retry.is_none() {
+            failures.lock().unwrap().clear();
+        }
+        *self.error.lock().unwrap() = None;
         self.worker = Some(thread::spawn(move || {
             let result = (|| -> Any<()> {
                 backend::verify(&p)?;
                 let mut db = cache::open(&p)?;
                 let mut net = None;
-                let mut tree = Progress::default();
-                for l in &c.libraries {
-                    if ids.contains(&l.id) {
-                        let t = tree.libraries.entry(l.id.clone()).or_default();
-                        for f in &l.files {
-                            if stop.load(Relaxed) {
-                                return Ok(());
-                            }
-                            if c.owns(l, f) {
-                                progress::ancestors(t, f, |v| v.total += 1)
+                if retry.is_none() {
+                    let mut tree = Progress::default();
+                    for l in &c.libraries {
+                        if ids.contains(&l.id) {
+                            let t = tree.libraries.entry(l.id.clone()).or_default();
+                            for f in &l.files {
+                                if stop.load(Relaxed) {
+                                    return Ok(());
+                                }
+                                if c.owns(l, f) {
+                                    progress::ancestors(t, f, |v| v.total += 1)
+                                }
                             }
                         }
                     }
-                }
-                {
-                    let mut g = pg.lock().unwrap();
-                    tree.generation = g.generation + 1;
-                    *g = tree;
+                    {
+                        let mut g = pg.lock().unwrap();
+                        tree.generation = g.generation + 1;
+                        *g = tree;
+                    }
                 }
                 for l in &c.libraries {
-                    if !ids.contains(&l.id) {
+                    if retry.as_ref().is_some_and(|id| id != &l.id) || !ids.contains(&l.id) {
                         continue;
                     }
                     for f in &l.files {
@@ -135,6 +179,14 @@ impl Jobs {
                             return Ok(());
                         }
                         if !c.owns(l, f) {
+                            continue;
+                        }
+                        if retry.is_some()
+                            && !failures
+                                .lock()
+                                .unwrap()
+                                .contains(&(l.id.clone(), f.clone()))
+                        {
                             continue;
                         }
                         let source = Source {
@@ -172,11 +224,17 @@ impl Jobs {
                             return Ok(());
                         }
                         if let Err(e) = &one {
+                            failures.lock().unwrap().insert((l.id.clone(), f.clone()));
                             *error.lock().unwrap() = Some(format!("{f} · {e}"))
+                        } else if retry.is_some() {
+                            failures.lock().unwrap().remove(&(l.id.clone(), f.clone()));
                         }
                         let mut g = pg.lock().unwrap();
                         if let Some(t) = g.libraries.get_mut(&l.id) {
                             progress::ancestors(t, f, |v| {
+                                if retry.is_some() {
+                                    v.failed = v.failed.saturating_sub(1);
+                                }
                                 v.completed(f);
                                 if one.is_ok() {
                                     v.ready += 1

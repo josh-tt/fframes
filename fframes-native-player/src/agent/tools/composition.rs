@@ -23,7 +23,7 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     let bpm = json!({"type":"number","minimum":1,"maximum":999});
     v.push(json!({
         "name":"find_compatible_sounds",
-        "description":"Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds]. IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement.",
+        "description":format!("Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds, optional analysis]. {SUMMARY_FIELDS} IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement."),
         "inputSchema":{"type":"object","properties":{"bpm":bpm,"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
     }));
     if read_only {
@@ -162,6 +162,7 @@ impl Draft {
         let mut results = vec![];
         let mut offset = 0;
         let mut matched = 0;
+        let readers = media.summary_reader();
         loop {
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
@@ -193,7 +194,7 @@ impl Draft {
                 let name = std::path::Path::new(&s.source.path)
                     .file_stem()
                     .and_then(|n| n.to_str());
-                results.push(json!([
+                let mut candidate = json!([
                     id,
                     name,
                     s.loop_beats,
@@ -201,7 +202,11 @@ impl Draft {
                     s.key,
                     s.genre,
                     s.seconds
-                ]));
+                ]);
+                if let Some(summary) = media.sound_summary(row, &s.source, readers.as_ref()) {
+                    candidate.as_array_mut().unwrap().push(summary);
+                }
+                results.push(candidate);
             }
             offset += rows.len();
             if rows.is_empty() || offset >= page["total"].as_u64().unwrap_or(0) as usize {

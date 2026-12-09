@@ -57,6 +57,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     ];
     if !read_only {
         v.extend([
+        tool("retry_library_analysis","On request retry only failed files for one approved whole library. Use semantic for CLAP. Does not rescan folders or enable analysis.",json!({"library_id":s,"group":{"enum":["audio","metadata","semantic","harmonic"]}}),json!(["library_id","group"])),
         tool("configure_derived_tags","Configure whole-file or hit labels for an approved entire library, using existing vectors and measurements. Experimental predictions need explicit consent.",json!({"library_id":s,"files":b,"hits":b,"experimental":b,"acoustic":b}),json!(["library_id","files","hits","experimental","acoustic"])),
         tool("configure_harmonic_library","On request enable or disable background harmonic analysis for one approved whole library. Requires installed JIT-MPE.",json!({"library_id":s,"enabled":b}),json!(["library_id","enabled"])),tool("configure_semantic_library","Opt an approved whole library into file or hit indexing.",json!({"library_id":s,"files":b,"hits":b}),json!(["library_id","files","hits"])),
         tool("set_semantic_roll","Set ranking, same_type or same_subtype, and required_tags (auto:kick acoustic:bright trained:industrial) for Roll.",json!({"track_id":s,"settings":roll_settings}),json!(["track_id","settings"])),
@@ -121,6 +122,13 @@ impl Draft {
         }))
     }
     pub(super) fn library_write(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "retry_library_analysis" {
+            let media = self.media.as_ref().ok_or("Open a project")?;
+            return Ok(Some(media.retry_library_analysis(
+                a["library_id"].as_str().ok_or("Missing library")?,
+                a["group"].as_str().ok_or("Missing group")?,
+            )?));
+        }
         if name == "configure_derived_tags" {
             let flag = |k: &str| a[k].as_bool().ok_or("Missing tag option");
             let v = self

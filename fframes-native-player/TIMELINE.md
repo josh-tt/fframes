@@ -472,6 +472,12 @@ Set `same_subtype` true and `same_type` false to preserve the subtype. Use `set-
 
 Choose **Agent → Preset** for Auto (Optimized), Iterative (Optimized) or Iterative (Legacy). Their session values are `preset auto`, `preset iterative` and `preset legacy`. Adjust options in **Agent → Advanced Settings**. Global [Agent experiments](PROJECTS.md#agent-experiments) apply to new requests across songs. Inspect them with `session get-agent-settings` and change them with `session --session-id TOKEN set-agent-settings KEY VALUE`. Settings changes leave the arrangement and undo history intact.
 
+## Library status and retries
+
+On macOS and Windows, open a library or one of its folders and choose **… → Library status**. Counts cover the entire named library. Audio, metadata, CLAP, auto tags and harmony have separate states. Off means the feature is disabled. Pending files may be waiting on another stage, including auto tags waiting for CLAP. Reopen the menu for updated counts.
+
+Choose **Retry failed** for the affected stage. This preserves successful measurements and other libraries. Use **Manage library → Refresh library** for changed files or **Locate folder…** for a moved library. **Indexing · all libraries** controls global holds and refreshes. For the same scoped retry over a live session, use `semantic-library '{"action":"retry_failed","library":"LIBRARY_ID","group":"audio"}'` with `audio`, `metadata`, `semantic` or `harmonic`.
+
 ## Harmonic analysis
 
 In **Libraries → …** choose **Install harmonic model (JIT-MPE)**. This copies and verifies bundled weights locally. Open a library and use the same menu to enable background harmonic analysis for that library. Folder progress counts are separate from tags and audio analysis. Pause or stop harmonic indexing independently. Search with `chord:Am7`, `contains-note:C4` or both. Existing `note:` behavior is unchanged. Only completed, enabled library files can match.

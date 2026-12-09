@@ -144,11 +144,6 @@ impl StudioLayout {
         ui.canvas.clip_rect(panel, None, false);
         ui.fill(panel, CANVAS);
         ui.fill(Rect::from_xywh(0., top, t.right, 1.), LINE);
-        ui.round(
-            Rect::from_xywh(t.right * 0.5 - 22., top + 1., 44., 3.),
-            QUIET,
-            1.5,
-        );
         ui.clipped_text(
             "Harmony",
             Rect::from_ltrb(8., top, t.left, top + 23.),

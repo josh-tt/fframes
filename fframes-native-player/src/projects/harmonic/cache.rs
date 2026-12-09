@@ -20,6 +20,72 @@ pub(super) fn open(p: &Path) -> Any<Connection> {
     )?;
     Ok(c)
 }
+/// Nonblocking lookup for Agent results. A miss never schedules analysis.
+pub(crate) struct SummaryReader(Connection);
+impl SummaryReader {
+    pub(crate) fn open(prefs: &Path) -> Option<Self> {
+        let db =
+            Connection::open_with_flags(prefs.join(DB), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()?;
+        db.busy_timeout(std::time::Duration::ZERO).ok()?;
+        Some(Self(db))
+    }
+
+    pub(crate) fn library(&self, catalog: &Catalog, source: &Source) -> Option<Value> {
+        let lib = catalog.get(&source.library).ok()?;
+        let stamp = lib.file_stamps.as_ref()?.get(&source.path)?;
+        self.lookup(
+            &lib.root.join(&source.path),
+            &serde_json::to_string(stamp).ok()?,
+        )
+    }
+
+    pub(crate) fn project(&self, file: &Path) -> Option<Value> {
+        self.lookup(file, &file_stamp(file).ok()?)
+    }
+
+    fn lookup(&self, path: &Path, stamp: &str) -> Option<Value> {
+        let mut query = self
+            .0
+            .prepare_cached(
+                "SELECT report FROM files JOIN evidence USING(id)
+             WHERE path=? AND stamp=? AND version=? AND id LIKE ?",
+            )
+            .ok()?;
+        let bytes: Vec<u8> = query
+            .query_row(
+                params![path.to_str()?, stamp, LABELS, format!("{}:%", backend::REV)],
+                |r| r.get(0),
+            )
+            .ok()?;
+        let report: Report = serde_json::from_slice(&bytes).ok()?;
+        let mut labels = Vec::new();
+        for chord in report.stable_chords() {
+            if labels.last() != Some(&chord.label.as_str()) {
+                labels.push(chord.label.as_str());
+                if labels.len() == 4 {
+                    break;
+                }
+            }
+        }
+        let mut pitches = report.notes.iter().map(|n| n.midi);
+        let Some(first) = pitches.next() else {
+            return Some(json!("none"));
+        };
+        let (lo, hi) = pitches.fold((first, first), |(lo, hi), n| (lo.min(n), hi.max(n)));
+        let mut out = name(lo);
+        if lo != hi {
+            out.push('-');
+            out.push_str(&name(hi));
+        }
+        for label in labels {
+            out.push(' ');
+            out.push_str(label);
+        }
+        Some(json!(out))
+    }
+}
+
 fn unpack(bytes: &[u8]) -> impl Iterator<Item = Frame> + '_ {
     let mut pos = 0;
     std::iter::from_fn(move || {
