@@ -7,6 +7,18 @@ impl App<'_, '_> {
     ) -> crate::session::Reply {
         use crate::session::SessionCommand::*;
         use serde_json::json;
+        match &command {
+            GetAgentSettings => return Ok(crate::agent::settings::state()),
+            SetAgentSettings { key, value } => {
+                let result = crate::agent::settings::set(key, value);
+                #[cfg(any(target_os = "macos", windows))]
+                if let Some(menu) = &mut self.native_menu {
+                    menu.sync_agent();
+                }
+                return result;
+            }
+            _ => (),
+        }
         if matches!(
             command,
             GetAgentChat
@@ -133,7 +145,9 @@ impl App<'_, '_> {
             _ => {}
         }
         match command {
-            GetAgentChat
+            GetAgentSettings
+            | SetAgentSettings { .. }
+            | GetAgentChat
             | SearchRegionsBySampleName { .. }
             | GetAgentActivity { .. }
             | ListAgentTurnRegions { .. }

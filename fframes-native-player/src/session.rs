@@ -81,6 +81,13 @@ pub enum OverviewStyle {
 pub enum SessionCommand {
     /// Read project conversation, queue, and currently undoable agent turn.
     GetAgentChat,
+    /// Inspect global Agent settings, dependencies and environment overrides.
+    GetAgentSettings,
+    /// Set an Agent option or preset: auto (optimized), iterative (optimized), legacy (unoptimized).
+    SetAgentSettings {
+        key: String,
+        value: String,
+    },
     /// Find placed regions by sample filename. Supply an asset ID for ten placements at offset.
     SearchRegionsBySampleName {
         query: String,
@@ -131,6 +138,12 @@ pub enum SessionCommand {
         provider: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        /// Reasoning effort, or default to let the provider choose.
+        #[arg(long)]
+        effort: Option<String>,
+        /// Codex speed: standard, fast or ultrafast where supported.
+        #[arg(long)]
+        speed: Option<String>,
         #[arg(long,action=clap::ArgAction::Set)]
         plan: Option<bool>,
     },
@@ -141,6 +154,12 @@ pub enum SessionCommand {
         provider: String,
         #[arg(long, default_value = "")]
         model: String,
+        /// Reasoning effort, or default to let the provider choose.
+        #[arg(long)]
+        effort: Option<String>,
+        /// Codex speed: standard, fast or ultrafast where supported.
+        #[arg(long)]
+        speed: Option<String>,
         #[arg(long)]
         plan: bool,
     },

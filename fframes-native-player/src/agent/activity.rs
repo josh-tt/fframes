@@ -28,7 +28,8 @@ struct Call {
     tool: String,
     args: Value,
     result: usize,
-    ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ms: Option<u64>,
     failed: bool,
 }
 fn safe_text(s: &str) -> String {
@@ -132,7 +133,7 @@ impl Record {
         tool: &str,
         args: &Value,
         result: &Result<Value, String>,
-        ms: u64,
+        ms: impl Into<Option<u64>>,
     ) {
         if self.truncated {
             return;
@@ -196,7 +197,7 @@ impl Record {
             tool: safe_text(tool),
             args,
             result: index,
-            ms,
+            ms: ms.into(),
             failed: result.is_err(),
         };
         self.bytes += serde_json::to_vec(&call).unwrap_or_default().len() + 2;
@@ -499,11 +500,8 @@ impl Chat {
                     groups.push(json!({"group":first,"tool":c.tool,"calls":0,"items":0,"ms":0,"failed":c.failed,"query":c.args["query"],"error":result["error"],"matches":result["total"]}));
                 }
                 let g = groups.last_mut().unwrap();
-                for (key, n) in [
-                    ("calls", 1),
-                    ("items", if empty { 0 } else { count }),
-                    ("ms", c.ms),
-                ] {
+                g["ms"] = json!(c.ms.map(|n| g["ms"].as_u64().unwrap_or(0).saturating_add(n)));
+                for (key, n) in [("calls", 1), ("items", if empty { 0 } else { count })] {
                     g[key] = json!(g[key].as_u64().unwrap().saturating_add(n))
                 }
             }

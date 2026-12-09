@@ -10,6 +10,7 @@ use fframes::{AudioData, SampleArrangement};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 pub(crate) struct MediaDraft {
+    settings: crate::agent::settings::AgentSettings,
     pub workspace: Shared,
     preview_lifetime: std::sync::Arc<()>,
     session: String,
@@ -28,11 +29,24 @@ pub(crate) struct MediaDraft {
     rolled_sources: Vec<Source>,
 }
 impl MediaDraft {
+    #[cfg(test)]
     pub fn new(workspace: Shared, mentions: Vec<Source>) -> Result<Self> {
+        Self::with_settings(
+            workspace,
+            mentions,
+            crate::agent::settings::AgentSettings::preset(true),
+        )
+    }
+    pub fn with_settings(
+        workspace: Shared,
+        mentions: Vec<Source>,
+        settings: crate::agent::settings::AgentSettings,
+    ) -> Result<Self> {
         let w = workspace.lock().unwrap();
         let song = w.song()?;
         Ok(Self {
             workspace: workspace.clone(),
+            settings,
             preview_lifetime: Default::default(),
             session: w.session.clone(),
             original: song.bytes.clone(),
@@ -63,12 +77,39 @@ impl MediaDraft {
         let w = self.bound_workspace()?;
         Ok(self.pool_view(&w, track, false))
     }
+    pub fn agent_search(
+        &self,
+        track: Option<&str>,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Value> {
+        self.search_with_details(
+            track,
+            query,
+            offset,
+            limit,
+            self.settings.search_metadata,
+            self.settings.rhythm,
+        )
+    }
     pub fn search(
         &self,
         track: Option<&str>,
         query: &str,
         offset: usize,
         limit: usize,
+    ) -> Result<Value> {
+        self.search_with_details(track, query, offset, limit, true, true)
+    }
+    fn search_with_details(
+        &self,
+        track: Option<&str>,
+        query: &str,
+        offset: usize,
+        limit: usize,
+        details: bool,
+        rhythm: bool,
     ) -> Result<Value> {
         let w = self.bound_workspace()?;
         let (_, inc, exc, approved) = self.rules(track, true);
@@ -80,6 +121,7 @@ impl MediaDraft {
             offset,
             limit,
             self.pool_view(&w, track, true),
+            (details, rhythm),
         )
     }
     pub(crate) fn measure(
@@ -105,7 +147,7 @@ impl MediaDraft {
         if name == "analyze_mix" {
             drop(w);
             if let Some(rows) = a.get("requests").and_then(Value::as_array) {
-                return snap.mix_batch(rows, stop);
+                return snap.mix_batch(rows, stop, self.settings.workers.limit());
             }
             return snap.mix(a.clone(), stop);
         }
@@ -257,21 +299,34 @@ impl MediaDraft {
                     .push(json!({"track_id":track.id,"name":track.name,"region_count":count}));
             }
         }
-        let db = super::derived_features::open(&w);
+        let db = (self.settings.project_details || self.settings.rhythm)
+            .then(|| super::derived_features::open(&w))
+            .flatten();
         let mut rows = Vec::new();
         for a in &self.doc.assets {
             let staged = self.staged.iter().any(|(_, v, _)| v.id == a.id);
             let mut row = json!({"asset_id":a.id,"name":a.name,"origin":a.origin,"staged":staged,"missing":!staged && !self.root.join(&a.path).is_file(),"available":staged || media.get(&a.name).is_some(),"used_by":usage.remove(a.name.as_str()).unwrap_or_default()});
+            if !self.settings.project_details && !self.settings.rhythm {
+                rows.push(row);
+                continue;
+            }
+            let mut extra = json!({});
             if a.processing.is_some() {
                 if !staged
                     && let Some(cache) = &w.render_analysis
                     && let Ok(data) = cache.detail(&self.root.join(&a.path))
                 {
-                    super::derived_features::render(&data, &mut row);
+                    super::derived_features::render(&data, &mut extra);
                 }
             } else if let Some(origin) = &a.origin {
-                super::derived_features::attach(&w, db.as_ref(), origin, &mut row, None);
+                super::derived_features::attach(&w, db.as_ref(), origin, &mut extra, None);
             }
+            super::derived_features::include(
+                &mut row,
+                extra,
+                self.settings.project_details,
+                self.settings.rhythm,
+            );
             rows.push(row);
         }
         Ok(Value::Array(rows))
@@ -1437,6 +1492,18 @@ fn verify_roll_combinations(semantic: bool) {
         if mask == 0 {
             let rows = d.call("list_project_assets", &json!({})).unwrap();
             assert_eq!(rows[0]["derived"]["family"], "digging deep");
+            let media = d.media.as_mut().unwrap();
+            let saved = media.settings;
+            media.settings = crate::agent::settings::AgentSettings::preset(false);
+            let basic = media.assets(&d.song).unwrap();
+            assert_eq!(basic[0]["asset_id"], rows[0]["asset_id"]);
+            for key in ["derived", "measurements", "metadata", "file_properties"] {
+                assert!(basic[0].get(key).is_none());
+            }
+            let page = media.agent_search(None, "Kick 01", 0, 1).unwrap();
+            assert!(page["results"][0]["path"].is_string());
+            assert!(page["results"][0].get("derived").is_none());
+            media.settings = saved;
             assert!(rows[0]["measurements"]["sample_peak_dbfs"].is_number());
             assert!(rows[0]["metadata"].is_object());
             for tool in ["get_project_asset_analysis", "get_project_asset_metadata"] {
@@ -1515,6 +1582,8 @@ fn benchmark_track_mix_reports() {
     let mut draft = crate::agent::Draft::new(song, duration, true);
     draft.media =
         Some(MediaDraft::new(std::sync::Arc::new(std::sync::Mutex::new(w)), vec![]).unwrap());
+    draft.media.as_mut().unwrap().settings.workers =
+        crate::agent::settings::worker_override().unwrap_or_default();
     let args = json!({"requests":rows});
     let start = std::time::Instant::now();
     let result = draft.call("analyze_mix", &args).unwrap();

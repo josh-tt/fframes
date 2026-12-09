@@ -31,12 +31,14 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user. |
+| `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Model choices and requested settings are for user inspection. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user. |
 | `get-agent-activity` | `get_agent_activity` | `get_agent_activity` | Available | Bounded, read-only tool evidence for earlier turns in this project. No transcript or queue access. |
 | `list-agent-turn-regions` | `list_agent_turn_regions` | `list_agent_turn_regions` | Available | Reads the same completed-edit rows as the sidebar, with live availability, change groups and stable region IDs. |
 | `agent-media-citation` | — | — | Keep out | The host resolves issued citation tokens. Keep reveal and audition gestures in the citation UI. |
-| `set-agent-composer` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
-| `send-agent-message` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
+| `get-agent-settings` | — | — | Keep out | Agent presets and advanced settings belong to the user and external test harness. The composing Agent cannot inspect or change them. |
+| `set-agent-settings` | — | — | Keep out | Agent presets and advanced settings belong to the user and external test harness. The composing Agent cannot inspect or change them. |
+| `set-agent-composer` | — | — | Keep out | Keep control of provider, model, reasoning effort, speed, mode, approval, cancellation and conversation history with the user. |
+| `send-agent-message` | — | — | Keep out | Keep control of provider, model, reasoning effort, speed, mode, approval, cancellation and conversation history with the user. |
 | `edit-queued-agent-message` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
 | `remove-queued-agent-message` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
 | `implement-agent-plan` | — | — | Keep out | Keep control of provider, mode, approval, cancellation and conversation history with the user. |
@@ -284,5 +286,6 @@ Each command belongs to one domain according to what it controls. Domain does no
 | regions | — | `paste_time_range` | Paste the turn clipboard at explicit seconds or a bar without moving the playhead. |
 | regions | — | `batch_edit_regions` | Apply heterogeneous placements and Inspector edits atomically in one Edit draft. |
 | library | `find_compatible_sounds` | `find_compatible_sounds` | Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. Handles are local to this turn. |
-| regions | — | `compose_arrangement` | Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |
+| regions | — | `create_arrangement` | Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together. |
+| regions | — | `update_arrangement` | Add placements on existing or new tracks and copy or move phrases in an Edit draft. Preserve unspecified material, grid and master. Respect track locks and library scope. |
 | analysis | — | `configure_derived_tags` | Edit may configure derived tags for a fully approved library. Require explicit opt-in for experimental terms. Corrections, classifier publication and vocabulary edits stay local to the player. |

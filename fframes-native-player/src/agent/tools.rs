@@ -5,14 +5,10 @@ use std::collections::BTreeSet;
 
 mod composition;
 
-pub(super) fn compact_enabled() -> bool {
-    std::env::var("FFRAMES_AGENT_COMPOSITION").as_deref() != Ok("0")
-}
-fn batching_enabled() -> bool {
-    std::env::var("FFRAMES_AGENT_BATCHING").as_deref() != Ok("0")
-}
+use super::settings::AgentSettings;
 
 pub struct Draft {
+    pub(super) settings: AgentSettings,
     sounds: Vec<composition::Sound>,
     pub(super) record: super::activity::Record,
     pub(super) citation_turn: usize,
@@ -45,8 +41,19 @@ pub struct Draft {
     pub structural_edit: bool,
 }
 impl Draft {
+    /// Existing feature tests exercise the full tool set. Real turns always pass a snapshot.
+    #[cfg(test)]
     pub fn new(song: SampleArrangement, duration: f64, plan: bool) -> Self {
+        Self::with_settings(song, duration, plan, AgentSettings::preset(true))
+    }
+    pub(super) fn with_settings(
+        song: SampleArrangement,
+        duration: f64,
+        plan: bool,
+        settings: AgentSettings,
+    ) -> Self {
         Self {
+            settings,
             sounds: Vec::new(),
             record: Default::default(),
             citation_turn: 1,
@@ -80,13 +87,14 @@ impl Draft {
         }
     }
     pub fn catalog(&self) -> Vec<Value> {
-        Self::catalog_for_mode(self.plan)
+        Self::catalog_for_mode(self.plan, self.settings)
     }
     /// The same schemas advertised by the Edit MCP endpoint, for Plan feasibility checks.
+    #[cfg(test)]
     pub(super) fn edit_catalog() -> Vec<Value> {
-        Self::catalog_for_mode(false)
+        Self::catalog_for_mode(false, AgentSettings::preset(true))
     }
-    fn catalog_for_mode(read_only: bool) -> Vec<Value> {
+    pub(super) fn catalog_for_mode(read_only: bool, settings: AgentSettings) -> Vec<Value> {
         let string = json!({"type":"string"});
         let ids = json!({"type":"array","items":string,"minItems":1});
         let tool = |name: &str, description: &str, properties: Value, required: Value| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}});
@@ -120,10 +128,35 @@ impl Draft {
         let source = json!({"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false});
         v.push(tool("list_library_folders","Discover available registered packs and folders for setup. Use list_libraries to diagnose offline roots. Empty query lists roots; a trailing slash browses children. Listing never grants sample access.",json!({"query":string}),json!([])));
         v.push(tool("get_library_pool","Diagnose the song or effective track pool: empty, inherited, local approval, and each folder online, offline, unavailable or unknown. Unknown IDs cannot be refreshed. Inspect before proposing a replacement.",json!({"track_id":string}),json!([])));
-        v.push(tool("search_library_samples","Search the song pool by default. bpm:124 also matches embedded beat count divided by duration when no explicit BPM is available. Rows include available metadata (instrument, tags, key, BPM), measurements (duration, attack, tail, onsets, loudness, spectrum, voicing), and derived family, folder, estimated key and 4/4 rhythm (accents 0-9 per sixteenth, one string per bar up to 16 bars, one-based strongest positions across shown bars. First five eligible loops per page include band_accents below 160 Hz, 160-4000 Hz and above 4000 Hz on a shared scale. Use analyze_rhythm_grid with bands for other sources, incomplete patterns or precise levels). An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples.",json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
+        let details = if settings.search_metadata {
+            " Rows include available metadata, measurements, derived family, folder and estimated key."
+        } else {
+            ""
+        };
+        let rhythm = if settings.rhythm {
+            " Eligible loops include sixteenth accents by bar and strongest positions. First five include low/mid/high band_accents."
+        } else {
+            ""
+        };
+        let search = format!(
+            "Search the song pool by default.{details}{rhythm} An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples."
+        );
+        v.push(tool("search_library_samples",&search,json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
+        let details = if settings.project_details {
+            " Includes available metadata, file properties, whole-file measurements and derived key and family."
+        } else {
+            ""
+        };
+        let rhythm = if settings.rhythm {
+            " Eligible loops include sixteenth accents by bar and low/mid/high band_accents."
+        } else {
+            ""
+        };
         v.push(tool(
             "list_project_assets",
-            "List assets, usage and availability including staged imports. Includes available metadata, file properties, whole-file measurements and derived key, family and rhythm. Each eligible loop has sixteenth accents by bar and low/mid/high band_accents. Use these directly for placement; request detailed grids or analysis in batches when needed.",
+            &format!(
+                "List assets, usage and availability including staged imports.{details}{rhythm}"
+            ),
             json!({}),
             json!([]),
         ));
@@ -183,7 +216,21 @@ impl Draft {
             v.push(tool("create_arrangement_section","Create a named musical section. Supply start_bar (one-based) OR start_seconds. Start must be within the current song duration. If a placement extends the song, you can retry a rejected section with the same name. Ends at the next section or song end. A first section after zero also creates an Opening section from zero. Does not create a video scene.",json!({"name":string,"start_bar":bar,"start_seconds":sec}),json!(["name"])));
             v.push(tool("move_track","Move an unlocked audio track by stable ID to its final one-based position in the song. Read ordered tracks and positions with get_song. All other tracks keep their relative order.",json!({"track_id":string,"position":{"type":"integer","minimum":1}}),json!(["track_id","position"])));
             v.push(tool("rename_track","Rename an existing arrangement track by stable track ID. Preserves its regions and library assignment.",json!({"track_id":string,"name":string}),json!(["track_id","name"])));
-            v.push(tool("add_audio_tracks","Append tracks in one edit. For multiple named tracks pass names in creation order with count, instead of separate rename_track calls. For one track optionally supply name.",json!({"count":{"type":"integer","minimum":1,"maximum":1024},"name":string,"names":{"type":"array","items":string,"minItems":1,"maxItems":1024}}),json!(["count"])));
+            let mut add_tracks =
+                json!({"count":{"type":"integer","minimum":1,"maximum":1024},"name":string});
+            let description = if settings.batching {
+                add_tracks["names"] =
+                    json!({"type":"array","items":string,"minItems":1,"maxItems":1024});
+                "Append tracks in one edit. For multiple named tracks pass names in creation order with count, instead of separate rename_track calls. For one track optionally supply name."
+            } else {
+                "Append empty audio tracks in one undoable edit. Supply count=1 for a single track, optionally with a name."
+            };
+            v.push(tool(
+                "add_audio_tracks",
+                description,
+                add_tracks,
+                json!(["count"]),
+            ));
             v.push(tool("copy_time_range","Capture editable regions across all tracks into this turn’s private clipboard. Use first_bar and last_bar_inclusive (one-based), OR start_seconds and end_seconds (end exclusive). Does not edit the song or move transport.",json!({"first_bar":bar,"last_bar_inclusive":bar,"start_seconds":sec,"end_seconds":sec}),json!([])));
             v.push(tool("paste_time_range","Place the captured regions on their original tracks at destination_bar (one-based) OR destination_seconds. Preserves destination material, extends duration if needed, leaves playhead and Cycle alone.",json!({"destination_bar":bar,"destination_seconds":sec}),json!([])));
             v.push(tool(
@@ -194,10 +241,10 @@ impl Draft {
             ));
             v.push(tool("set_region_property","Set an absolute region property by stable ID. Voice and ducking accept booleans. Fade curves are linear, equal_power, s_curve or exponential.",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","start","duration","offset","fade_in","fade_out","muted","reverse","voice","ducking","fade_curve"]},"value":{"type":["number","boolean","string"]}}),json!(["regions","property","value"])));
         }
-        if compact_enabled() {
-            composition::advertise(&mut v, read_only);
+        if settings.composition {
+            composition::advertise(&mut v, read_only, settings);
         }
-        if !batching_enabled() {
+        if !settings.batching {
             return v;
         }
         for entry in &mut v {
@@ -233,17 +280,30 @@ impl Draft {
         a: &Value,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<Value, String> {
-        if compact_enabled() {
+        if !self.settings.batching && name == "add_audio_tracks" && a.get("names").is_some() {
+            return Err("Bulk naming is disabled".into());
+        }
+        if !self.settings.composition
+            && matches!(
+                name,
+                "find_compatible_sounds" | "create_arrangement" | "update_arrangement"
+            )
+        {
+            return Err("High-level composition is disabled".into());
+        }
+        if self.settings.composition {
             match name {
                 "find_compatible_sounds" => return self.find_sounds(a, stop),
-                "compose_arrangement" if !self.plan => return self.compose(a, stop),
+                "create_arrangement" | "update_arrangement" if !self.plan => {
+                    return self.compose(a, stop, name == "update_arrangement");
+                }
                 _ => (),
             }
         }
         if let Some(max) = batch_limit(name)
             && let Some(requests) = a.get("requests")
         {
-            if !batching_enabled() {
+            if !self.settings.batching {
                 return Err("Request batching is disabled".into());
             }
             let rows = requests
@@ -433,7 +493,7 @@ impl Draft {
                 "list_library_folders" => Ok(m.folders(q)),
                 "get_library_pool" => m.pool(t),
                 "list_project_assets" => m.assets(&self.song),
-                _ => m.search(
+                _ => m.agent_search(
                     t,
                     q,
                     a["offset"].as_u64().unwrap_or(0) as usize,

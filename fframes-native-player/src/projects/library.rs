@@ -1049,6 +1049,7 @@ impl Workspace {
             offset,
             limit,
             self.pool_info(track, overrides)?,
+            (true, true),
         )
     }
     pub(super) fn search_rules(
@@ -1060,6 +1061,7 @@ impl Workspace {
         offset: usize,
         limit: usize,
         pool: Value,
+        (details, rhythm): (bool, bool),
     ) -> Result<Value> {
         let mut results = vec![];
         let summary_db = std::cell::OnceCell::new();
@@ -1131,14 +1133,19 @@ impl Workspace {
                                 library: l.id.clone(),
                                 path: f.clone(),
                             };
-                            let db = summary_db.get_or_init(|| super::derived_features::open(self));
-                            super::derived_features::attach(
-                                self,
-                                db.as_ref(),
-                                &source,
-                                &mut row,
-                                Some(&mut bands_left),
-                            );
+                            if details || rhythm {
+                                let mut extra = json!({});
+                                let db =
+                                    summary_db.get_or_init(|| super::derived_features::open(self));
+                                super::derived_features::attach(
+                                    self,
+                                    db.as_ref(),
+                                    &source,
+                                    &mut extra,
+                                    Some(&mut bands_left),
+                                );
+                                super::derived_features::include(&mut row, extra, details, rhythm);
+                            }
                             results.push(row);
                         }
                         total += 1;

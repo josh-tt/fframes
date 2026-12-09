@@ -2,7 +2,7 @@
 use super::{Deserialize, Unit, Value, json};
 use fframes::MusicalGrid;
 
-pub(super) fn schema(ids: &Value, unit: &Value) -> Value {
+pub(super) fn schema(ids: &Value, unit: &Value, variations: bool) -> Value {
     // Both forms are strict so that a beat field can never be read as seconds.
     let form = |beats: bool| {
         let (pattern, period, offset, duration) = if beats {
@@ -17,7 +17,7 @@ pub(super) fn schema(ids: &Value, unit: &Value) -> Value {
         };
         let hit = json!({"oneOf":[{"type":"number","minimum":0},{"type":"object",
             "properties":{(offset):{"type":"number","minimum":0},
-            "gain_db":{"type":"number","minimum":-96,"maximum":24,"description":"Relative to the source's balanced gain."},
+            "gain_db":{"type":"number","minimum":-96,"maximum":24,"description":"Relative to the source gain."},
             "probability":{"type":"number","minimum":0,"maximum":1},
             (duration):{"type":"number","exclusiveMinimum":0}},
             "required":[offset],"additionalProperties":false}]});
@@ -28,6 +28,12 @@ pub(super) fn schema(ids: &Value, unit: &Value) -> Value {
                 "seed":{"type":"integer","minimum":0,"maximum":u32::MAX},
                 "variations":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"every":{"type":"integer","minimum":1},(pattern):hits},"required":["every",pattern],"additionalProperties":false}}},
             "required":["tracks","start",pattern,period],"additionalProperties":false});
+        if !variations {
+            spec["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("variations");
+        }
         if !beats {
             spec["properties"]["pattern_unit"] = unit.clone();
             spec["required"]
@@ -37,7 +43,7 @@ pub(super) fn schema(ids: &Value, unit: &Value) -> Value {
         }
         spec
     };
-    json!({"description":"Repeating hits. unit sets range start/end. pattern_unit independently sets repeat_every, offsets and durations including variations. Fractional offsets start at 0 each cycle, even in bars, and must be below repeat_every. Example: pattern_unit seconds, repeat_every 1, pattern [0,0.29,0.5,0.79]. The pattern_beats form always uses meter beats. Variations replace every Nth cycle, last match wins, empty rests. Hits stop by source or range end. Probability resolves once.",
+    json!({"description":r#"Rhythmic patterns retrigger each selected source at the listed offsets. For example, {"tracks":[0],"start":0,"end":8,"unit":"beats","pattern_unit":"beats","repeat_every":4,"pattern":[0,1.5,{"offset":3,"gain_db":-3}]} places hits at beats 0, 1.5, 3, 4, 5.5 and 7. The last hit of each cycle is 3 dB quieter. unit controls the range. pattern_unit independently controls the period, offsets and hit durations. Offsets start at 0 each cycle, even in bars, and must be below repeat_every. The pattern_beats form always uses meter beats. Hits stop by source or range end. Probability resolves once during placement."#,
         "oneOf":[form(false),form(true)]})
 }
 

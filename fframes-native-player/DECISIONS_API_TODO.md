@@ -105,7 +105,8 @@ Codex could choose which tools to call for each request. For example, adding thr
 | `find_sound_recipe` | What types of sounds could work for this musical direction? |
 | `find_compatible_sounds` | Which actual samples work together? |
 | `find_arrangement_recipe` | How could these musical ideas develop over time? |
-| `compose_arrangement` | Execute the musical decisions. Validate and stage the requested placements as one undoable edit. |
+| `create_arrangement` | Build a new arrangement on a blank draft. |
+| `update_arrangement` | Develop an existing arrangement with new placements and editable phrase copies or moves. |
 | `find_mix_recipe` | What mixing approach suits this material? |
 | `analyze_arrangement` | What does the resulting composition measure like? Report gaps, repetition, timing and loudness. |
 

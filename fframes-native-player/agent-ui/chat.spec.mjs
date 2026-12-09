@@ -79,7 +79,7 @@ for (const width of [260, 420])
       await page.getByRole("button", { name: "Remove queued message" }).click();
       await page.getByRole("button", { name: "Provider and model" }).click();
       await expect(
-        page.getByRole("combobox", { name: "Provider", exact: true })
+        page.getByRole("menuitemradio", { name: "Claude default" })
       ).toBeVisible();
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth)
@@ -541,3 +541,93 @@ test("recorded activity is lazy, paginated, and preserves sample and region iden
   expect(calls).toContainEqual({command:"agent_media_citation",turn:"activity",token:"act0_0",action:"audition"});
   expect(calls).toContainEqual({command:"reveal_region",id:"exact",locate:true});
 });
+
+for (const width of [260, 420]) {
+  test("prompt suggestions fill a draft without submitting at " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 460 });
+    await page.addInitScript(() => {
+      window.calls = [];
+      window.ipc = { postMessage: raw => window.calls.push(JSON.parse(raw)) };
+    });
+    await page.goto(pathToFileURL(resolve("bundle.html")).href);
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    const suggestions = page.getByRole("group", { name: "Prompt suggestions" });
+    await expect(suggestions.getByRole("button")).toHaveCount(2);
+    await suggestions.getByRole("button", { name: "Write a song" }).click();
+    await expect(message).toBeFocused();
+    const original = await message.inputValue();
+    expect(original).toMatch(/^Make me a 6 minute moody house song with 48 tracks\..*developed forms\.$/);
+    await expect(suggestions).toHaveCount(0);
+    await message.fill("");
+    await page.evaluate(() => window.agentState({
+      history: { turns: [], composer: { provider: "codex", model: "test", plan: true } },
+      tracks: ["A1 Bass"],
+    }));
+    await suggestions.getByRole("button", { name: "Develop a groove" }).press("Enter");
+    await expect(message).toBeFocused();
+    expect(await message.inputValue()).toContain(original + " Treat the supplied 16-bar groove");
+    await message.fill("My variation");
+    await expect(suggestions).toHaveCount(0);
+    expect(await page.evaluate(() => window.calls.map(c => c.command))).toEqual(["get_agent_chat"]);
+    await message.press("Enter");
+    expect(await page.evaluate(() => window.calls.at(-1))).toMatchObject({
+      command: "send_agent_message", text: "My variation", plan: true, model: "test",
+    });
+    await page.evaluate(() => window.agentSubmitted(true));
+    await expect(suggestions).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const width of [260, 420, 560]) {
+  test("composer selects speed, effort and Claude at " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 600 });
+    await page.addInitScript(() => {
+      window.calls = [];
+      const composer = { provider: "codex", model: "", plan: true };
+      const models = [
+        { provider: "codex", id: "sol", label: "GPT-6.2-Sol", efforts: ["low", "high"], speeds: ["fast", "ultrafast"] },
+        { provider: "claude", id: "sonnet", label: "Claude Sonnet", efforts: ["medium", "high"], speeds: [] },
+      ];
+      window.ipc = { postMessage(raw) {
+        const cmd = JSON.parse(raw);
+        window.calls.push(cmd);
+        if (cmd.command === "set_agent_composer") {
+          Object.assign(composer, { provider: cmd.provider, model: cmd.model,
+            effort: cmd.effort === "default" ? null : cmd.effort,
+            speed: cmd.speed === "standard" ? null : cmd.speed });
+        }
+        queueMicrotask(() => window.agentState({ models, history: { composer: { ...composer }, turns: [] } }));
+      }};
+    });
+    await page.goto(pathToFileURL(resolve("bundle.html")).href);
+    const button = name => page.getByRole("button", { name });
+    const choose = async (name, value) => {
+      await button(name).click();
+      await page.getByRole("menuitemradio", { name: value, exact: true }).click();
+    };
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("keep my draft");
+    await choose(/Provider and model/, "GPT-6.2-Sol");
+    await choose(/Reasoning effort/, "Low");
+    await choose(/Speed/, "Ultrafast");
+    await expect(message).toHaveValue("keep my draft");
+    await expect(button(/Speed, Ultrafast/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await button(/^Send$/).click();
+    expect(await page.evaluate(() => window.calls.find(c => c.command === "send_agent_message")))
+      .toMatchObject({ provider: "codex", model: "sol", plan: true, effort: "low", speed: "ultrafast" });
+    await choose(/Provider and model/, "Claude Sonnet");
+    await expect(button(/Speed/)).toHaveCount(0);
+    await expect(button(/Reasoning effort, Default/)).toBeVisible();
+    await choose(/Reasoning effort/, "High");
+    expect(await page.evaluate(() => window.calls.at(-1)))
+      .toMatchObject({ provider: "claude", model: "sonnet", effort: "high", speed: "standard" });
+    await button(/Provider and model/).click();
+    await page.getByRole("menuitem", { name: /Custom Claude/ }).click();
+    const custom = page.getByRole("textbox", { name: "Custom model ID" });
+    await custom.fill("claude-custom");
+    await custom.press("Enter");
+    await expect(button(/Provider and model, claude-custom/)).toBeVisible();
+  });
+}

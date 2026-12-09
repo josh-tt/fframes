@@ -73,3 +73,38 @@ The browser and live search match filenames and recognized tag values. Use [the 
 See [Inspect a library sound](LIBRARY_INSPECTION.md) for file, hit and range inspection, live requests and audition.
 
 [Optional corpus tools](CORPUS_TOOLS.md) fit datasets and models on demand. The existing exact Similar, Contrast and Layer searches and random Roll retain their behavior.
+
+## Agent prompt suggestions
+
+When the message box is empty, **Write a song** loads the six-minute, 48-track continuity prompt. **Develop a groove** loads the same request with guidance for developing a supplied 16-bar idea. Both are editable drafts. Change the genre, length or track count before sending. Neither suggestion sends a request, changes Plan mode or switches the Agent preset. Clear the draft to see both suggestions again.
+
+## Agent experiments
+
+Choose **Agent → Preset** to apply a complete workflow. No preset forces a single composition call.
+
+| Preset | How the Agent works |
+| --- | --- |
+| Auto (Optimized) | The Agent can combine high-level composition and individual edits. All optimizations are enabled. |
+| Iterative (Optimized) | The Agent uses detailed editing tools with batching, automatic worker selection and enhanced metadata. High-level composition and its dependent options are inactive. |
+| Iterative (Legacy) | The Agent uses detailed editing tools with individual requests, basic metadata and one mix analysis worker. Multi-track creation, region batch editing and on-demand analysis remain available. |
+
+**Agent → Advanced Settings** allows individual changes. The checkmark reflects the effective workflow, including environment overrides. **Preset (Custom)** means no preset matches. Diagnostics do not affect the match and keep their values across preset changes.
+
+Changes are global and saved immediately in `agent-settings.json` in the application preferences folder. A missing file starts in Auto (Optimized) with both diagnostics on. Existing saved selections are preserved. Disabled options remember their last values. A queued request retains the effective settings at Send, including after a restart. Implement inherits its plan's snapshot. Historical turns without a snapshot show `settings: null`.
+
+Read `session get-agent-settings` for the effective `preset` and individual values. Use the document session ID for writes, for example `session --session-id TOKEN set-agent-settings batching true`. The menu shows configured values including environment overrides. The effective values apply dependencies as well.
+
+| Key | Values and behavior |
+| --- | --- |
+| `preset` | `auto`, `iterative` or `legacy` in the order above. Scripts that previously used `iterative` for all optimizations off should use `legacy`. |
+| `composition` | Expose compatible sound search and high-level arrangement in Edit. Plan can search and inspect the Edit catalog. |
+| `patterns`, `variations` | Rhythmic Patterns repeats a sequence of timed hits within a range. Pattern Variations replaces hits on selected cycles. Regular blocks and ranges can repeat whole samples with both switches off. |
+| `balance`, `mix_check` | Automatic initial gains and master measurement inside composition |
+| `batching` | Multi-request calls including mixer edits, plus bulk track naming |
+| `workers` | With batching enabled, choose `automatic`, `1`, `2`, `4` or `8` for batched mix analysis. Automatic uses up to four workers subject to resource limits. |
+| `search_metadata`, `project_details`, `rhythm` | Independently include richer search results, richer project assets or compact rhythm details in both |
+| `token_logging`, `tool_timing` | Record provider token totals and individual tool timings independently |
+
+All switches accept `true` or `false`. Launch overrides `FFRAMES_AGENT_COMPOSITION` and `FFRAMES_AGENT_BATCHING` accept 0 or 1. `FFRAMES_MIX_ANALYSIS_WORKERS` accepts the worker choices above. Overrides lock the corresponding setting and leave saved values intact.
+
+Inspect `session get-agent-chat` for turn settings, provider, model, reported effort and speed, elapsed time, tool count, activity and available token totals. Cached tokens are included in input. Uncached input is input minus cached when reported. Use `session get-agent-activity` for individual calls. Missing times indicate unavailable measurements.

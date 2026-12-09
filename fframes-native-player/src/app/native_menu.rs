@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(crate) struct NativeMenu {
+    agent: AgentMenu,
     view_items: Vec<(Control, muda::CheckMenuItem, Option<(bool, bool)>)>,
     root: Menu,
     recent: Submenu,
@@ -172,6 +173,7 @@ impl NativeMenu {
         }
         root.append_items(&[&track, &arrange, &view, &libraries])
             .unwrap();
+        let agent = AgentMenu::install(&root);
         #[cfg(windows)]
         let hwnd = {
             let RawWindowHandle::Win32(h) = window.window_handle()?.as_raw() else {
@@ -187,6 +189,7 @@ impl NativeMenu {
             root.init_for_nsapp();
         }
         let mut menu = Self {
+            agent,
             view_items,
             root,
             recent,
@@ -199,6 +202,24 @@ impl NativeMenu {
         };
         menu.update_recent(w);
         Ok(menu)
+    }
+    pub(super) fn sync_agent(&self) {
+        self.agent.sync();
+    }
+    pub(super) fn agent_command(
+        &self,
+        id: &muda::MenuId,
+    ) -> Option<crate::session::SessionCommand> {
+        let &(key, value) = self.agent.commands.get(id)?;
+        let value = if value.is_empty() {
+            (!crate::agent::settings::state()["configured"][key].as_bool()?).to_string()
+        } else {
+            value.to_owned()
+        };
+        Some(crate::session::SessionCommand::SetAgentSettings {
+            key: key.into(),
+            value,
+        })
     }
     pub(super) fn sync_view(&mut self, mut state: impl FnMut(Control) -> (bool, bool)) {
         for (c, item, previous) in &mut self.view_items {
@@ -611,5 +632,120 @@ impl Drop for NativeMenu {
         }
         #[cfg(target_os = "macos")]
         self.root.remove_for_nsapp();
+    }
+}
+
+#[derive(Default)]
+struct AgentMenu {
+    commands: HashMap<muda::MenuId, (&'static str, &'static str)>,
+    checks: Vec<muda::CheckMenuItem>,
+    workers: Option<Submenu>,
+    presets: Option<Submenu>,
+}
+impl AgentMenu {
+    fn install(root: &Menu) -> Self {
+        let mut this = Self::default();
+        let menu = Submenu::new("Agent", true);
+        let presets = Submenu::new("Preset", true);
+        for (label, value) in [
+            ("Auto (Optimized)", "auto"),
+            ("Iterative (Optimized)", "iterative"),
+            ("Iterative (Legacy)", "legacy"),
+        ] {
+            this.check(&presets, label, "preset", value);
+        }
+        menu.append(&presets).unwrap();
+        this.presets = Some(presets);
+        let advanced = Submenu::new("Advanced Settings", true);
+        for (label, key) in [
+            ("Composition", ""),
+            ("High-Level Composition", "composition"),
+            ("Rhythmic Patterns", "patterns"),
+            ("Pattern Variations", "variations"),
+            ("Automatic Level Balancing", "balance"),
+            ("Automatic Mix Check", "mix_check"),
+            ("Batching", ""),
+            ("Batch Tool Calls", "batching"),
+            ("Mix Analysis Workers", "workers"),
+            ("Metadata", ""),
+            ("Enhanced Search Metadata", "search_metadata"),
+            ("Detailed Project Assets", "project_details"),
+            ("Automatic Rhythm Details", "rhythm"),
+            ("Diagnostics", ""),
+            ("Token Usage Logging", "token_logging"),
+            ("Tool Timing Logging", "tool_timing"),
+        ] {
+            if key.is_empty() {
+                if label != "Composition" {
+                    advanced.append(&Standard::separator()).unwrap();
+                }
+                advanced.append(&MenuItem::new(label, false, None)).unwrap();
+                continue;
+            }
+            if key == "workers" {
+                let sub = Submenu::new(label, true);
+                for value in ["automatic", "1", "2", "4", "8"] {
+                    this.check(
+                        &sub,
+                        if value == "automatic" {
+                            "Automatic"
+                        } else {
+                            value
+                        },
+                        key,
+                        value,
+                    );
+                }
+                advanced.append(&sub).unwrap();
+                this.workers = Some(sub);
+            } else {
+                this.check(&advanced, label, key, "");
+            }
+        }
+        menu.append(&advanced).unwrap();
+        root.append(&menu).unwrap();
+        this.sync();
+        this
+    }
+    fn check(&mut self, menu: &Submenu, label: &str, key: &'static str, value: &'static str) {
+        let item = muda::CheckMenuItem::new(label, true, false, None);
+        menu.append(&item).unwrap();
+        self.commands.insert(item.id().clone(), (key, value));
+        self.checks.push(item);
+    }
+    fn sync(&self) {
+        let state = crate::agent::settings::state();
+        let enabled = |key: &str| {
+            state["overrides"].get(key).is_none()
+                && !state["disabled"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|k| k == key)
+        };
+        if let Some(sub) = &self.presets {
+            sub.set_text(if state["preset"] == "custom" {
+                "Preset (Custom)"
+            } else {
+                "Preset"
+            });
+        }
+        if let Some(sub) = &self.workers {
+            sub.set_enabled(enabled("workers"));
+        }
+        for item in &self.checks {
+            let (key, val) = self.commands[item.id()];
+            let current = if key == "preset" {
+                &state["preset"]
+            } else {
+                &state["configured"][key]
+            };
+            item.set_checked(if val.is_empty() {
+                current == true
+            } else {
+                current == val
+            });
+            item.set_enabled(enabled(key));
+        }
     }
 }

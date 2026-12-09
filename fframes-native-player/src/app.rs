@@ -4002,6 +4002,11 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 {
                     self.region_save_error = self.project_command(cmd).err();
                     self.needs_redraw = true;
+                } else if let Some(cmd) =
+                    self.native_menu.as_ref().and_then(|m| m.agent_command(&id))
+                {
+                    self.region_save_error = self.session_command(cmd).err();
+                    self.needs_redraw = true;
                 } else if let Some(c) = self.native_menu.as_mut().and_then(|m| m.view_action(&id)) {
                     self.toolbar_action(c);
                 } else if let Some(a) = self.native_menu.as_ref().and_then(|m| m.action(&id)) {

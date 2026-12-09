@@ -366,7 +366,8 @@ impl App<'_, '_> {
             }
             let read = matches!(
                 cmd,
-                GetAgentChat
+                GetAgentSettings
+                    | GetAgentChat
                     | SearchRegionsBySampleName { .. }
                     | GetAgentActivity { .. }
                     | ListAgentTurnRegions { .. }

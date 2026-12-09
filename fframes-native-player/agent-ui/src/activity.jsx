@@ -45,7 +45,7 @@ function ActivityRow({turn,row}) {
         <span className="truncate">{row.region_available?(row.track_name||"Go to region"):"Region unavailable"}{row.start!=null && " · "+row.start+" "+row.unit}{row.sample_name && " · "+row.sample_name}</span></Button> :
       <span>{summary(row)||row.tool.replaceAll("_"," ")}</span>}
     <details onToggle={e=>setShowJson(e.currentTarget.open)}>
-      <summary className="w-fit cursor-pointer text-xs">View JSON · {row.ms} ms</summary>
+      <summary className="w-fit cursor-pointer text-xs">View JSON{row.ms != null && " · "+row.ms+" ms"}</summary>
       {showJson && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({tool:row.tool,arguments:row.args,pool:row.pool,matches:row.matches,result:row.result},null,2)}</pre>}
     </details>
   </div>;

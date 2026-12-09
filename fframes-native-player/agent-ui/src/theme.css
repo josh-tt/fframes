@@ -4,5 +4,6 @@
 @import "../../../ui-lab/src/preset.css";
 @source "../../../ui-lab/src/components/ui/{message,bubble,item,separator,input-group,input,textarea,button,dropdown-menu,popover,hover-card,tooltip,trace,marker,collapsible,code-block}.tsx";
 @source "./chat.jsx";
+@source "./model-selector.jsx";
 @source "./media-citation.jsx";
 @source "../node_modules/streamdown/dist/*.js";

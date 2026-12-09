@@ -5,10 +5,12 @@ mod batch;
 mod citations;
 mod job_tools;
 mod library_tools;
+pub(crate) mod models;
 pub mod provider;
 pub(crate) mod region_search;
 pub use citations::Citation;
 mod reads;
+pub(crate) mod settings;
 mod tools;
 use crate::projects::document::{atomic, id};
 use fframes::SampleArrangement;
@@ -93,6 +95,8 @@ impl References {
 pub struct TokenUsage {
     pub input_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncached_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input_tokens: Option<u64>,
     pub output_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +120,16 @@ pub struct Turn {
     pub elapsed_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_usage: Option<TokenUsage>,
+    #[serde(default)]
+    pub settings: Option<settings::AgentSettings>,
+    #[serde(default)]
+    pub tool_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested: Option<Composer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
     pub id: String,
     pub text: String,
     pub provider: String,
@@ -192,14 +206,30 @@ pub fn fingerprint(song: &SampleArrangement) -> String {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Composer {
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub speed: Option<String>,
     pub provider: String,
     pub model: String,
     pub plan: bool,
+}
+impl Turn {
+    pub fn requested_composer(&self) -> Composer {
+        self.requested.clone().unwrap_or_else(|| Composer {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            plan: self.plan,
+            ..Default::default()
+        })
+    }
 }
 impl Default for Composer {
     fn default() -> Self {
         Self {
             provider: "codex".into(),
+            effort: None,
+            speed: None,
             model: String::new(),
             plan: false,
         }
@@ -214,6 +244,7 @@ pub struct History {
 }
 pub enum Event {
     Activity(String),
+    ProviderInfo(Option<String>, Option<String>, Option<String>),
     Answer(String),
     Usage(TokenUsage),
     Done(Result<(), String>),
@@ -273,6 +304,7 @@ impl Chat {
             &serde_json::to_vec(&self.history).map_err(|e| e.to_string())?,
         )
     }
+    #[cfg(test)]
     pub fn enqueue(
         &mut self,
         text: String,
@@ -281,9 +313,35 @@ impl Chat {
         plan: bool,
         refs: References,
     ) -> Result<(), String> {
+        self.enqueue_turn(
+            text,
+            Composer {
+                provider,
+                model,
+                plan,
+                ..Default::default()
+            },
+            refs,
+            None,
+        )
+    }
+    pub fn enqueue_turn(
+        &mut self,
+        text: String,
+        composer: Composer,
+        refs: References,
+        source: Option<&Turn>,
+    ) -> Result<(), String> {
         if text.trim().is_empty() || text.len() > 32000 {
             return Err("Enter a message of up to 32000 bytes".into());
         }
+        let Composer {
+            provider,
+            model,
+            plan,
+            effort,
+            speed,
+        } = composer.clone();
         if !matches!(provider.as_str(), "codex" | "claude") {
             return Err("Choose Codex or Claude".into());
         }
@@ -291,18 +349,27 @@ impl Chat {
             region_list_from: None,
             region_search: None,
             audio_previews: Vec::new(),
-            citations: Default::default(),
+            citations: source.map(|t| t.citations.clone()).unwrap_or_default(),
             region_changes: Default::default(),
             started_at_ms: None,
             elapsed_ms: None,
             token_usage: None,
+            settings: Some(
+                source
+                    .and_then(|t| t.settings)
+                    .unwrap_or_else(settings::current),
+            ),
+            tool_count: 0,
+            requested: Some(composer),
+            reasoning_effort: effort,
+            speed,
             id: id(),
             text,
             provider,
             model,
             plan,
             refs,
-            plan_base: None,
+            plan_base: source.and_then(|t| t.plan_base.clone()),
             status: "queued".into(),
             answer: String::new(),
             activity: vec![],
@@ -339,6 +406,7 @@ impl Chat {
                 if n == 1 { "region" } else { "regions" }
             );
             reply.status = "complete".into();
+            reply.elapsed_ms = Some(0);
             return self.save();
         }
         for id in t.refs.tracks.values() {
@@ -365,23 +433,24 @@ impl Chat {
         }
         let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"turn_id":t.id,"user":t.text,"assistant":t.answer,"citations":t.citations,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
         let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements. When naming a sample or library folder in your reply, insert the exact citation token from its tool result in place of the filename. The app displays its name.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
-        if tools::compact_enabled()
+        let settings = t.settings.unwrap_or_default();
+        if settings.composition
             && !t.plan
             && song.tracks.len() == 1
             && song.tracks[0].regions.is_empty()
             && song.sections.is_empty()
         {
             input["composition"] = json!(
-                "For a new song, find_compatible_sounds and compose_arrangement can place any audio at precise times, including one-shots and overlapping free-time material. Choose musical structure and tools to suit the request. Regular blocks are optional."
+                "For a new song, find_compatible_sounds and create_arrangement can place any audio at precise times, including one-shots and overlapping free-time material. Choose musical structure and tools to suit the request. Regular blocks are optional."
             );
         }
         if t.plan {
-            input["edit_mode_tools"] = json!(Draft::edit_catalog());
+            input["edit_mode_tools"] = json!(Draft::catalog_for_mode(false, settings));
             input["planning"] = json!(
                 "These are all tools available to Implement. Check each requested outcome against them. State unsupported steps explicitly before proposing executable steps. Plan itself is read-only. For arrangement plans, use a plain Markdown list with one item per section. Put the section name, bar or time range, and musical details together. State a shared tempo once. Use a table only if requested."
             );
         }
-        let mut draft = Draft::new(song.clone(), duration, t.plan);
+        let mut draft = Draft::with_settings(song.clone(), duration, t.plan, settings);
         draft.last_changed_turn = self.history.turns[..i]
             .iter()
             .rev()
@@ -397,9 +466,10 @@ impl Chat {
             draft.citations.extend(previous.citations.clone());
         }
         draft.citations.extend(t.citations.clone());
-        draft.media = Some(crate::projects::agent_media::MediaDraft::new(
+        draft.media = Some(crate::projects::agent_media::MediaDraft::with_settings(
             workspace,
             t.refs.libraries.values().cloned().collect(),
+            settings,
         )?);
         draft.playhead_seconds = t.refs.playhead_seconds;
         draft.snap = t.refs.snap;
@@ -420,7 +490,7 @@ impl Chat {
             cancel: cancel.clone(),
             events,
         };
-        let (p, m) = (t.provider.clone(), t.model.clone());
+        let composer = t.requested_composer();
         if t.plan {
             self.history.turns[i].plan_base = Some(fingerprint(song));
         }
@@ -435,7 +505,7 @@ impl Chat {
         self.save()?;
         self.run = Some(run);
         std::thread::spawn(move || {
-            let result = provider::run(&p, &m, input, draft.clone(), cancel, tx.clone());
+            let result = provider::run(&composer, input, draft.clone(), cancel, tx.clone());
             let record = std::mem::take(&mut draft.lock().unwrap().record);
             if let Err(e) = record.save(&activity_dir, &turn_id) {
                 eprintln!("Agent activity unavailable: {e}");

@@ -21,7 +21,7 @@ history = "Global undo and redo."
 name = "get-agent-chat"
 domain = "agent"
 disposition = "Keep out"
-note = "The host supplies conversation context. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user."
+note = "The host supplies conversation context. Model choices and requested settings are for user inspection. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user."
 
 [[command]]
 name = "search-regions-by-sample-name"
@@ -58,16 +58,28 @@ note = "Folder suggestions include currently available folders from the Librarie
 both = { tool = "list_library_folders", args = { query = "Drums/" } }
 
 [[command]]
+name = "get-agent-settings"
+domain = "agent"
+disposition = "Keep out"
+note = "Agent presets and advanced settings belong to the user and external test harness. The composing Agent cannot inspect or change them."
+
+[[command]]
+name = "set-agent-settings"
+domain = "agent"
+disposition = "Keep out"
+note = "Agent presets and advanced settings belong to the user and external test harness. The composing Agent cannot inspect or change them."
+
+[[command]]
 name = "set-agent-composer"
 domain = "agent"
 disposition = "Keep out"
-note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+note = "Keep control of provider, model, reasoning effort, speed, mode, approval, cancellation and conversation history with the user."
 
 [[command]]
 name = "send-agent-message"
 domain = "agent"
 disposition = "Keep out"
-note = "Keep control of provider, mode, approval, cancellation and conversation history with the user."
+note = "Keep control of provider, model, reasoning effort, speed, mode, approval, cancellation and conversation history with the user."
 
 [[command]]
 name = "edit-queued-agent-message"
@@ -1187,10 +1199,16 @@ note = "Read compact audio candidates, optionally filtered to whole-bar loops fr
 both = { tool = "find_compatible_sounds", args = { bpm = 124, key = "A minor" } }
 
 [[provider_only]]
-name = "compose_arrangement"
+name = "create_arrangement"
 domain = "regions"
 note = "Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together."
-edit = { tool = "compose_arrangement", args = { tracks = [0, 1], duration_seconds = 16, blocks = [[0], { unit = "bars", start = 1.5, tracks = [1], pattern_unit = "seconds", repeat_every = 1, pattern = [0, {offset = 0.75, duration = 0.2, gain_db = -3}], variations = [{every = 4, pattern = [0, 0.5, 0.875]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }
+edit = { tool = "create_arrangement", args = { tracks = [0, 1], duration_seconds = 16, blocks = [[0], { unit = "bars", start = 1.5, tracks = [1], pattern_unit = "seconds", repeat_every = 1, pattern = [0, {offset = 0.75, duration = 0.2, gain_db = -3}], variations = [{every = 4, pattern = [0, 0.5, 0.875]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }
+
+[[provider_only]]
+name = "update_arrangement"
+domain = "regions"
+note = "Add placements on existing or new tracks and copy or move phrases in an Edit draft. Preserve unspecified material, grid and master. Respect track locks and library scope."
+edit = { tool = "update_arrangement", args = { duration_seconds = 120, tracks = [{track_id = "drums", asset_id = "snare"}], blocks = [{unit = "beats", start = 32.5, tracks = [0]}], phrases = [{unit = "bars", start = 1, end = 9, copy_to = [17]}] } }
 
 [[command]]
 name = "semantic-library"

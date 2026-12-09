@@ -923,3 +923,144 @@ fn track_mix_batches_preserve_prior_edits_and_reject_partial_writes() {
     );
     d.changes(&original).unwrap();
 }
+
+#[test]
+fn iterative_catalog_and_execution_match_in_both_modes() {
+    for plan in [false, true] {
+        let mut d = Draft::with_settings(song(), 32., plan, settings::AgentSettings::preset(false));
+        let catalog = d.catalog();
+        let has = |name: &str| catalog.iter().any(|t| t["name"] == name);
+        for name in [
+            "analyze_mix",
+            "analyze_rhythm_grid",
+            "get_project_asset_analysis",
+            "search_library_samples",
+        ] {
+            assert!(has(name));
+        }
+        for name in [
+            "find_compatible_sounds",
+            "create_arrangement",
+            "update_arrangement",
+        ] {
+            assert!(!has(name));
+            assert!(d.call(name, &json!({})).unwrap_err().contains("disabled"));
+        }
+        for t in &catalog {
+            assert!(t["inputSchema"]["properties"].get("requests").is_none());
+        }
+        assert!(d.call("list_regions", &json!({"requests":[{}]})).is_err());
+        assert!(
+            d.call("add_audio_tracks", &json!({"count":1,"names":["Kick"]}))
+                .is_err()
+        );
+        assert_eq!(has("batch_edit_regions"), !plan);
+        assert_eq!(has("add_audio_tracks"), !plan);
+        if !plan {
+            let tool = catalog
+                .iter()
+                .find(|t| t["name"] == "add_audio_tracks")
+                .unwrap();
+            assert!(tool["inputSchema"]["properties"].get("names").is_none());
+            assert!(d.call("add_audio_tracks", &json!({"count":2})).is_ok());
+        }
+    }
+}
+#[test]
+fn high_level_child_controls_gate_schema_and_runtime() {
+    let full = Draft::edit_catalog();
+    let tool = full
+        .iter()
+        .find(|t| t["name"] == "create_arrangement")
+        .unwrap();
+    assert!(
+        tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("Pattern variations")
+    );
+    for patterns in [false, true] {
+        let settings = settings::AgentSettings {
+            composition: true,
+            patterns,
+            ..settings::AgentSettings::preset(false)
+        };
+        let mut d = Draft::with_settings(song(), 32., false, settings);
+        let catalog = d.catalog();
+        let entry = catalog
+            .iter()
+            .find(|t| t["name"] == "create_arrangement")
+            .unwrap();
+        let props = &entry["inputSchema"]["properties"];
+        assert!(props.get("targets_db").is_none());
+        assert_eq!(
+            props["blocks"]["items"]["oneOf"].as_array().unwrap().len(),
+            if patterns { 3 } else { 2 }
+        );
+        let description = entry["description"].as_str().unwrap();
+        assert!(description.contains("repeat the whole sample"));
+        assert_eq!(description.contains("Rhythmic patterns"), patterns);
+        assert!(!entry.to_string().contains("variations"));
+        for arg in [
+            json!({"targets_db":[]}),
+            json!({"blocks":[{"variations":[]}]}),
+        ] {
+            assert!(
+                d.call("create_arrangement", &arg)
+                    .unwrap_err()
+                    .contains("disabled")
+            );
+        }
+        if !patterns {
+            for field in ["pattern", "pattern_beats"] {
+                assert!(
+                    d.call("create_arrangement", &json!({"blocks":[{(field):[]}]}))
+                        .unwrap_err()
+                        .contains("disabled")
+                );
+            }
+        }
+    }
+}
+#[test]
+fn plan_configuration_survives_implementation_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.json");
+    let mut c = Chat::open(path.clone()).unwrap();
+    c.enqueue(
+        "plan".into(),
+        "codex".into(),
+        "model".into(),
+        true,
+        Default::default(),
+    )
+    .unwrap();
+    let mut plan = c.history.turns[0].clone();
+    let request = plan.requested.as_mut().unwrap();
+    request.effort = Some("low".into());
+    request.speed = Some("fast".into());
+    plan.model = "reported-model".into();
+    plan.settings = Some(settings::AgentSettings::preset(true));
+    plan.plan_base = Some("song".into());
+    c.enqueue_turn(
+        "edit".into(),
+        Composer {
+            plan: false,
+            ..plan.requested_composer()
+        },
+        Default::default(),
+        Some(&plan),
+    )
+    .unwrap();
+    let queued = &Chat::open(path).unwrap().history.turns[1];
+    let request = queued.requested_composer();
+    assert_eq!(request.model, "model");
+    assert_eq!(request.effort.as_deref(), Some("low"));
+    assert_eq!(request.speed.as_deref(), Some("fast"));
+    assert!(!request.plan);
+    assert_eq!(queued.settings, plan.settings);
+    assert_eq!(queued.plan_base, plan.plan_base);
+    let mut old = json!(queued);
+    old.as_object_mut().unwrap().remove("settings");
+    assert_eq!(serde_json::from_value::<Turn>(old).unwrap().settings, None);
+}

@@ -302,3 +302,19 @@ pub(super) fn warm(
     }
     Ok(HashMap::from([(lib.to_owned(), Arc::new(map))]))
 }
+
+/// Keep the indexed analysis intact and project only requested fields into the reply.
+pub(super) fn include(row: &mut Value, mut extra: Value, details: bool, rhythm: bool) {
+    if !details {
+        if rhythm && !extra["derived"]["rhythm"].is_null() {
+            row["derived"]["rhythm"] = extra["derived"]["rhythm"].take();
+        }
+        return;
+    }
+    if !rhythm && let Some(d) = extra.get_mut("derived").and_then(Value::as_object_mut) {
+        d.remove("rhythm");
+    }
+    if let Value::Object(fields) = extra {
+        row.as_object_mut().unwrap().extend(fields);
+    }
+}

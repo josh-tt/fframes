@@ -7,7 +7,6 @@ import { Streamdown, defaultComponents } from "streamdown";
 import {
   Plus,
   Lightbulb,
-  ChevronDown,
   ArrowUp,
   Square,
   Route,
@@ -38,13 +37,8 @@ import {
   InputGroupAddon,
   InputGroupButton,
   InputGroupTextarea,
-  InputGroupInput,
 } from "@/components/ui/input-group";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { ModelSelector } from "./model-selector";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -350,13 +344,24 @@ function Reply({ text, running, turn }) {
     </Streamdown></CitationContext.Provider>
   );
 }
+// Keep the tested prompts as editable user text, independent of Agent settings.
+const newSongPrompt =
+  "Make me a 6 minute moody house song with 48 tracks. Develop one cohesive musical idea throughout the song. Establish a recognizable groove and musical identity, then evolve it through variation, layering, subtraction, tension and release. Maintain musical continuity between sections, with elements that carry through transitions and ideas that return in developed forms.";
+const promptSuggestions = [
+  { label: "Write a song", text: newSongPrompt },
+  {
+    label: "Develop a groove",
+    text: newSongPrompt +
+      " Treat the supplied 16-bar groove as the central idea of the song. Start with an intro that hints at the groove, then build toward the full groove so its arrival feels earned. Develop it through a breakdown, a build, a varied return and an outro. Let phrases lead into the next section and resolve across transitions. Feel free to rearrange the supplied regions and bring in additional sounds from the library wherever they strengthen the song.",
+  },
+];
+
 function App() {
   const [s, state] = useState({}),
     [text, write] = useState(""),
     [edit, setEdit] = useState(null),
     [plan, setPlan] = useState(false),
-    [provider, setProvider] = useState("codex"),
-    [model, setModel] = useState(""),
+    [selection, setSelection] = useState({ provider: "codex", model: "", effort: null, speed: null }),
     [hint, setHint] = useState(false),
     [folderResults, setFolders] = useState({query:null,rows:[]}),
     [choice, choose] = useState(0);
@@ -377,9 +382,8 @@ function App() {
       state(v);
       const c = v.history?.composer;
       if (c) {
-        setProvider(c.provider);
+        setSelection({ provider: c.provider, model: c.model, effort: c.effort ?? null, speed: c.speed ?? null });
         setPlan(c.plan);
-        if (document.activeElement?.id !== "agent-model") setModel(c.model);
       }
     };
     send("get_agent_chat");
@@ -441,7 +445,7 @@ function App() {
     setHint(false);
     send(
       edit ? "edit_queued_agent_message" : "send_agent_message",
-      edit ? { id: edit, text } : { text, provider, model, plan }
+      edit ? { id: edit, text } : { text, ...selection, plan }
     );
   }
   return (
@@ -599,6 +603,31 @@ function App() {
         </Trace>
       )}
       <div className="mx-auto w-full max-w-lg px-3 pb-3 pt-1">
+        {!text && !edit && (
+          <div
+            role="group"
+            aria-label="Prompt suggestions"
+            className="mb-1 flex scroll-fade-x gap-2 overflow-x-auto overscroll-x-contain py-1 scrollbar-none"
+          >
+            {promptSuggestions.map(suggestion => (
+              <Button
+                key={suggestion.label}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                title={suggestion.text}
+                onClick={() => {
+                  setHint(false);
+                  write(suggestion.text);
+                  ta.current.focus();
+                }}
+              >
+                {suggestion.label}
+              </Button>
+            ))}
+          </div>
+        )}
         <InputGroup className="has-disabled:opacity-100 has-disabled:bg-background dark:has-disabled:bg-input/30">
           {edit && (
             <small className="text-xs text-muted-foreground">
@@ -691,7 +720,7 @@ function App() {
               }
             }}
           />
-          <InputGroupAddon align="block-end" className="gap-1">
+          <InputGroupAddon align="block-end" className="agent-toolbar gap-1">
             <div className="flex min-w-0 items-center gap-1">
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -731,66 +760,15 @@ function App() {
                 <Lightbulb /> Plan
               </InputGroupButton>
             </div>
-            <div className="ml-auto flex min-w-0 items-center gap-1">
-              <Popover>
-                <PopoverTrigger
-                  aria-label="Provider and model"
-                  render={
-                    <InputGroupButton
-                      size="sm"
-                      variant="outline"
-                      className="min-w-0 shrink"
-                    />
-                  }
-                >
-                  <span className="truncate">
-                    {model || (provider === "codex" ? "Codex" : "Claude")}
-                  </span>
-                  <ChevronDown />
-                </PopoverTrigger>
-                <PopoverContent
-                  side="top"
-                  align="end"
-                  className="popup max-w-[calc(100vw-1rem)]"
-                >
-                  <label>
-                    Provider
-                    <select
-                      value={provider}
-                      onChange={e => {
-                        setProvider(e.target.value);
-                        setModel("");
-                        send("set_agent_composer", {
-                          provider: e.target.value,
-                          model: "",
-                          plan: null,
-                        });
-                      }}
-                    >
-                      <option value="codex">Codex</option>
-                      <option value="claude">Claude</option>
-                    </select>
-                  </label>
-                  <label>
-                    Model
-                    <InputGroupInput
-                      id="agent-model"
-                      onBlur={() =>
-                        send("set_agent_composer", {
-                          provider: null,
-                          model,
-                          plan: null,
-                        })
-                      }
-                      placeholder="Provider default"
-                      value={model}
-                      onChange={e => {
-                        setModel(e.target.value);
-                      }}
-                    />
-                  </label>
-                </PopoverContent>
-              </Popover>
+            <ModelSelector models={s.models ?? []} selection={selection}
+              onChange={next => {
+                setSelection(next);
+                send("set_agent_composer", {
+                  ...next, effort: next.effort || "default", speed: next.speed || "standard", plan: null,
+                });
+              }}
+            />
+            <div className="ml-auto flex shrink-0 items-center gap-1">
               {busy && (
                 <Button
                   variant="ghost"

@@ -1,5 +1,6 @@
 //! Draft-local sound handles and compact, editable arrangements.
 mod pattern;
+mod update;
 use super::*;
 use crate::projects::library::Source;
 use serde::Deserialize;
@@ -15,27 +16,56 @@ pub(super) struct Sound {
     genre: String,
 }
 
-pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool) {
+pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSettings) {
     let id = json!({"type":"integer","minimum":0});
     let ids = json!({"type":"array","items":id,"uniqueItems":true,"maxItems":128});
     let number = json!({"type":"number"});
     let bpm = json!({"type":"number","minimum":1,"maximum":999});
     v.push(json!({
         "name":"find_compatible_sounds",
-        "description":"Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds]. IDs last this turn across searches. Supply them to compose_arrangement.",
+        "description":"Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds]. IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement.",
         "inputSchema":{"type":"object","properties":{"bpm":bpm,"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
     }));
     if read_only {
         return;
     }
     let unit = json!({"enum":["bars","beats","seconds"]});
-    let pattern = pattern::schema(&ids, &unit);
+    let pattern = pattern::schema(&ids, &unit, settings.variations);
     let range = json!({"type":"object","properties":{"start":number,"end":number,"tracks":ids,"unit":unit,"repeat":{"type":"boolean"}},"required":["start","tracks"],"additionalProperties":false});
+    let mut description = String::from(
+        "Combine placement methods in blocks. Regular blocks are arrays of active zero-based track slots. Each advances the grid by block_bars (default 4), repeating matched loops and playing other sources once. Time ranges {start,end,tracks,unit,repeat} play once or repeat the whole sample end to end with repeat=true.",
+    );
+    if settings.patterns {
+        description.push_str(" Rhythmic patterns repeat a sequence of hits at offsets you choose, independent of sample length. Use pattern and repeat_every with pattern_unit in bars, beats or seconds. Each hit can have its own fractional offset, duration, gain_db and probability.");
+        if settings.variations {
+            description.push_str(" Pattern variations replace the sequence every Nth cycle. An empty sequence rests for that cycle. The last matching rule wins.");
+        }
+    }
+    description.push_str(" Ranges can overlap and do not advance the grid. Range start and end use unit (default seconds, overridable per range). Bars start at 1, meter beats and seconds at 0. Fractional times allowed. Omit end for song end. Each entry retriggers. No stretching. sections maps zero-based block indices to names. Imports, trims and names. Errors roll back.");
+    if settings.balance {
+        description.push_str(" Balances levels. Optional targets_db per slot.");
+    }
+    if settings.mix_check {
+        description.push_str(" Measures master.");
+    }
     v.push(json!({
-        "name":"compose_arrangement",
-        "description":"Build an editable song on a blank single-track draft. tracks = distinct source IDs in mixer order. Use every slot. blocks accepts arrays of active zero-based track slots for successive block_bars (default 4, fill duration), or freely overlapping {start,end,tracks,unit,repeat} ranges. Can mix both, only arrays advance the regular grid. Fractional bars start at 1, meter beats and seconds at 0. Default unit seconds, override per range. Ranges play once unless repeat=true, end optional (song end). Arrays repeat matched loops and play other sounds once. Each entry retriggers. No stretching. Set bpm and meter or inherit project grid and selected loop tempo. sections maps zero-based block indices to names. Imports, trims, names, balances and measures master. Optional targets_db per slot. Errors roll back.",
+        "name":"create_arrangement",
+        "description":format!("Build an editable song on a blank single-track draft. tracks lists distinct source IDs in mixer order. Use every slot. If all blocks are regular, cover the full duration. Set bpm and meter or inherit project grid and selected loop tempo. {description}"),
         "inputSchema":{"type":"object","properties":{"tracks":ids,"blocks":{"type":"array","items":{"oneOf":[ids,range,pattern]},"minItems":1,"maxItems":1024},"duration_seconds":{"type":"number","exclusiveMinimum":0,"maximum":3600},"block_bars":{"type":"number","exclusiveMinimum":0},"unit":unit,"bpm":bpm,"numerator":{"type":"integer","minimum":1,"maximum":64},"denominator":{"enum":[1,2,4,8,16,32]},"sections":{"type":"object","additionalProperties":{"type":"string"}},"targets_db":{"type":"array","items":{"type":"number","minimum":-60,"maximum":-6}}},"required":["tracks","blocks","duration_seconds"],"additionalProperties":false}
     }));
+    let entry = v.last_mut().unwrap();
+    let props = &mut entry["inputSchema"]["properties"];
+    if !settings.patterns {
+        props["blocks"]["items"]["oneOf"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+    }
+    if !settings.balance {
+        props.as_object_mut().unwrap().remove("targets_db");
+    }
+    let update = update::schema(entry, &description);
+    v.push(update);
 }
 
 #[derive(Deserialize)]
@@ -256,8 +286,7 @@ impl Score {
         sounds: &[Sound],
         mut grid: fframes::MusicalGrid,
     ) -> Result<(fframes::MusicalGrid, Vec<Window<'_>>), String> {
-        let count = self.tracks.len();
-        if !(1..=128).contains(&count)
+        if !(1..=128).contains(&self.tracks.len())
             || !(1..=1024).contains(&self.blocks.len())
             || !(0. < self.duration_seconds && self.duration_seconds <= 3600.)
         {
@@ -297,6 +326,10 @@ impl Score {
             _ => return Err("Specify both meter fields".into()),
         }
         grid.validate()?;
+        Ok((grid, self.windows(grid, false)?))
+    }
+    fn windows(&self, grid: fframes::MusicalGrid, update: bool) -> Result<Vec<Window<'_>>, String> {
+        let count = self.tracks.len();
         let span = self.block_bars.unwrap_or(4.) * grid.bar();
         if !span.is_finite() || span <= 0. {
             return Err("Expected a positive block_bars".into());
@@ -384,7 +417,10 @@ impl Score {
             }
             windows.push(window);
         }
-        if regular == self.blocks.len() && regular as f64 * span + 1e-8 < self.duration_seconds {
+        if !update
+            && regular == self.blocks.len()
+            && regular as f64 * span + 1e-8 < self.duration_seconds
+        {
             return Err(format!(
                 "Expected {} regular blocks",
                 (self.duration_seconds / span).ceil()
@@ -397,7 +433,7 @@ impl Score {
         if self.sections.keys().any(|&i| i >= windows.len()) {
             return Err("Section starts outside song".into());
         }
-        Ok((grid, windows))
+        Ok(windows)
     }
 }
 
@@ -430,25 +466,79 @@ fn active_slots(song: &SampleArrangement, duration: f64) -> (usize, usize) {
 }
 
 impl Draft {
-    pub(super) fn compose(&mut self, a: &Value, stop: &AtomicBool) -> Result<Value, String> {
-        let score: Score = serde_json::from_value(a.clone()).map_err(|e| e.to_string())?;
-        if self.song.tracks.len() != 1
-            || !self.song.tracks[0].regions.is_empty()
-            || !self.song.sections.is_empty()
-            || self.song.tracks[0].state.locked
-            || self.song.tracks[0].state.muted
-            || self.song.tracks[0].state.solo
-        {
-            return Err("Requires one empty unlocked, unmuted, unsoloed track and no sections. Use detailed tools for an existing song.".into());
+    pub(super) fn compose(
+        &mut self,
+        a: &Value,
+        stop: &AtomicBool,
+        updating: bool,
+    ) -> Result<Value, String> {
+        if !self.settings.balance && a.get("targets_db").is_some() {
+            return Err("Level balancing is disabled".into());
         }
-        let (grid, windows) = score.validate(&self.sounds, self.song.music.unwrap_or_default())?;
-        let bpm = grid.bpm;
+        if let Some(blocks) = a["blocks"].as_array() {
+            for block in blocks {
+                if !self.settings.patterns
+                    && [
+                        "pattern",
+                        "pattern_beats",
+                        "pattern_unit",
+                        "repeat_every",
+                        "repeat_every_beats",
+                        "seed",
+                    ]
+                    .iter()
+                    .any(|k| block.get(*k).is_some())
+                {
+                    return Err("Patterns are disabled".into());
+                }
+                if !self.settings.variations && block.get("variations").is_some() {
+                    return Err("Pattern variations are disabled".into());
+                }
+            }
+        }
         let mut song = self.song.clone();
-        song.music = Some(grid);
-        song.master_gain_db = Some(-3.);
-        if score.tracks.len() > 1 {
-            crate::projects::append_audio_tracks(&mut song, score.tracks.len() - 1, None)?;
-        }
+        let mut affected = BTreeSet::new();
+        let (score, slots) = if updating {
+            update::prepare(a, &self.song, &mut song, self.duration, &mut affected, stop)?
+        } else {
+            if song.tracks.len() != 1
+                || !song.tracks[0].regions.is_empty()
+                || !song.sections.is_empty()
+                || song.tracks[0].state.locked
+                || song.tracks[0].state.muted
+                || song.tracks[0].state.solo
+            {
+                return Err("Requires one empty unlocked, unmuted, unsoloed track and no sections. Use update_arrangement or detailed tools for an existing song.".into());
+            }
+            let score: Score = serde_json::from_value(a.clone()).map_err(|e| e.to_string())?;
+            let slots = score
+                .tracks
+                .iter()
+                .enumerate()
+                .map(|(lane, &id)| update::Slot {
+                    lane,
+                    source: update::Input::Library(id),
+                    rename: true,
+                })
+                .collect::<Vec<_>>();
+            (score, slots)
+        };
+        let current = song.music.unwrap_or_default();
+        let (grid, windows) = if updating {
+            current.validate()?;
+            (current, score.windows(current, true)?)
+        } else {
+            let validated = score.validate(&self.sounds, current)?;
+            song.music = Some(validated.0);
+            if self.settings.balance {
+                song.master_gain_db = Some(-3.);
+            }
+            if slots.len() > 1 {
+                crate::projects::append_audio_tracks(&mut song, slots.len() - 1, None)?;
+            }
+            validated
+        };
+        let bpm = grid.bpm;
         let duration = score.duration_seconds;
         for (&index, name) in &score.sections {
             crate::edit_history::ArrangementEdit::create_arrangement_section(
@@ -462,31 +552,73 @@ impl Draft {
         let media = self.media.as_mut().ok_or("Open a project")?;
         let mark = media.import_checkpoint();
         let build = (|| -> Result<Value, String> {
-            let mut regions = 0;
+            let phrase_regions = affected.len();
+            let mut regions = phrase_regions;
+            let mut distinct = BTreeSet::new();
             let mut pattern_regions = 0;
-            for (slot, &id) in score.tracks.iter().enumerate() {
+            for (slot, target_slot) in slots.iter().enumerate() {
                 if stop.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());
                 }
-                let sound = &self.sounds[id];
-                let asset = media
-                    .import(sound.source.clone(), None)
-                    .map_err(|e| format!("Source {id}: {e}"))?;
-                let name = asset["name"].as_str().ok_or("Missing asset name")?;
+                let lane = target_slot.lane;
+                let track = song.tracks[lane].id.clone();
+                let (asset_id, name, category, loop_beats) = match &target_slot.source {
+                    update::Input::Library(id) => {
+                        let sound = self
+                            .sounds
+                            .get(*id)
+                            .ok_or("Use source IDs from find_compatible_sounds in this turn")?;
+                        if sound.bpm.is_some_and(|b| b != bpm) {
+                            return Err(
+                                "Source tempo differs from the project. Stretching is unavailable."
+                                    .into(),
+                            );
+                        }
+                        let scope =
+                            (updating && lane < self.song.tracks.len()).then_some(track.as_str());
+                        let asset = media
+                            .import(sound.source.clone(), scope)
+                            .map_err(|e| format!("Source {id}: {e}"))?;
+                        (
+                            asset["asset_id"]
+                                .as_str()
+                                .ok_or("Missing asset")?
+                                .to_owned(),
+                            asset["name"]
+                                .as_str()
+                                .ok_or("Missing asset name")?
+                                .to_owned(),
+                            sound.category.as_str(),
+                            sound.loop_beats,
+                        )
+                    }
+                    update::Input::Asset(id) => {
+                        let name = media
+                            .asset_names()
+                            .get(id.as_str())
+                            .ok_or("Unknown project asset ID")?
+                            .to_string();
+                        (id.clone(), name, "", None)
+                    }
+                };
+                distinct.insert(asset_id.clone());
+                let name = name.as_str();
                 let label = std::path::Path::new(name)
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .unwrap_or(name);
-                let track = song.tracks[slot].id.clone();
-                crate::edit_history::ArrangementEdit::apply_metadata(
-                    &mut song, "track", &track, label,
-                )?;
+                if target_slot.rename {
+                    crate::edit_history::ArrangementEdit::apply_metadata(
+                        &mut song, "track", &track, label,
+                    )?;
+                }
+                let before = song.tracks[lane].regions.len();
                 let (rms, peak) = media.source_levels(name)?;
                 let target = score
                     .targets_db
                     .as_ref()
                     .map(|v| v[slot])
-                    .unwrap_or_else(|| match sound.category.to_lowercase().as_str() {
+                    .unwrap_or_else(|| match category.to_lowercase().as_str() {
                         "drums"
                             if label.to_lowercase().contains("beat")
                                 || label.to_lowercase().contains("kick") =>
@@ -498,9 +630,13 @@ impl Draft {
                         "texture/atmosphere" | "fx" => -28.,
                         _ => -24.,
                     });
-                let gain = (target - 20. * rms.log10())
-                    .min(20. * (0.85 / peak).log10())
-                    .clamp(-96., 12.) as f32;
+                let gain = if !self.settings.balance {
+                    0.
+                } else {
+                    (target - 20. * rms.log10())
+                        .min(20. * (0.85 / peak).log10())
+                        .clamp(-96., 12.) as f32
+                };
                 let seconds = media
                     .source_seconds(name)
                     .filter(|s| s.is_finite() && *s > 0.)
@@ -521,11 +657,11 @@ impl Draft {
                             &mut song,
                             &mut scratch_duration,
                             &track,
-                            asset["asset_id"].as_str().ok_or("Missing asset")?,
+                            &asset_id,
                             &[start],
                             Some(len),
                         )?;
-                        let region = song.tracks[slot]
+                        let region = song.tracks[lane]
                             .regions
                             .last_mut()
                             .ok_or("Placement failed")?;
@@ -537,6 +673,7 @@ impl Draft {
                             0.006_f32
                         }
                         .min(len as f32 / 2.);
+                        affected.insert(region.id.clone());
                         regions += 1;
                         Ok(())
                     };
@@ -547,11 +684,10 @@ impl Draft {
                         }
                         continue;
                     }
-                    let repeat = window.repeat.unwrap_or(sound.loop_beats.is_some());
+                    let repeat = window.repeat.unwrap_or(loop_beats.is_some());
                     // Use exact grid periods for tempo-matched loops. Free audio plays at its decoded length.
                     let period = if repeat {
-                        sound
-                            .loop_beats
+                        loop_beats
                             .map(|beats| beats as f64 * grid.quarter())
                             .unwrap_or(seconds)
                     } else {
@@ -569,23 +705,41 @@ impl Draft {
                         }
                     }
                 }
-                if song.tracks[slot].regions.is_empty() {
+                if song.tracks[lane].regions.len() == before {
                     return Err(format!(
                         "Track slot {slot} produced no hits. Check pattern timing, rests and probability."
                     ));
                 }
-                song.tracks[slot]
-                    .regions
-                    .sort_by(|a, b| a.start.total_cmp(&b.start));
+            }
+            for lane in &mut song.tracks {
+                if !updating || lane.regions.iter().any(|r| affected.contains(&r.id)) {
+                    lane.regions.sort_by(|a, b| a.start.total_cmp(&b.start));
+                }
             }
             let (min_slots, max_slots) = active_slots(&song, duration);
-            let mix = media.measure(&song, duration, None, "analyze_mix", &json!({}), stop)?;
+            let mix = if self.settings.mix_check {
+                Some(media.measure(&song, duration, None, "analyze_mix", &json!({}), stop)?)
+            } else {
+                None
+            };
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
-            Ok(
-                json!({"tracks":song.tracks.len(),"distinct_sources":score.tracks.len(),"regions":regions,"pattern_regions":pattern_regions,"sections":song.sections.len(),"duration_seconds":duration,"bpm":bpm,"all_sources_non_silent":true,"active_slots_min":min_slots,"active_slots_max":max_slots,"master":mix}),
-            )
+            let mut result = json!({"tracks":song.tracks.len(),"regions":regions,"pattern_regions":pattern_regions,"sections":song.sections.len(),"duration_seconds":duration,"bpm":bpm,"active_slots_min":min_slots,"active_slots_max":max_slots,"master":mix});
+            if updating {
+                result["phrase_regions"] = json!(phrase_regions);
+                result["placement_sources"] = json!(distinct.len());
+                result["track_ids"] = json!(
+                    slots
+                        .iter()
+                        .map(|slot| &song.tracks[slot.lane].id)
+                        .collect::<Vec<_>>()
+                );
+            } else {
+                result["distinct_sources"] = json!(distinct.len());
+                result["all_sources_non_silent"] = json!(true);
+            }
+            Ok(result)
         })();
         match build {
             Err(e) => {
@@ -593,17 +747,13 @@ impl Draft {
                 Err(e)
             }
             Ok(result) => {
-                self.affected.extend(
-                    song.tracks
-                        .iter()
-                        .flat_map(|t| t.regions.iter().map(|r| r.id.clone())),
-                );
+                self.affected.extend(affected);
                 self.song = song;
                 self.duration = duration;
                 self.media_edit = true;
                 self.metadata_changed = true;
                 self.structural_edit = true;
-                self.mixer_changed = true;
+                self.mixer_changed |= !updating && self.settings.balance;
                 Ok(result)
             }
         }
@@ -760,9 +910,11 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
         .call("find_compatible_sounds", &json!({"limit":5}))
         .unwrap();
     assert_eq!(found["results"].as_array().unwrap().len(), 2);
+    free.settings.balance = false;
+    free.settings.mix_check = false;
     let report = free
         .call(
-            "compose_arrangement",
+            "create_arrangement",
             &json!({
                 "duration_seconds":5,"bpm":120,"tracks":[0,1],
                 "blocks":[{"start":1.125,"unit":"bars","tracks":[0]},
@@ -771,6 +923,9 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
             }),
         )
         .unwrap();
+    assert!(report["master"].is_null());
+    assert_eq!(free.song.master_gain_db, song.master_gain_db);
+    assert_eq!(free.song.tracks[0].regions[0].mix.gain_db, 0.);
     assert_eq!(report["regions"], 4);
     assert_eq!(report["active_slots_min"], 0);
     assert_eq!(report["active_slots_max"], 2);
@@ -798,11 +953,11 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
         });
     }
     let mut args = json!({"duration_seconds":9,"blocks":[[0],[0,1]],"tracks":[0,1],"sections":{"0":"Intro","1":"Return"}});
-    assert!(draft.call("compose_arrangement", &args).is_err());
+    assert!(draft.call("create_arrangement", &args).is_err());
     draft.plan = false;
     assert!(
         draft
-            .call("compose_arrangement", &args)
+            .call("create_arrangement", &args)
             .unwrap_err()
             .contains("outside")
     );
@@ -814,14 +969,14 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
         {"tracks":[1],"start":0,"repeat_every_beats":1,"pattern_beats":[{"beat":0,"probability":0}]}]});
     assert!(
         draft
-            .call("compose_arrangement", &silent)
+            .call("create_arrangement", &silent)
             .unwrap_err()
             .contains("produced no hits")
     );
     assert_eq!(draft.media.as_ref().unwrap().import_checkpoint(), (0, 0, 0));
     assert_eq!(json!(draft.song), json!(song));
     args["blocks"][1] = json!({"unit":"bars","start":5,"tracks":[0,1],"pattern_unit":"seconds","repeat_every":1,"pattern":[0,{"offset":0.29,"duration":0.125,"gain_db":-3}]});
-    let r = draft.call("compose_arrangement", &args).unwrap();
+    let r = draft.call("create_arrangement", &args).unwrap();
     assert_eq!(r["regions"], 8);
     assert_eq!(r["pattern_regions"], 4);
     let hits = &draft.song.tracks[1].regions;
@@ -839,7 +994,84 @@ fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
         .unwrap();
     assert_eq!(draft.song.tracks[1].regions[1].mix.pan, 0.375);
     assert_eq!(draft.song.tracks[1].regions[0].mix.pan, 0.);
-    assert!(draft.call("compose_arrangement", &args).is_err());
+    assert!(draft.call("create_arrangement", &args).is_err());
+    // Exercise the update against a previously composed draft, including staged assets.
+    let old = draft.song.clone();
+    let old_affected = std::mem::take(&mut draft.affected);
+    let lane = &old.tracks[0];
+    let first = &lane.regions[0];
+    let asset = draft
+        .media
+        .as_ref()
+        .unwrap()
+        .asset_names()
+        .into_iter()
+        .find(|(_, name)| *name == first.sample)
+        .unwrap()
+        .0
+        .to_owned();
+    let checkpoint = draft.media.as_ref().unwrap().import_checkpoint();
+    let update = json!({"duration_seconds":20,"tracks":[
+        {"asset_id":asset,"track_id":lane.id},{"source_id":2,"name":"New layer"}],
+        "blocks":[{"start":10.125,"end":11.125,"tracks":[0,1],"pattern_unit":"seconds","pattern":[0,0.25],"repeat_every":0.5}],
+        "phrases":[{"region_ids":[edited],"move_to":13.5,"copy_to":[15.25]},
+                   {"start":0.125,"end":0.625,"copy_to":[17.5]}]});
+    draft.plan = true;
+    assert!(draft.call("update_arrangement", &update).is_err());
+    draft.plan = false;
+    draft.song.tracks[0].state.locked = true;
+    assert!(draft.call("update_arrangement", &update).is_err());
+    draft.song = old.clone();
+    for bad in [
+        json!({"phrases":[{"start":0.1,"end":1,"move_to":4}]}),
+        json!({"phrases":[{"region_ids":[edited],"copy_to":[10]}]}),
+        json!({"duration_seconds":5,"tracks":[{"asset_id":asset}],"blocks":[[0]]}),
+        json!({"tracks":[{"source_id":0},{"source_id":1}],"blocks":[[0,1]]}),
+        json!({"tracks":[{"source_id":0}],"blocks":[{"start":1,"tracks":[0],"pattern":[{"offset":0,"probability":0}],"repeat_every":1}]}),
+        json!({"bpm":125,"phrases":[{"region_ids":[edited],"copy_to":[1]}]}),
+    ] {
+        assert!(draft.call("update_arrangement", &bad).is_err());
+        assert_eq!(json!(draft.song), json!(old));
+        assert_eq!(draft.duration, 9.);
+        assert!(draft.affected.is_empty());
+        assert_eq!(
+            draft.media.as_ref().unwrap().import_checkpoint(),
+            checkpoint
+        );
+    }
+    let result = draft.call("update_arrangement", &update).unwrap();
+    assert_eq!(result["pattern_regions"], 8);
+    assert_eq!(draft.song.tracks.len(), 3);
+    assert_eq!(draft.song.tracks[2].name, "New layer");
+    assert_eq!(draft.song.tracks[0].name, lane.name);
+    assert_eq!(draft.song.master_gain_db, old.master_gain_db);
+    assert_eq!(json!(draft.song.sections), json!(old.sections));
+    assert_eq!(json!(draft.song.tracks[0].regions[0]), json!(first));
+    let moved = draft.song.tracks[1]
+        .regions
+        .iter()
+        .find(|r| r.id == edited)
+        .unwrap();
+    assert_eq!(moved.start, 13.5);
+    let copied = draft.song.tracks[1]
+        .regions
+        .iter()
+        .find(|r| r.start == 15.25)
+        .unwrap();
+    assert_ne!(copied.id, moved.id);
+    assert_eq!(copied.mix.pan, 0.375);
+    assert_eq!(
+        draft.song.tracks[0].regions.last().unwrap().mix.offset,
+        0.125
+    );
+    assert_eq!(
+        draft
+            .affected
+            .intersection(&old_affected)
+            .collect::<Vec<_>>(),
+        vec![&edited]
+    );
+    draft.affected.extend(old_affected);
     let mut w = shared.lock().unwrap();
     draft
         .media
@@ -859,16 +1091,17 @@ fn feature_switches_control_both_schema_and_execution() {
     let mut d = Draft::new(Default::default(), 32., false);
     let tools = d.catalog();
     let has = |name: &str| tools.iter().any(|t| t["name"] == name);
-    assert_eq!(has("compose_arrangement"), compact_enabled());
-    assert_eq!(has("find_compatible_sounds"), compact_enabled());
+    assert_eq!(has("create_arrangement"), d.settings.composition);
+    assert_eq!(has("update_arrangement"), d.settings.composition);
+    assert_eq!(has("find_compatible_sounds"), d.settings.composition);
     let regions = tools.iter().find(|t| t["name"] == "list_regions").unwrap();
     assert_eq!(
         regions["inputSchema"]["properties"]["requests"].is_object(),
-        batching_enabled()
+        d.settings.batching
     );
     assert_eq!(
         d.call("list_regions", &json!({"requests":[{}]})).is_ok(),
-        batching_enabled()
+        d.settings.batching
     );
     assert!(d.call("list_regions", &json!({})).is_ok());
     assert!(has("batch_edit_regions"));
@@ -876,6 +1109,6 @@ fn feature_switches_control_both_schema_and_execution() {
         !Draft::new(Default::default(), 32., true)
             .catalog()
             .iter()
-            .any(|t| t["name"] == "compose_arrangement")
+            .any(|t| t["name"] == "create_arrangement" || t["name"] == "update_arrangement")
     );
 }

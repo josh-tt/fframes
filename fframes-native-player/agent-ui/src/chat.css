@@ -35,20 +35,40 @@ aside {
   max-height: 7rem;
   overflow: auto;
 }
-.popup {
-  max-height: min(18rem, 60vh);
-  overflow: auto;
+[data-slot="input-group"]:has(.agent-toolbar) {
+  container-type: inline-size;
 }
-.popup label {
-  display: grid;
-  gap: 0.25rem;
-  padding: 0.25rem;
+.agent-toolbar .model-controls {
+  flex: 1 1 auto;
 }
-.popup select {
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.25rem;
+.agent-toolbar .model-controls > button:first-child {
+  flex: 1 1 auto;
+}
+@container (max-width: 445px) {
+  .agent-toolbar {
+    flex-wrap: wrap;
+  }
+  .agent-toolbar .model-controls {
+    order: -1;
+    flex-basis: 100%;
+  }
+}
+.model-controls .compact-choice {
+  display: none;
+}
+@container (max-width: 300px) {
+  .model-controls .full-choice,
+  .model-controls > button:not(:first-child) > svg {
+    display: none;
+  }
+  .model-controls .compact-choice {
+    display: inline-block;
+  }
+  .agent-toolbar .model-controls > button {
+    font-size: 11px;
+    gap: 2px;
+    padding-inline: 3px;
+  }
 }
 
 /* Text in messages and the composer supports native selection in embedded WebKit. */

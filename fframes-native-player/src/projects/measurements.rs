@@ -37,12 +37,13 @@ impl Snapshot {
         CombinedMediaProvider::from([&self.staged as &dyn MediaProvider, self.bank.as_ref()])
     }
     /// Share decoded sources, but keep all DSP state private to each request.
-    pub(super) fn mix_batch(&self, rows: &[Value], stop: &AtomicBool) -> Result<Value> {
+    pub(super) fn mix_batch(
+        &self,
+        rows: &[Value],
+        stop: &AtomicBool,
+        requested: usize,
+    ) -> Result<Value> {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        let requested = std::env::var("FFRAMES_MIX_ANALYSIS_WORKERS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(4);
         let workers = mix_workers(requested, cores, rows.len(), self.duration);
         self.run_mixes(rows, stop, workers)
     }

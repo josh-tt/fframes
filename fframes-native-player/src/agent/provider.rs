@@ -17,7 +17,11 @@ fn completed_usage(event: &Value) -> Option<super::TokenUsage> {
     if event["type"] != "turn.completed" {
         return None;
     }
-    serde_json::from_value(event.get("usage")?.clone()).ok()
+    let mut usage: super::TokenUsage = serde_json::from_value(event.get("usage")?.clone()).ok()?;
+    usage.uncached_input_tokens = usage
+        .cached_input_tokens
+        .and_then(|n| usage.input_tokens.checked_sub(n));
+    Some(usage)
 }
 
 fn cli(name: &str) -> Result<Command, String> {
@@ -90,7 +94,7 @@ fn serve(
             Some("tools/call") => {
                 let n = m["params"]["name"].as_str().unwrap_or("");
                 let mut draft = draft.lock().unwrap();
-                let started = std::time::Instant::now();
+                let started = draft.settings.tool_timing.then(std::time::Instant::now);
                 let r = draft
                     .call_cancellable(n, &m["params"]["arguments"], &closed)
                     .map(|mut v| {
@@ -101,7 +105,7 @@ fn serve(
                     n,
                     &m["params"]["arguments"],
                     &r,
-                    started.elapsed().as_millis() as u64,
+                    started.map(|s| s.elapsed().as_millis() as u64),
                 );
                 let error = r.is_err();
                 let text = match r {
@@ -127,14 +131,40 @@ fn serve(
         );
     }
 }
+fn model_args(cmd: &mut Command, composer: &super::Composer) -> Result<(), String> {
+    let codex = composer.provider == "codex";
+    if !composer.model.is_empty() {
+        cmd.args([
+            if codex { "-m" } else { "--model" },
+            composer.model.as_str(),
+        ]);
+    }
+    if let Some(effort) = &composer.effort {
+        if codex {
+            cmd.args(["-c", &format!("model_reasoning_effort={effort:?}")]);
+        } else {
+            cmd.args(["--effort", effort]);
+        }
+    }
+    if let Some(speed) = &composer.speed {
+        if !codex || !matches!(speed.as_str(), "fast" | "ultrafast") {
+            return Err("Unsupported speed for this provider".into());
+        }
+        cmd.args(["-c", &format!("service_tier={speed:?}")]);
+    }
+    Ok(())
+}
 pub fn run(
-    p: &str,
-    model: &str,
+    composer: &super::Composer,
     input: Value,
     draft: Arc<Mutex<Draft>>,
     cancel: Arc<AtomicBool>,
     tx: Sender<Event>,
 ) -> Result<(), String> {
+    let p = composer.provider.as_str();
+    if !matches!(p, "codex" | "claude") {
+        return Err("Choose Codex or Claude".into());
+    }
     let mut cmd = cli(p)?;
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let server = Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -171,9 +201,7 @@ pub fn run(
             "-c",
             &format!("mcp_servers.fframes.url={url:?}"),
         ]);
-        if !model.is_empty() {
-            cmd.args(["-m", model]);
-        }
+        model_args(&mut cmd, composer)?;
         cmd.arg("-");
     } else {
         cmd.args([
@@ -192,9 +220,7 @@ pub fn run(
             "--allowedTools",
             "mcp__fframes",
         ]);
-        if !model.is_empty() {
-            cmd.args(["--model", model]);
-        }
+        model_args(&mut cmd, composer)?;
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().unwrap();
@@ -223,6 +249,14 @@ pub fn run(
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
+            let field = |k: &str| v[k].as_str().map(str::to_owned);
+            let model =
+                field("model").or_else(|| v["message"]["model"].as_str().map(str::to_owned));
+            let effort = field("reasoning_effort").or_else(|| field("model_reasoning_effort"));
+            let speed = field("speed").or_else(|| field("service_tier"));
+            if model.is_some() || effort.is_some() || speed.is_some() {
+                let _ = updates.send(Event::ProviderInfo(model, effort, speed));
+            }
             if codex && let Some(usage) = completed_usage(&v) {
                 let _ = updates.send(Event::Usage(usage));
             }
@@ -317,6 +351,7 @@ fn usage_comes_only_from_complete_provider_totals() {
     let usage = completed_usage(&event).unwrap();
     assert_eq!(usage.input_tokens, 120);
     assert_eq!(usage.cached_input_tokens, Some(100));
+    assert_eq!(usage.uncached_input_tokens, Some(20));
     assert_eq!(usage.output_tokens, 9);
     assert_eq!(usage.reasoning_output_tokens, None);
     event["type"] = json!("item.completed");
@@ -327,4 +362,49 @@ fn usage_comes_only_from_complete_provider_totals() {
     event["usage"] = json!({"input_tokens":-1,"output_tokens":10});
     assert!(completed_usage(&event).is_none());
     assert!(completed_usage(&json!({"type":"turn.completed"})).is_none());
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+    use crate::agent::Composer;
+
+    #[test]
+    fn provider_flags_are_scoped_to_the_requested_model() {
+        let args = |c: &Composer| {
+            let mut cmd = Command::new("test");
+            model_args(&mut cmd, c).unwrap();
+            cmd.get_args()
+                .map(|s| s.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(args(&Composer::default()).is_empty());
+        let c = Composer {
+            model: "sol".into(),
+            effort: Some("low".into()),
+            speed: Some("fast".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            args(&c),
+            [
+                "-m",
+                "sol",
+                "-c",
+                r#"model_reasoning_effort="low""#,
+                "-c",
+                r#"service_tier="fast""#
+            ]
+        );
+        let c = c
+            .updated(
+                Some("claude".into()),
+                Some("opus".into()),
+                Some("high".into()),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(args(&c), ["--model", "opus", "--effort", "high"]);
+    }
 }

@@ -86,7 +86,7 @@ impl App<'_, '_> {
             .workspace
             .as_ref()
             .map(|w| w.lock().unwrap().processing.preview_labels());
-        json!({"audio_previews":previews,"webview_ready":self.agent.ready,"history":self.agent.chat.as_ref().map(|c|&c.history),"error":self.agent.error,"undo":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().agent_undo().map(str::to_owned)),"tracks":studio.arrangement.tracks.iter().enumerate().map(|(i,t)|format!("A{} {}",i+1,t.name)).collect::<Vec<_>>()})
+        json!({"models":&*crate::agent::models::MODELS,"audio_previews":previews,"webview_ready":self.agent.ready,"history":self.agent.chat.as_ref().map(|c|&c.history),"error":self.agent.error,"undo":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().agent_undo().map(str::to_owned)),"tracks":studio.arrangement.tracks.iter().enumerate().map(|(i,t)|format!("A{} {}",i+1,t.name)).collect::<Vec<_>>()})
     }
     pub(super) fn agent_command(&mut self, cmd: SessionCommand) -> Reply {
         use SessionCommand::*;
@@ -286,33 +286,36 @@ impl App<'_, '_> {
             SetAgentComposer {
                 provider,
                 model,
+                effort,
+                speed,
                 plan,
             } => {
-                let mut next = chat.history.composer.clone();
-                if let Some(p) = provider {
-                    if !matches!(p.as_str(), "codex" | "claude") {
-                        return Err("Choose Codex or Claude".into());
-                    }
-                    if next.provider != p {
-                        next.model.clear()
-                    }
-                    next.provider = p;
+                let next = chat
+                    .history
+                    .composer
+                    .clone()
+                    .updated(provider, model, effort, speed, plan)?;
+                let old = std::mem::replace(&mut chat.history.composer, next);
+                if let Err(e) = chat.save() {
+                    chat.history.composer = old;
+                    return Err(e);
                 }
-                if let Some(m) = model {
-                    next.model = m
-                }
-                if let Some(p) = plan {
-                    next.plan = p
-                }
-                chat.history.composer = next;
-                chat.save()?;
             }
             SendAgentMessage {
                 text,
                 provider,
                 model,
+                effort,
+                speed,
                 plan,
             } => {
+                let composer = crate::agent::Composer::default().updated(
+                    Some(provider),
+                    Some(model),
+                    effort,
+                    speed,
+                    Some(plan),
+                )?;
                 let mut refs = References::capture(
                     &text,
                     &studio.arrangement,
@@ -323,7 +326,7 @@ impl App<'_, '_> {
                 refs.playhead_seconds = Some(playhead_seconds);
                 refs.snap = snap;
                 refs.capture_libraries(&text, studio.workspace.as_ref().unwrap(), None)?;
-                chat.enqueue(text, provider, model, plan, refs)?;
+                chat.enqueue_turn(text, composer, refs, None)?;
             }
             ImplementAgentPlan { id } => {
                 let t = chat
@@ -341,18 +344,15 @@ impl App<'_, '_> {
                 if t.plan_base.as_ref() != Some(&crate::agent::fingerprint(&studio.arrangement)) {
                     return Err("The song changed since this plan. Ask for an updated plan.".into());
                 }
-                let base = t.plan_base;
-                chat.enqueue(
+                chat.enqueue_turn(
                     format!("Implement this plan:\n{}", t.answer),
-                    t.provider,
-                    t.model,
-                    false,
-                    t.refs,
+                    crate::agent::Composer {
+                        plan: false,
+                        ..t.requested_composer()
+                    },
+                    t.refs.clone(),
+                    Some(&t),
                 )?;
-                let implementation = chat.history.turns.last_mut().unwrap();
-                implementation.plan_base = base;
-                implementation.citations = t.citations;
-                chat.save()?;
             }
             RemoveQueuedAgentMessage { id } => {
                 let i = chat
@@ -440,9 +440,30 @@ impl App<'_, '_> {
             let mut done = None;
             while let Ok(e) = run.events.try_recv() {
                 match e {
-                    Event::Activity(a) => chat.history.turns[i].activity.push(a),
+                    Event::Activity(a) => {
+                        let t = &mut chat.history.turns[i];
+                        t.activity.push(a);
+                        t.tool_count = t.activity.len();
+                    }
+                    Event::ProviderInfo(model, effort, speed) => {
+                        let t = &mut chat.history.turns[i];
+                        if let Some(m) = model {
+                            t.model = m;
+                        }
+                        if effort.is_some() {
+                            t.reasoning_effort = effort;
+                        }
+                        if speed.is_some() {
+                            t.speed = speed;
+                        }
+                    }
                     Event::Answer(a) => chat.history.turns[i].answer = a,
-                    Event::Usage(usage) => chat.history.turns[i].token_usage = Some(usage),
+                    Event::Usage(usage) => {
+                        let t = &mut chat.history.turns[i];
+                        if t.settings.unwrap_or_default().token_logging {
+                            t.token_usage = Some(usage);
+                        }
+                    }
                     Event::Done(result) => done = Some(result),
                 }
                 chat.dirty = true;
@@ -588,6 +609,7 @@ impl App<'_, '_> {
         {
             if let Some(t) = chat.history.turns.iter_mut().find(|t| t.status == "queued") {
                 t.status = "failed".into();
+                t.elapsed_ms = Some(0);
                 t.activity.push(e);
             }
             chat.history.paused = chat.history.turns.iter().any(|t| t.status == "queued");
