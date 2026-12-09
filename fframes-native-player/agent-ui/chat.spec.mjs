@@ -62,10 +62,19 @@ for (const width of [260, 420])
       await message.fill("inspect @A");
       await message.press("Tab");
       await expect(message).toHaveValue("inspect @A1 ");
+      await page.evaluate(() => document.fonts.ready);
+      const model = page.getByRole("button", { name: /Provider and model/ });
+      const idle = await model.boundingBox();
       await message.press("Enter");
       await expect(
         page.getByRole("button", { name: "Stop", exact: true })
       ).toBeVisible();
+      const running = await model.boundingBox();
+      const queue = await page.getByRole("button", { name: "Queue message", exact: true }).boundingBox();
+      expect(running.x).toBeCloseTo(idle.x, 0);
+      expect(running.y + running.height / 2).toBeCloseTo(queue.y + queue.height / 2, 0);
+      expect(queue.x - running.x - running.width).toBeGreaterThanOrEqual(0);
+      expect(queue.x - running.x - running.width).toBeLessThanOrEqual(8);
       await message.fill("second");
       await message.press("Shift+Enter");
       await message.press("x");

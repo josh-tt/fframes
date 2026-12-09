@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, Check, X } from "lucide-react";
+import { Brain, ChevronDown, Check, Gauge, X } from "lucide-react";
 import { InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import {
   DropdownMenu,
@@ -18,20 +18,17 @@ const label = value =>
   ({ xhigh: "Extra high", ultrafast: "Ultrafast" })[value] ||
   value.charAt(0).toUpperCase() + value.slice(1);
 
-function Selector({ name, current, value, onChange, children }) {
-  const compact =
-    current === "Extra high"
-      ? "XHigh"
-      : current.replace(/^GPT-([0-9.]+)[ -]/, "$1 ");
+function Selector({ name, current, value, onChange, icon: Icon, children }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<InputGroupButton size="xs" className="min-w-0 shrink" />}
+        render={<InputGroupButton size="sm" variant="outline" className={Icon ? "model-option" : "min-w-0 shrink"} />}
         aria-label={name + ", " + current}
         title={name + " · " + current}
       >
+        {Icon && <Icon className="option-icon" />}
         <span className="truncate full-choice">{current}</span>
-        <span className="truncate compact-choice">{compact}</span>
+        {!Icon && <span className="truncate compact-choice">{current.replace(/^GPT-([0-9.]+)[ -]/, "$1 ")}</span>}
         <ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -73,7 +70,7 @@ export function ModelSelector({ models, selection, onChange }) {
     const apply = () =>
       custom.id.trim() && choose(custom.provider, custom.id.trim());
     return (
-      <div className="model-controls flex min-w-0 items-center">
+      <div className="model-controls flex min-w-0 items-center gap-1">
         <InputGroupInput
           autoFocus
           aria-label="Custom model ID"
@@ -106,7 +103,7 @@ export function ModelSelector({ models, selection, onChange }) {
     );
   }
   return (
-    <div className="model-controls flex min-w-0 items-center">
+    <div className="model-controls flex min-w-0 items-center gap-1">
       <Selector
         name="Provider and model"
         current={selected?.label || model || providers[provider]}
@@ -145,6 +142,7 @@ export function ModelSelector({ models, selection, onChange }) {
       </Selector>
       {!!selected?.efforts.length && (
         <Selector
+          icon={Brain}
           name="Reasoning effort"
           current={label(effort || "default")}
           value={effort || "default"}
@@ -169,6 +167,7 @@ export function ModelSelector({ models, selection, onChange }) {
       )}
       {!!selected?.speeds.length && (
         <Selector
+          icon={Gauge}
           name="Speed"
           current={label(speed || "standard")}
           value={speed || "standard"}

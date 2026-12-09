@@ -747,6 +747,8 @@ function App() {
               <InputGroupButton
                 size="sm"
                 variant={plan ? "secondary" : "ghost"}
+                aria-label="Plan"
+                title="Plan"
                 aria-pressed={plan}
                 onClick={() => {
                   setPlan(!plan);
@@ -757,28 +759,29 @@ function App() {
                   });
                 }}
               >
-                <Lightbulb /> Plan
+                <Lightbulb /><span className="plan-label">Plan</span>
               </InputGroupButton>
             </div>
-            <ModelSelector models={s.models ?? []} selection={selection}
-              onChange={next => {
-                setSelection(next);
-                send("set_agent_composer", {
-                  ...next, effort: next.effort || "default", speed: next.speed || "standard", plan: null,
-                });
-              }}
-            />
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              {busy && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Stop"
-                  onClick={() => send("stop_agent_turn")}
-                >
-                  <Square size={14} />
-                </Button>
-              )}
+            <div className="ml-auto flex min-w-0 items-center gap-1">
+              {/* Reserve Stop's space so starting a turn doesn't shift the model picker. */}
+              <Button
+                className={busy ? undefined : "invisible"}
+                disabled={!busy}
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Stop"
+                onClick={() => send("stop_agent_turn")}
+              >
+                <Square size={14} />
+              </Button>
+              <ModelSelector models={s.models ?? []} selection={selection}
+                onChange={next => {
+                  setSelection(next);
+                  send("set_agent_composer", {
+                    ...next, effort: next.effort || "default", speed: next.speed || "standard", plan: null,
+                  });
+                }}
+              />
               <InputGroupButton
                 className="rounded-full"
                 size="icon-sm"

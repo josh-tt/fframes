@@ -38,33 +38,45 @@ aside {
 [data-slot="input-group"]:has(.agent-toolbar) {
   container-type: inline-size;
 }
-.agent-toolbar .model-controls {
-  flex: 1 1 auto;
-}
-.agent-toolbar .model-controls > button:first-child {
-  flex: 1 1 auto;
-}
-@container (max-width: 445px) {
-  .agent-toolbar {
-    flex-wrap: wrap;
-  }
-  .agent-toolbar .model-controls {
-    order: -1;
-    flex-basis: 100%;
-  }
-}
-.model-controls .compact-choice {
+.model-controls .compact-choice,
+.model-option .option-icon {
   display: none;
 }
-@container (max-width: 300px) {
+@container (max-width: 490px) {
+  .model-controls .compact-choice {
+    display: block;
+  }
   .model-controls .full-choice,
-  .model-controls > button:not(:first-child) > svg {
+  .model-option > :not(.option-icon) {
     display: none;
   }
-  .model-controls .compact-choice {
-    display: inline-block;
+  .model-option .option-icon {
+    display: block;
   }
-  .agent-toolbar .model-controls > button {
+  .agent-toolbar .model-option {
+    width: 2rem;
+    padding: 0;
+  }
+}
+@container (max-width: 345px) {
+  .agent-toolbar .plan-label {
+    display: none;
+  }
+  .agent-toolbar [aria-label="Plan"] {
+    width: 2rem;
+    padding: 0;
+  }
+}
+@container (max-width: 300px) {
+  .agent-toolbar button:not(.model-controls > button:first-child) {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+  }
+  .model-controls > button:first-child > svg {
+    display: none;
+  }
+  .model-controls > button:first-child {
     font-size: 11px;
     gap: 2px;
     padding-inline: 3px;
