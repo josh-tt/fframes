@@ -459,6 +459,10 @@ header {
 
 .sample-menu-bar select { field-sizing: content; }
 .sample-menu-bar input { width: 116px; }
+.tempo-grid { min-width: 8.4rem; }
+.tempo-grid select { width: 100%; }
+.tempo-entry { display:flex; align-items:center; gap:.4rem; font-size:.75rem; color:var(--muted-foreground); }
+.sample-menu-bar .tempo-entry input { width:5rem; height:1.75rem; font-variant-numeric:tabular-nums; }
 
 .split-plugin-controls .rack-device-head {
   padding-block: 4px;
@@ -484,3 +488,13 @@ header {
 .automation-caption {display:flex;justify-content:space-between;color:var(--muted-foreground);padding:3px 10px;font-size:11px}
 .automation-graph {display:block;margin:auto;width:calc(100% - 20px);height:76px;background:var(--muted);touch-action:none;cursor:crosshair;overflow:visible}
 .automation-graph circle {cursor:grab}
+
+.paged-device { min-width: 0; }
+.paged-device .rack-device-head { min-height: 26px; gap: 8px; }
+.paged-device .rack-device-head > strong,
+.paged-device .plug-param > div:first-child > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.paged-device .param-pages { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.paged-device .param-pages span { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.paged-device .param-pages button { margin: 0; }
+.paged-device .rack-faders { grid-template-columns: repeat(var(--param-columns), minmax(0, 1fr)); align-items: start; padding-right: 0; }
+.paged-device .plug-param label { flex: none; }

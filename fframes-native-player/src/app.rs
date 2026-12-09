@@ -1855,13 +1855,10 @@ impl<'s, 'media> App<'s, 'media> {
                 return;
             }
             if (p.x - d.down.x).abs() < 2. {
-                if let Some(old) = d.original.get(d.index).and_then(|p| p["beat"].as_f64()) {
-                    beat = old
-                }
+                beat = d.start_beat;
             }
             self.config.studio.sample_stage.selected = Some(beat);
-            d.points[d.index]["beat"] = serde_json::json!(beat);
-            d.points[d.index]["value"] = serde_json::json!(value);
+            d.move_point(beat, value);
             self.needs_redraw = true;
             return;
         }
@@ -2243,13 +2240,20 @@ impl<'s, 'media> App<'s, 'media> {
         } else {
             None
         };
-        let index = nearest.or(segment).unwrap_or_else(|| {
+        let coincident = points
+            .iter()
+            .position(|p| p["parameter"] == param && p["beat"].as_f64() == Some(beat));
+        let index = nearest.or(segment).or(coincident).unwrap_or_else(|| {
             points.push(
                 json!({"parameter":param,"beat":beat,"value":value,"interpolation":"linear"}),
             );
             points.len() - 1
         });
+        if nearest.is_none() && segment.is_none() && coincident.is_some() && !range {
+            points[index]["value"] = json!(value);
+        }
         let drag = crate::studio::LaneDrag {
+            start_beat: points[index]["beat"].as_f64().unwrap_or(beat),
             input: b.processing_input.clone(),
             plugin: slot["plugin"].clone(),
             stage,
@@ -3538,7 +3542,10 @@ impl<'s, 'media> App<'s, 'media> {
                     let n = serde_json::json!(n);
                     match kind {
                         "plugin_param" => q["parameters"][id] = n,
-                        "plugin_tempo" => q["tempo"] = n,
+                        "plugin_tempo" => {
+                            if !n.as_f64().is_some_and(|v|(1.0..=999.0).contains(&v)){return Err("Processing tempo must be between 1 and 999 BPM".into())}
+                            q["tempo"] = n
+                        },
                         _ => q["tail_seconds"] = n,
                     }
                 }

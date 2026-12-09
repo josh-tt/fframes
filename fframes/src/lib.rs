@@ -133,7 +133,7 @@ mod shader;
 mod stretch;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use stretch::pitch_worker;
+pub use stretch::{pitch_worker,time_stretch_worker};
 mod svgr;
 #[cfg(not(target_arch = "wasm32"))]
 mod svgr_image;

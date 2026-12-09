@@ -27,7 +27,70 @@ impl App<'_, '_> {
             return Err("Open Sample Editor first".into());
         }
         match action {
-            "stop" => v.live = None,
+            "stop" => {
+                v.live = None;
+                #[cfg(feature = "audio")]
+                if let Some(output) = self.audition_output {
+                    output.audition(None);
+                }
+                self.config.studio.media_playing = None;
+                self.config.studio.media_playing_region = None;
+                w.auditioning = None;
+            }
+            "tempo" | "song-tempo" => {
+                let tempo = if action == "tempo" {
+                    let bpm = number()?;
+                    if !(1.0..=999.0).contains(&bpm) {
+                        return Err("Processing tempo must be between 1 and 999 BPM".into());
+                    }
+                    bpm
+                } else {
+                    self.config
+                        .studio
+                        .arrangement
+                        .music
+                        .ok_or("Song has no musical tempo")?
+                        .bpm
+                };
+                w.select_editor()?;
+                let q = &mut w
+                    .browser
+                    .as_mut()
+                    .ok_or("Open Sample Editor first")?
+                    .plugin_draft;
+                if !q["plugin"].is_string() {
+                    return Err("Choose a plug-in first".into());
+                }
+                q["tempo"] = json!(tempo);
+            }
+            "arrange-region" => {
+                #[cfg(feature = "audio")]
+                {
+                    let id = v
+                        .region
+                        .as_deref()
+                        .ok_or("Open a region from Arrange first")?;
+                    let r = self
+                        .config
+                        .studio
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .flat_map(|t| &t.regions)
+                        .find(|r| r.id == id)
+                        .ok_or("Region is no longer in Arrange")?;
+                    let output = self.audition_output.ok_or("Audio output unavailable")?;
+                    v.live = None;
+                    output.audition_region(
+                        r,
+                        self.config.media.ok_or("Project media unavailable")?,
+                    )?;
+                    self.config.studio.media_playing_region = Some(r.id.clone());
+                    self.config.studio.media_playing = Some(r.sample.clone());
+                }
+                #[cfg(not(feature = "audio"))]
+                return Err("Audio output unavailable".into());
+            }
             "live" => {
                 if v.live.is_none() {
                     let live = w.start_live()?;
@@ -153,12 +216,16 @@ impl App<'_, '_> {
                             (((plot.end - plot.start) * plot.tempo / 60.) - 0.001).clamp(0., 2048.);
                         let [a, b] = v.shape_range.unwrap_or_else(|| {
                             let from = v.selected.unwrap_or(0.);
-                            let to = points
-                                .iter()
-                                .filter(|p| p["parameter"] == param)
-                                .filter_map(|p| p["beat"].as_f64())
-                                .filter(|t| *t > from)
-                                .min_by(f64::total_cmp)
+                            let to = v
+                                .selected
+                                .and_then(|_| {
+                                    points
+                                        .iter()
+                                        .filter(|p| p["parameter"] == param)
+                                        .filter_map(|p| p["beat"].as_f64())
+                                        .filter(|t| *t > from)
+                                        .min_by(f64::total_cmp)
+                                })
                                 .unwrap_or(end);
                             [from, to]
                         });
@@ -177,6 +244,12 @@ impl App<'_, '_> {
                             "triangle" => {
                                 &[(0., 0., "linear"), (0.5, 1., "linear"), (1., 0., "linear")]
                             }
+                            "square" => &[(0.,1.,"step"), (0.5,0.,"step"), (1.,1.,"step")],
+                            "pulse" => &[(0.,1.,"step"), (0.25,0.,"step"), (1.,1.,"step")],
+                            "saw" => &[(0.,0.,"linear"), (1.,1.,"linear")],
+                            "saw-down" => &[(0.,1.,"linear"), (1.,0.,"linear")],
+                            "staircase" => &[(0.,0.,"step"), (0.25,1./3.,"step"), (0.5,2./3.,"step"), (0.75,1.,"step"), (1.,1.,"step")],
+                            "pump" => &[(0.,0.,"smooth"), (0.12,0.04,"smooth"), (0.55,0.88,"smooth"), (0.8,1.,"step"), (1.,1.,"step")],
                             "envelope" => &[
                                 (0., 0., "linear"),
                                 (0.12, 1., "smooth"),
@@ -184,7 +257,7 @@ impl App<'_, '_> {
                                 (0.7, 0.6, "smooth"),
                                 (1., 0., "linear"),
                             ],
-                            _ => return Err("Choose sine, triangle or envelope".into()),
+                            _ => return Err("Choose sine, triangle, square, pulse, saw, saw-down, staircase, pump or envelope".into()),
                         };
                         points.retain(|p| {
                             p["parameter"] != param
@@ -193,10 +266,18 @@ impl App<'_, '_> {
                         let cycles = v.shape_cycles.unwrap_or(1);
                         for cycle in 0..cycles {
                             for &(f, val, mode) in keys {
-                                if f == 1. && cycle + 1 < cycles {
+                                let saw_reset = f == 1.
+                                    && cycle + 1 < cycles
+                                    && matches!(text, "saw" | "saw-down");
+                                if f == 1. && cycle + 1 < cycles && !saw_reset {
                                     continue;
                                 }
-                                let beat = if f == 1. && cycle + 1 == cycles {
+                                // Keep the ramp tip one audio sample before the next cycle resets.
+                                let beat = if saw_reset {
+                                    let period = (b - a) / f64::from(cycles);
+                                    a + (cycle as f64 + 1.) * period
+                                        - (plot.tempo / (60. * 48_000.)).min(period * 0.01)
+                                } else if f == 1. && cycle + 1 == cycles {
                                     b
                                 } else {
                                     a + (cycle as f64 + f) * (b - a) / f64::from(cycles)

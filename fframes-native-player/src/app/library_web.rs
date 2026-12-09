@@ -642,6 +642,11 @@ impl App<'_, '_> {
             .and_then(|p| p.studio_layout.as_ref())
             .is_some_and(|l| l.sample_details_visible());
         let expanded_view = self.config.studio.sample_stage.expanded;
+        #[cfg(feature="audio")]
+        let editor_audition_active=self.audition_output.is_some_and(|o|o.audition_active());
+        #[cfg(not(feature="audio"))]
+        let editor_audition_active=false;
+        let song_tempo=self.config.studio.arrangement.music.map(|g|g.bpm);
         let snapshot = if !editor && w.left_browser().is_none() {
             let s = &self.config.studio;
             let entries = s.project_media.entries(&s.arrangement);
@@ -660,7 +665,7 @@ impl App<'_, '_> {
                     .is_some_and(|i| b.is_none_or(|b| !same_input(&b.processing_input, i)))
             {
                 self.config.studio.sample_stage.lane_recipe = Value::Null;
-                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"source":self.config.studio.sample_stage.name,"bind":expected.is_some(),"controls":[]}).to_string()
+                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"source":self.config.studio.sample_stage.name,"bind":expected.is_some(),"sampleAutomation":self.config.studio.sample_stage.info(),"auditionActive":editor_audition_active,"controls":[]}).to_string()
             } else {
                 let b = b.unwrap();
                 let controls=self.presenter.as_ref().and_then(|p|p.studio_layout.as_ref()).map(|l|l.browser_actions(&self.config.studio,b,true).into_iter().map(|(a,label,_)|{
@@ -703,6 +708,7 @@ impl App<'_, '_> {
                     });
                 let next_lane = focus.and_then(|(i,k)| {
                     let stage = if i==0 {recipe} else {recipe["effects"].get(i-1)?};
+                    if stage["plugin"]=="builtin/Time Stretch"{return None}
                     let points:Vec<_>=stage["automation"].as_array().into_iter().flatten().filter(|p|p["parameter"]==k).collect();
                     let param=controls.as_ref().into_iter().flatten().map(|c|&c["param"]).find(|p|p["key"]==k && p["stageId"]==stage["id"] && p["plugin"]==stage["plugin"]);
                     let raw=stage["parameters"][k].as_f64().or_else(||param.and_then(|p|p["raw"].as_f64()));
@@ -714,11 +720,8 @@ impl App<'_, '_> {
                     view.lane_recipe = next_lane;
                     self.needs_redraw = true;
                 }
-                #[cfg(feature = "audio")]
-                let audition_active = self.audition_output.is_some_and(|a| a.audition_active());
-                #[cfg(not(feature = "audio"))]
-                let audition_active = false;
-                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"allParameters":view.show_all_parameters,"parameterFilter":view.parameter_filter,"previewOutput":view.preview_output.as_ref().filter(|(id, _)| job["id"]==id.as_str()).map(|(_,index)|index),"tempo":recipe["tempo"],"canLive":b.plugin_draft["kind"]=="effect","sampleAutomation":view.info(),"auditionActive":audition_active,"focus":view.focus,"durationBeats":view.duration as f64 * recipe["tempo"].as_f64().unwrap_or(120.) / 60.,"ack":p.ack,"input":b.processing_input,"point":view.selected.and_then(|t|next_point(&view.lane_recipe,t)),"lanes":lanes,"progress":job["progress_percent"],"jobError":job["error"],"source":self.config.studio.sample_stage.name,"dirty":b.plugin_draft.is_object() && b.plugin_info["rendered_draft"]!=b.plugin_draft,"chain":chain,"selectedFx":b.plugin_info["selected_fx"]["index"],"job":job["id"],"status":job["status"],"controls":controls,"field":self.config.studio.metadata_input.as_ref().filter(|(k,_,_)|k=="audio_job"||k.starts_with("plugin_")||k=="match"||k=="inspection"),"error":self.region_save_error}).to_string()
+                let audition_active = editor_audition_active;
+                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"allParameters":view.show_all_parameters,"parameterFilter":view.parameter_filter,"previewOutput":view.preview_output.as_ref().filter(|(id, _)| job["id"]==id.as_str()).map(|(_,index)|index),"tempo":recipe["tempo"],"songTempo":song_tempo,"canLive":b.plugin_draft["kind"]=="effect" && !std::iter::once(recipe).chain(recipe["effects"].as_array().into_iter().flatten()).any(|s|s["plugin"]=="builtin/Time Stretch"),"sampleAutomation":view.info(),"auditionActive":audition_active,"focus":view.focus,"durationBeats":view.duration as f64 * recipe["tempo"].as_f64().unwrap_or(120.) / 60.,"ack":p.ack,"input":b.processing_input,"point":view.selected.and_then(|t|next_point(&view.lane_recipe,t)),"lanes":lanes,"progress":job["progress_percent"],"jobError":job["error"],"source":self.config.studio.sample_stage.name,"dirty":b.plugin_draft.is_object() && b.plugin_info["rendered_draft"]!=b.plugin_draft,"chain":chain,"selectedFx":b.plugin_info["selected_fx"]["index"],"job":job["id"],"status":job["status"],"controls":controls,"field":self.config.studio.metadata_input.as_ref().filter(|(k,_,_)|k=="audio_job"||k.starts_with("plugin_")||k=="match"||k=="inspection"),"error":self.region_save_error}).to_string()
             }
         } else {
             let b = w.left_browser().unwrap();

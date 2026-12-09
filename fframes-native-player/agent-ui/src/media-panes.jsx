@@ -233,7 +233,7 @@ export function ProjectPane({ s }) {
 function Field({ field }) {
   const [kind, id, start] = field;
   const ref = useRef(null);
-  const name=({plugin_auto:"Automation points",plugin_automation:"Automation points",plugin_fx_auto:"Effect automation points",plugin_tail:"Release tail",plugin_tempo:"Tempo",plugin_name:"Take name",plugin_search:"Find plug-ins",audio_job:"Processing request"})[kind] || (id && !/^[{[]/.test(id)?id:"Value");
+  const name=({plugin_auto:"Automation points",plugin_automation:"Automation points",plugin_fx_auto:"Effect automation points",plugin_tail:"Release tail",plugin_tempo:"Processing tempo (BPM)",plugin_name:"Take name",plugin_search:"Find plug-ins",audio_job:"Processing request"})[kind] || (id && !/^[{[]/.test(id)?id:"Value");
   const Editor=/^\s*[\[{]/.test(start)? "textarea" : Input;
   return (
     <form
@@ -290,7 +290,7 @@ function Parameter({c,ack,input,onFocus,point,live}) {
       <input type="checkbox" checked={cur===d.choices[1]} onChange={e=>commit(lo+(hi-lo)*d.choices[+e.target.checked].raw)}/>:
       <select aria-label={name} value={cur.raw} onChange={e=>commit(lo+(hi-lo)*+e.target.value)}>{d.choices.map(o=><option key={o.raw} value={o.raw}>{o.name}</option>)}</select>}</label>;
   }
-  return <div className="plug-param" onFocusCapture={onFocus} onPointerDownCapture={onFocus}><div><span>{name}{point?` · beat ${Number(point.beat.toFixed(3))}`:""}</span><label><input aria-label={name+" value"} type="number" step="any" min={lo} max={hi} value={shown}
+  return <div className="plug-param" onFocusCapture={onFocus} onPointerDownCapture={onFocus}><div><span title={name}>{name}{point?` · beat ${Number(point.beat.toFixed(3))}`:""}</span><label><input aria-label={name+" value"} type="number" step="any" min={lo} max={hi} value={shown}
     onChange={e=>set(e.target.value)} onBlur={()=>local!==null&&commit(local)} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur()}}/>{unit}</label></div>
     <Slider.Root className="dial-slider" value={Number(shown)||0} min={lo} max={hi} step={(hi-lo)/1000}
       onValueChange={v=>{if(live&&performance.now()-lastSend.current>45){lastSend.current=performance.now();commit(v)}set(v)}} onValueCommitted={commit}>
@@ -342,6 +342,21 @@ export function PluginChainPane({ s }) {
   );
 }
 
+function TempoInput({tempo,commit,close}) {
+  const ref=useRef(null);
+  useLayoutEffect(()=>{ref.current?.focus();ref.current?.select()},[]);
+  return <form className="tempo-entry" onSubmit={e=>{
+    e.preventDefault();
+    const n=ref.current.valueAsNumber;
+    if(ref.current.reportValidity()&&Number.isFinite(n)){commit(n);close()}
+  }}>
+    <Input ref={ref} type="number" aria-label="Processing tempo in BPM" title="Processing tempo in BPM · Enter to save, Escape to cancel"
+      required min={1} max={999} step="any" defaultValue={tempo} onBlur={close}
+      onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close()}}}/>
+    <span aria-hidden="true">BPM</span>
+  </form>;
+}
+
 function SampleMenu({ label, groups }) {
   const available=groups.filter(g=>g.items.length);
   return <NativeSelect size="sm" aria-label={label} value="" disabled={!available.length} onChange={event=>{
@@ -353,6 +368,30 @@ function SampleMenu({ label, groups }) {
       {group.items.map((item,i)=><NativeSelectOption key={i} value={g+":"+i}>{item.label}</NativeSelectOption>)}
     </NativeSelectOptGroup>)}
   </NativeSelect>;
+}
+
+// Measure the device rack itself: the chain and inspector can consume window width.
+function ParameterPages({name,items,render,children}) {
+  const box=useRef(null),[columns,setColumns]=useState(1),[anchor,setAnchor]=useState(0);
+  useLayoutEffect(()=>{
+    const measure=()=>setColumns(Math.max(1,Math.min(4,Math.floor((box.current.clientWidth+20)/260))));
+    measure();
+    const observer=new ResizeObserver(measure);observer.observe(box.current);
+    return ()=>observer.disconnect();
+  },[]);
+  const pages=Math.ceil(items.length/columns),page=Math.min(Math.floor(anchor/columns),Math.max(0,pages-1));
+  const start=page*columns;
+  return <div ref={box} className="rack-device paged-device">
+    <div className="rack-device-head"><strong title={name}>{name}</strong>{children}
+      {pages>1&&<nav aria-label="Parameter pages" className="param-pages">
+        <Button variant="ghost" size="icon-xs" aria-label="Previous parameters" disabled={!page} onClick={()=>setAnchor(start-columns)}><ChevronLeft/></Button>
+        <span aria-live="polite">{start+1}–{Math.min(start+columns,items.length)} of {items.length}</span>
+        <Button variant="ghost" size="icon-xs" aria-label="Next parameters" disabled={page+1>=pages} onClick={()=>setAnchor(start+columns)}><ChevronRight/></Button>
+      </nav>}
+    </div>
+    <div className="rack-faders" style={{"--param-columns":columns}}>{render(items.slice(start,start+columns))}</div>
+    {!items.length&&<small>No matching parameters</small>}
+  </div>
 }
 
 export function EditorPane({s}){
@@ -426,6 +465,7 @@ export function EditorPane({s}){
   },[apply]);
   const auto=(action,value)=>post("sample-automation",{input:s.input,action,value:value==null?undefined:String(value)});
   const state=s.sampleAutomation||{};
+  const [tempoEdit,setTempoEdit]=useState(null);
   if (toolbar) {
     const display = options => post("sample-display-options", { input: s.input, ...options });
     const commands = items => items.filter(item => item && !item.text)
@@ -453,6 +493,7 @@ export function EditorPane({s}){
         {label:"Parameter controls",items:s.showDetails!==false&&stageParams.length>3?[{label:expanded?"Show quick controls":"Show all parameters",run:()=>display({allParameters:!expanded})}]:[]},
         {label:"Instrument notes",items:commands([...all("plugin_note"),one("plugin_add")])}]},
       {label:"Grid",groups:[
+        {label:"Processing tempo",items:one("plugin_tempo")?[{label:`Edit tempo · ${s.tempo} BPM…`,run:()=>setTempoEdit(sourceId)},...(s.songTempo!=null?[{label:`Use song tempo · ${s.songTempo} BPM`,run:()=>auto("song-tempo")}]:[])]:[]},
         {label:"Ruler",items:["seconds","beats"].map(u=>({label:(state.grid===u?"✓ ":"")+(u==="beats"?"Beats · "+(s.tempo||120)+" BPM":"Seconds"),run:()=>auto("grid",u)}))},
         {label:"Snap to grid",items:(state.grid==="beats"?[[0,"Off"],[1,"Quarter note"],[.5,"Eighth note"],[.25,"Sixteenth note"]]:[[0,"Off"],[.01,"10 ms"],[.1,"100 ms"],[.5,"500 ms"],[1,"1 second"]]).map(([n,label])=>({label:(n===state.snap?"✓ ":"")+label,run:()=>auto("snap",n)}))},
         ]},
@@ -461,16 +502,18 @@ export function EditorPane({s}){
         {label:"Edit curve",items:[...(editPoints?[{label:"Edit exact point values…",run:()=>invoke(editPoints)}]:one("plugin_revise")?[{label:"Enable plug-in controls",run:()=>invoke(one("plugin_revise"))}]:[]),...(!s.point?commands(all("lane").filter(c=>c.index===laneIndex)).map(c=>({...c,label:"Whole lane · "+c.label})):[])]},
         {label:"Show parameter lane",items:[...options].map(([key,lane])=>({label:(key===selectedKey?"✓ ":"")+(s.chain?.length>1?`${lane.stage+1} · `:"")+(lane.display||lane.name),run:()=>choose(key)}))}]},
       {label:"Shapes",groups:[
-        ...(selected&&one("plugin_render")?[{label:state.shape_range?"Fill selected time range":s.point?"Fill to next point":"Fill sample",items:[["sine","Sine cycle"],["triangle","Triangle cycle"],["envelope","Attack–release envelope"]].map(([k,label])=>({label,run:()=>auto("shape",k)}))}]:[]),
+        ...(selected&&one("plugin_render")?[{label:state.shape_range?"Fill selected time range":s.point?"Fill to next point":"Fill sample",items:[["sine","Sine"],["triangle","Triangle"],["square","Square"],["saw","Saw up ↗"],["saw-down","Saw down ↘"],["pulse","Short pulse · 25%"],["staircase","Staircase · 4 steps"],["pump","Sidechain pump"],["envelope","Attack–release envelope"]].map(([k,label])=>({label,run:()=>auto("shape",k)}))}]:[]),
         ...(selected&&one("plugin_render")?[{label:"Shape repetitions",items:[1,2,4,8].map(n=>({label:((state.shape_cycles||1)===n?"✓ ":"")+n+(n===1?" cycle":" cycles"),run:()=>auto("cycles",n)}))},{label:"Shape depth",items:[.25,.5,1].map(n=>({label:((state.shape_depth??1)===n?"✓ ":"")+n*100+"%",run:()=>auto("depth",n)}))}]:[]),
       ]},
       {label:"Takes",groups:[
-        {label:"Render settings",items:commands([one("plugin_name"),one("plugin_tempo"),one("plugin_tail")])},
+        {label:"Render settings",items:commands([one("plugin_name"),one("plugin_tail")])},
         {label:"Audition",items:commands([one("previous")])},
         {label:"Preview output",items:outputs.length>1?outputs.map((item,index)=>({label:(index===out?"✓ ":"")+item.label.replace(/^Listen · /,""),run:()=>display({output:index})})):[]}]}
     ];
     return <div className="sample-menu-bar" aria-label="Sample Editor menus">
-      {wideViewport?menus.filter(m=>m.groups.some(g=>g.items.length)).map(m=><SampleMenu key={m.label} {...m}/>):<SampleMenu label="Editor menu" groups={menus.flatMap(m=>m.groups)}/>}
+      {wideViewport?menus.filter(m=>m.groups.some(g=>g.items.length)).map(m=>m.label==="Grid"&&one("plugin_tempo")?
+        <div className="tempo-grid" key="Grid">{tempoEdit===sourceId?<TempoInput tempo={s.tempo} commit={n=>auto("tempo",n)} close={()=>setTempoEdit(null)}/>:<SampleMenu {...m} label={`Grid · ${s.tempo} BPM`}/>}</div>:
+        <SampleMenu key={m.label} {...m}/>):tempoEdit===sourceId&&one("plugin_tempo")?<TempoInput tempo={s.tempo} commit={n=>auto("tempo",n)} close={()=>setTempoEdit(null)}/>:<SampleMenu label="Editor menu" groups={menus.flatMap(m=>m.groups)}/>}
       {wideViewport&&expanded&&stageParams.length>3&&<Input type="search" aria-label="Find parameter" placeholder="Find parameter…" value={search} onChange={event=>display({parameterFilter:event.target.value})}/>}
       <Button size="sm" variant="secondary" onClick={()=>post("editor-window",{action:"expand"})}>{s.expandedView?"Split view":"Expand"}</Button>
       <Button size="icon-sm" variant="ghost" aria-label="Close Sample Editor" onClick={()=>post("editor-window",{action:"close"})}><X/></Button>
@@ -520,8 +563,7 @@ export function EditorPane({s}){
 
     <>{wide?<div className="rack-work">
     {!splitControls&&<div className="rack-chain">{s.chain?.map((id,i)=><button key={i+id} aria-pressed={stage===i} onClick={()=>pickStage(i)}><i>{String(i+1).padStart(2,"0")}</i>{pluginName(id)}</button>)}{btn(one("plugins"),s.chain?.length?"Change plug-in…":"＋ Choose plug-in")}{btn(one("plugin_add_effect"),"＋ Add effect")}{!one("plugin_render")&&btn(one("plugin_revise"),"Edit take settings")}</div>}
-    <div className="rack-device">{stageParams.length>0&&<><div className="rack-device-head"><strong>{pluginName(s.chain?.[stage]||"Parameters")}</strong>{!topToolbar&&stageParams.length>3&&<button aria-expanded={expanded} onClick={()=>{expand(!expanded);setSearch("")}}>{expanded?"Quick controls":"All parameters ("+stageParams.length+")"}</button>}{!topToolbar&&expanded&&<input aria-label="Find parameter" placeholder="Find parameter…" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>
-    <div className="rack-faders">{fields(expanded?stageParams:quick)}</div></>}</div></div>:<><small>Plug-in chain</small>{!s.chain?.length?btn(one("plugins"),"＋ Choose plug-in","dock-source"):s.chain.map((id,i)=><div className="stage-block" key={i+id}>
+    {stageParams.length>0&&<ParameterPages key={JSON.stringify([sourceId,stage,expanded,search])} name={pluginName(s.chain?.[stage]||"Parameters")} items={(expanded?stageParams:splitControls?[...quick,...stageParams.filter(c=>!quick.includes(c))]:quick).filter(c=>(c.param.descriptor?.name||c.param.key).toLowerCase().includes(search.toLowerCase()))} render={fields}>{!topToolbar&&stageParams.length>3&&<button aria-expanded={expanded} onClick={()=>{expand(!expanded);setSearch("")}}>{expanded?"Quick controls":"All parameters ("+stageParams.length+")"}</button>}{!topToolbar&&expanded&&<input aria-label="Find parameter" placeholder="Find parameter…" value={search} onChange={e=>setSearch(e.target.value)}/>}</ParameterPages>}</div>:<><small>Plug-in chain</small>{!s.chain?.length?btn(one("plugins"),"＋ Choose plug-in","dock-source"):s.chain.map((id,i)=><div className="stage-block" key={i+id}>
     {btn(i===0?one("plugins"):all("plugin_fx_open")[i-1],<><i>{String(i+1).padStart(2,"0")}</i><b>{pluginName(id)}</b><ChevronDown size={13}/></>,"dock-source")||<strong>{pluginName(id)}</strong>}
     {i===0&&params.length>12&&<input aria-label="Find parameter" placeholder="Find parameter…" value={search} onChange={e=>setSearch(e.target.value)}/>}
     {fields(params.filter(c=>i===0?c.kind==="plugin_param":c.kind==="plugin_fx_param"&&i===s.selectedFx+1))}
@@ -539,14 +581,15 @@ export function EditorPane({s}){
     {s.error&&!s.field&&<p role="alert">{s.error}</p>}{s.jobError&&<p role="alert">{s.jobError}</p>}{!topToolbar&&outputs.length>1&&<select aria-label="Preview output" value={out} onChange={e=>setOut(+e.target.value)}>{outputs.map((c,i)=><option value={i} key={c.key}>{c.label.replace(/^Listen · /,"")}</option>)}</select>}
     <div className="audition-strip" role="group" aria-label="Audition">
       <ToggleGroup size="sm" spacing={0} variant="outline" aria-label="Audition source"
-        value={[state.live?"live":audition==="live"&&s.canLive?"live":takeSelected?"take":"source"]} onValueChange={items=>{if(items.length){if(state.live&&items[0]!=="live")auto("stop");setAudition(items[0])}}}>
+        value={[state.live?"live":audition==="region"&&state.region_id?"region":audition==="live"&&s.canLive?"live":takeSelected?"take":"source"]} onValueChange={items=>{if(items.length){if(state.live||s.auditionActive)auto("stop");setAudition(items[0])}}}>
         <ToggleGroupItem value="source" disabled={!sourceAvailable}>Source</ToggleGroupItem>
+        {state.region_id&&<ToggleGroupItem value="region" title="Hear this placement with its Arrange edits, in isolation">Arrange region</ToggleGroupItem>}
         {s.canLive&&<ToggleGroupItem value="live" title="Loop the sample through the current effects">Live</ToggleGroupItem>}
         <ToggleGroupItem value="take" disabled={!outputs[out]} title={s.dirty?"Last rendered take":"Rendered take"}>Take</ToggleGroupItem>
       </ToggleGroup>
       <Button size="icon-sm" variant="outline" aria-label={state.live||s.auditionActive?"Stop audition":"Play audition"}
-        disabled={!state.live&&!(audition==="live"&&s.canLive)&&(s.auditionActive?!one("stop"):!sourceAvailable&&!outputs[out])}
-        onClick={()=>state.live?auto("stop"):audition==="live"&&s.canLive?auto("live"):s.auditionActive?invoke(one("stop")):s.bind?post("bind",{next:"listen"}):invoke(audTarget)}>
+        disabled={!state.live&&!s.auditionActive&&!(audition==="region"&&state.region_id)&&!(audition==="live"&&s.canLive)&&!sourceAvailable&&!outputs[out]}
+        onClick={()=>state.live||s.auditionActive?auto("stop"):audition==="region"&&state.region_id?auto("arrange-region"):audition==="live"&&s.canLive?auto("live"):s.bind?post("bind",{next:"listen"}):invoke(audTarget)}>
         {state.live||s.auditionActive?<Square/>:<Play/>}
       </Button>
     </div>

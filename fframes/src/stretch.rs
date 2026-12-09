@@ -137,6 +137,46 @@ fn exact_length_independent_pitch_and_reuse() {
 /// Runs the isolated stereo pitch processor used by the Sample Editor worker.
 /// The stream header reports latency in frames. Each packet contains a frame
 /// count, a semitone offset, then interleaved little-endian stereo floats.
+/// Process one bounded stereo buffer at 48 kHz for the offline Time Stretch effect.
+#[doc(hidden)]
+pub fn time_stretch_worker() -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Read, Write};
+    let mut input = std::io::stdin().lock();
+    let mut header = [0; 8];
+    input.read_exact(&mut header)?;
+    let frames = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+    let target = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+    if !(1..=48000 * 90).contains(&frames) || !(1..=48000 * 90).contains(&target) {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let mut bytes = vec![0; frames * 8];
+    input.read_exact(&mut bytes)?;
+    let channels: Vec<Vec<f32>> = (0..2)
+        .map(|ch| {
+            bytes
+                .chunks_exact(4)
+                .skip(ch)
+                .step_by(2)
+                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .collect()
+        })
+        .collect();
+    let audio = Signalsmith::render(&Request {
+        channels: &channels,
+        rate: 48000,
+        frames: target,
+        cents: 0.,
+    })
+    .map_err(Error::other)?;
+    bytes.clear();
+    for i in 0..target {
+        for ch in &audio {
+            bytes.extend_from_slice(&ch[i].to_le_bytes());
+        }
+    }
+    std::io::stdout().lock().write_all(&bytes)
+}
+
 #[doc(hidden)]
 pub fn pitch_worker() -> std::io::Result<()> {
     use std::io::{Read, Write};

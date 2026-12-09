@@ -62,6 +62,9 @@ class SmithPitch:
             self.close()
 
 def open_plugin(path):
+    if path == "builtin/Time Stretch":
+        return None, dict(identifier=path, name="Time Stretch", vendor="Signalsmith Audio", version="0.1.3",
+                          instrument=False, latency_samples=0), {"duration": 1/3}
     if path == "builtin/Pitch":
         p = SmithPitch()
         return p, dict(identifier=path, name="Pitch", vendor="Signalsmith Audio", version="0.1.3",
@@ -132,6 +135,39 @@ def render_stage(path, q, expected, state, source, output):
     builtin = path in (REVERB, "builtin/Pitch")
     if expected not in (None, info["identifier"]):
         raise ValueError("Installed plug-in identity changed")
+    if path == "builtin/Time Stretch":
+        import os, struct, subprocess
+        if q["kind"] != "effect" or q.get("notes") or q.get("automation"):
+            raise ValueError("Time Stretch sets one duration for the whole sample. Use a fixed duration without automation.")
+        if set(q.get("parameters", {})) - {"duration"}:
+            raise ValueError("Unknown Time Stretch parameter")
+        ratio = .5 + 1.5 * number(q.get("parameters", {}).get("duration", 1/3), 0, 1)
+        if isinstance(source, np.ndarray):
+            src = source
+        else:
+            with AudioFile(str(source)) as f:
+                src = f.read(f.frames)
+        if src.shape[0] == 1:
+            src = np.repeat(src, 2, axis=0)
+        n = src.shape[1]
+        target = max(1, round(n * ratio))
+        tail = round(number(q.get("tail_seconds", 0), 0, 30) * RATE)
+        if not 0 < n <= 90*RATE or target + tail > 90*RATE:
+            raise ValueError("Stretched take including tail must fit within 90 seconds")
+        if target == n:
+            result = src
+        else:
+            data = struct.pack("<II", n, target) + np.ascontiguousarray(src.T, dtype="<f4").tobytes()
+            pcm = subprocess.run([os.environ["FFRAMES_HOST_BINARY"], "--internal-time-stretch-worker"],
+                                 input=data, stdout=subprocess.PIPE, check=True).stdout
+            result = np.frombuffer(pcm, dtype="<f4").reshape(target, 2).T
+        if tail:
+            result = np.pad(result, ((0, 0), (0, tail)))
+        if output is not None:
+            with AudioFile(str(output), "w", RATE, 2, bit_depth=32) as dest:
+                dest.write(np.ascontiguousarray(result))
+        return dict(plugin=info, frames=target+tail, sample_rate=RATE, channels=2), b"", result if output is None else None
+
     def set_param(k, value):
         if k not in params:
             raise ValueError(f"Unknown parameter {k}")
@@ -265,6 +301,8 @@ def run(req):
                 except (ValueError, TypeError, RuntimeError, AttributeError):
                     pass
                 descriptors[key] = d
+            if req["path"] == "builtin/Time Stretch":
+                descriptors["duration"] = dict(name="Duration", min=50, max=200, unit="%")
             if req["path"] == "builtin/Pitch":
                 descriptors["transpose"] = dict(name="Transpose", min=-24, max=24, unit="st")
             info["descriptors"] = descriptors
@@ -303,6 +341,7 @@ def run(req):
                 expected = prior.get("identifier") if prior.get("plugin") == s["plugin"] else None
                 info, patch, audio = render_stage(path, dict(s, kind="effect", tempo=q["tempo"], tail_seconds=0),
                                            expected, states.get("fx/" + s["id"]), audio, out if i == len(stages)-1 else None)
+                result["frames"] = info["frames"]
                 effects.append(dict(id=s["id"], plugin=s["plugin"], identifier=info["plugin"]["identifier"]))
                 f.writestr("fx/" + s["id"], patch)
     else:

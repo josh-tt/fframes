@@ -55,6 +55,7 @@ pub(crate) fn set_points(draft: &mut Value, stage: usize, data: &str) -> Result<
     }
     let slot = if stage == 0 {draft} else {draft["effects"].get_mut(stage-1).ok_or("Unknown effect")?};
     if !slot["plugin"].is_string() {return Err("Open an editable plug-in take first".into());}
+    if !points.is_empty() && slot["plugin"]=="builtin/Time Stretch"{return Err("Time Stretch uses one duration for the whole sample".into())}
     slot["automation"] = Value::Array(points);
     Ok(())
 }
@@ -151,6 +152,7 @@ fn installed() -> BTreeMap<String, PathBuf> {
             &mut out,
         );
     }
+    out.insert("builtin/Time Stretch".into(), PathBuf::from("builtin/Time Stretch"));
     out.insert("builtin/Pitch".into(), PathBuf::from("builtin/Pitch"));
     out.insert("builtin/Reverb".into(), PathBuf::from("builtin/Reverb"));
     out
@@ -599,6 +601,7 @@ impl Workspace {
         let b=self.sample_editor().ok_or("Open a sample first")?;
         let q=&b.plugin_draft;
         if q["kind"]!="effect"{return Err("Add an audio effect or revise the take to listen live".into())}
+        if std::iter::once(q).chain(q["effects"].as_array().into_iter().flatten()).any(|s|s["plugin"]=="builtin/Time Stretch"){return Err("Render a preview to hear Time Stretch".into())}
         let inventory=installed();
         let paths=std::iter::once(q).chain(q["effects"].as_array().into_iter().flatten()).map(|s|inventory.get(s["plugin"].as_str().unwrap_or("")).ok_or("Missing live effect")).collect::<std::result::Result<Vec<_>,_>>()?;
         let dir=tempfile::tempdir().map_err(err)?;

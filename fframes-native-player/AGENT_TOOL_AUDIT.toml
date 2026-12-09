@@ -1200,7 +1200,7 @@ edit = { tool = "remove_sample_plugin", args = { slot = 1 } }
 name = "sample-automation"
 domain = "workspace"
 disposition = "Keep out"
-note = "Direct local editor gesture, ruler and live audition control. Chat reads sample_editor_view with get_session_state and authors automation through render_audio_plugin."
+note = "Direct local editor gesture, processing tempo, ruler, isolated Arrange region and live audition control. Chat reads sample_editor_view with get_session_state and authors automation through render_audio_plugin."
 
 [[command]]
 name = "set-plugin-automation"

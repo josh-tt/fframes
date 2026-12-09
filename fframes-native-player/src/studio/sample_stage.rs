@@ -79,8 +79,32 @@ pub(crate) struct LaneDrag {
     pub index: usize,
     pub plot: LanePlot,
     pub down: Point,
+    pub start_beat: f64,
     pub segment: bool,
     pub range: bool,
+}
+
+impl LaneDrag {
+    /// Move the grabbed point, keeping its outgoing curve and consuming only
+    /// points on this parameter whose times the drag has passed.
+    pub fn move_point(&mut self, beat: f64, value: f64) {
+        let from = self.points[self.index]["beat"].as_f64().unwrap();
+        self.points[self.index]["beat"] = json!(beat);
+        self.points[self.index]["value"] = json!(value);
+        let swept = from.min(beat)..=from.max(beat);
+        let grabbed = self.index;
+        let mut read = 0;
+        self.points.retain(|p| {
+            let keep = read == grabbed
+                || p["parameter"] != self.param
+                || !p["beat"].as_f64().is_some_and(|t| swept.contains(&t));
+            if !keep && read < grabbed {
+                self.index -= 1;
+            }
+            read += 1;
+            keep
+        });
+    }
 }
 
 #[derive(Default)]
@@ -102,7 +126,7 @@ pub(crate) struct SampleStage {
     revision: Option<u64>,
     key: String,
     pub(crate) name: String,
-    region: Option<String>,
+    pub(crate) region: Option<String>,
     range: Option<Range<f64>>,
     pub(crate) duration: f64,
     waveform: Option<Waveform>,
@@ -791,6 +815,50 @@ impl StudioLayout {
 #[cfg(test)]
 mod inline_automation_tests {
     use super::*;
+    #[test]
+    fn sweep_owns_crossed_times_only_on_its_parameter() {
+        let make =
+            |key, beat| json!({"parameter":key,"beat":beat,"value":0.5,"interpolation":"smooth"});
+        let original = vec![
+            make("mix", 2.),
+            make("mix", 4.),
+            make("drive", 2.),
+            make("mix", 3.),
+            make("mix", 6.),
+        ];
+        let mut drag = LaneDrag {
+            input: Value::Null,
+            plugin: Value::Null,
+            stage: 0,
+            param: "mix".into(),
+            original: json!(original),
+            points: original.clone(),
+            index: 1,
+            plot: LanePlot {
+                bounds: Rect::from_ltrb(0., 0., 100., 100.),
+                start: 0.,
+                end: 8.,
+                duration: 8.,
+                tempo: 120.,
+                snap_beats: 0.,
+            },
+            down: Point::new(0., 0.),
+            start_beat: 4.,
+            segment: false,
+            range: false,
+        };
+        drag.move_point(2., 0.75);
+        assert_eq!(drag.index, 0);
+        assert_eq!(drag.points.len(), 3);
+        assert_eq!(drag.points[1], original[2]);
+        drag.move_point(6., 0.25);
+        assert_eq!(drag.points.len(), 2);
+        assert_eq!(
+            drag.points[0],
+            json!({"parameter":"mix","beat":6.,"value":0.25,"interpolation":"smooth"})
+        );
+        assert_eq!(drag.original, json!(original));
+    }
     #[test]
     fn hit_testing_uses_the_waveform_clock_and_trim_origin() {
         let plot = LanePlot {

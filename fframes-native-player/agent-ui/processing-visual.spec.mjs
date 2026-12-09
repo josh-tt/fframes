@@ -43,6 +43,7 @@ test('wide rack exposes controls, keeps audition separate from selection and pre
  await expect(page.getByRole('slider')).toHaveCount(3);
  await expect(page.getByRole('slider',{name:'Wet mix'}).locator('xpath=ancestor::div[contains(@class, "dial-hit")]')).toBeInViewport();
  await page.getByRole('button',{name:'All parameters (4)'}).click();
+ await page.getByRole('button',{name:'Next parameters'}).click();
  await expect(page.getByRole('slider',{name:'Tone'})).toBeVisible();
  await page.getByRole('button',{name:'Quick controls'}).click();
  await page.getByRole('button',{name:'Source',exact:true}).click();
@@ -93,7 +94,7 @@ test('left chain selects a plug-in and the right panel keeps its sliders horizon
 test('Sample Editor menus share the top row and leave the slider rack clear', async ({page})=>{
  const command=(kind,label,index=0)=>({kind,label,index,key:kind+index});
  const param=(key,name,i)=>({...command('plugin_param',name,i),param:{key,raw:.5,descriptor:{name,min:0,max:100}}});
- const state={tab:'editor',topToolbar:true,input:{region:'test'},source:'Ethereal Call.aif',chain:['Bucket Delay'],controls:[
+ const state={tab:'editor',tempo:120,songTempo:128,topToolbar:true,input:{region:'test'},source:'Ethereal Call.aif',chain:['Bucket Delay'],controls:[
   command('plugins','Choose offline plug-in'),command('plugin_add_effect','Add effect'),
   command('input','Choose source'),command('plugin_automation','Edit automation points'),
   command('plugin_tempo','Tempo · 120 BPM'),command('hpss','Separate harmonic / percussive'),
@@ -108,6 +109,19 @@ test('Sample Editor menus share the top row and leave the slider rack clear', as
  await show({panel:'toolbar'});
  for(const name of ['Samples','Plug-ins','Automation','Takes'])
   await expect(page.getByRole('combobox',{name,exact:true})).toBeInViewport();
+ const grid=page.getByRole('combobox',{name:'Grid · 120 BPM',exact:true});
+ await grid.selectOption({label:'Edit tempo · 120 BPM…'});
+ const bpm=page.getByRole('spinbutton',{name:'Processing tempo in BPM'});
+ await expect(bpm).toBeFocused();
+ await bpm.fill('132.25');
+ if(process.env.FFRAMES_REVIEW_IMAGES){
+  mkdirSync(process.env.FFRAMES_REVIEW_IMAGES,{recursive:true});
+  await page.screenshot({path:join(process.env.FFRAMES_REVIEW_IMAGES,'tempo-inline.png')});
+ }
+ await bpm.press('Enter');
+ expect(await page.evaluate(()=>window.events.at(-1))).toMatchObject({op:'sample-automation',action:'tempo',value:'132.25'});
+ await grid.selectOption({label:'Use song tempo · 128 BPM'});
+ expect(await page.evaluate(()=>window.events.at(-1))).toMatchObject({action:'song-tempo'});
  await page.getByRole('combobox',{name:'Plug-ins',exact:true}).selectOption({label:'Show all parameters'});
  expect(await page.evaluate(()=>window.events.at(-1))).toMatchObject({op:'sample-display-options',allParameters:true});
  await page.getByRole('combobox',{name:'Takes',exact:true}).selectOption({label:'B'});
@@ -124,8 +138,10 @@ test('Sample Editor menus share the top row and leave the slider rack clear', as
  expect(await page.evaluate(()=>window.events.at(-1))).toMatchObject({op:'editor-window',action:'expand'});
  await page.setViewportSize({width:330,height:34});
  await expect(page.getByRole('combobox',{name:'Editor menu',exact:true})).toBeInViewport();
- await page.getByRole('combobox',{name:'Editor menu',exact:true}).selectOption({label:'Tempo · 120 BPM'});
- expect(await page.evaluate(()=>window.events.at(-1))).toMatchObject({op:'editor',label:'Tempo · 120 BPM'});
+ await page.getByRole('combobox',{name:'Editor menu',exact:true}).selectOption({label:'Edit tempo · 120 BPM…'});
+ await expect(bpm).toBeFocused();
+ await bpm.press('Escape');
+ await expect(page.getByRole('combobox',{name:'Editor menu',exact:true})).toBeVisible();
  await page.setViewportSize({width:900,height:200});
  await show({panel:'controls',allParameters:true,parameterFilter:'Tone',previewOutput:1});
  await expect(page.getByRole('combobox')).toHaveCount(0);
@@ -212,4 +228,24 @@ test('a selected breakpoint edits its own value and Live has one play/stop contr
  expect(await page.evaluate(()=>window.events.at(-1).action)).toBe('live');
  await update({...state,sampleAutomation:{live:'playing'}});await page.getByRole('button',{name:'Stop audition'}).click();
  expect(await page.evaluate(()=>window.events.at(-1).action)).toBe('stop');
+});
+
+test('parameter pages fit the rack without moving the footer or changing sound',async({page})=>{
+ const controls=Array.from({length:97},(_,i)=>({kind:'plugin_param',index:i,key:'p'+i,label:'Parameter '+i,param:{key:'p'+i,raw:.4,descriptor:{name:'Envelope modulation '+i}}}));
+ const data={tab:'editor',panel:'controls',topToolbar:true,allParameters:true,chain:['Envelope Wah'],status:'ready',controls:[...controls,{kind:'plugin_render',key:'render',label:'Render preview'}]};
+ await page.addInitScript(()=>{window.events=[];window.ipc={postMessage:m=>window.events.push(JSON.parse(m))}});
+ await page.goto(pathToFileURL(resolve('libraries.html')).href);
+ await page.setViewportSize({width:1268,height:145});await page.evaluate(s=>window.libraryUpdate(s),data);
+ const footer=page.locator('footer'),next=page.getByRole('button',{name:'Next parameters'}),prev=page.getByRole('button',{name:'Previous parameters'});
+ await expect(page.getByRole('slider')).toHaveCount(4);await expect(prev).toBeDisabled();
+ const y=(await footer.boundingBox()).y;
+ await next.click();await expect(page.getByRole('slider',{name:'Envelope modulation 4',exact:true})).toBeVisible();
+ expect((await footer.boundingBox()).y).toBe(y);
+ if(process.env.FFRAMES_REVIEW_IMAGES) await page.screenshot({path:join(process.env.FFRAMES_REVIEW_IMAGES,'parameter-pages.png')});
+ await page.setViewportSize({width:560,height:145});await expect(page.getByRole('slider')).toHaveCount(2);
+ await page.setViewportSize({width:340,height:145});await expect(page.getByRole('slider')).toHaveCount(1);
+ await expect(page.getByRole('slider',{name:'Envelope modulation 4',exact:true})).toBeVisible();
+ await page.evaluate(s=>window.libraryUpdate({...s,parameterFilter:'modulation 96'}),data);
+ await expect(page.getByRole('slider',{name:'Envelope modulation 96',exact:true})).toBeVisible();
+ await expect(next).toHaveCount(0);expect(await page.evaluate(()=>window.events.filter(e=>e.op==='editor'))).toHaveLength(0);
 });

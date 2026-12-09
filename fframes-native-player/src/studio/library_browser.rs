@@ -741,7 +741,7 @@ impl StudioLayout {
                 );
                 row(
                     ProcessAction("plugin_tempo", 0),
-                    format!("Tempo · {} BPM", q["tempo"]),
+                    format!("Processing tempo · {} BPM", q["tempo"]),
                 );
                 row(
                     ProcessAction("plugin_tail", 0),
