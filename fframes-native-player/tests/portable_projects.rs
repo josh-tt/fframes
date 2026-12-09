@@ -550,15 +550,19 @@ fn embedded_metadata_is_shared_searchable_and_independent_of_analysis() {
         let now = Instant::now();
         loop {
             w.finish_scans();
-            let p = &w.list_libraries()["libraries"][index]["audio_file_metadata_progress"];
-            if p["total"] == count
-                && p["pending"] == 0
-                && w.list_libraries()["libraries"][index]["audio_file_analysis_progress"]["pending"]
-                    == 0
-            {
+            let libraries = w.list_libraries();
+            let lib = &libraries["libraries"][index];
+            let metadata = &lib["audio_file_metadata_progress"];
+            let analysis = &lib["audio_file_analysis_progress"];
+            if metadata["total"] == count && metadata["pending"] == 0 && analysis["pending"] == 0 {
                 break;
             }
-            assert!(now.elapsed() < Duration::from_secs(5), "{p}");
+            // Both workers compete with parallel portable-project tests on Windows CI.
+            let timeout = Duration::from_secs(if cfg!(windows) { 30 } else { 5 });
+            assert!(
+                now.elapsed() < timeout,
+                "Expected {count} files, metadata {metadata}, analysis {analysis}"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
