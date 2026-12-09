@@ -532,6 +532,13 @@ impl Workspace {
     ) -> Result<Value> {
         let mut v = analysis_view(self.library_sample_analysis(source)?, slice, summary_only)?;
         v["rhythm_timing"] = self.rhythm_timing(source);
+        if slice.is_none()
+            && let Some(db) = super::derived_features::open(self)
+            && let Some(derived) = super::derived_features::cached(&db, &self.catalog, source)
+            && let Some(feel) = derived["rhythm"].get("feel")
+        {
+            v["rhythmic_feel"] = feel.clone();
+        }
         if let Some(tags) = super::derived_tags::AutoTags::open(&self.prefs)
             .and_then(|db| db.details(&self.catalog, source, slice))
         {

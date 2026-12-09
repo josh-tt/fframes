@@ -23,15 +23,7 @@ pub(in crate::projects) fn index(
     stamp: &str,
     p: &super::super::rhythm::Profile,
 ) -> rusqlite::Result<()> {
-    let peak = p.frames.iter().map(|f| f[0]).fold(0f32, f32::max);
-    let envelope: Vec<u8> = if peak > 1e-10 {
-        p.frames
-            .iter()
-            .map(|f| ((f[0] / peak).sqrt() * 255.).round() as u8)
-            .collect()
-    } else {
-        vec![]
-    };
+    let envelope = p.envelope();
     db.execute(
         "INSERT OR REPLACE INTO rhythm_index VALUES(?,CAST(? AS TEXT),?,?,?,?)",
         params![lib, key, stamp, VERSION, p.seconds(), envelope],
@@ -279,6 +271,38 @@ impl Pattern {
     }
 }
 
+/// Read only the indexed envelope, including for pre-classifier libraries.
+/// No file decode, new background work or whole-library cache invalidation.
+pub(in crate::projects) fn attach_feel(db: &Connection, c: &Catalog, s: &Source, row: &mut Value) {
+    let Some(grid) = row.get_mut("rhythm") else {
+        return;
+    };
+    if grid.get("feel").is_some() {
+        return;
+    }
+    let (Some(bpm), Some(origin), Some(st)) = (
+        grid["bpm"].as_f64(),
+        grid["origin_seconds"].as_f64(),
+        stamp(c, s),
+    ) else {
+        return;
+    };
+    let Ok(mut query) = db.prepare_cached(
+        "SELECT envelope FROM rhythm_index WHERE library=? AND path=? AND stamp=? AND version=?",
+    ) else {
+        return;
+    };
+    if let Ok(feel) = query.query_row(params![s.library, s.path, st, VERSION], |r| {
+        Ok(super::super::rhythm::feel::estimate(
+            r.get_ref(0)?.as_blob()?,
+            bpm,
+            origin,
+        ))
+    }) {
+        grid["feel"] = feel;
+    }
+}
+
 /// Compute the reusable musical features and retain the unquantized matching steps.
 pub(in crate::projects) fn derive(
     db: &Connection,
@@ -291,6 +315,7 @@ pub(in crate::projects) fn derive(
     if let Some(p) = &pattern {
         out["rhythm"] = p.summary();
         out["loop_type"] = json!("whole_4_4_loop");
+        attach_feel(db, c, s, out);
     }
     if let Some(profile) = super::super::rhythm::load(db, &s.library, s.path.as_bytes(), &st) {
         if let Some(band) = super::super::rhythm::dominant_band(&profile) {

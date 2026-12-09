@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 mod composition;
 
-const SUMMARY_FIELDS: &str = "Cached whole-source summary [max frame dB, centroid Hz, onset count, BPM, first bar 16th energies 0-9, estimated key, JIT-MPE note range then up to four confident chord changes or none for no stable pitches, up to 3 CLAP auto-tag IDs (estimates)]. Missing fields null or omitted at end. Details via get_project_asset_analysis or get_library_sample_analysis (all cached auto-tags and scores), analyze_harmony and analyze_rhythm_grid.";
+const SUMMARY_FIELDS: &str = "Cached whole-source summary [max frame dB, centroid Hz, onset count, BPM, first bar 16th energies 0-9, estimated key, JIT-MPE note range then up to four confident chord changes or none for no stable pitches, up to 3 CLAP auto-tag IDs (estimates), estimated rhythmic feel when clear]. Missing fields null or omitted at end. Details via get_project_asset_analysis or get_library_sample_analysis (all cached auto-tags and scores), analyze_harmony and analyze_rhythm_grid.";
 
 use super::settings::AgentSettings;
 
@@ -111,8 +111,8 @@ impl Draft {
             ),
             tool(
                 "analyze_rhythm_grid",
-                "Measure accents, RMS and density per subdivision (default 16). Choose a library source with the search track scope, project asset_id or edited region_id. Sources use explicit bpm or tags and optional beat-one origin_seconds. Regions follow the song. Request bands for band levels. Page via next_offset.",
-                json!({"source":{"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false},"track_id":string,"asset_id":string,"region_id":string,"bpm":{"type":"number"},"origin_seconds":{"type":"number"},"subdivision":{"type":"integer","enum":[4,8,16,32]},"offset":{"type":"integer","minimum":0},"bands":{"type":"boolean"}}),
+                "Measure accents, RMS, density and estimated feel (straight, swung, triplet or unknown). Use 12 for eighth triplets or 24 for sixteenth triplets (default 16). Choose a library source with the search track scope, project asset_id or edited region_id. Sources use explicit bpm, saved loop timing or metadata, falling back to song tempo. Optional beat-one origin_seconds. Regions follow the song. Request bands for band levels. Page via next_offset.",
+                json!({"source":{"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false},"track_id":string,"asset_id":string,"region_id":string,"bpm":{"type":"number"},"origin_seconds":{"type":"number"},"subdivision":{"type":"integer","enum":[4,8,12,16,24,32]},"offset":{"type":"integer","minimum":0},"bands":{"type":"boolean"}}),
                 json!([]),
             ),
             tool(
@@ -140,7 +140,7 @@ impl Draft {
             ""
         };
         let rhythm = if settings.rhythm {
-            " Eligible loops include sixteenth accents by bar and strongest positions. First five include low/mid/high band_accents."
+            " Eligible loops include estimated rhythmic feel, sixteenth accents by bar and strongest positions. First five include low/mid/high band_accents."
         } else {
             ""
         };
@@ -154,7 +154,7 @@ impl Draft {
             ""
         };
         let rhythm = if settings.rhythm {
-            " Eligible loops include sixteenth accents by bar and low/mid/high band_accents."
+            " Eligible loops include estimated rhythmic feel, sixteenth accents by bar and low/mid/high band_accents."
         } else {
             ""
         };

@@ -1190,8 +1190,8 @@ both = { tool = "analyze_mix", args = { requests = [ { start_seconds = 0, end_se
 name = "analyze-rhythm-grid"
 domain = "analysis"
 disposition = "Available"
-note = "Measure a scoped sample, project asset or edited region on a musical grid. Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order."
-both = { tool = "analyze_rhythm_grid", args = { requests = [ { asset_id = "asset", bpm = 120, subdivision = 16 } ] } }
+note = "Measure a scoped sample, project asset or edited region, including estimated rhythmic feel and optional triplet grids (12 or 24). Agent cancellation follows Stop. Agent requests can batch up to 64 independent reads in order."
+both = { tool = "analyze_rhythm_grid", args = { requests = [ { asset_id = "asset", bpm = 120, subdivision = 12 } ] } }
 
 [[provider_only]]
 name = "batch_edit_regions"
@@ -1202,7 +1202,7 @@ edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ tra
 [[provider_only]]
 name = "find_compatible_sounds"
 domain = "library"
-note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. BPM is exact by default. Positive bpm_tolerance ranks nearby source tempos by distance before pagination. Rows include cached analysis summaries with up to three CLAP auto-tags when available. Handles are local to this turn."
+note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. BPM is exact by default. Positive bpm_tolerance ranks nearby source tempos by distance before pagination. Rows include cached summaries with estimated rhythmic feel and up to three CLAP auto-tags when available. Handles are local to this turn."
 both = { tool = "find_compatible_sounds", args = { bpm = 124, bpm_tolerance = 6, loops_only = true, key = "A minor" } }
 
 [[provider_only]]

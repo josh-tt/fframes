@@ -1,4 +1,5 @@
 //! Tempo-independent, mono energy profiles. Spectra are accumulated only on the whole-file pass.
+pub(super) mod feel;
 use super::{
     FileStamp,
     document::Result,
@@ -24,6 +25,17 @@ pub(super) struct Profile {
     samples: usize,
 }
 impl Profile {
+    pub(super) fn envelope(&self) -> Vec<u8> {
+        let peak = self.frames.iter().map(|f| f[0]).fold(0f32, f32::max);
+        if peak > 1e-10 {
+            self.frames
+                .iter()
+                .map(|f| ((f[0] / peak).sqrt() * 255.).round() as u8)
+                .collect()
+        } else {
+            vec![]
+        }
+    }
     pub(super) fn seconds(&self) -> f64 {
         self.samples as f64 / SR as f64
     }
@@ -108,8 +120,11 @@ impl Profile {
     }
     fn grid(&self, q: &Grid, bpm: f64, origin: f64) -> Result<Value> {
         let div = q.subdivision.unwrap_or(16);
-        if ![4, 8, 16, 32].contains(&div) || !(1.0..=1000.).contains(&bpm) || !origin.is_finite() {
-            return Err("Expected 4, 8, 16 or 32 and valid BPM".into());
+        if ![4, 8, 12, 16, 24, 32].contains(&div)
+            || !(1.0..=1000.).contains(&bpm)
+            || !origin.is_finite()
+        {
+            return Err("Expected 4, 8, 12, 16, 24 or 32 and valid BPM".into());
         }
         let step = 240. / bpm / div as f64;
         let duration = self.samples as f64 / SR as f64;
@@ -138,6 +153,7 @@ impl Profile {
         let db = |v: f64| (v > 0.).then(|| (100. * v.log10()).round() / 10.);
         let part = &energy[offset..end];
         let mut out = json!({"bpm":bpm,"subdivision":div,"step_seconds":step,"offset":offset,"first_grid_line_seconds":origin+(first+offset as f64)*step,"total_steps":count,"next_offset":(end<count).then_some(end),"rms_dbfs":part.iter().map(|v|db(v[0])).collect::<Vec<_>>(),"accent":part.iter().map(|v|if peak>0.{(100.*(v[0]/peak).sqrt()).round()/100.}else{0.}).collect::<Vec<_>>(),"density":energy.iter().filter(|v|v[0]>0. && v[0]>=peak*0.01).count() as f64/count as f64,"density_threshold_db_relative":-20,"resolution_ms":10});
+        out["feel"] = feel::estimate(&self.envelope(), bpm, origin);
         if q.bands {
             out["band_edges_hz"] = json!(EDGES);
             out["bands_dbfs"] = json!(
@@ -310,26 +326,54 @@ impl Input {
                 .and_then(|m| m.get(&s.path))
                 .map(|x| json!(x).to_string());
             if q.bpm.is_none() {
-                q.bpm = w
-                    .metadata
-                    .get(l, &s.path)
-                    .and_then(|r| {
-                        r.audio_file_metadata
-                            .as_ref()?
-                            .tags
-                            .get("bpm")?
-                            .trim()
-                            .parse()
-                            .ok()
-                    })
+                let timing = w.rhythm_timing(s);
+                q.origin_seconds = q.origin_seconds.or_else(|| timing["origin"].as_f64());
+                q.bpm = timing["bpm"]
+                    .as_f64()
+                    .or_else(|| a.and_then(|asset| asset.loop_bpm))
                     .or_else(|| {
-                        w.enrichment
-                            .get(&s.library, &s.path)?
-                            .values()
-                            .find_map(|f| f.get("bpm")?.trim().parse().ok())
+                        w.metadata
+                            .get(l, &s.path)
+                            .and_then(|r| {
+                                r.audio_file_metadata
+                                    .as_ref()?
+                                    .tags
+                                    .get("bpm")?
+                                    .trim()
+                                    .parse()
+                                    .ok()
+                            })
+                            .or_else(|| {
+                                w.enrichment
+                                    .get(&s.library, &s.path)?
+                                    .values()
+                                    .find_map(|f| f.get("bpm")?.trim().parse().ok())
+                            })
                     })
+                    .or_else(|| super::library_filters::beat_count_bpm(w.metadata.get(l, &s.path)?))
+                    .or_else(|| {
+                        let seconds = w
+                            .metadata
+                            .get(l, &s.path)?
+                            .audio_file_properties
+                            .as_ref()?
+                            .duration_seconds?;
+                        super::matching::rhythm::loop_tempo(
+                            &s.path,
+                            seconds,
+                            &Value::Null,
+                            None,
+                            true,
+                        )
+                        .ok()
+                        .map(|x| x.0)
+                    });
             }
         }
+        q.bpm = q
+            .bpm
+            .or_else(|| a.and_then(|asset| asset.loop_bpm))
+            .or_else(|| doc.arrangement.music.map(|m| m.bpm));
         Ok(Self {
             q,
             path,
@@ -493,6 +537,20 @@ mod tests {
         };
         let y = p.grid(&q, 120., 0.).unwrap();
         assert_eq!(y["total_steps"], 64);
+        assert_eq!(y["feel"]["label"], "unknown");
+        for div in [12, 24] {
+            let report = p
+                .grid(
+                    &Grid {
+                        subdivision: Some(div),
+                        ..Default::default()
+                    },
+                    120.,
+                    0.,
+                )
+                .unwrap();
+            assert_eq!(report["total_steps"], div * 4);
+        }
         assert_eq!(y["density"], 0.25);
         assert!(
             y["bands_dbfs"][0][1].as_f64().unwrap()

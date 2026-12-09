@@ -197,7 +197,7 @@ fn root<'a>(c: &'a Catalog, s: &Source) -> Option<&'a str> {
     }
 }
 
-fn cached(db: &Connection, c: &Catalog, s: &Source) -> Option<Value> {
+pub(super) fn cached(db: &Connection, c: &Catalog, s: &Source) -> Option<Value> {
     let st = matching::rhythm::stamp(c, s)?;
     let data: String = db
         .prepare_cached(
@@ -206,7 +206,9 @@ fn cached(db: &Connection, c: &Catalog, s: &Source) -> Option<Value> {
         .ok()?
         .query_row(params![s.library, s.path, st, root(c, s)?], |r| r.get(0))
         .ok()?;
-    serde_json::from_str(&data).ok()
+    let mut row = serde_json::from_str(&data).ok()?;
+    matching::rhythm::attach_feel(db, c, s, &mut row);
+    Some(row)
 }
 
 pub(super) fn steps(db: &Connection, c: &Catalog, s: &Source) -> Option<Vec<u8>> {

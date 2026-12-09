@@ -310,6 +310,14 @@ impl Job {
         true
     }
 }
+pub(crate) fn grid_columns(report: &Value) -> usize {
+    match report["subdivision"].as_u64() {
+        Some(12) => 12,
+        Some(24) => 24,
+        _ => 16,
+    }
+}
+
 pub fn display(state: &Value) -> (&'static str, String) {
     if state["status"] == "running" {
         return (
@@ -324,14 +332,25 @@ pub fn display(state: &Value) -> (&'static str, String) {
     if let Some(a) = r["accent"].as_array() {
         let offset = r["offset"].as_u64().unwrap_or_default() as usize;
         let bars = (0..a.len())
-            .step_by(16)
+            .step_by(grid_columns(r))
             .map(|i| format!("{:03}", offset + i + 1))
             .collect::<Vec<_>>()
             .join("\n");
+        let feel = &r["feel"];
+        let description = match feel["label"].as_str() {
+            Some("triplet") => "Triplet",
+            Some("straight") => "Straight",
+            Some("swung") => "Swung",
+            _ => "Unclear",
+        };
+        let unit = feel["unit"].as_str().unwrap_or_default();
+        let swing = feel["swing_percent"]
+            .as_u64()
+            .map_or(String::new(), |n| format!(" · {n}% swing"));
         return (
             "Rhythm Grid",
             format!(
-                "{} BPM   ·   1/{}   ·   {:.0}% active\n{} steps shown of {}   ·   quiet to loud\n\n{}",
+                "{} BPM   ·   1/{}   ·   {:.0}% active\n{} steps shown of {}   ·   quiet to loud\nEstimated feel · {description} {unit}{swing}\n{}",
                 r["bpm"],
                 r["subdivision"],
                 100. * r["density"].as_f64().unwrap_or_default(),

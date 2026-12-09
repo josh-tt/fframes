@@ -1632,7 +1632,7 @@ impl App<'_, '_> {
                 let s = &self.config.studio;
                 let command = (|| -> Result<C, String> {
                     let w = host.lock().unwrap();
-                    let mut q = match a {
+                    let q = match a {
                         Measure("song") => json!({}),
                         Measure("selected") => {
                             let ids = s.selected_track_ids();
@@ -1675,9 +1675,6 @@ impl App<'_, '_> {
                         || q.get("source").is_some()
                         || q.get("region_id").is_some()
                     {
-                        if let Some(m) = s.arrangement.music {
-                            q["bpm"] = json!(m.bpm)
-                        }
                         Ok(C::AnalyzeRhythmGrid {
                             request: q.to_string(),
                         })

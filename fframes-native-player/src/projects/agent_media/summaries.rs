@@ -26,7 +26,7 @@ fn compact(
     let m = &row["measurements"];
     let derived = &row["derived"];
     let grid = &derived["rhythm"];
-    let mut values = Vec::with_capacity(8);
+    let mut values = Vec::with_capacity(9);
     for key in [
         "maximum_frame_loudness_db",
         "mean_centroid_hz",
@@ -44,6 +44,14 @@ fn compact(
     values.push(json!(derived["estimated_key"].as_str().filter(|_| details)));
     values.push(jit.unwrap_or_default());
     values.push(tags.unwrap_or_default());
+    let feel = &grid["feel"];
+    if rhythm && let (Some(label), Some(unit)) = (feel["label"].as_str(), feel["unit"].as_str()) {
+        let mut name = format!("{label} {unit}");
+        if let Some(n) = feel["swing_percent"].as_u64() {
+            name.push_str(&format!(" {n}%"));
+        }
+        values.push(json!(name));
+    }
     while values.last().is_some_and(Value::is_null) {
         values.pop();
     }
@@ -164,4 +172,17 @@ fn summary_preserves_field_positions_and_respects_agent_settings() {
         Some(json!([-12, 1024, 3, null, null, "A minor"]))
     );
     assert_eq!(compact(&json!({}), true, true, None, None), None);
+    let mut with_feel = row;
+    with_feel["derived"]["rhythm"]["feel"] = json!({"label":"triplet","unit":"8ths"});
+    assert_eq!(
+        compact(&with_feel, false, true, None, None).unwrap()[8],
+        "triplet 8ths"
+    );
+    assert!(compact(&with_feel, false, false, None, None).is_none());
+    with_feel["derived"]["rhythm"]["feel"] =
+        json!({"label":"swung","unit":"16ths","swing_percent":60});
+    assert_eq!(
+        compact(&with_feel, true, true, None, None).unwrap()[8],
+        "swung 16ths 60%"
+    );
 }

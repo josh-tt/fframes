@@ -3671,11 +3671,15 @@ impl StudioLayout {
             }
             // Draw fixed columns so that quiet steps and accents stay aligned on every font.
             if let Some(steps) = model.report.state["report"]["accent"].as_array() {
-                let stride = (panel.width() - 80.) / 17.5;
+                let columns =
+                    crate::projects::measurements::grid_columns(&model.report.state["report"]);
+                let stride = (panel.width() - 80.) / (columns as f32 + 1.5);
                 for (i, step) in steps.iter().enumerate() {
-                    let col = i % 16;
-                    let x = panel.left + 60. + (col as f32 + (col / 4) as f32 * 0.5) * stride;
-                    let y = panel.top + 107. + (i / 16) as f32 * 19.;
+                    let col = i % columns;
+                    let x = panel.left
+                        + 60.
+                        + (col as f32 + (col / (columns / 4)) as f32 * 0.5) * stride;
+                    let y = panel.top + 107. + (i / columns) as f32 * 19.;
                     let v = step.as_f64().unwrap_or_default().clamp(0., 1.) as f32;
                     if v > 0. {
                         let h = (v * 14.).max(2.);
