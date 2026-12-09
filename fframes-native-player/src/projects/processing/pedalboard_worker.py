@@ -30,7 +30,42 @@ REVERB = "builtin/Reverb"
 REVERB_KEYS = ("room_size", "damping", "wet_level", "dry_level", "width", "freeze_mode")
 
 
+class SmithPitch:
+    def __init__(self):
+        import subprocess, os, struct
+        self.child = subprocess.Popen([os.environ["FFRAMES_HOST_BINARY"], "--internal-pitch-worker"],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.latency = struct.unpack("<I", self.child.stdout.read(4))[0]
+        self.skip = self.latency
+        self.transpose = .5
+
+    def __call__(self, audio, rate, reset=False):
+        import struct
+        pieces = []
+        for i in range(0, audio.shape[1], 8192):
+            block = np.ascontiguousarray(audio[:, i:i+8192].T, dtype="<f4")
+            n = len(block)
+            self.child.stdin.write(struct.pack("<If", n, 48*self.transpose-24) + block.tobytes())
+            self.child.stdin.flush()
+            out = np.frombuffer(self.child.stdout.read(n*8), dtype="<f4").reshape(n, 2)
+            drop = min(n, self.skip)
+            self.skip -= drop
+            pieces.append(out[drop:].T)
+        return np.concatenate(pieces, axis=1)
+    def close(self):
+        if self.child.poll() is None:
+            self.child.stdin.close()
+            self.child.wait()
+        self.child.stdout.close()
+    def __del__(self):
+        if hasattr(self, "child"):
+            self.close()
+
 def open_plugin(path):
+    if path == "builtin/Pitch":
+        p = SmithPitch()
+        return p, dict(identifier=path, name="Pitch", vendor="Signalsmith Audio", version="0.1.3",
+                       instrument=False, latency_samples=p.latency), dict(transpose=.5)
     if path == REVERB:
         p = Reverb()
         info = dict(identifier=REVERB, name="Reverb", vendor="Pedalboard", version="builtin",
@@ -47,19 +82,23 @@ def open_plugin(path):
 RAMP_FRAMES = 64
 
 
+def curve_weight(t, mode, bend=0):
+    if mode == "step": return 0
+    t = t ** (2 ** (3*bend))
+    return t*t*(3-2*t) if mode=="smooth" else t
+
 def lane_events(key, points):
     ordered = sorted(points.items())
-    for (start, (value, mode)), (end, (target, _)) in pairwise(ordered):
+    for (start, (value, mode,bend)), (end, (target, _,_)) in pairwise(ordered):
         yield start, key, value
         if mode == "step" or value == target:
             continue
         first = (start // RAMP_FRAMES + 1) * RAMP_FRAMES
         for frame in range(first, end, RAMP_FRAMES):
             t = (frame - start) / (end - start)
-            if mode == "smooth":
-                t = t * t * (3 - 2 * t)
+            t = curve_weight(t,mode,bend)
             yield frame, key, value + (target - value) * t
-    last, (value, _) = ordered[-1]
+    last, (value, _,_) = ordered[-1]
     yield last, key, value
 
 
@@ -76,7 +115,7 @@ def automation_blocks(points, beat, frames):
         boundaries.add(at)
         if len(boundaries) > 4096:
             raise ValueError("Too many automation points")
-        lanes.setdefault(point["parameter"], {})[at] = (number(point["value"], 0, 1), mode)
+        lanes.setdefault(point["parameter"], {})[at] = (number(point["value"], 0, 1), mode, number(point.get("bend",0),-1,1))
 
     # Stream intermediate points so long sweeps don't inflate the saved recipe or memory.
     events = merge(*(lane_events(k, lane) for k, lane in lanes.items()), key=lambda e: e[0])
@@ -90,7 +129,7 @@ def automation_blocks(points, beat, frames):
 
 def render_stage(path, q, expected, state, source, output):
     p, info, params = open_plugin(path)
-    builtin = path == REVERB
+    builtin = path in (REVERB, "builtin/Pitch")
     if expected not in (None, info["identifier"]):
         raise ValueError("Installed plug-in identity changed")
     def set_param(k, value):
@@ -226,6 +265,8 @@ def run(req):
                 except (ValueError, TypeError, RuntimeError, AttributeError):
                     pass
                 descriptors[key] = d
+            if req["path"] == "builtin/Pitch":
+                descriptors["transpose"] = dict(name="Transpose", min=-24, max=24, unit="st")
             info["descriptors"] = descriptors
         return dict(info, parameters=params)
     q = req["recipe"]

@@ -230,6 +230,13 @@ pub enum SessionCommand {
         #[arg(long)]
         asset: Option<String>,
     },
+    /// Edit the visible sample automation lane or audition the live effect chain.
+    SampleAutomation {
+        #[arg(value_parser=["grid","snap","select","clear","value","segment","bend","shape","range","cycles","depth","live","stop"])]
+        action: String,
+        /// Grid unit, snap spacing, point beat/value, segment mode, bend (-1..1), shape or range.
+        value: Option<String>,
+    },
     /// Replace automation points for one plug-in stage in the open draft.
     SetPluginAutomation {
         points: String,

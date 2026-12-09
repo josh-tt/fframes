@@ -356,13 +356,16 @@ impl App<'_, '_> {
                 }
                 continue;
             }
+            if editor && op=="sample-automation" {
+                self.region_save_error=self.sample_automation(v["action"].as_str().unwrap_or(""),v["value"].as_str()).err();continue;
+            }
             if editor && op == "focus-param" {
                 if let (Some(stage), Some(key)) = (v["stage"].as_u64(), v["param"].as_str()) {
                     let w = host.lock().unwrap();
                     if w.sample_editor()
                         .is_some_and(|b| b.processing_input == v["input"])
                     {
-                        self.config.studio.sample_stage.focus = Some((stage as usize, key.into()));
+                        let view=&mut self.config.studio.sample_stage;let next=Some((stage as usize,key.into()));if view.focus!=next{view.selected=None;view.shape_range=None;}view.focus=next;self.needs_redraw=true;
                     }
                 }
                 continue;
@@ -495,6 +498,11 @@ impl App<'_, '_> {
                             || !(0.0..=1.0).contains(&raw)
                         {
                             continue;
+                        }
+                        if let Some(t)=v["pointBeat"].as_f64(){
+                            if self.config.studio.sample_stage.selected==Some(t)&&self.config.studio.sample_stage.focus.as_ref().is_some_and(|(_,k)|Some(k.as_str())==v["param"].as_str()){
+                                self.region_save_error=self.sample_automation("value",Some(&raw.to_string())).err();
+                            }continue;
                         }
                         self.project_menu_action(a);
                         if let Some((kind, id, _)) = self.config.studio.metadata_input.take() {
@@ -710,7 +718,7 @@ impl App<'_, '_> {
                 let audition_active = self.audition_output.is_some_and(|a| a.audition_active());
                 #[cfg(not(feature = "audio"))]
                 let audition_active = false;
-                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"allParameters":view.show_all_parameters,"parameterFilter":view.parameter_filter,"previewOutput":view.preview_output.as_ref().filter(|(id, _)| job["id"]==id.as_str()).map(|(_,index)|index),"auditionActive":audition_active,"focus":view.focus,"durationBeats":view.duration as f64 * recipe["tempo"].as_f64().unwrap_or(120.) / 60.,"ack":p.ack,"input":b.processing_input,"lanes":lanes,"progress":job["progress_percent"],"jobError":job["error"],"source":self.config.studio.sample_stage.name,"dirty":b.plugin_draft.is_object() && b.plugin_info["rendered_draft"]!=b.plugin_draft,"chain":chain,"selectedFx":b.plugin_info["selected_fx"]["index"],"job":job["id"],"status":job["status"],"controls":controls,"field":self.config.studio.metadata_input.as_ref().filter(|(k,_,_)|k=="audio_job"||k.starts_with("plugin_")||k=="match"||k=="inspection"),"error":self.region_save_error}).to_string()
+                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"allParameters":view.show_all_parameters,"parameterFilter":view.parameter_filter,"previewOutput":view.preview_output.as_ref().filter(|(id, _)| job["id"]==id.as_str()).map(|(_,index)|index),"tempo":recipe["tempo"],"canLive":b.plugin_draft["kind"]=="effect","sampleAutomation":view.info(),"auditionActive":audition_active,"focus":view.focus,"durationBeats":view.duration as f64 * recipe["tempo"].as_f64().unwrap_or(120.) / 60.,"ack":p.ack,"input":b.processing_input,"point":view.selected.and_then(|t|next_point(&view.lane_recipe,t)),"lanes":lanes,"progress":job["progress_percent"],"jobError":job["error"],"source":self.config.studio.sample_stage.name,"dirty":b.plugin_draft.is_object() && b.plugin_info["rendered_draft"]!=b.plugin_draft,"chain":chain,"selectedFx":b.plugin_info["selected_fx"]["index"],"job":job["id"],"status":job["status"],"controls":controls,"field":self.config.studio.metadata_input.as_ref().filter(|(k,_,_)|k=="audio_job"||k.starts_with("plugin_")||k=="match"||k=="inspection"),"error":self.region_save_error}).to_string()
             }
         } else {
             let b = w.left_browser().unwrap();
@@ -814,3 +822,5 @@ impl App<'_, '_> {
         self.region_save_error = self.session_command(cmd).err();
     }
 }
+
+fn next_point(lane:&serde_json::Value,t:f64)->Option<&serde_json::Value>{lane["automation"].as_array()?.iter().find(|p|p["beat"].as_f64()==Some(t)&&lane["static"]!=true)}

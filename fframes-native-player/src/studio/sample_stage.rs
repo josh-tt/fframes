@@ -2,10 +2,19 @@ use super::*;
 use serde_json::{Value, json};
 use std::sync::mpsc::Receiver;
 
+pub(crate) fn curve(t: f64, mode: &str, bend: f64) -> f64 {
+    let t = t.powf(2f64.powf(3. * bend));
+    match mode {
+        "step" => 0.,
+        "smooth" => t * t * (3. - 2. * t),
+        _ => t,
+    }
+}
 struct AutomationPoint<'a> {
     beat: f64,
     value: f64,
     interpolation: &'a str,
+    bend: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -15,9 +24,10 @@ pub(crate) struct LanePlot {
     pub start: f64,
     pub end: f64,
     pub tempo: f64,
+    pub snap_beats: f64,
 }
 impl LanePlot {
-    fn position(self, beat: f64, value: f64) -> Point {
+    pub(crate) fn position(self, beat: f64, value: f64) -> Point {
         Point::new(
             self.bounds.left
                 + self.bounds.width()
@@ -27,7 +37,13 @@ impl LanePlot {
     }
     pub fn values(self, p: Point) -> (f64, f64) {
         let seconds = self.duration * f64::from((p.x - self.bounds.left) / self.bounds.width());
-        let beat = ((seconds - self.start) * self.tempo / 60.).clamp(
+        let beat = (seconds - self.start) * self.tempo / 60.;
+        let beat = (if self.snap_beats > 0. {
+            (beat / self.snap_beats).round() * self.snap_beats
+        } else {
+            beat
+        })
+        .clamp(
             0.,
             (((self.end - self.start) * self.tempo / 60.) - 0.001).clamp(0., 2048.),
         );
@@ -62,11 +78,21 @@ pub(crate) struct LaneDrag {
     pub points: Vec<Value>,
     pub index: usize,
     pub plot: LanePlot,
+    pub down: Point,
+    pub segment: bool,
+    pub range: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct SampleStage {
     pub open: bool,
+    pub beats_grid: bool,
+    pub snap: f64,
+    pub shape_cycles: Option<u8>,
+    pub shape_depth: Option<f64>,
+    pub selected: Option<f64>,
+    pub shape_range: Option<[f64; 2]>,
+    pub live: Option<crate::projects::processing::plugins::Live>,
     pub expanded: bool,
     pub show_all_parameters: bool,
     pub parameter_filter: String,
@@ -103,7 +129,7 @@ impl SampleStage {
         if !self.open {
             return Value::Null;
         }
-        json!({"automation_plot":self.lane_plot.get().map(|p|[p.bounds.left,p.bounds.top,p.bounds.right,p.bounds.bottom]),"source":self.name,"region_id":self.region,"duration_seconds":self.duration,"highlight_seconds":self.range.as_ref().map(|r|[r.start,r.end]),"notes":self.recipe["notes"].as_array().map_or(0,Vec::len),"automation_lanes":self.lanes().len(),"focused_parameter":self.focus.as_ref().map(|(stage,key)|json!({"stage":stage,"parameter":key})),"loading":self.pending(),"message":self.message})
+        json!({"shape_cycles":self.shape_cycles.unwrap_or(1),"shape_depth":self.shape_depth.unwrap_or(1.),"grid":if self.beats_grid{"beats"}else{"seconds"},"snap":self.snap,"selected_beat":self.selected,"shape_range":self.shape_range,"live":self.live.as_ref().map(|l|l.status()),"automation_plot":self.lane_plot.get().map(|p|[p.bounds.left,p.bounds.top,p.bounds.right,p.bounds.bottom]),"source":self.name,"region_id":self.region,"duration_seconds":self.duration,"highlight_seconds":self.range.as_ref().map(|r|[r.start,r.end]),"notes":self.recipe["notes"].as_array().map_or(0,Vec::len),"automation_lanes":self.lanes().len(),"focused_parameter":self.focus.as_ref().map(|(stage,key)|json!({"stage":stage,"parameter":key})),"loading":self.pending(),"message":self.message})
     }
     fn lanes(&self) -> Vec<(&str, &str, Vec<AutomationPoint<'_>>)> {
         Self::recipe_lanes(&self.recipe)
@@ -126,6 +152,7 @@ impl SampleStage {
                         .push(AutomationPoint {
                             beat: t,
                             value: v,
+                            bend: p["bend"].as_f64().unwrap_or(0.),
                             interpolation: p["interpolation"].as_str().unwrap_or("step"),
                         });
                 }
@@ -141,6 +168,7 @@ impl SampleStage {
                             beat: 0.,
                             value: v,
                             interpolation: "step",
+                            bend: 0.,
                         },
                     )
                 }
@@ -151,6 +179,9 @@ impl SampleStage {
     }
     fn clear(&mut self, key: String) {
         self.key = key;
+        self.selected = None;
+        self.shape_range = None;
+        self.live = None;
         self.focus = None;
         self.lane_plot.set(None);
         self.lane_drag = None;
@@ -510,22 +541,44 @@ impl StudioLayout {
         let top = y + if ruler { 26. } else { 12. };
         let mut grid_x = Vec::new();
         if ruler {
-            let rough = v.duration / (width / 85.).floor().max(1.) as f64;
+            let grid_tempo = lane_recipe["tempo"].as_f64().unwrap_or(tempo);
+            let unit = if v.beats_grid { 60. / grid_tempo } else { 1. };
+            let origin = if v.beats_grid || v.snap > 0. {
+                v.range.as_ref().map_or(0., |r| r.start)
+            } else {
+                0.
+            };
+            let rough = v.duration / unit / (width / 85.).floor().max(1.) as f64;
             let decade = 10_f64.powf(rough.log10().floor());
             let interval = [1., 2., 5., 10.]
                 .into_iter()
                 .map(|n| n * decade)
                 .find(|n| *n >= rough)
                 .unwrap_or(rough);
-            for n in 0..=(v.duration / interval).floor() as usize {
-                let t = n as f64 * interval;
+            let spacing = if v.snap > 0. {
+                v.snap
+            } else if v.beats_grid {
+                2_f64.powf(rough.log2().ceil())
+            } else {
+                interval
+            };
+            let stride = (rough / spacing).ceil().max(1.) as i64;
+            let step = spacing * unit;
+            let density = ((v.duration / step) / (width as f64 / 3.)).ceil().max(1.) as usize;
+            for n in ((-origin / step).ceil() as i64
+                ..=((v.duration - origin) / step).floor() as i64)
+                .step_by(density)
+            {
+                let t = origin + n as f64 * step;
                 let left = secs(t);
                 if detailed {
                     grid_x.push(left);
                 }
                 ui.fill(Rect::from_xywh(left, top - 4., 1., 4.), LINE);
-                if left + 44. <= x + width {
-                    let tick = if interval >= 1. {
+                if left + 44. <= x + width && n.rem_euclid(stride) == 0 {
+                    let tick = if v.beats_grid {
+                        format!("{} b", (n as f64 * spacing * 100.).round() / 100.)
+                    } else if step >= 1. && origin == 0. {
                         format!("{t:.0} s")
                     } else if interval >= 0.1 {
                         format!("{t:.1} s")
@@ -625,10 +678,23 @@ impl StudioLayout {
                 duration: v.duration,
                 start: v.range.as_ref().map_or(0., |r| r.start),
                 end: v.range.as_ref().map_or(v.duration, |r| r.end),
+                snap_beats: if v.beats_grid {
+                    v.snap
+                } else {
+                    v.snap * lane_recipe["tempo"].as_f64().unwrap_or(tempo) / 60.
+                },
                 tempo: lane_recipe["tempo"].as_f64().unwrap_or(tempo).max(1.),
             };
             if plot.bounds.height() > 1. && lane_recipe.is_object() {
                 v.lane_plot.set(Some(plot));
+            }
+            if let Some([a, b]) = v.shape_range {
+                let x0 = plot.position(a, 0.).x;
+                let x1 = plot.position(b, 0.).x;
+                ui.fill(
+                    Rect::from_ltrb(x0.min(x1), plot.bounds.top, x0.max(x1), plot.bounds.bottom),
+                    mint.with_a(30),
+                );
             }
             let beat = |b: f64| plot.position(b, 0.).x;
             let line = |value: f64| plot.position(0., value).y;
@@ -638,6 +704,15 @@ impl StudioLayout {
                 let (a, b) = (&pair[0], &pair[1]);
                 let (x0, y0) = (beat(a.beat), line(a.value));
                 let (x1, y1) = (beat(b.beat), line(b.value));
+                if a.bend != 0. && a.interpolation != "step" {
+                    for i in 1..=32 {
+                        let t = i as f64 / 32.;
+                        let w =
+                            crate::studio::sample_stage::curve(t, a.interpolation, a.bend) as f32;
+                        path.line_to((x0 + (x1 - x0) * t as f32, y0 + (y1 - y0) * w));
+                    }
+                    continue;
+                }
                 match a.interpolation {
                     "smooth" => {
                         // Cubic smoothstep with linear time, matching the helper.
@@ -664,6 +739,12 @@ impl StudioLayout {
                 for p in lane_recipe["automation"].as_array().into_iter().flatten() {
                     if let (Some(t), Some(val)) = (p["beat"].as_f64(), p["value"].as_f64()) {
                         ui.canvas.draw_circle(plot.position(t, val), 4., &paint);
+                        if v.selected == Some(t) {
+                            let mut ring = Ink::paint(Color::WHITE);
+                            ring.set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+                                .set_stroke_width(1.5);
+                            ui.canvas.draw_circle(plot.position(t, val), 6., &ring);
+                        }
                     }
                 }
             }
@@ -717,6 +798,7 @@ mod inline_automation_tests {
             duration: 10.,
             start: 2.,
             end: 8.,
+            snap_beats: 0.,
             tempo: 120.,
         };
         let p = plot.position(4., 0.75);

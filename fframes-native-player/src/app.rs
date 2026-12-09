@@ -8,6 +8,7 @@ mod native_menu;
 pub(crate) mod project_controls;
 #[cfg(target_os = "macos")]
 mod required_tags;
+mod sample_automation;
 mod session_controls;
 
 use fframes_skia_renderer::skia_safe::Contains;
@@ -886,7 +887,8 @@ impl<'s, 'media> App<'s, 'media> {
         }
 
         if event.logical_key == Key::Named(NamedKey::Escape)
-            && self.config.studio.sample_stage.lane_drag.take().is_some()
+            && (self.config.studio.sample_stage.lane_drag.take().is_some()
+                | self.config.studio.sample_stage.selected.take().is_some())
         {
             self.needs_redraw = true;
             return;
@@ -1804,7 +1806,60 @@ impl<'s, 'media> App<'s, 'media> {
         self.cursor = position;
         let p = self.pointer();
         if let Some(d) = self.config.studio.sample_stage.lane_drag.as_mut() {
-            let (beat, value) = d.plot.values(p);
+            let mut plot = d.plot;
+            if if cfg!(target_os = "macos") {
+                self.modifiers.super_key()
+            } else {
+                self.modifiers.control_key()
+            } {
+                plot.snap_beats = 0.;
+            }
+            let (mut beat, value) = plot.values(p);
+            if d.range {
+                let a = d.plot.values(d.down).0;
+                self.config.studio.sample_stage.shape_range = Some([a.min(beat), a.max(beat)]);
+                self.needs_redraw = true;
+                return;
+            }
+            if d.segment {
+                let first = &d.original[d.index];
+                let t = first["beat"].as_f64().unwrap_or(0.);
+                let next = d
+                    .points
+                    .iter()
+                    .filter(|p| {
+                        p["parameter"] == d.param && p["beat"].as_f64().is_some_and(|b| b > t)
+                    })
+                    .min_by(|a, b| {
+                        a["beat"]
+                            .as_f64()
+                            .unwrap()
+                            .total_cmp(&b["beat"].as_f64().unwrap())
+                    });
+                let direction =
+                    if next.is_some_and(|p| p["value"].as_f64() < first["value"].as_f64()) {
+                        -1.
+                    } else {
+                        1.
+                    };
+                let bend = (d.original[d.index]["bend"].as_f64().unwrap_or(0.)
+                    + f64::from((p.y - d.down.y) / d.plot.bounds.height()) * 2. * direction)
+                    .clamp(-1., 1.);
+                if (p.y - d.down.y).abs() > 2. {
+                    if d.points[d.index]["interpolation"] == "step" {
+                        d.points[d.index]["interpolation"] = serde_json::json!("linear");
+                    }
+                    d.points[d.index]["bend"] = serde_json::json!(bend);
+                }
+                self.needs_redraw = true;
+                return;
+            }
+            if (p.x - d.down.x).abs() < 2. {
+                if let Some(old) = d.original.get(d.index).and_then(|p| p["beat"].as_f64()) {
+                    beat = old
+                }
+            }
+            self.config.studio.sample_stage.selected = Some(beat);
             d.points[d.index]["beat"] = serde_json::json!(beat);
             d.points[d.index]["value"] = serde_json::json!(value);
             self.needs_redraw = true;
@@ -2143,8 +2198,52 @@ impl<'s, 'media> App<'s, 'media> {
         let original = slot["automation"].clone();
         let mut points = original.as_array().cloned().unwrap_or_default();
         let nearest = plot.nearest(p, &points, &param);
-        let (beat, value) = plot.values(p);
-        let index = nearest.unwrap_or_else(|| {
+        let mut hit_plot = plot;
+        if if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.control_key()
+        } {
+            hit_plot.snap_beats = 0.;
+        }
+        let (beat, value) = hit_plot.values(p);
+        let range = self.modifiers.shift_key();
+        let mut ordered: Vec<_> = points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p["parameter"] == param)
+            .collect();
+        ordered.sort_by(|a, b| {
+            a.1["beat"]
+                .as_f64()
+                .unwrap_or(0.)
+                .total_cmp(&b.1["beat"].as_f64().unwrap_or(0.))
+        });
+        let raw_beat = (plot.duration * f64::from((p.x - plot.bounds.left) / plot.bounds.width())
+            - plot.start)
+            * plot.tempo
+            / 60.;
+        let segment = if nearest.is_none() && !range {
+            ordered.windows(2).find_map(|pair| {
+                let ((i, a), (_, b)) = (pair[0], pair[1]);
+                let t = (raw_beat - a["beat"].as_f64()?)
+                    / (b["beat"].as_f64()? - a["beat"].as_f64()?);
+                if !(0.0..1.).contains(&t) {
+                    return None;
+                }
+                let y = a["value"].as_f64()?
+                    + (b["value"].as_f64()? - a["value"].as_f64()?)
+                        * crate::studio::automation_curve(
+                            t,
+                            a["interpolation"].as_str().unwrap_or("step"),
+                            a["bend"].as_f64().unwrap_or(0.),
+                        );
+                ((plot.position(raw_beat, y).y - p.y).abs() < 4.).then_some(i)
+            })
+        } else {
+            None
+        };
+        let index = nearest.or(segment).unwrap_or_else(|| {
             points.push(
                 json!({"parameter":param,"beat":beat,"value":value,"interpolation":"linear"}),
             );
@@ -2155,6 +2254,9 @@ impl<'s, 'media> App<'s, 'media> {
             plugin: slot["plugin"].clone(),
             stage,
             param,
+            down: p,
+            range,
+            segment: segment.is_some(),
             original,
             points,
             index,
@@ -2165,6 +2267,11 @@ impl<'s, 'media> App<'s, 'media> {
         if remove && nearest.is_none() {
             return true;
         }
+        self.config.studio.sample_stage.selected = if range || remove {
+            None
+        } else {
+            drag.points[index]["beat"].as_f64()
+        };
         self.config.studio.sample_stage.lane_drag = Some(drag);
         if remove {
             self.config
@@ -2186,6 +2293,9 @@ impl<'s, 'media> App<'s, 'media> {
             return false;
         };
         self.needs_redraw = true;
+        if d.range || d.original == serde_json::json!(d.points) {
+            return true;
+        }
         if let Some(host) = &self.config.studio.workspace {
             let w = host.lock().unwrap();
             let Some(b) = w.sample_editor() else {
@@ -4190,6 +4300,7 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw = true;
     }
     fn redraw(&mut self) -> Result<(), PlayerError> {
+        self.sync_live_sample();
         self.redraw_pending = false;
         let mode = self
             .config

@@ -133,3 +133,41 @@ fn exact_length_independent_pitch_and_reuse() {
         }
     }
 }
+
+/// Runs the isolated stereo pitch processor used by the Sample Editor worker.
+/// The stream header reports latency in frames. Each packet contains a frame
+/// count, a semitone offset, then interleaved little-endian stereo floats.
+#[doc(hidden)]
+pub fn pitch_worker() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let (mut input, mut output) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let mut engine = signalsmith_stretch::Stretch::preset_default(2, 48000);
+    output.write_all(&((engine.input_latency() + engine.output_latency()) as u32).to_le_bytes())?;
+    output.flush()?;
+    let mut hdr = [0; 8];
+    loop {
+        match input.read_exact(&mut hdr) {
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+            other => other?,
+        }
+        let n = u32::from_le_bytes(hdr[..4].try_into().unwrap()) as usize;
+        let pitch = f32::from_le_bytes(hdr[4..].try_into().unwrap());
+        if !(1..=8192).contains(&n) || !(-24.0..=24.0).contains(&pitch) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; n * 8];
+        input.read_exact(&mut bytes)?;
+        let data = bytes
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect::<Vec<_>>();
+        let mut out = vec![0.; n * 2];
+        engine.set_transpose_factor_semitones(pitch, None);
+        engine.process(&data, &mut out);
+        for (b, s) in bytes.chunks_exact_mut(4).zip(out) {
+            b.copy_from_slice(&s.to_le_bytes());
+        }
+        output.write_all(&bytes)?;
+        output.flush()?;
+    }
+}

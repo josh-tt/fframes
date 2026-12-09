@@ -197,3 +197,19 @@ test('exact values add, change and delete points while preserving other lanes',a
  await page.getByRole('button',{name:'Cancel'}).click();
  expect(await page.evaluate(()=>window.events.at(-1))).toEqual({op:'field',kind:'plugin_automation',id:''});
 });
+
+test('a selected breakpoint edits its own value and Live has one play/stop control',async({page})=>{
+ await page.addInitScript(()=>{window.events=[];window.ipc={postMessage:m=>window.events.push(JSON.parse(m))}});
+ await page.goto(pathToFileURL(resolve('libraries.html')).href);
+ const param={kind:'plugin_param',label:'Feedback',index:0,key:'p',param:{key:'feedback',raw:.2,plugin:'Bucket Delay',descriptor:{name:'Feedback',min:0,max:100}}};
+ const state={tab:'editor',panel:'controls',topToolbar:true,canLive:true,showDetails:true,focus:[0,'feedback'],point:{beat:2,value:.65},sampleAutomation:{live:null},source:'Hit.wav',input:{asset:'a'},chain:['Bucket Delay'],controls:[param,...['plugin_render','listen','stop'].map(kind=>({kind,label:kind,index:0,key:kind}))]};
+ const update=s=>page.evaluate(d=>window.libraryUpdate(d),s);
+ await update(state);
+ const field=page.getByRole('spinbutton',{name:'Feedback value'});await expect(field).toHaveValue('65');
+ await field.fill('75');await field.press('Enter');
+ expect(await page.evaluate(()=>window.events.some(m=>m.pointBeat===2&&m.raw===.75))).toBeTruthy();
+ await page.getByRole('button',{name:'Live',exact:true}).click();await page.getByRole('button',{name:'Play audition'}).click();
+ expect(await page.evaluate(()=>window.events.at(-1).action)).toBe('live');
+ await update({...state,sampleAutomation:{live:'playing'}});await page.getByRole('button',{name:'Stop audition'}).click();
+ expect(await page.evaluate(()=>window.events.at(-1).action)).toBe('stop');
+});

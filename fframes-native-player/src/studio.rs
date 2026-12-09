@@ -23,6 +23,7 @@ mod harmony;
 mod library_browser;
 mod region_display;
 mod sample_stage;
+pub(crate) use sample_stage::curve as automation_curve;
 pub(crate) use sample_stage::LaneDrag;
 mod strings_overview;
 use region_display::RegionDisplay;

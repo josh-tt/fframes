@@ -82,3 +82,5 @@ Chat renders run in the background. Choose **Show in Sample Editor** beside a ta
 
 
 Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.
+
+Live Sample Editor audition additionally requires Python `sounddevice` in the Pedalboard environment and an available stereo output device at 48 kHz. The isolated worker keeps each effect loaded while looping. The live control rate is one update per 256 frames. Offline rendering retains its finer automation resolution. Instruments continue to use Render preview. The built-in Pitch effect runs the player's Signalsmith engine and compensates its latency in the rendered take.

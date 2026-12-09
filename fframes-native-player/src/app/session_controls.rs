@@ -1031,6 +1031,7 @@ impl App<'_, '_> {
                 self.config.studio.state.selected_track_height_expanded = enabled;
                 self.reveal_track_row(row);
             }
+            SampleAutomation {action,value} => return self.sample_automation(&action,value.as_deref()),
             SetSampleEditorView {
                 height,
                 expanded,
@@ -1079,7 +1080,7 @@ impl App<'_, '_> {
                     s.sample_stage.show(input);
                     s.update_sample_stage(self.config.media);
                     if let Some(key) = parameter {
-                        s.sample_stage.focus = Some((stage.unwrap_or(0), key));
+                        let next=Some((stage.unwrap_or(0),key));if next!=s.sample_stage.focus{s.sample_stage.selected=None;s.sample_stage.shape_range=None;}s.sample_stage.focus=next;
                     }
                 } else {
                     s.sample_stage = Default::default();

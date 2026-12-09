@@ -183,6 +183,7 @@ enum Action {
     },
 }
 fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-pitch-worker")) { fframes::pitch_worker()?; return Ok(ExitCode::SUCCESS); }
     let args = Args::parse();
     let prefs = projects::preferences()?;
     if let Some(Action::Session {

@@ -1197,6 +1197,12 @@ note = "Edit the current Sample Editor chain. Slot numbering starts at one. Appl
 edit = { tool = "remove_sample_plugin", args = { slot = 1 } }
 
 [[command]]
+name = "sample-automation"
+domain = "workspace"
+disposition = "Keep out"
+note = "Direct local editor gesture, ruler and live audition control. Chat reads sample_editor_view with get_session_state and authors automation through render_audio_plugin."
+
+[[command]]
 name = "set-plugin-automation"
 domain = "workspace"
 disposition = "Keep out"

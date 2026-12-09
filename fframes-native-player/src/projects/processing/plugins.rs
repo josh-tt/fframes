@@ -46,6 +46,7 @@ pub(crate) fn set_points(draft: &mut Value, stage: usize, data: &str) -> Result<
     let points: Vec<Value> = serde_json::from_str(data).map_err(|_| "Expected a list of automation points")?;
     let mut times = std::collections::HashSet::new();
     for point in &points {
+        if point.get("bend").is_some_and(|v| !v.as_f64().is_some_and(|n|(-1.0..=1.).contains(&n))){return Err("Bend must be between -1 and 1".into())}
         let parameter = point["parameter"].as_str().filter(|k| !k.is_empty()).ok_or("Choose a parameter")?;
         let beat = point["beat"].as_f64().filter(|n| (0.0..=2048.0).contains(n)).ok_or("Beat must be between 0 and 2048")?;
         if !times.insert((parameter, if beat == 0.0 {0} else {beat.to_bits()})) { return Err("Two points on the same lane cannot share a beat".into()); }
@@ -150,6 +151,7 @@ fn installed() -> BTreeMap<String, PathBuf> {
             &mut out,
         );
     }
+    out.insert("builtin/Pitch".into(), PathBuf::from("builtin/Pitch"));
     out.insert("builtin/Reverb".into(), PathBuf::from("builtin/Reverb"));
     out
 }
@@ -239,6 +241,7 @@ fn helper(dir: &Path, req: Value, stop: &AtomicBool) -> Result<Value> {
     .map_err(err)?;
     let log = fs::File::create(dir.join("error.log")).map_err(err)?;
     let mut child = Command::new(py)
+        .env("FFRAMES_HOST_BINARY",std::env::current_exe().map_err(err)?)
         .args(["-I", "-c", include_str!("pedalboard_worker.py")])
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -559,5 +562,75 @@ mod availability_tests {
             ),
             ["Source effect · AngleEQ (AU)"]
         );
+    }
+}
+
+/// One helper owns the live chain and device. Control updates replace a mailbox
+/// so pointer movement never waits on a plug-in or writes to a pipe on the UI thread.
+pub(crate) struct Live {
+    dir: tempfile::TempDir,
+    child: std::process::Child,
+    latest: Arc<(std::sync::Mutex<Option<Value>>,std::sync::Condvar)>,
+    pub identity: Value,
+    pub last: Value,
+}
+impl Live {
+    pub fn send(&mut self, recipe: Value) {
+        if self.last==recipe{return}
+        self.last=recipe.clone();
+        *self.latest.0.lock().unwrap()=Some(recipe);self.latest.1.notify_one();
+    }
+    pub fn status(&self)->&'static str {if self.dir.path().join("ready").exists(){"playing"}else{"starting"}}
+    pub fn error(&mut self)->Option<String>{
+        if self.child.try_wait().ok().flatten().is_some(){
+            Some(fs::read_to_string(self.dir.path().join("error.log")).unwrap_or_default().lines().last().unwrap_or("Live audition stopped").to_string())
+        }else{None}
+    }
+}
+impl Drop for Live {fn drop(&mut self){
+    *self.latest.0.lock().unwrap()=Some(Value::Null); self.latest.1.notify_one();
+    let _=self.child.kill();let _=self.child.wait();
+}}
+pub(crate) fn live_identity(input:&Value,q:&Value)->Value {
+    json!([input,q["input"],q["base"],q["plugin"],q["kind"],q["effects"].as_array().into_iter().flatten().map(|s|(&s["id"],&s["plugin"])).collect::<Vec<_>>()])
+}
+impl Workspace {
+    pub(crate) fn start_live(&self)->Result<Live>{
+        let b=self.sample_editor().ok_or("Open a sample first")?;
+        let q=&b.plugin_draft;
+        if q["kind"]!="effect"{return Err("Add an audio effect or revise the take to listen live".into())}
+        let inventory=installed();
+        let paths=std::iter::once(q).chain(q["effects"].as_array().into_iter().flatten()).map(|s|inventory.get(s["plugin"].as_str().unwrap_or("")).ok_or("Missing live effect")).collect::<std::result::Result<Vec<_>,_>>()?;
+        let dir=tempfile::tempdir().map_err(err)?;
+        let mut previous=Value::Null;
+        let mut source=&b.processing_input;
+        if let Some(j)=q["base"]["from_job"].as_str(){
+            let prod=self.processing.output(j)?;
+            previous=prod.meta.clone();
+            fs::copy(prod.dir.path().join("patch.bin"),dir.path().join("initial.bin")).map_err(err)?;
+        }else if let Some(a)=q["base"]["from_asset"].as_str(){
+            previous=self.plugin_clip(a)?;
+            if a.len()!=32||!a.bytes().all(|v|v.is_ascii_hexdigit()){return Err("Invalid patch asset".into())}
+            let base=self.song()?.path.parent().unwrap().join("PluginStates");
+            let path=base.join(format!("{a}.bin")).canonicalize().map_err(err)?;
+            if !path.starts_with(base.canonicalize().map_err(err)?){return Err("Invalid patch path".into())}
+            fs::copy(path,dir.path().join("initial.bin")).map_err(err)?;
+        }
+        if previous["recipe"]["input"].is_object(){source=&previous["recipe"]["input"]}else if q["input"].is_object(){source=&q["input"]}
+        let resolved=self.audio_input(&serde_json::from_value(source.clone()).map_err(err)?)?;
+        wav(&dir.path().join("input.wav"),&decode(&resolved)?)?;
+        let req=json!({"recipe":q,"paths":paths,"previous_effects":previous["effects"]});
+        fs::write(dir.path().join("live.json"),req.to_string()).map_err(err)?;
+        let py=std::env::var_os("FFRAMES_PEDALBOARD_PYTHON").map(PathBuf::from).unwrap_or(super::super::preferences()?.join(if cfg!(windows){"pedalboard/Scripts/python.exe"}else{"pedalboard/bin/python"}));
+        let script=format!("{}\n{}\nlive_loop(json.loads(Path('live.json').read_text()))",include_str!("pedalboard_worker.py").split("if __name__ ==").next().unwrap(),include_str!("live_worker.py"));
+        let mut child=Command::new(py).args(["-I","-c",&script]).env("FFRAMES_HOST_BINARY",std::env::current_exe().map_err(err)?).current_dir(dir.path()).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(fs::File::create(dir.path().join("error.log")).map_err(err)?).spawn().map_err(err)?;
+        let mut pipe=child.stdin.take().unwrap();
+        let latest=Arc::new((std::sync::Mutex::new(None::<Value>),std::sync::Condvar::new()));
+        let tx=latest.clone();
+        std::thread::spawn(move||loop{
+            let value=tx.1.wait_while(tx.0.lock().unwrap(),|v|v.is_none()).unwrap().take().unwrap();
+            if value.is_null() || writeln!(pipe,"{value}").is_err(){break}
+        });
+        Ok(Live{dir,child,latest,identity:live_identity(&b.processing_input,q),last:q.clone()})
     }
 }

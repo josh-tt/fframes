@@ -268,18 +268,19 @@ function menuAnchor(event) {
 const invoke = (c, data) => c && post("editor", {key:c.key, label:c.label, ...data});
 const toolGroup=k=>["hpss","sines","transients","nmf"].includes(k)?"Separate a sound":["other","nmf_cross","audio_transport","nmf_filter","nmf_morph"].includes(k)?"Work with two sounds":"More tools";
 const pluginName = id => id.split("/").pop().replace(/\.(vst3|component)$/i,"");
-function Parameter({c,ack,input,onFocus}) {
-  const {key,raw,descriptor:d0}=c.param, d=d0||{}, lo=d.min??0, hi=d.max??100;
+function Parameter({c,ack,input,onFocus,point,live}) {
+  const {key,descriptor:d0}=c.param,raw=point?.value??c.param.raw, d=d0||{}, lo=d.min??0, hi=d.max??100;
   const name=d.name||key.replaceAll("_"," "), unit=d.min==null?"%":d.unit;
   const [local,set]=useState(null);
   const [pending,setPending]=useState(null);
   const confirmed=Number((lo+raw*(hi-lo)).toFixed(5));
   const shown=local??(pending&&pending.seq>(ack??0)?pending.value:confirmed);
+  const lastSend=useRef(0);
   const commit=v=>{
     if(v!=="" && Number.isFinite(+v)){
       const value=Math.max(lo,Math.min(hi,+v)),seq=++parameterSeq;
       setPending({seq,value});
-      invoke(c,{raw:(value-lo)/(hi-lo),param:key,plugin:c.param.plugin,stageId:c.param.stageId,input,seq});
+      invoke(c,{pointBeat:point?.beat,raw:(value-lo)/(hi-lo),param:key,plugin:c.param.plugin,stageId:c.param.stageId,input,seq});
     }
     set(null);
   };
@@ -289,10 +290,10 @@ function Parameter({c,ack,input,onFocus}) {
       <input type="checkbox" checked={cur===d.choices[1]} onChange={e=>commit(lo+(hi-lo)*d.choices[+e.target.checked].raw)}/>:
       <select aria-label={name} value={cur.raw} onChange={e=>commit(lo+(hi-lo)*+e.target.value)}>{d.choices.map(o=><option key={o.raw} value={o.raw}>{o.name}</option>)}</select>}</label>;
   }
-  return <div className="plug-param" onFocusCapture={onFocus} onPointerDownCapture={onFocus}><div><span>{name}</span><label><input aria-label={name+" value"} type="number" step="any" min={lo} max={hi} value={shown}
+  return <div className="plug-param" onFocusCapture={onFocus} onPointerDownCapture={onFocus}><div><span>{name}{point?` · beat ${Number(point.beat.toFixed(3))}`:""}</span><label><input aria-label={name+" value"} type="number" step="any" min={lo} max={hi} value={shown}
     onChange={e=>set(e.target.value)} onBlur={()=>local!==null&&commit(local)} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur()}}/>{unit}</label></div>
     <Slider.Root className="dial-slider" value={Number(shown)||0} min={lo} max={hi} step={(hi-lo)/1000}
-      onValueChange={set} onValueCommitted={commit}>
+      onValueChange={v=>{if(live&&performance.now()-lastSend.current>45){lastSend.current=performance.now();commit(v)}set(v)}} onValueCommitted={commit}>
       <Slider.Control className="dial-hit"><Slider.Track className="dial-track"><Slider.Indicator className="dial-fill"/></Slider.Track>
       <Slider.Thumb className="dial-thumb" getAriaLabel={()=>name}/></Slider.Control>
     </Slider.Root>
@@ -402,7 +403,7 @@ export function EditorPane({s}){
   const firstStage=selected?.stage,firstName=selected?.name;
   useEffect(()=>{if(!toolbar&&firstName&&!s.focus&&focus?.source!==sourceId)post("focus-param",{input:JSON.parse(sourceId)[0],stage:firstStage,param:firstName})},[sourceId,firstStage,firstName]);
   const laneIndex=(s.lanes||[]).findIndex(l=>l.stage===selected?.stage&&l.name===selected?.name);
-  const fields=items=>items.filter(c=>(c.param.descriptor?.name||c.param.key).toLowerCase().includes(search.toLowerCase())).map(c=><Parameter key={JSON.stringify([c.param.plugin,c.param.stageId,c.param.key,s.input])} c={c} ack={s.ack} input={s.input} onFocus={()=>choose(laneKey(stageFor(c),c.param.key))}/>);
+  const fields=items=>items.filter(c=>(c.param.descriptor?.name||c.param.key).toLowerCase().includes(search.toLowerCase())).map(c=><Parameter key={JSON.stringify([c.param.plugin,c.param.stageId,c.param.key,s.input])} c={c} ack={s.ack} input={s.input} live={Boolean(s.sampleAutomation?.live)} point={s.focus?.[0]===stageFor(c)&&s.focus?.[1]===c.param.key?s.point:null} onFocus={()=>choose(laneKey(stageFor(c),c.param.key))}/>);
   const destinations=cs.filter(c=>["import","replace","place","groove"].includes(c.kind)&&c.index===idx);
   const stage=Math.min(splitControls?(s.selectedFx==null?0:s.selectedFx+1):chosenStage,Math.max(0,(s.chain?.length||1)-1));
   const stageParams=params.filter(c=>stageFor(c)===stage);
@@ -423,6 +424,8 @@ export function EditorPane({s}){
     document.addEventListener("pointerdown",dismiss);document.addEventListener("keydown",dismiss);
     return ()=>{document.removeEventListener("pointerdown",dismiss);document.removeEventListener("keydown",dismiss)};
   },[apply]);
+  const auto=(action,value)=>post("sample-automation",{input:s.input,action,value:value==null?undefined:String(value)});
+  const state=s.sampleAutomation||{};
   if (toolbar) {
     const display = options => post("sample-display-options", { input: s.input, ...options });
     const commands = items => items.filter(item => item && !item.text)
@@ -449,16 +452,25 @@ export function EditorPane({s}){
         {label:"Settings",items:commands([one("plugin_saved"),...(!one("plugin_render")?[one("plugin_revise")]:[])])},
         {label:"Parameter controls",items:s.showDetails!==false&&stageParams.length>3?[{label:expanded?"Show quick controls":"Show all parameters",run:()=>display({allParameters:!expanded})}]:[]},
         {label:"Instrument notes",items:commands([...all("plugin_note"),one("plugin_add")])}]},
+      {label:"Grid",groups:[
+        {label:"Ruler",items:["seconds","beats"].map(u=>({label:(state.grid===u?"✓ ":"")+(u==="beats"?"Beats · "+(s.tempo||120)+" BPM":"Seconds"),run:()=>auto("grid",u)}))},
+        {label:"Snap to grid",items:(state.grid==="beats"?[[0,"Off"],[1,"Quarter note"],[.5,"Eighth note"],[.25,"Sixteenth note"]]:[[0,"Off"],[.01,"10 ms"],[.1,"100 ms"],[.5,"500 ms"],[1,"1 second"]]).map(([n,label])=>({label:(n===state.snap?"✓ ":"")+label,run:()=>auto("snap",n)}))},
+        ]},
       {label:"Automation",groups:[
-        {label:"Edit curve",items:[...(editPoints?[{label:"Edit exact point values…",run:()=>invoke(editPoints)}]:one("plugin_revise")?[{label:"Enable plug-in controls",run:()=>invoke(one("plugin_revise"))}]:[]),...commands(all("lane").filter(c=>c.index===laneIndex))]},
+        ...(s.point?[{label:"From selected point to next",items:["step","linear","smooth"].map(m=>({label:(m===(s.point.interpolation||"step")?"✓ ":"")+m[0].toUpperCase()+m.slice(1),run:()=>auto("segment",m)}))}]:[]),
+        {label:"Edit curve",items:[...(editPoints?[{label:"Edit exact point values…",run:()=>invoke(editPoints)}]:one("plugin_revise")?[{label:"Enable plug-in controls",run:()=>invoke(one("plugin_revise"))}]:[]),...(!s.point?commands(all("lane").filter(c=>c.index===laneIndex)).map(c=>({...c,label:"Whole lane · "+c.label})):[])]},
         {label:"Show parameter lane",items:[...options].map(([key,lane])=>({label:(key===selectedKey?"✓ ":"")+(s.chain?.length>1?`${lane.stage+1} · `:"")+(lane.display||lane.name),run:()=>choose(key)}))}]},
+      {label:"Shapes",groups:[
+        ...(selected&&one("plugin_render")?[{label:state.shape_range?"Fill selected time range":s.point?"Fill to next point":"Fill sample",items:[["sine","Sine cycle"],["triangle","Triangle cycle"],["envelope","Attack–release envelope"]].map(([k,label])=>({label,run:()=>auto("shape",k)}))}]:[]),
+        ...(selected&&one("plugin_render")?[{label:"Shape repetitions",items:[1,2,4,8].map(n=>({label:((state.shape_cycles||1)===n?"✓ ":"")+n+(n===1?" cycle":" cycles"),run:()=>auto("cycles",n)}))},{label:"Shape depth",items:[.25,.5,1].map(n=>({label:((state.shape_depth??1)===n?"✓ ":"")+n*100+"%",run:()=>auto("depth",n)}))}]:[]),
+      ]},
       {label:"Takes",groups:[
         {label:"Render settings",items:commands([one("plugin_name"),one("plugin_tempo"),one("plugin_tail")])},
         {label:"Audition",items:commands([one("previous")])},
         {label:"Preview output",items:outputs.length>1?outputs.map((item,index)=>({label:(index===out?"✓ ":"")+item.label.replace(/^Listen · /,""),run:()=>display({output:index})})):[]}]}
     ];
     return <div className="sample-menu-bar" aria-label="Sample Editor menus">
-      {wideViewport?menus.map(m=><SampleMenu key={m.label} {...m}/>):<SampleMenu label="Editor menu" groups={menus.flatMap(m=>m.groups)}/>}
+      {wideViewport?menus.filter(m=>m.groups.some(g=>g.items.length)).map(m=><SampleMenu key={m.label} {...m}/>):<SampleMenu label="Editor menu" groups={menus.flatMap(m=>m.groups)}/>}
       {wideViewport&&expanded&&stageParams.length>3&&<Input type="search" aria-label="Find parameter" placeholder="Find parameter…" value={search} onChange={event=>display({parameterFilter:event.target.value})}/>}
       <Button size="sm" variant="secondary" onClick={()=>post("editor-window",{action:"expand"})}>{s.expandedView?"Split view":"Expand"}</Button>
       <Button size="icon-sm" variant="ghost" aria-label="Close Sample Editor" onClick={()=>post("editor-window",{action:"close"})}><X/></Button>
@@ -524,17 +536,18 @@ export function EditorPane({s}){
     {!topToolbar&&<div className="lane-pickers dock-tools">{menu("Render settings",setup)}{menu("Sample tools",other.filter(c=>!setup.includes(c)&&!automation.includes(c)&&c.kind!=="notice"))}</div>}</>}
     </div>}{(!picker&&(topToolbar||outputs.length>0||s.jobError||["running","failed","cancelling"].includes(s.status)||one("plugin_render")||one("listen")||one("stop")))&&<footer><div role="status" className={"take-state "+(s.status==="failed"?"failed":s.status==="running"||s.dirty?"pending":outputs.length?"ready":"")}>{outputs.length?(s.dirty?"Preview out of date":"Preview ready"):s.status==="running"?`Rendering · ${s.progress??0}%`:s.status==="failed"?"Render failed":"No rendered take"}</div>
     {s.status==="running"&&<progress aria-label="Rendering preview" max={100} value={s.progress??0}/>}
-    {s.jobError&&<p role="alert">{s.jobError}</p>}{!topToolbar&&outputs.length>1&&<select aria-label="Preview output" value={out} onChange={e=>setOut(+e.target.value)}>{outputs.map((c,i)=><option value={i} key={c.key}>{c.label.replace(/^Listen · /,"")}</option>)}</select>}
+    {s.error&&!s.field&&<p role="alert">{s.error}</p>}{s.jobError&&<p role="alert">{s.jobError}</p>}{!topToolbar&&outputs.length>1&&<select aria-label="Preview output" value={out} onChange={e=>setOut(+e.target.value)}>{outputs.map((c,i)=><option value={i} key={c.key}>{c.label.replace(/^Listen · /,"")}</option>)}</select>}
     <div className="audition-strip" role="group" aria-label="Audition">
       <ToggleGroup size="sm" spacing={0} variant="outline" aria-label="Audition source"
-        value={[takeSelected?"take":"source"]} onValueChange={items=>{if(items.length)setAudition(items[0])}}>
+        value={[state.live?"live":audition==="live"&&s.canLive?"live":takeSelected?"take":"source"]} onValueChange={items=>{if(items.length){if(state.live&&items[0]!=="live")auto("stop");setAudition(items[0])}}}>
         <ToggleGroupItem value="source" disabled={!sourceAvailable}>Source</ToggleGroupItem>
+        {s.canLive&&<ToggleGroupItem value="live" title="Loop the sample through the current effects">Live</ToggleGroupItem>}
         <ToggleGroupItem value="take" disabled={!outputs[out]} title={s.dirty?"Last rendered take":"Rendered take"}>Take</ToggleGroupItem>
       </ToggleGroup>
-      <Button size="icon-sm" variant="outline" aria-label={s.auditionActive?"Stop audition":"Play audition"}
-        disabled={s.auditionActive?!one("stop"):!sourceAvailable&&!outputs[out]}
-        onClick={()=>s.auditionActive?invoke(one("stop")):s.bind?post("bind",{next:"listen"}):invoke(audTarget)}>
-        {s.auditionActive?<Square/>:<Play/>}
+      <Button size="icon-sm" variant="outline" aria-label={state.live||s.auditionActive?"Stop audition":"Play audition"}
+        disabled={!state.live&&!(audition==="live"&&s.canLive)&&(s.auditionActive?!one("stop"):!sourceAvailable&&!outputs[out])}
+        onClick={()=>state.live?auto("stop"):audition==="live"&&s.canLive?auto("live"):s.auditionActive?invoke(one("stop")):s.bind?post("bind",{next:"listen"}):invoke(audTarget)}>
+        {state.live||s.auditionActive?<Square/>:<Play/>}
       </Button>
     </div>
     <div className="render-actions">

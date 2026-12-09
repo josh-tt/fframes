@@ -272,6 +272,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-controls-visible` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `zoom` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `remove-sample-plugin` | — | `remove_sample_plugin` | Available | Edit the current Sample Editor chain. Slot numbering starts at one. Applied media is unchanged. |
+| `sample-automation` | — | — | Keep out | Direct local editor gesture, ruler and live audition control. Chat reads sample_editor_view with get_session_state and authors automation through render_audio_plugin. |
 | `set-plugin-automation` | — | — | Keep out | Edits an open local Sample Editor draft. Chat reads plugin_draft with get_library_browser and authors preview automation through render_audio_plugin. |
 | `set-plugin-interpolation` | — | — | Keep out | The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin. |
 | `set-harmonic-view` | — | — | Keep out | User and direct session control the read-only harmonic roll and divider. Agent reads the underlying evidence via analyze_harmony. |

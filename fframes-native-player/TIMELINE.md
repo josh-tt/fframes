@@ -534,3 +534,13 @@ form also offers deletion and step, linear and smooth interpolation. Render a ne
 preview to hear changes. The waveform ruler and points share the same time scale.
 The live command `set-plugin-automation '[{"parameter":"feedback","beat":0,"value":0.25,"interpolation":"linear"}]' --stage 0`
 replaces that stage’s points. Read the draft with `get-library-browser`.
+
+### Editing the sample automation lane
+
+Touch a parameter, then click a point to select it. The corresponding slider edits the point and shows its beat. Escape deselects it. Click a segment to select its starting point. Choose Step, Linear or Smooth under Automation to change the outgoing segment, or drag the segment vertically to bend it. Option-click (Alt-click on Windows/Linux) removes a point. Shift-drag horizontally across the lane to mark a range for a sine cycle, triangle cycle or attack–release envelope. With no range the shape menu explicitly targets the selected segment or the whole sample.
+
+Under Grid, choose Seconds or Beats and a snap interval in those units. Beat zero is the source range start. Changing the ruler does not move existing points. Hold Command on macOS or Ctrl on Windows/Linux to bypass snapping. An exclusively vertical drag preserves the original point time. Live in the audition footer loops the source through an editable effect chain. Press Play to start, Stop to finish. The latest changes are heard when the loop passes them. Render a preview before applying the take.
+
+Use `session sample-automation grid beats`, `snap 0.25`, `select 2`, `value 0.65`, `segment smooth`, `bend -0.4`, `range 1,3`, `shape triangle`, `clear`, `live` or `stop` with the same command prefix. Read the view through `get-session-state` and points through `get-library-browser`. The pitch effect is available as `builtin/Pitch`, with normalized transpose 0–1 corresponding to −24 through +24 semitones.
+
+The Shapes menu names the range it will fill. Shape repetitions and depth apply on the next insertion. The direct equivalents are `sample-automation cycles 4` and `sample-automation depth 0.5`.
