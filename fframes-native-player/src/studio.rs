@@ -157,6 +157,7 @@ pub(crate) struct TimelineViewState {
     pub track_headers_open: bool,
     pub inspector_open: bool,
     pub inspector_width: f32,
+    pub library_width: Option<f32>,
     pub track_header_width: f32,
     pub preview_height_fraction: Option<f32>,
 }
@@ -189,6 +190,7 @@ impl Default for TimelineViewState {
             active_view: 0,
             viewport: Default::default(),
             scroll: Default::default(),
+            library_width: None,
             track_header_width: 138.,
             preview_height_fraction: None,
         }
@@ -1923,16 +1925,21 @@ impl StudioLayout {
             return;
         }
         self.native_arrange_menus = state.native_arrange_menus;
-        // Reserve the Agent column before sizing Arrange and its Inspector.
+        // Reserve both full-height columns before sizing the central workspace.
         let width = self.window_width;
         let sidebar = (width * 0.34).clamp(176., 420.).min(width * 0.4);
-        self.timeline.right = width
-            - if state.agent_open {
-                sidebar.min(width - 220.)
-            } else {
-                0.
-            };
-        self.stage.left = if state.media_open { sidebar } else { 0. };
+        let columns = u8::from(state.media_open) + u8::from(state.agent_open);
+        let sidebar = sidebar.min((width - 220.).max(0.) / f32::from(columns.max(1)));
+        self.timeline.right = width - if state.agent_open { sidebar } else { 0. };
+        self.stage.left = if state.media_open {
+            state
+                .library_width
+                .unwrap_or(sidebar)
+                .min((self.timeline.right - 220.).max(0.))
+        } else {
+            0.
+        };
+        self.timeline.left = self.stage.left;
         self.stage.right = self.timeline.right;
         self.inspector_width = if state.inspector_open && self.timeline.width() >= 480. {
             self.clamp_inspector_width(state.inspector_width)
@@ -1977,7 +1984,7 @@ impl StudioLayout {
         let top = requested.clamp(40., max_top.max(40.));
         self.stage.bottom = top;
         self.timeline.top = top;
-        self.transport = Rect::from_xywh(0., top, self.timeline.width(), TRANSPORT);
+        self.transport = Rect::from_xywh(self.timeline.left, top, self.timeline.width(), TRANSPORT);
         self.audio_slots = rows.min(((height - top - chrome) / self.zoom.lane).floor() as usize);
         self.timeline_cache = None;
     }
@@ -2010,7 +2017,7 @@ impl StudioLayout {
             );
         }
         Rect::from_ltrb(
-            self.track_header_width,
+            self.timeline.left + self.track_header_width,
             self.timeline.top
                 + TRANSPORT
                 + toolbar_height(self.timeline.width(), self.native_arrange_menus)
@@ -2245,11 +2252,12 @@ impl StudioLayout {
     /// Use the same geometry for drawing and hit testing. Stack the readouts when
     /// the space before the transport buttons is too narrow for a single line.
     fn grid_fields(&self, model: &Studio) -> (Rect, Rect, bool) {
-        let left = if self.transport.width() < 460. {
-            8.
-        } else {
-            MARGIN
-        };
+        let left = self.transport.left
+            + if self.transport.width() < 460. {
+                8.
+            } else {
+                MARGIN
+            };
         let room = self.buttons()[0].1.left - left - 6.;
         let stacked = room < 305.;
         let grid = match model.grid_edit {
@@ -2295,11 +2303,11 @@ impl StudioLayout {
         let play_size = if narrow { 30. } else { 36. };
         let gap = if narrow { 2. } else { 5. };
         let margin = if narrow { 8. } else { MARGIN };
-        let mid = width / 2.;
+        let mid = self.transport.center_x();
         let y = self.transport.center_y();
         let button = |x, w, h| Rect::from_xywh(x, y - h / 2., w, h);
         let play = button(mid - play_size / 2., play_size, play_size);
-        let full = button(width - margin - 28., 28., 28.);
+        let full = button(self.transport.right - margin - 28., 28., 28.);
         let focus = button(full.left - gap - 28., 28., 28.);
         [
             (Control::Back, button(play.left - gap - size, size, size)),
@@ -2361,6 +2369,28 @@ impl StudioLayout {
         }
     }
 
+    pub(crate) fn sample_drop_at(&self, point: Point, model: &Studio) -> Option<(String, f64)> {
+        if self.portrait || !self.tracks().contains(point) {
+            return None;
+        }
+        let (row, _, _) = self
+            .visible_rows(model, model.state.scroll.audio)
+            .find(|(_, y, h)| (*y..*y + *h).contains(&point.y))?;
+        let id = &model.lanes()[row].track_id.as_ref()?.0;
+        let track = model
+            .arrangement
+            .tracks
+            .iter()
+            .find(|t| &t.id == id && !t.state.locked)?;
+        Some((
+            track.id.clone(),
+            model.snap_time(
+                self.pointer_seconds(point, model),
+                self.effective_snap(model),
+            ),
+        ))
+    }
+
     pub fn drag_track_shift(&self, model: &Studio, origin: usize, point: Point) -> isize {
         let track_index = |row: usize| {
             let id = model.lanes().get(row)?.track_id.as_ref()?;
@@ -2382,7 +2412,7 @@ impl StudioLayout {
         use crate::controls::TrackButton::*;
         let width = ((self.track_header_width - 52.) / 5.).clamp(7., 24.);
         let size = (height - 4.).clamp(10., 22.);
-        let left = self.track_header_width - 6. - 3. * width;
+        let left = self.timeline.left + self.track_header_width - 6. - 3. * width;
         [Mute, Solo, Lock].map(|button| {
             let offset = match button {
                 Mute => 0.,
@@ -2404,7 +2434,10 @@ impl StudioLayout {
     }
 
     pub fn header_at(&self, point: Point, model: &Studio, scroll: usize) -> Option<Control> {
-        if self.portrait || point.x >= self.track_header_width - 5. || point.x < 0. {
+        if self.portrait
+            || point.x >= self.timeline.left + self.track_header_width - 5.
+            || point.x < self.timeline.left
+        {
             return None;
         }
         self.visible_rows(model, scroll)
@@ -2436,7 +2469,10 @@ impl StudioLayout {
         } else {
             buttons[0].1.left
         };
-        (end - 2. - HEADER_LABEL_LEFT).max(0.)
+        (end - self.timeline.left - 2. - HEADER_LABEL_LEFT).max(0.)
+    }
+    pub fn header_width_at(&self, x: f32) -> f32 {
+        self.clamp_header_width(x - self.timeline.left)
     }
     pub fn arrange_width(&self) -> f32 {
         self.timeline.width()
@@ -3002,6 +3038,7 @@ impl StudioLayout {
             self.native_arrange_menus,
         )
         .filter(|_| !self.portrait)
+        .map(|(c, label, rect)| (c, label, rect.with_offset((self.timeline.left, 0.))))
     }
 
     pub(crate) fn agent_panel(&self) -> Option<Rect> {
@@ -3374,11 +3411,21 @@ impl StudioLayout {
                 );
             }
         }
+        if !model.file_menu
+            && self.media_panel().is_some_and(|r| {
+                (point.x - r.right).abs() <= 3. && point.y >= r.top && point.y < r.bottom
+            })
+        {
+            return Some(Control::LibraryDivider);
+        }
         if let Some(control) = self.project_hit(point, model) {
             return Some(control);
         }
         if let Some(control) = self.media_hit(point, model) {
             return Some(control);
+        }
+        if !self.portrait && (point.x < self.timeline.left || point.x >= self.timeline.right) {
+            return None;
         }
         if let Some(control) = self.header_at(point, model, model.state.scroll.audio) {
             return Some(control);
@@ -3615,7 +3662,7 @@ impl StudioLayout {
         let tracks = self.tracks();
         let mut rows_and_headers = tracks;
         if !self.portrait {
-            rows_and_headers.left = 0.;
+            rows_and_headers.left = self.timeline.left;
         }
         if rows_and_headers.contains(point) {
             let max = if self.portrait {
@@ -3801,6 +3848,16 @@ impl StudioLayout {
             canvas.draw_rect(rect, &border);
         }
         self.draw_project_menu(&ui, model, state.hovered);
+        if let Some(r) = self.media_panel() {
+            ui.fill(
+                Rect::from_xywh(r.right - 1., r.top, 1., r.height()),
+                if state.hovered == Some(Control::LibraryDivider) {
+                    QUIET
+                } else {
+                    LINE
+                },
+            );
+        }
         if model.report.show {
             let (title, body) = crate::projects::measurements::display(&model.report.state);
             let panel = self.report_panel(&body);
@@ -3977,7 +4034,12 @@ impl StudioLayout {
         let use_sections = !model.show_video_scenes && !model.arrangement.sections.is_empty();
         ui.clipped_text(
             if use_sections { "Sections" } else { "Scenes" },
-            Rect::from_ltrb(MARGIN, scene_top, track.left - 4., scene_top + SCENE_HEIGHT),
+            Rect::from_ltrb(
+                self.timeline.left + MARGIN,
+                scene_top,
+                track.left - 4.,
+                scene_top + SCENE_HEIGHT,
+            ),
             scene_top + 16.,
             11.,
             QUIET,
@@ -4004,7 +4066,12 @@ impl StudioLayout {
         let canvas = ui.canvas;
         ui.fill(self.transport, SURFACE);
         ui.fill(
-            Rect::from_xywh(0., self.transport.top, self.transport.width(), 1.),
+            Rect::from_xywh(
+                self.transport.left,
+                self.transport.top,
+                self.transport.width(),
+                1.,
+            ),
             LINE,
         );
         if !self.portrait {
@@ -4022,7 +4089,7 @@ impl StudioLayout {
         let buttons = self.buttons();
         let center = self.transport.center_y();
         let compact = self.transport.width() < 460.;
-        let left = if compact { 8. } else { MARGIN };
+        let left = self.transport.left + if compact { 8. } else { MARGIN };
         let (tempo_rect, meter_rect, stacked) = self.grid_fields(model);
         let show_grid = model.editable_arrangement;
         let left = if show_grid && !stacked {
@@ -4278,8 +4345,9 @@ impl StudioLayout {
             ui.fill(r, SURFACE);
             if kind == "roll-tags" {
                 let y = r.center_y();
-                ui.text("Required tags", 12., y + 4., 12., TEXT, true);
-                let field = Rect::from_xywh(110., y - 15., (r.width() - 310.).max(80.), 30.);
+                ui.text("Required tags", r.left + 12., y + 4., 12., TEXT, true);
+                let field =
+                    Rect::from_xywh(r.left + 110., y - 15., (r.width() - 310.).max(80.), 30.);
                 ui.fill(field, ORANGE);
                 ui.fill(
                     Rect::from_xywh(field.left + 1., field.top + 1., field.width() - 2., 28.),
@@ -4326,7 +4394,7 @@ impl StudioLayout {
                         count
                     )
                 },
-                (16., r.center_y() + 4.),
+                (r.left + 16., r.center_y() + 4.),
                 &font,
                 &Ink::paint(TEXT),
             );
@@ -4363,7 +4431,12 @@ impl StudioLayout {
             canvas.draw_rrect(RRect::new_rect_xy(r.with_inset((1., 1.)), 7., 7.), &p);
         }
         ui.fill(
-            Rect::from_xywh(0., self.transport.bottom - 1., self.transport.width(), 1.),
+            Rect::from_xywh(
+                self.transport.left,
+                self.transport.bottom - 1.,
+                self.transport.width(),
+                1.,
+            ),
             LINE,
         );
         if let Some((r, label)) = focus_tip.or(tip) {
@@ -4471,7 +4544,12 @@ impl StudioLayout {
     ) {
         let track = self.tracks();
         ui.fill(
-            Rect::from_ltrb(0., track.top, track.right, track.top + RULER),
+            Rect::from_ltrb(
+                self.timeline.left,
+                track.top,
+                track.right,
+                track.top + RULER,
+            ),
             SURFACE,
         );
         let scene_top = track.top + RULER;
@@ -4565,7 +4643,12 @@ impl StudioLayout {
             );
             ui.clipped_text(
                 &label,
-                Rect::from_ltrb(4., track.top, track.left - 2., scene_top),
+                Rect::from_ltrb(
+                    self.timeline.left + 4.,
+                    track.top,
+                    track.left - 2.,
+                    scene_top,
+                ),
                 track.top + 14.,
                 11.,
                 TEXT,
@@ -4598,7 +4681,12 @@ impl StudioLayout {
         let use_sections = !model.show_video_scenes && !model.arrangement.sections.is_empty();
         ui.clipped_text(
             if use_sections { "Sections" } else { "Scenes" },
-            Rect::from_ltrb(MARGIN, scene_top, track.left - 4., scene_top + SCENE_HEIGHT),
+            Rect::from_ltrb(
+                self.timeline.left + MARGIN,
+                scene_top,
+                track.left - 4.,
+                scene_top + SCENE_HEIGHT,
+            ),
             scene_top + 16.,
             11.,
             QUIET,
@@ -4728,7 +4816,7 @@ impl StudioLayout {
                     .is_some_and(|id| model.header_selected(&id.0))
             {
                 ui.fill(
-                    Rect::from_ltrb(0., top, track.right, top + height - 2.),
+                    Rect::from_ltrb(self.timeline.left, top, track.right, top + height - 2.),
                     TEXT.with_a(27),
                 );
             }
@@ -4743,7 +4831,7 @@ impl StudioLayout {
                     use crate::controls::TrackButton::*;
                     let buttons = self.header_buttons(top, height);
                     let width = self.header_label_width(model.workspace.is_some());
-                    label_end = HEADER_LABEL_LEFT + width;
+                    label_end = self.timeline.left + HEADER_LABEL_LEFT + width;
                     label = audio_header_label(index, &t.name, width);
                     for (button, rect) in buttons {
                         let (label, on) = match button {
@@ -4788,9 +4876,9 @@ impl StudioLayout {
                 ui.clipped_text(
                     &label,
                     Rect::from_ltrb(
-                        HEADER_LABEL_LEFT,
+                        self.timeline.left + HEADER_LABEL_LEFT,
                         top,
-                        label_end.max(HEADER_LABEL_LEFT),
+                        label_end.max(self.timeline.left + HEADER_LABEL_LEFT),
                         top + height,
                     ),
                     top + 14.,
@@ -4804,7 +4892,14 @@ impl StudioLayout {
                 } else {
                     format!("A{}", row + 1)
                 };
-                ui.text(&label, MARGIN, top + 14., 12., QUIET, false);
+                ui.text(
+                    &label,
+                    self.timeline.left + MARGIN,
+                    top + 14.,
+                    12.,
+                    QUIET,
+                    false,
+                );
             }
             canvas.save();
             canvas.clip_rect(track, None, false);
@@ -6199,6 +6294,43 @@ mod tests {
     }
 
     #[test]
+    fn media_column_spans_the_window_and_leaves_input_within_arrange() {
+        let mut m = studio();
+        m.state.media_open = true;
+        m.state.native_arrange_menus = true;
+        let mut layout = StudioLayout::new(1440., 850., 8, m.video_aspect).unwrap();
+        for chat in [false, true] {
+            m.state.agent_open = chat;
+            layout.apply_view_state(&m.state, 850., 8);
+            let media = layout.media_panel().unwrap();
+            assert_eq!((media.top, media.bottom), (0., 850.));
+            assert_eq!(media.right, layout.timeline.left);
+            assert_eq!(media.right, layout.stage.left);
+            assert_eq!(media.right, layout.transport.left);
+            assert!(
+                layout
+                    .toolbar()
+                    .all(|(_, _, r)| r.left >= media.right && r.right <= layout.timeline.right)
+            );
+            assert_eq!(
+                layout.buttons()[1].1.center_x(),
+                layout.transport.center_x()
+            );
+            let track = layout.tracks();
+            assert!(track.left > media.right && track.right <= layout.timeline.right);
+            assert_eq!(layout.frame_at(track.center_x(), 100), 50);
+            assert_eq!(
+                layout.header_width_at(track.left),
+                layout.track_header_width
+            );
+        }
+        m.state.media_open = false;
+        layout.apply_view_state(&m.state, 850., 8);
+        assert!(layout.media_panel().is_none());
+        assert_eq!(layout.timeline.left, 0.);
+    }
+
+    #[test]
     fn agent_pane_reserves_a_full_height_column() {
         for width in [320., 800., 1200.] {
             let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
@@ -6219,7 +6351,13 @@ mod tests {
             let panel = layout.agent_panel().unwrap();
             if width >= 800. {
                 assert!((panel.width() - layout.media_panel().unwrap().width()).abs() < 0.001);
-                assert_eq!(layout.inspector().unwrap().right, panel.left);
+                assert_eq!(
+                    layout.inspector().is_some(),
+                    layout.timeline.width() >= 480.
+                );
+                if let Some(i) = layout.inspector() {
+                    assert_eq!(i.right, panel.left);
+                }
             }
             assert_eq!(panel.top, 0.);
             assert_eq!(panel.right, width);

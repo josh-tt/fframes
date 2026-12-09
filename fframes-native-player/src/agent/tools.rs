@@ -205,6 +205,7 @@ impl Draft {
         v.extend(super::library_tools::schemas(read_only));
         v.extend(super::job_tools::schemas(read_only));
         if !read_only {
+            v.push(tool("set_library_width", "Resize the native media sidebar in logical pixels and remember it on this machine.",json!({"width":{"type":"number","minimum":176}}),json!(["width"])));
             for (name, description) in [
                 (
                     "set_track_headers",
@@ -594,6 +595,22 @@ impl Draft {
                 "inspector": state["inspector"],
                 "inspector_visible": state["inspector_visible"],
             }));
+        }
+        if name == "set_library_width" {
+            let width = a["width"]
+                .as_f64()
+                .ok_or("Supply width in logical pixels")? as f32;
+            let state = self
+                .media
+                .as_ref()
+                .ok_or("Open a project")?
+                .window_command(crate::session::SessionCommand::SetLayout {
+                    library_width: Some(width),
+                    header_width: None,
+                    inspector_width: None,
+                    picture_fraction: None,
+                })?;
+            return Ok(state["layout"].clone());
         }
         if name == "batch_edit_regions" {
             let id = a["batch_id"]

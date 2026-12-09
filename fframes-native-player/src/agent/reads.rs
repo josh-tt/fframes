@@ -133,6 +133,7 @@ impl Draft {
                         "track_headers_open",
                         "track_headers_visible",
                         "media_pane",
+                        "layout",
                         "ruler",
                         "snap",
                         "effective_snap",

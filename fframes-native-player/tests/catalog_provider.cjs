@@ -68,6 +68,12 @@ async function main() {
         assert.equal((await observed("get_session_state"))[key], enabled);
       }
     }
+    assert.equal(tools.some(t=>t.name==="set_library_width"),mode==="edit");
+    if(mode==="edit"){
+      assert.equal((await get("set_library_width",{width:300})).library_width,300);
+      assert.equal((await observed("get_session_state")).layout.library_width,300);
+      await get("set_library_width",{width:before.layout.library_width ?? before.layout.visible_library_width ?? 408});
+    }
     say("Checked Arrange panel controls.");
     return;
   }

@@ -619,7 +619,7 @@ impl App<'_, '_> {
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"inspector_visible":self.studio_open && self.studio_layout().and_then(|l|l.inspector()).is_some(),"track_headers_open":studio.state.track_headers_open,"track_headers_visible":self.studio_open && self.studio_layout().is_some_and(|l|l.track_headers_visible()),"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
-                    "layout":{"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
+                    "layout":{"library_width":studio.state.library_width,"visible_library_width":self.studio_layout().and_then(|l|l.media_panel()).map(|r|r.width()),"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
                     "video_scenes":scenes,"arrangement_sections":sections,"sections":if sections.is_empty(){scenes}else{sections},
                     "section_launch_quantization":studio.launch_quantization,
                     "pending_section_launch":studio.pending_launch.as_ref().map(|p|json!({"section_id":p.section_id,"destination_seconds":p.destination,"remaining_seconds":(p.deadline-self.clock.exact_position()/self.clock.fps).max(0.)})),
@@ -1093,6 +1093,7 @@ impl App<'_, '_> {
             SetTrackHeaders { enabled } => self.set_track_headers(enabled),
             SetInspector { enabled } => self.set_inspector(enabled),
             SetLayout {
+                library_width,
                 header_width,
                 inspector_width,
                 picture_fraction,
@@ -1101,6 +1102,7 @@ impl App<'_, '_> {
                 let width = layout.arrange_width();
                 let inspector_limit = inspector_width.map(|w| layout.clamp_inspector_width(w));
                 if width < 220.
+                    || library_width.is_some_and(|n| !n.is_finite() || n < 176.)
                     || header_width.is_some_and(|n| !n.is_finite() || n < 48.)
                     || inspector_width.is_some_and(|n| !n.is_finite() || n < 156.)
                     || picture_fraction.is_some_and(|n| !(0.0..=1.).contains(&n))
@@ -1109,6 +1111,12 @@ impl App<'_, '_> {
                 }
                 let header_width = header_width.map(|n| layout.clamp_header_width(n));
                 let state = &mut self.config.studio.state;
+                if let Some(n) = library_width {
+                    if let Some(host) = &self.config.studio.workspace {
+                        host.lock().unwrap().save_library_width(n)?;
+                    }
+                    state.library_width = Some(n);
+                }
                 if let Some(n) = header_width {
                     state.track_header_width = n;
                 }

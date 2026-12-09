@@ -187,6 +187,7 @@ pub(crate) struct App<'s, 'media> {
     /// The button under a held pointer.
     pressed: Option<Control>,
     drag: Option<Control>,
+    library_drag: Option<(crate::projects::library::Source, Point)>,
     scene_press_axis: f32,
     modifiers: winit::keyboard::ModifiersState,
     /// The newest destination under the pointer while a native frame is being prepared.
@@ -270,6 +271,7 @@ impl<'s, 'media> App<'s, 'media> {
             hovered: None,
             pressed: None,
             drag: None,
+            library_drag: None,
             scene_press_axis: 0.,
             modifiers: Default::default(),
             scrub_target: None,
@@ -906,14 +908,8 @@ impl<'s, 'media> App<'s, 'media> {
             .filter(|_| {
                 self.config.studio.library_search_focused && self.config.studio.state.media_open
             })
-            .and_then(|w| {
-                w.lock()
-                    .unwrap()
-                    .browser
-                    .as_ref()
-                    .map(|b| (b.query.clone(), b.track.clone()))
-            });
-        if let Some((mut q, track)) = search {
+            .and_then(|w| w.lock().unwrap().browser.as_ref().map(|b| b.query.clone()));
+        if let Some(mut q) = search {
             match event.logical_key.as_ref() {
                 Key::Named(NamedKey::Escape | NamedKey::Enter) => {
                     self.config.studio.library_search_focused = false;
@@ -927,11 +923,10 @@ impl<'s, 'media> App<'s, 'media> {
                 Key::Named(NamedKey::Space) => q.push(' '),
                 _ => return,
             };
-            let _ = self.project_command(crate::session::SessionCommand::SetLibraryBrowser {
-                open: true,
-                track,
-                query: q,
-            });
+            if let Some(host) = &self.config.studio.workspace {
+                self.region_save_error = host.lock().unwrap().type_library_query(q).err();
+                self.needs_redraw = true;
+            }
             return;
         }
         if let Some((kind, id, input)) = self.config.studio.metadata_input.as_mut() {
@@ -1953,10 +1948,21 @@ impl<'s, 'media> App<'s, 'media> {
                 layout.dragged_inspector_width(self.pointer().x);
             self.refresh_lane_view();
         }
+        if self.drag == Some(Control::LibraryDivider)
+            && let Some(layout) = self.studio_layout()
+        {
+            self.config.studio.state.library_width = Some(
+                self.pointer()
+                    .x
+                    .clamp(176., (layout.stage.right - 220.).max(176.)),
+            );
+            self.refresh_lane_view();
+            self.needs_redraw = true;
+        }
         if self.drag == Some(Control::TrackHeaderDivider) {
             let x = self.pointer().x;
             if let Some(layout) = self.studio_layout() {
-                self.config.studio.state.track_header_width = layout.clamp_header_width(x);
+                self.config.studio.state.track_header_width = layout.header_width_at(x);
                 self.refresh_lane_view();
                 self.needs_redraw = true;
             }
@@ -2013,9 +2019,11 @@ impl<'s, 'media> App<'s, 'media> {
                     Some(Control::CycleRuler(CycleDragMode::Create)) => CursorIcon::Crosshair,
                     Some(Control::ArrangeSeek) => CursorIcon::Crosshair,
                     Some(Control::RegionMarquee) => CursorIcon::Crosshair,
-                    Some(Control::TrackHeaderDivider | Control::InspectorDivider) => {
-                        CursorIcon::EwResize
-                    }
+                    Some(
+                        Control::LibraryDivider
+                        | Control::TrackHeaderDivider
+                        | Control::InspectorDivider,
+                    ) => CursorIcon::EwResize,
                     Some(
                         Control::HarmonyDivider
                         | Control::PreviewTimelineDivider
@@ -2134,6 +2142,20 @@ impl<'s, 'media> App<'s, 'media> {
                     | Control::ToggleSelectedTrackHeight
             )
         );
+        self.library_drag = match control {
+            Some(Control::ProjectAction(crate::projects::MenuAction::LibraryListen(i))) => {
+                self.config.studio.workspace.as_ref().and_then(|host| {
+                    host.lock()
+                        .unwrap()
+                        .browser
+                        .as_ref()?
+                        .entries
+                        .get(i)
+                        .map(|e| (e.source.clone(), self.pointer()))
+                })
+            }
+            _ => None,
+        };
         self.pressed = control.filter(|control| {
             matches!(
                 control,
@@ -2513,6 +2535,7 @@ impl<'s, 'media> App<'s, 'media> {
             Some(
                 control @ (Control::HarmonyDivider
                 | Control::PreviewTimelineDivider
+                | Control::LibraryDivider
                 | Control::TrackHeaderDivider
                 | Control::InspectorDivider),
             ) => self.set_drag(Some(control)),
@@ -3702,6 +3725,45 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_released(&mut self) {
         self.pressed = None;
+        if self.drag == Some(Control::LibraryDivider)
+            && let Some(width) = self.config.studio.state.library_width
+            && let Some(host) = &self.config.studio.workspace
+        {
+            self.region_save_error = host.lock().unwrap().save_library_width(width).err();
+        }
+        if let Some((source, start)) = self.library_drag.take() {
+            let point = self.pointer();
+            if self.cursor_inside
+                && (point - start).length() >= 5.
+                && let Some((track_id, seconds)) = self
+                    .studio_layout()
+                    .and_then(|l| l.sample_drop_at(point, &self.config.studio))
+            {
+                use crate::session::SessionCommand::{ImportLibrarySample, PlaceRegion};
+                self.region_save_error = self
+                    .project_command(ImportLibrarySample {
+                        scope: vec![source.library.clone()],
+                        library: source.library,
+                        path: source.path,
+                        track: None,
+                    })
+                    .and_then(|result| {
+                        let asset_id = result["created_id"]
+                            .as_str()
+                            .ok_or("Sample import returned no asset")?
+                            .to_owned();
+                        self.project_command(PlaceRegion {
+                            asset_id,
+                            track_id,
+                            seconds,
+                            anchor: None,
+                        })
+                    })
+                    .err();
+                self.needs_redraw = true;
+                return;
+            }
+        }
         let drag = self.drag;
         if let Some(d) = self.config.studio.header_sweep.take() {
             self.set_drag(None);
@@ -4390,6 +4452,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.library_drag = None;
                 if self.config.studio.mixer_drag.take().is_some() {
                     self.publish_mixer();
                 }

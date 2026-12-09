@@ -266,7 +266,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-agent-pane` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-track-headers` | — | `set_track_headers` | Available | Edit shows or hides Arrange track headers in the live window. Plan and Edit read the state with get_session_state. |
 | `set-inspector` | — | `set_inspector` | Available | Edit shows or hides the live Arrange Inspector. Plan and Edit read the state with get_session_state. |
-| `set-layout` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
+| `set-layout` | — | `set_library_width` | Partial | Edit can resize the library column. Other layout dimensions remain user controls. Both modes can inspect layout. |
 | `set-fullscreen` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-focus-view` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-controls-visible` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |

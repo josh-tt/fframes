@@ -182,7 +182,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-agent-pane BOOL` | Open or close the empty Agent sidebar. Read `get-session-state.agent_pane_open`. |
 | `set-track-headers BOOL` | Show or hide the left Arrange track headers. Read `get-session-state.track_headers_visible`. |
 | `set-inspector BOOL` | Show or hide the inspector. |
-| `set-layout [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. |
+| `set-layout [--library-width PX] [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. Library width (minimum 176) is remembered per machine. Edit can use `set_library_width`. Read requested and visible widths in `get-session-state.layout`. |
 | `set-fullscreen BOOL` | Enter or leave fullscreen. |
 | `set-focus-view BOOL` | Switch between the picture-focused view and the studio. |
 | `set-controls-visible BOOL` | Enable or disable the controls dock. |

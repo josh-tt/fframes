@@ -245,6 +245,12 @@ impl MediaDraft {
                 | GetAgentActivity { .. }
                 | ListAgentTurnRegions { .. }
                 | SetTrackHeaders { .. }
+                | SetLayout {
+                    library_width: Some(_),
+                    header_width: None,
+                    inspector_width: None,
+                    picture_fraction: None
+                }
                 | SetInspector { .. }
                 | SetSnapPlayhead { .. }
         ) {

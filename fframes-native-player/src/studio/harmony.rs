@@ -138,15 +138,18 @@ impl StudioLayout {
         let top = self.harmony_top();
         let t = self.tracks();
         let bottom = self.timeline.bottom;
-        let panel = Rect::from_ltrb(0., top, t.right, bottom);
+        let panel = Rect::from_ltrb(self.timeline.left, top, t.right, bottom);
         let h = &model.harmony;
         ui.canvas.save();
         ui.canvas.clip_rect(panel, None, false);
         ui.fill(panel, CANVAS);
-        ui.fill(Rect::from_xywh(0., top, t.right, 1.), LINE);
+        ui.fill(
+            Rect::from_xywh(self.timeline.left, top, t.right - self.timeline.left, 1.),
+            LINE,
+        );
         ui.clipped_text(
             "Harmony",
-            Rect::from_ltrb(8., top, t.left, top + 23.),
+            Rect::from_ltrb(self.timeline.left + 8., top, t.left, top + 23.),
             top + 17.,
             12.,
             TEXT,
@@ -183,7 +186,7 @@ impl StudioLayout {
             if source {
                 ui.clipped_text(
                     &format!("Source · {}", r.sources[0]),
-                    Rect::from_ltrb(72., top, t.left, base),
+                    Rect::from_ltrb(self.timeline.left + 72., top, t.left, base),
                     top + 17.,
                     11.,
                     QUIET,

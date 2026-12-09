@@ -969,6 +969,8 @@ pub enum SessionCommand {
     /// Set panel sizes in logical pixels and the picture height as a window fraction.
     SetLayout {
         #[arg(long)]
+        library_width: Option<f32>,
+        #[arg(long)]
         header_width: Option<f32>,
         #[arg(long)]
         inspector_width: Option<f32>,

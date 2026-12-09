@@ -5,6 +5,10 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -698,7 +702,13 @@ impl Workspace {
                 b.corpus_model = Some(h.to_owned());
             }
         }
-        self.refresh_match() || updated || detail || corpus || processed || semantic_changed
+        self.poll_browser_search()
+            || self.refresh_match()
+            || updated
+            || detail
+            || corpus
+            || processed
+            || semantic_changed
     }
     pub fn tree(&self) -> Vec<Source> {
         let mut tree = vec![];
@@ -731,28 +741,7 @@ impl Workspace {
     /// Only the library browser and chat folder suggestions use the media tree.
     /// Keep the full index for explicit references and existing pool assignments.
     pub(crate) fn media_tree(&self) -> Vec<Source> {
-        let mut out = vec![];
-        for l in &self.catalog.libraries {
-            let mut dirs = BTreeSet::from([String::new()]);
-            let audio_dirs = l
-                .files
-                .iter()
-                .filter_map(|file| file.rsplit_once('/').map(|v| v.0));
-            for dir in audio_dirs.chain(l.midi_folders.iter().map(String::as_str)) {
-                if dirs.contains(dir) || !browsable_dir(dir) || !self.catalog.owns(l, dir) {
-                    continue;
-                }
-                let mut current = dir;
-                while !current.is_empty() && dirs.insert(current.to_owned()) {
-                    current = current.rsplit_once('/').map_or("", |v| v.0);
-                }
-            }
-            out.extend(dirs.into_iter().map(|path| Source {
-                library: l.id.clone(),
-                path,
-            }));
-        }
-        out
+        self.catalog.media_tree()
     }
     pub fn folder_scope(&self, path: &Path) -> Result<Source> {
         let p = path.canonicalize().map_err(|e| e.to_string())?;
@@ -1440,62 +1429,7 @@ impl Browser {
         true
     }
 }
-impl Workspace {
-    fn folder_progress(&self, l: &Library, dir: &str, offline: bool) -> Option<FolderProgress> {
-        if offline {
-            return Some(FolderProgress {
-                state: "offline",
-                ..Default::default()
-            });
-        }
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
-        };
-        let start = l.files.partition_point(|p| p < &prefix);
-        let mut v = FolderProgress::default();
-        for p in l.files[start..]
-            .iter()
-            .take_while(|p| p.starts_with(&prefix))
-            .filter(|p| self.catalog.owns(l, p))
-        {
-            let a = self
-                .analysis
-                .get(l, p)
-                .filter(|r| r.stale_version.is_none());
-            let m = self
-                .metadata
-                .get(l, p)
-                .filter(|r| r.stale_version.is_none());
-            v.total += 1;
-            v.analyzed += usize::from(a.is_some_and(|r| r.error.is_none()));
-            v.metadata += usize::from(m.is_some_and(|r| r.error.is_none()));
-            v.failed += usize::from(
-                a.is_some_and(|r| r.error.is_some()) || m.is_some_and(|r| r.error.is_some()),
-            );
-            v.pending += usize::from(a.is_none() || m.is_none());
-        }
-        if v.total == 0 {
-            return None;
-        }
-        v.state = if v.pending > 0
-            && (self.analysis.working_under(&l.id, dir) || self.metadata.working_under(&l.id, dir))
-        {
-            "working"
-        } else if self.analysis.worker_failed(&l.id) || self.metadata.worker_failed(&l.id) {
-            "warning"
-        } else if v.pending > 0 {
-            "queued"
-        } else if v.failed > 0 {
-            "warning"
-        } else {
-            "complete"
-        };
-        v.base_state = v.state;
-        Some(v)
-    }
-}
+impl Workspace {}
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowserEntry {
     pub source: Source,
@@ -1517,6 +1451,9 @@ pub enum LibraryLayout {
 }
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    #[serde(skip)]
+    interactive_search: bool,
+    pub search_pending: bool,
     pub editor: bool,
     pub source_label: String,
     pub processing_open: bool,
@@ -1649,6 +1586,8 @@ impl Workspace {
             b.scroll = 0.;
             b.selected = None;
         }
+        b.interactive_search = false;
+        b.search_pending = false;
         b.track = track;
         b.query = query;
         self.refresh_browser()
@@ -1666,6 +1605,8 @@ impl Workspace {
             b.inspection = Value::Null;
             b.scroll = b.inspection_scroll;
         }
+        b.interactive_search = false;
+        b.search_pending = false;
         let key = |s: &Option<Source>| s.as_ref().map(Source::spec).unwrap_or_default();
         if let Some(child) = &folder
             && b.entries
@@ -1695,6 +1636,10 @@ impl Workspace {
         if b.editor {
             return Ok(());
         }
+        if b.interactive_search {
+            self.queue_browser_search(false)?;
+            return Ok(());
+        }
         let folder = b.location.as_ref();
         let a = self.effective_assignment(b.track.as_deref())?;
         let pool = self.pool_info(b.track.as_deref(), None)?;
@@ -1719,13 +1664,15 @@ impl Workspace {
                 crumbs.push((Some(dir.clone()), part.into()));
             }
         }
-        let (query, derived) = match super::library_filters::Query::parse(&b.query).and_then(|q| {
-            Ok((
-                q,
-                super::derived_tags::Filter::load(&self.prefs, &self.catalog, &b.query)?,
-            ))
-        }) {
-            Ok(q) => q,
+        let data = SearchData {
+            catalog: &self.catalog,
+            analysis: &self.analysis,
+            metadata: &self.metadata,
+            enrichment: &self.enrichment,
+        };
+        let result = data.entries(&self.prefs, folder, &b.query, a, None);
+        let entries = match result {
+            Ok(v) => v,
             Err(e) => {
                 let b = self.browser.as_mut().unwrap();
                 b.search_error = Some(e);
@@ -1733,6 +1680,158 @@ impl Workspace {
                 return Ok(());
             }
         };
+        let b = self.browser.as_mut().unwrap();
+        b.search_error = None;
+        b.entries = entries;
+        b.harmonic_state = self.harmonic.status();
+        b.folder_generation = None;
+        b.indexing = self.indexing;
+        b.apply_semantic_folders(
+            &self.semantic.folders.lock().unwrap(),
+            &self.derived.progress.lock().unwrap(),
+            &self.harmonic.progress.lock().unwrap(),
+        );
+        b.breadcrumbs = crumbs;
+        b.pool = pool;
+        b.track_roll_source = roll;
+        Ok(())
+    }
+    pub fn pool_label(&self, t: Option<&str>) -> String {
+        let Ok((mode, s, approved)) = self.resolved(t, None) else {
+            return "Libraries".into();
+        };
+        let names = s
+            .iter()
+            .map(|r| {
+                let n = self
+                    .catalog
+                    .get(&r.library)
+                    .map_or("Unregistered", |l| l.name.as_str());
+                if r.path.is_empty() {
+                    n.into()
+                } else {
+                    format!("{n}/{}", r.path)
+                }
+            })
+            .collect::<Vec<String>>();
+        format!(
+            "{} · {}{}",
+            if mode == "song" {
+                "Song pool"
+            } else {
+                "Track pool"
+            },
+            if names.is_empty() {
+                "None".into()
+            } else {
+                names.join(", ")
+            },
+            if approved { "" } else { " (unapproved)" }
+        )
+    }
+}
+pub fn parse(scopes: &[String]) -> Result<Vec<Source>> {
+    scopes.iter().map(|s| Source::parse(s)).collect()
+}
+
+impl Catalog {
+    fn media_tree(&self) -> Vec<Source> {
+        let mut out = vec![];
+        for l in &self.libraries {
+            let mut dirs = BTreeSet::from([String::new()]);
+            let audio_dirs = l
+                .files
+                .iter()
+                .filter_map(|file| file.rsplit_once('/').map(|v| v.0));
+            for dir in audio_dirs.chain(l.midi_folders.iter().map(String::as_str)) {
+                if dirs.contains(dir) || !browsable_dir(dir) || !self.owns(l, dir) {
+                    continue;
+                }
+                let mut current = dir;
+                while !current.is_empty() && dirs.insert(current.to_owned()) {
+                    current = current.rsplit_once('/').map_or("", |v| v.0);
+                }
+            }
+            out.extend(dirs.into_iter().map(|path| Source {
+                library: l.id.clone(),
+                path,
+            }));
+        }
+        out
+    }
+}
+
+struct SearchData<'a> {
+    catalog: &'a Catalog,
+    analysis: &'a super::file_metadata::FileCache,
+    metadata: &'a super::file_metadata::FileCache,
+    enrichment: &'a super::metadata_sources::Store,
+}
+impl SearchData<'_> {
+    fn folder_progress(&self, l: &Library, dir: &str, offline: bool) -> Option<FolderProgress> {
+        if offline {
+            return Some(FolderProgress {
+                state: "offline",
+                ..Default::default()
+            });
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        let start = l.files.partition_point(|p| p < &prefix);
+        let mut v = FolderProgress::default();
+        for p in l.files[start..]
+            .iter()
+            .take_while(|p| p.starts_with(&prefix))
+            .filter(|p| self.catalog.owns(l, p))
+        {
+            let a = self
+                .analysis
+                .get(l, p)
+                .filter(|r| r.stale_version.is_none());
+            let m = self
+                .metadata
+                .get(l, p)
+                .filter(|r| r.stale_version.is_none());
+            v.total += 1;
+            v.analyzed += usize::from(a.is_some_and(|r| r.error.is_none()));
+            v.metadata += usize::from(m.is_some_and(|r| r.error.is_none()));
+            v.failed += usize::from(
+                a.is_some_and(|r| r.error.is_some()) || m.is_some_and(|r| r.error.is_some()),
+            );
+            v.pending += usize::from(a.is_none() || m.is_none());
+        }
+        if v.total == 0 {
+            return None;
+        }
+        v.state = if v.pending > 0
+            && (self.analysis.working_under(&l.id, dir) || self.metadata.working_under(&l.id, dir))
+        {
+            "working"
+        } else if self.analysis.worker_failed(&l.id) || self.metadata.worker_failed(&l.id) {
+            "warning"
+        } else if v.pending > 0 {
+            "queued"
+        } else if v.failed > 0 {
+            "warning"
+        } else {
+            "complete"
+        };
+        v.base_state = v.state;
+        Some(v)
+    }
+    fn entries(
+        &self,
+        prefs: &Path,
+        folder: Option<&Source>,
+        text: &str,
+        a: &Assignment,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<BrowserEntry>> {
+        let query = super::library_filters::Query::parse(text)?;
+        let derived = super::derived_tags::Filter::load(prefs, self.catalog, text)?;
         let mut entries = vec![];
         let mut offline = BTreeMap::new();
         let mut add = |s: Source, is_dir: bool, root_name: &str| {
@@ -1831,7 +1930,10 @@ impl Workspace {
                 folder_progress: progress,
             });
         };
-        for s in self.media_tree() {
+        for s in self.catalog.media_tree() {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Ok(vec![]);
+            }
             let l = self.catalog.get(&s.library)?;
             add(s, true, &l.name);
         }
@@ -1839,7 +1941,10 @@ impl Workspace {
             if folder.is_none() && query.is_empty() || folder.is_some_and(|s| s.library != l.id) {
                 continue;
             }
-            for f in &l.files {
+            for (i, f) in l.files.iter().enumerate() {
+                if i % 128 == 0 && cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return Ok(vec![]);
+                }
                 if self.catalog.owns(l, f)
                     && f.rsplit_once('/')
                         .is_none_or(|(parent, _)| browsable_dir(parent))
@@ -1862,58 +1967,146 @@ impl Workspace {
                 v.source.clone(),
             )
         });
-        let b = self.browser.as_mut().unwrap();
-        b.search_error = None;
-        b.entries = entries;
-        b.harmonic_state = self.harmonic.status();
-        b.folder_generation = None;
-        b.indexing = self.indexing;
-        b.apply_semantic_folders(
-            &self.semantic.folders.lock().unwrap(),
-            &self.derived.progress.lock().unwrap(),
-            &self.harmonic.progress.lock().unwrap(),
-        );
-        b.breadcrumbs = crumbs;
-        b.pool = pool;
-        b.track_roll_source = roll;
-        Ok(())
-    }
-    pub fn pool_label(&self, t: Option<&str>) -> String {
-        let Ok((mode, s, approved)) = self.resolved(t, None) else {
-            return "Libraries".into();
-        };
-        let names = s
-            .iter()
-            .map(|r| {
-                let n = self
-                    .catalog
-                    .get(&r.library)
-                    .map_or("Unregistered", |l| l.name.as_str());
-                if r.path.is_empty() {
-                    n.into()
-                } else {
-                    format!("{n}/{}", r.path)
-                }
-            })
-            .collect::<Vec<String>>();
-        format!(
-            "{} · {}{}",
-            if mode == "song" {
-                "Song pool"
-            } else {
-                "Track pool"
-            },
-            if names.is_empty() {
-                "None".into()
-            } else {
-                names.join(", ")
-            },
-            if approved { "" } else { " (unapproved)" }
-        )
+        Ok(entries)
     }
 }
-pub fn parse(scopes: &[String]) -> Result<Vec<Source>> {
-    scopes.iter().map(|s| Source::parse(s)).collect()
+type SearchKey = (String, Option<String>, Option<Source>, String);
+#[derive(Debug, Default)]
+pub(super) struct SearchWorker {
+    active: Option<(
+        SearchKey,
+        std::thread::JoinHandle<Result<Vec<BrowserEntry>>>,
+    )>,
+    queued: bool,
+    cancel: Arc<AtomicBool>,
+}
+impl SearchWorker {
+    pub(super) fn busy(&self) -> bool {
+        self.active.is_some()
+    }
+}
+impl Workspace {
+    fn search_key(&self) -> Option<SearchKey> {
+        let b = self.browser.as_ref()?;
+        (b.interactive_search && !b.editor).then(|| {
+            (
+                self.session.clone(),
+                b.track.clone(),
+                b.location.clone(),
+                b.query.clone(),
+            )
+        })
+    }
+    pub(crate) fn type_library_query(&mut self, text: String) -> Result<()> {
+        let b = self.browser.as_mut().ok_or("Open Libraries first")?;
+        b.query = text;
+        b.interactive_search = true;
+        b.scroll = 0.;
+        b.selected = None;
+        b.search_error = None;
+        b.entries.clear();
+        b.search_pending = true;
+        self.queue_browser_search(true)
+    }
+    fn queue_browser_search(&mut self, typed: bool) -> Result<()> {
+        let Some(key) = self.search_key() else {
+            return Ok(());
+        };
+        if self.browser_search.active.is_some() {
+            if typed {
+                self.browser_search.cancel.store(true, Ordering::Relaxed);
+            }
+            self.browser_search.queued = true;
+            return Ok(());
+        }
+        let cat = self.catalog.clone();
+        let meta = self.metadata.search_snapshot();
+        let analysis = self.analysis.search_snapshot();
+        let prefs = self.prefs.clone();
+        let enrichment = self.enrichment.clone();
+        let folder = key.2.clone();
+        let query = key.3.clone();
+        let a = self.effective_assignment(key.1.as_deref())?.clone();
+        let pool = self.pool_info(key.1.as_deref(), None)?;
+        let roll = key
+            .1
+            .as_deref()
+            .map(|t| self.track_roll_source(t))
+            .transpose()?;
+        let b = self.browser.as_mut().unwrap();
+        b.pool = pool;
+        b.track_roll_source = roll;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.browser_search.cancel = cancel.clone();
+        self.browser_search.active = Some((
+            key,
+            std::thread::Builder::new()
+                .name("library-search".into())
+                .spawn(move || {
+                    SearchData {
+                        catalog: &cat,
+                        metadata: &meta,
+                        analysis: &analysis,
+                        enrichment: &enrichment,
+                    }
+                    .entries(
+                        &prefs,
+                        folder.as_ref(),
+                        &query,
+                        &a,
+                        Some(&cancel),
+                    )
+                })
+                .map_err(|e| e.to_string())?,
+        ));
+        Ok(())
+    }
+    fn poll_browser_search(&mut self) -> bool {
+        if !self
+            .browser_search
+            .active
+            .as_ref()
+            .is_some_and(|(_, h)| h.is_finished())
+        {
+            return false;
+        }
+        let (key, h) = self.browser_search.active.take().unwrap();
+        let result = h
+            .join()
+            .unwrap_or_else(|_| Err("Library search worker stopped".into()));
+        if !self.browser_search.cancel.load(Ordering::Relaxed)
+            && self.search_key().as_ref() == Some(&key)
+        {
+            let b = self.browser.as_mut().unwrap();
+            b.search_pending = false;
+            b.folder_generation = None;
+            b.indexing = self.indexing;
+            b.harmonic_state = self.harmonic.status();
+            match result {
+                Ok(rows) => {
+                    b.entries = rows;
+                    b.search_error = None
+                }
+                Err(e) => {
+                    b.entries.clear();
+                    b.search_error = Some(e)
+                }
+            }
+            b.apply_semantic_folders(
+                &self.semantic.folders.lock().unwrap(),
+                &self.derived.progress.lock().unwrap(),
+                &self.harmonic.progress.lock().unwrap(),
+            );
+        }
+        if std::mem::take(&mut self.browser_search.queued)
+            && let Err(e) = self.queue_browser_search(false)
+            && let Some(b) = self.browser.as_mut()
+        {
+            b.search_error = Some(e);
+            b.search_pending = false;
+        }
+        true
+    }
 }
 
 impl Catalog {
@@ -2033,6 +2226,109 @@ pub(super) fn analysis_view(
 #[cfg(test)]
 mod package_audio_tests {
     use super::*;
+    fn wait_browser(w: &mut Workspace) {
+        let started = std::time::Instant::now();
+        while w.browser_search.busy() {
+            w.poll_browser_search();
+            assert!(started.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn latest_typed_query_wins_and_navigation_discards_old_results() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = Workspace::for_export(tmp.path().join("prefs")).unwrap();
+        w.open(crate::projects::document::new_project(&tmp.path().join("Song")).unwrap())
+            .unwrap();
+        Arc::make_mut(&mut w.catalog).libraries.push(Library {
+            id: "L".into(),
+            name: "Pack".into(),
+            root: tmp.path().into(),
+            files: vec!["Drums/Kick.wav".into(), "Pad.wav".into()],
+            folders: vec![],
+            midi_folders: vec![],
+            file_stamps: None,
+        });
+        w.library_browser(true, None, "".into()).unwrap();
+        for q in ["k", "kick", "pad"] {
+            w.type_library_query(q.into()).unwrap();
+        }
+        wait_browser(&mut w);
+        let b = w.browser.as_ref().unwrap();
+        assert!(!b.search_pending);
+        assert_eq!(b.entries.len(), 1);
+        assert_eq!(b.entries[0].source.path, "Pad.wav");
+        w.type_library_query("kick".into()).unwrap();
+        w.navigate_folder(Some(Source {
+            library: "L".into(),
+            path: "Drums".into(),
+        }))
+        .unwrap();
+        wait_browser(&mut w);
+        assert_eq!(w.browser.as_ref().unwrap().entries[0].name, "Kick.wav");
+    }
+
+    #[test]
+    #[ignore = "run on a disposable copy of a cached library profile and song"]
+    fn benchmark_browser_search() {
+        use std::time::{Duration, Instant};
+        let home = PathBuf::from(std::env::var("FFRAMES_BROWSER_BENCH").unwrap());
+        let mut w = Workspace::new(home.join("profile")).unwrap();
+        w.open(super::super::document::Loaded::open(&home.join("song")).unwrap())
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        while (w.analysis.jobs_pending > 0 || w.metadata.jobs_pending > 0) && Instant::now() < until
+        {
+            w.finish_scans();
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        let folder = w
+            .catalog
+            .libraries
+            .iter()
+            .find(|l| l.name == "Logic Pro Library.bundle")
+            .unwrap();
+        let folder = Source {
+            library: folder.id.clone(),
+            path: String::new(),
+        };
+        w.library_browser(true, None, "".into()).unwrap();
+        w.navigate_folder(Some(folder)).unwrap();
+        for run in 0..5 {
+            for q in ["k", "ki", "kic", "kick", "Hollow Echoes"] {
+                let t = Instant::now();
+                w.library_browser(true, None, q.into()).unwrap();
+                let sync = t.elapsed().as_secs_f64() * 1000.;
+                let expected: Vec<_> = w
+                    .browser
+                    .as_ref()
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .map(|e| e.source.clone())
+                    .collect();
+                let t = Instant::now();
+                w.type_library_query(q.into()).unwrap();
+                let dispatch = t.elapsed().as_secs_f64() * 1000.;
+                wait_browser(&mut w);
+                let total = t.elapsed().as_secs_f64() * 1000.;
+                assert!(
+                    w.browser
+                        .as_ref()
+                        .unwrap()
+                        .entries
+                        .iter()
+                        .map(|e| &e.source)
+                        .eq(expected.iter())
+                );
+                println!(
+                    "SEARCH {run} {q:?} {} {sync:.2} {dispatch:.2} {total:.2}",
+                    expected.len()
+                );
+            }
+        }
+    }
 
     #[test]
     fn directory_hints_keep_midi_out_of_sample_candidates() {

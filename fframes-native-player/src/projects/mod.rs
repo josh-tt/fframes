@@ -91,7 +91,7 @@ pub struct Workspace {
     pub(crate) derived: derived_tags::Jobs,
     pub matches: matching::Jobs,
     pub(crate) agent_matches: matching::Jobs,
-    enrichment: metadata_sources::Store,
+    enrichment: Arc<metadata_sources::Store>,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
     render_analysis: Option<render_analysis::Cache>,
@@ -105,6 +105,7 @@ pub struct Workspace {
     pub auditioning_default_slice: Option<usize>,
     pub catalog: Arc<library::Catalog>,
     pub browser: Option<library::Browser>,
+    browser_search: library::SearchWorker,
     saved_editor: Option<library::Browser>,
     last_library_view: Option<library::Browser>,
     pub current: Option<Loaded>,
@@ -266,7 +267,7 @@ impl Workspace {
             indexing,
             scans: Default::default(),
             enrichment: if index_libraries {
-                metadata_sources::Store::load(&prefs)?
+                Arc::new(metadata_sources::Store::load(&prefs)?)
             } else {
                 Default::default()
             },
@@ -302,6 +303,7 @@ impl Workspace {
                 file_metadata::FileCache::idle()
             },
             browser: None,
+            browser_search: Default::default(),
             saved_editor: None,
             last_library_view: None,
             pending: Default::default(),
@@ -357,7 +359,8 @@ impl Workspace {
         Ok(workspace)
     }
     pub(crate) fn library_work_pending(&self) -> bool {
-        self.harmonic.busy()
+        self.browser_search.busy()
+            || self.harmonic.busy()
             || self
                 .harmonic
                 .dirty
@@ -386,6 +389,18 @@ impl Workspace {
         )?;
         self.recents = list;
         Ok(())
+    }
+    pub(crate) fn library_width(&self) -> Option<f32> {
+        let width: f32 =
+            serde_json::from_slice(&std::fs::read(self.prefs.join("library-width.json")).ok()?)
+                .ok()?;
+        (width.is_finite() && width >= 176.).then_some(width)
+    }
+    pub(crate) fn save_library_width(&self, width: f32) -> Result<()> {
+        document::atomic(
+            &self.prefs.join("library-width.json"),
+            &serde_json::to_vec(&width).map_err(|e| e.to_string())?,
+        )
     }
     pub fn open(&mut self, song: Loaded) -> Result<()> {
         let mut list = self.recents.clone();

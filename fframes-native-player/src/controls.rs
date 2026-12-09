@@ -64,6 +64,7 @@ pub(crate) enum Control {
     ArrangeMenu(ArrangeGroup),
     LaneView(crate::studio::TimelineViewMode),
     PreviewTimelineDivider,
+    LibraryDivider,
     TrackHeaderDivider,
     InspectorDivider,
     MixerField(&'static str),

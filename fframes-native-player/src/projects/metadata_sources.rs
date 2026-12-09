@@ -17,13 +17,13 @@ type Map<T> = BTreeMap<String, T>;
 pub type Fields = Map<String>;
 pub type Sources = Map<Fields>;
 type Rows = Map<Fields>;
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Store {
     libraries: Map<Map<Sources>>,
     #[serde(skip)]
     pending: Option<Preview>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Preview {
     library: String,
     key: String,
@@ -288,7 +288,7 @@ impl Workspace {
         csv: Option<&Path>,
         column: &str,
     ) -> Result<Value> {
-        self.enrichment.pending = None;
+        std::sync::Arc::make_mut(&mut self.enrichment).pending = None;
         let l = self.catalog.get(lib)?;
         let (key, rows, skipped) = if key == "csv" {
             let p = csv
@@ -365,7 +365,7 @@ impl Workspace {
             .count();
         let token = document::id();
         let result = json!({"preview_id":token,"matched":matched,"changed":count,"skipped":skipped,"removed_on_replace":removed,"examples":examples,"fields_available":additions.len()});
-        self.enrichment.pending = Some(Preview {
+        std::sync::Arc::make_mut(&mut self.enrichment).pending = Some(Preview {
             library: lib.into(),
             key,
             token,
@@ -404,7 +404,7 @@ impl Workspace {
             &self.prefs.join("library-metadata-sources.json"),
             &serde_json::to_vec(&next).map_err(|e| e.to_string())?,
         )?;
-        self.enrichment = next;
+        self.enrichment = std::sync::Arc::new(next);
         self.refresh_browser()?;
         Ok(json!({"attached_files":n}))
     }

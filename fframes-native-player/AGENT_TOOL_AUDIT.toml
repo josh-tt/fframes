@@ -1088,8 +1088,9 @@ edit = { tool = "set_inspector", args = { enabled = true } }
 [[command]]
 name = "set-layout"
 domain = "workspace"
-disposition = "Keep out"
-note = "Keep workspace presentation under user control. Use explicit reveal for targeted navigation."
+disposition = "Partial"
+note = "Edit can resize the library column. Other layout dimensions remain user controls. Both modes can inspect layout."
+edit = { tool = "set_library_width", args = { width = 320 } }
 
 [[command]]
 name = "set-fullscreen"

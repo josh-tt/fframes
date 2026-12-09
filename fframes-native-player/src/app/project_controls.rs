@@ -272,6 +272,7 @@ impl App<'_, '_> {
         let mut seek = None;
         if let Some(ws) = &w {
             let mut ws = ws.lock().unwrap();
+            s.state.library_width = ws.library_width();
             s.file_menu = ws.current.is_none();
             if let Some(song) = &ws.current {
                 for a in &song.doc.assets {

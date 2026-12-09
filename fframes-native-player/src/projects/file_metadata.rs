@@ -126,6 +126,22 @@ enum Update {
     RhythmDone(String),
     Derived(super::derived_features::Names),
 }
+type Shard = Arc<BTreeMap<String, (Option<FileStamp>, Arc<Record>)>>;
+#[derive(Debug, Clone)]
+struct Shards(Vec<Shard>);
+impl Default for Shards {
+    fn default() -> Self {
+        Self(vec![Arc::default(); 128])
+    }
+}
+impl Shards {
+    fn index(path: &str) -> usize {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        path.hash(&mut h);
+        h.finish() as usize % 128
+    }
+}
 #[derive(Debug)]
 pub(super) struct FileCache {
     analysis_reader: Option<Connection>,
@@ -143,7 +159,7 @@ pub(super) struct FileCache {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
     updates: mpsc::Receiver<Update>,
-    rows: BTreeMap<String, BTreeMap<String, (Option<FileStamp>, Record)>>,
+    rows: BTreeMap<String, Shards>,
     errors: BTreeMap<String, String>,
 }
 impl Drop for FileCache {
@@ -458,7 +474,8 @@ impl FileCache {
                                 && l.files.binary_search(&p).is_ok()
                                 && c.owns(l, &p)
                             {
-                                map.insert(p, (s, r));
+                                Arc::make_mut(&mut map.0[Shards::index(&p)])
+                                    .insert(p, (s, Arc::new(r)));
                             }
                         }
                     }
@@ -487,15 +504,28 @@ impl FileCache {
                     if let Some(map) = self.rows.get_mut(&k)
                         && let Ok(l) = c.get(&k)
                     {
-                        map.retain(|p, _| l.files.binary_search(p).is_ok() && c.owns(l, p));
+                        for shard in &mut map.0 {
+                            Arc::make_mut(shard)
+                                .retain(|p, _| l.files.binary_search(p).is_ok() && c.owns(l, p));
+                        }
                     }
                 }
             }
         }
         changed
     }
+    /// Immutable row shards shared with the browser worker. No worker handles or database connection.
+    pub(super) fn search_snapshot(&self) -> Self {
+        let mut reader = Self::idle();
+        reader.rows = self.rows.clone();
+        reader.errors = self.errors.clone();
+        reader.running = self.running.clone();
+        reader.held = self.held.clone();
+        reader.active_folder = self.active_folder.clone();
+        reader
+    }
     pub fn get(&self, l: &Library, p: &str) -> Option<&Record> {
-        let (stamp, r) = self.rows.get(&l.id)?.get(p)?;
+        let (stamp, r) = self.rows.get(&l.id)?.0[Shards::index(p)].get(p)?;
         (l.file_stamps.as_ref()?.get(p).copied() == *stamp).then_some(r)
     }
     pub fn working_under(&self, key: &str, dir: &str) -> bool {

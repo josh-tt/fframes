@@ -1462,6 +1462,16 @@ impl StudioLayout {
             w - 16.,
             22.,
         );
+        if b.search_pending {
+            add(
+                MatchLabel,
+                "Searching…".into(),
+                8.,
+                Self::LIBRARY_ROWS_TOP,
+                w - 16.,
+                23.,
+            );
+        }
         if let Some(e) = &b.search_error {
             add(
                 MatchLabel,
