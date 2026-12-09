@@ -11,6 +11,14 @@ pub(crate) struct AgentPanel {
     pub(super) inspector: super::inspector_web::InspectorWeb,
     #[cfg(any(target_os = "macos", windows))]
     pub(super) libraries: super::library_web::LibraryWeb,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) editor_dock: super::library_web::LibraryWeb,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) plugin_chain: super::library_web::LibraryWeb,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) sample_editor_toolbar: super::library_web::LibraryWeb,
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) lower_editor_tabs: super::library_web::LibraryWeb,
     chat: Option<Chat>,
     error: Option<String>,
     last_undo: Option<String>,

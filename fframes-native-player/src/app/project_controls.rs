@@ -608,7 +608,6 @@ impl App<'_, '_> {
                         .unwrap_or_default(),
                 )?;
                 if opened {
-                    self.config.studio.state.mix_visualizer = false;
                     self.config.studio.sample_stage.show(if from_region {
                         None
                     } else {
@@ -852,7 +851,10 @@ impl App<'_, '_> {
                     .to_owned();
                 b.processing_state = state;
                 b.scroll = 0.;
-                self.config.studio.state.media_open = true;
+                self.config
+                    .studio
+                    .sample_stage
+                    .show(Some(b.processing_input.clone()));
                 self.needs_redraw = true;
                 return Ok(self.library_browser_info(&w));
             }
@@ -864,9 +866,8 @@ impl App<'_, '_> {
                 let a = input.as_deref().map(parse).transpose()?;
                 let second = other.as_deref().map(parse).transpose()?;
                 if !open {
-                    let libraries = w
-                        .sample_editor()
-                        .is_some_and(|b| b.processing_input["library"].is_string());
+                    let libraries = w.left_browser().is_some();
+                    self.config.studio.sample_stage = Default::default();
                     w.select_media_tab(libraries)?;
                     self.needs_redraw = true;
                     return Ok(self.library_browser_info(&w));
@@ -895,7 +896,6 @@ impl App<'_, '_> {
                         b.plugin_candidates = None;
                     }
                     b.processing_input = json!(i);
-                    self.config.studio.state.mix_visualizer = false;
                     self.config
                         .studio
                         .sample_stage
@@ -905,7 +905,10 @@ impl App<'_, '_> {
                     b.processing_other = json!(i)
                 }
                 b.scroll = 0.;
-                self.config.studio.state.media_open = true;
+                self.config
+                    .studio
+                    .sample_stage
+                    .show(Some(b.processing_input.clone()));
                 self.needs_redraw = true;
                 return Ok(self.library_browser_info(&w));
             }
@@ -918,6 +921,19 @@ impl App<'_, '_> {
                 return crate::projects::processing::plugins::inspect(&plugin);
             }
             GetPluginClip { asset } => return w.plugin_clip(&asset),
+            RemoveSamplePlugin { slot } => {
+                let result = w.remove_sample_plugin(slot)?;
+                self.config.studio.sample_stage.focus = None;
+                self.needs_redraw = true;
+                return Ok(result);
+            }
+            SetPluginAutomation { points, stage } => {
+                w.select_editor()?;
+                let b = w.browser.as_mut().ok_or("Open Sample Editor")?;
+                crate::projects::processing::plugins::set_points(&mut b.plugin_draft,stage,&points)?;
+                self.needs_redraw = true;
+                return Ok(self.library_browser_info(&w));
+            }
             SetPluginInterpolation {
                 parameter,
                 mode,
@@ -1347,7 +1363,6 @@ impl App<'_, '_> {
 
                 if tab == "editor" {
                     let s = &mut self.config.studio;
-                    s.state.mix_visualizer = false;
                     s.sample_stage.show(
                         w.sample_editor()
                             .map(|b| b.processing_input.clone())
@@ -1356,7 +1371,7 @@ impl App<'_, '_> {
                 }
                 self.config.studio.library_search_focused = false;
                 self.config.studio.file_menu = false;
-                if !self.config.studio.state.media_open {
+                if tab != "editor" && !self.config.studio.state.media_open {
                     self.config.studio.state.media_open = true;
                     self.refresh_lane_view();
                 }
@@ -1496,7 +1511,7 @@ impl App<'_, '_> {
         let mut value = w.info();
         value["library_audition_default_slice_index"] = json!(w.auditioning_default_slice);
         value["library_audition"] = json!(w.auditioning);
-        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":w.media_tab(),"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
+        value["media_pane"] = json!({"open":self.config.studio.state.media_open,"tab":w.media_tab(),"left_tab":if w.left_browser().is_some(){"libraries"}else{"project"},"library_scroll":w.browser.as_ref().map_or(0.,|b|b.scroll),"library_search_focused":self.config.studio.library_search_focused});
         value["sample_editor"] = w.sample_editor().map_or(serde_json::Value::Null, |b|json!({"source_label":b.source_label,"input":b.processing_input,"other":b.processing_other,"view":if b.processing_open {"process"} else {"inspect"}}));
         value["library_browser"] = self.library_browser_info(&w);
         value["roll_menu_track"] = json!(
@@ -1700,10 +1715,30 @@ impl App<'_, '_> {
                 return;
             }
             RegionStage => Some(C::SetSampleEditorView {
+                height: None,
+                expanded: None,
+                parameter: None,
+                stage: None,
                 enabled: true,
                 asset: None,
                 editor: false,
             }),
+            HarmonyStage if self.config.studio.sample_stage.open => Some(C::SetHarmonicView {
+                visible: true,
+                height: None,
+            }),
+            HarmonyStage => return,
+            CloseSampleStage | ExpandSampleStage => Some(C::SetSampleEditorView {
+                height: None,
+                enabled: a == ExpandSampleStage,
+                expanded: (a == ExpandSampleStage)
+                    .then_some(!self.config.studio.sample_stage.expanded),
+                parameter: None,
+                stage: None,
+                asset: None,
+                editor: false,
+            }),
+            SampleStage if self.config.studio.sample_stage.open => return,
             SampleStage => {
                 let s = &self.config.studio;
                 let tab = host.lock().unwrap().media_tab();
@@ -1717,7 +1752,11 @@ impl App<'_, '_> {
                     None
                 };
                 Some(C::SetSampleEditorView {
-                    enabled: !s.sample_stage.open,
+                    height: None,
+                    expanded: None,
+                    parameter: None,
+                    stage: None,
+                    enabled: true,
                     asset,
                     editor: tab == "editor" && s.selection.is_empty(),
                 })
@@ -1767,10 +1806,19 @@ impl App<'_, '_> {
                     w.song()
                         .ok()
                         .and_then(|song| {
+                            let asset = input["asset"].as_str().or_else(|| {
+                                song.doc
+                                    .arrangement
+                                    .tracks
+                                    .iter()
+                                    .flat_map(|t| &t.regions)
+                                    .find(|r| Some(r.id.as_str()) == input["region"].as_str())
+                                    .map(|r| r.sample.as_str())
+                            });
                             song.doc
                                 .assets
                                 .iter()
-                                .find(|a| Some(a.id.as_str()) == input["asset"].as_str())
+                                .find(|a| Some(a.id.as_str()) == asset)
                         })
                         .map(|a| C::AuditionProjectMedia {
                             key: Some(a.name.clone()),
@@ -1778,8 +1826,13 @@ impl App<'_, '_> {
                 }
             }
             ProcessView(how) => {
-                let picked = if matches!(how, "input" | "other") {
-                    let Some(p) = source() else { return };
+                let picked = if matches!(how, "input" | "other" | "library_file") {
+                    let title = match how {
+                        "other" => "Choose a second sound from project media or a registered library",
+                        "library_file" => "Open audio from a registered library",
+                        _ => "Open project or registered library audio",
+                    };
+                    let Some(p) = rfd::FileDialog::new().set_title(title).add_filter("Audio", document::AUDIO_EXTENSIONS).pick_file() else { return };
                     Some(p)
                 } else {
                     None
@@ -1800,7 +1853,7 @@ impl App<'_, '_> {
                         Some(json!({"library":s.spec()}))
                     } else {
                         self.region_save_error =
-                            Some("Choose registered library or project media".into());
+                            Some("This file is outside your project and registered libraries. Use Samples → Import audio file to add it to Project Media.".into());
                         return;
                     }
                 } else if how == "region" {
@@ -1843,6 +1896,7 @@ impl App<'_, '_> {
                     asset: None,
                 })
             }
+            ProcessAction("plugin_remove", i) => Some(C::RemoveSamplePlugin { slot: i + 1 }),
             ProcessAction(act, i) if act == "plugins" || act.starts_with("plugin_") => {
                 let mut w = host.lock().unwrap();
                 let result = (|| -> Result<Option<C>, String> {
@@ -1876,7 +1930,7 @@ impl App<'_, '_> {
                                 .as_ref()
                                 .and_then(|v| v.get(i))
                                 .ok_or("Choose an effect")?;
-                            let fx = crate::projects::processing::plugins::inspect(key)?;
+                            let fx = crate::projects::processing::plugins::inspect_ui(key)?;
                             if fx["instrument"] == true {
                                 return Err("Choose an effect, not an instrument".into());
                             }
@@ -1904,19 +1958,17 @@ impl App<'_, '_> {
                             {
                                 serde_json::Value::Null
                             } else {
-                                json!({"index":i,"info":crate::projects::processing::plugins::inspect(key)?})
+                                json!({"index":i,"info":crate::projects::processing::plugins::inspect_ui(key)?})
                             };
                             w.browser.as_mut().unwrap().plugin_info = info;
                         }
-                        "plugin_fx_remove" | "plugin_fx_up" => {
+                        "plugin_fx_up" => {
                             let stages =
                                 draft["effects"].as_array_mut().ok_or("Missing effects")?;
                             if i >= stages.len() {
                                 return Err("Missing effect".into());
                             }
-                            if act == "plugin_fx_remove" {
-                                stages.remove(i);
-                            } else if i > 0 {
+                            if i > 0 {
                                 stages.swap(i, i - 1);
                             }
                             let b = w.browser.as_mut().unwrap();
@@ -1930,7 +1982,7 @@ impl App<'_, '_> {
                                     .as_ref()
                                     .and_then(|v| v.get(i))
                                     .ok_or("Unknown plug-in")?;
-                                info = crate::projects::processing::plugins::inspect(key)?;
+                                info = crate::projects::processing::plugins::inspect_ui(key)?;
                                 draft = json!({"plugin":key,"kind":if info["instrument"]==true{"instrument"}else{"effect"},"parameters":{},"tempo":120,"tail_seconds":1,"automation":[],"notes":[]});
                                 if info["instrument"] == true {
                                     draft["notes"] = json!([{"id":crate::projects::document::id(),"pitch":60,"velocity":96,"start":0,"duration":1,"channel":1}]);
@@ -1950,7 +2002,7 @@ impl App<'_, '_> {
                                     )
                                 };
                                 draft = meta["recipe"].clone();
-                                info = crate::projects::processing::plugins::inspect(
+                                info = crate::projects::processing::plugins::inspect_ui(
                                     draft["plugin"].as_str().ok_or("No plug-in recipe")?,
                                 )?;
                                 draft["base"] = base;
@@ -1979,9 +2031,16 @@ impl App<'_, '_> {
                                     req[k] = draft[k].clone();
                                 }
                             }
-                            return Ok(Some(C::RenderAudioPlugin {
-                                request: req.to_string(),
-                            }));
+                            // This render belongs to the visible editor. Keep its controls while the
+                            // job runs. Chat renders keep their existing isolated preview path.
+                            let state = w.render_plugin(
+                                serde_json::from_value(req).map_err(|e| e.to_string())?,
+                            )?;
+                            let b = w.browser.as_mut().unwrap();
+                            b.plugin_info["rendered_job"] = state["id"].clone();
+                            b.plugin_info["rendered_draft"] = draft;
+                            b.processing_state = state;
+                            return Ok(None);
                         }
                         _ => {
                             let (key, value) = match act {
@@ -2064,6 +2123,12 @@ impl App<'_, '_> {
                             .to_owned(),
                         output: Some(0),
                     }),
+                    "stop"
+                        if !b.processing_state["result"]["outputs"].is_array()
+                            && !b.processing_state["previous_preview_id"].is_string() =>
+                    {
+                        Some(C::AuditionProjectMedia { key: None })
+                    }
                     "play" | "stop" => Some(C::AuditionAudioProcessing {
                         id,
                         output: (act == "play").then_some(i),
@@ -3113,6 +3178,7 @@ impl App<'_, '_> {
                 C::AuditionProjectMedia { .. }
                     | C::SetMixVisualizer { .. }
                     | C::SetSampleEditorView { .. }
+                    | C::SetHarmonicView { .. }
             ) {
                 self.session_command(cmd)
             } else {

@@ -11,6 +11,75 @@ pub(in crate::projects) struct Access {
     datasets: BTreeMap<String, Vec<Source>>,
 }
 impl Workspace {
+    pub(crate) fn remove_sample_plugin(&mut self, slot: usize) -> Result<Value> {
+        let b = self
+            .browser
+            .as_mut()
+            .filter(|b| b.editor)
+            .or(self.saved_editor.as_mut())
+            .ok_or("Open Sample Editor")?;
+        if matches!(
+            b.processing_state["status"].as_str(),
+            Some("running" | "cancelling")
+        ) {
+            return Err("Wait for the render to finish or cancel it first".into());
+        }
+        let mut draft = if b.plugin_draft.is_object() {
+            b.plugin_draft.clone()
+        } else {
+            let mut r = b.processing_state["result"]["recipe"].clone();
+            if r.is_object() {
+                r["base"] = json!({"from_job":b.processing_state["id"]});
+            }
+            r
+        };
+        let primary = draft["plugin"]
+            .as_str()
+            .ok_or("The chain is empty")?
+            .to_owned();
+        let mut fx = draft["effects"].as_array().cloned().unwrap_or_default();
+        if slot == 0 || slot > fx.len() + 1 {
+            return Err("Choose an existing plug-in slot (starting at 1)".into());
+        }
+        let mut info = b.plugin_info.clone();
+        if slot == 1 && fx.is_empty() {
+            draft = Value::Null;
+            info = Value::Null;
+        } else {
+            if slot == 1 {
+                let next = fx.remove(0);
+                draft.as_object_mut().unwrap().remove("base");
+                for key in ["plugin", "parameters", "automation"] {
+                    draft[key] = next[key].clone();
+                }
+                if draft["input"].is_null() {
+                    draft["input"] = b.processing_input.clone();
+                }
+                if draft["input"].is_null() {
+                    return Err("Choose a sample source before removing the instrument".into());
+                }
+                draft["kind"] = json!("effect");
+                draft["notes"] = json!([]);
+                info = crate::projects::processing::plugins::inspect_ui(
+                    draft["plugin"].as_str().ok_or("Missing effect")?,
+                )?;
+            } else {
+                fx.remove(slot - 2);
+                if !info.is_object() {
+                    info = crate::projects::processing::plugins::inspect_ui(&primary)?;
+                }
+            }
+            draft["effects"] = json!(fx);
+            info["selected_fx"] = Value::Null;
+        }
+        b.plugin_candidates = None;
+        b.plugin_adding_effect = false;
+        b.missing_take_plugins.clear();
+        b.processing_state = Value::Null;
+        b.plugin_info = info;
+        b.plugin_draft = draft;
+        Ok(json!({"removed_slot":slot,"plugin_draft":b.plugin_draft}))
+    }
     pub(crate) fn start_plugin_preview(
         &mut self,
         q: crate::projects::processing::plugins::Render,
@@ -34,6 +103,16 @@ impl Workspace {
     }
 }
 impl MediaDraft {
+    pub fn remove_sample_plugin(&self, slot: usize) -> Result<Value> {
+        let prefs = self.bound_workspace()?.prefs.clone();
+        crate::session::request_bound(
+            &prefs,
+            Some(std::process::id()),
+            Some(self.session.clone()),
+            crate::session::SessionCommand::RemoveSamplePlugin { slot },
+        )
+        .map_err(|e| e.to_string())
+    }
     pub fn start_audio_job(&self, q: Request, track: Option<&str>) -> Result<Value> {
         let mut w = self.bound_workspace()?;
         for i in std::iter::once(&q.input).chain(q.other.iter()) {

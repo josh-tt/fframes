@@ -372,7 +372,7 @@ both = { tool = "get_library_browser", args = {} }
 name = "set-media-tab"
 domain = "workspace"
 disposition = "Keep out"
-note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+note = "Choose Libraries or Project Media on the left, or open the separate Sample Editor beside the waveform. Keep workspace navigation in the host."
 
 [[command]]
 name = "set-library-viewport"
@@ -1039,7 +1039,7 @@ note = "Keep workspace presentation under user control. Use explicit reveal for 
 name = "set-sample-editor-view"
 domain = "workspace"
 disposition = "Keep out"
-note = "User-controlled source waveform and recipe view. Chat reads the visible source and highlighted range through get_session_state."
+note = "Open or close the lower Sample Editor pane. Use --expanded to choose the layout and --height to resize the shared lower pane. Read the effective height and detail visibility with get_session_state. Use --parameter and optional --stage to focus one processing lane. Chat reads the focused parameter, visible source and highlighted range through get_session_state."
 
 [[command]]
 name = "set-mix-visualizer"
@@ -1188,6 +1188,19 @@ domain = "library"
 disposition = "Available"
 note = "Request a user-mediated machine-local action. Read the outcome in list-libraries."
 edit = { tool = "request_library_action", args = { action = "register" } }
+
+[[command]]
+name = "remove-sample-plugin"
+domain = "workspace"
+disposition = "Available"
+note = "Edit the current Sample Editor chain. Slot numbering starts at one. Applied media is unchanged."
+edit = { tool = "remove_sample_plugin", args = { slot = 1 } }
+
+[[command]]
+name = "set-plugin-automation"
+domain = "workspace"
+disposition = "Keep out"
+note = "Edits an open local Sample Editor draft. Chat reads plugin_draft with get_library_browser and authors preview automation through render_audio_plugin."
 
 [[command]]
 name = "set-plugin-interpolation"

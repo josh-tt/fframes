@@ -231,7 +231,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-corpus-browser` | — | — | Keep out | Opening or closing a panel is host UI. Expose its underlying jobs separately. |
 | `set-library-match-search` | — | — | Keep out | Use the search operation and result IDs without changing the visible results list. |
 | `select-library-match-result` | — | — | Keep out | Use the search operation and result IDs without changing the visible results list. |
-| `set-media-tab` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
+| `set-media-tab` | — | — | Keep out | Choose Libraries or Project Media on the left, or open the separate Sample Editor beside the waveform. Keep workspace navigation in the host. |
 | `set-library-viewport` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-library-layout` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-library-pool-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
@@ -258,7 +258,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `select-row` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-follow` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-expand` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
-| `set-sample-editor-view` | — | — | Keep out | User-controlled source waveform and recipe view. Chat reads the visible source and highlighted range through get_session_state. |
+| `set-sample-editor-view` | — | — | Keep out | Open or close the lower Sample Editor pane. Use --expanded to choose the layout and --height to resize the shared lower pane. Read the effective height and detail visibility with get_session_state. Use --parameter and optional --stage to focus one processing lane. Chat reads the focused parameter, visible source and highlighted range through get_session_state. |
 | `set-mix-visualizer` | — | — | Keep out | Songs open with Strings enabled. The user or a direct session command controls the visualizer. |
 | `set-arrange-overview-visible` | — | — | Keep out | Arrange overview presentation is controlled by the user or a direct session command. |
 | `set-arrange-overview-style` | — | — | Keep out | Songs open with Strings. The user or a direct session command can switch to Video Frames. |
@@ -271,6 +271,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-focus-view` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `set-controls-visible` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
 | `zoom` | — | — | Keep out | Keep workspace presentation under user control. Use explicit reveal for targeted navigation. |
+| `remove-sample-plugin` | — | `remove_sample_plugin` | Available | Edit the current Sample Editor chain. Slot numbering starts at one. Applied media is unchanged. |
+| `set-plugin-automation` | — | — | Keep out | Edits an open local Sample Editor draft. Chat reads plugin_draft with get_library_browser and authors preview automation through render_audio_plugin. |
 | `set-plugin-interpolation` | — | — | Keep out | The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin. |
 | `set-harmonic-view` | — | — | Keep out | User and direct session control the read-only harmonic roll and divider. Agent reads the underlying evidence via analyze_harmony. |
 

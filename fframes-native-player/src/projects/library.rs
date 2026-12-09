@@ -628,11 +628,12 @@ impl Workspace {
         }
         let detail = self.poll_inspection();
         let processed = self.processing.poll();
-        if let Some(b) = self.browser.as_mut()
-            && (processed || self.processing.busy())
-            && b.processing_state["id"] == self.processing.state["id"]
-        {
-            b.processing_state = self.processing.info();
+        if processed || self.processing.busy() {
+            for b in self.browser.iter_mut().chain(self.saved_editor.iter_mut()) {
+                if b.processing_state["id"] == self.processing.state["id"] {
+                    b.processing_state = self.processing.info();
+                }
+            }
         }
         let changed = std::mem::take(&mut *self.semantic.rescan.lock().unwrap());
         for id in changed {
@@ -1533,8 +1534,18 @@ impl Workspace {
             .filter(|b| b.editor)
             .or(self.saved_editor.as_ref())
     }
+    pub(crate) fn left_browser(&self) -> Option<&Browser> {
+        if self.media_tab() == "editor" {
+            self.editor_from_libraries
+                .then_some(self.last_library_view.as_ref())
+                .flatten()
+        } else {
+            self.browser.as_ref()
+        }
+    }
     pub fn select_editor(&mut self) -> Result<()> {
         if self.media_tab() != "editor" {
+            self.editor_from_libraries = self.browser.is_some();
             self.select_media_tab(false)?;
             let mut b = self.saved_editor.take().unwrap_or_default();
             b.editor = true;

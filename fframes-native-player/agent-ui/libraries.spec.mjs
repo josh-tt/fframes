@@ -129,12 +129,105 @@ test("media tabs, asset usage and editor controls dispatch the displayed actions
  await page.evaluate(s=>window.libraryUpdate({...s,detail:{key:"Kick.wav"},groups:[{id:"t",info:{name:"Kick",regions:1},expanded:true,placements:[["r","Bar 1.1"]]}]}),state);
  await page.getByRole("button",{name:"Bar 1.1"}).click();
  expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({action:"region",key:"r"});
- await page.getByRole("tab",{name:"Sample Editor"}).click();
- expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({op:"tab",tab:"editor"});
- await page.evaluate(()=>window.libraryUpdate({tab:"editor",controls:[{key:'ProcessAction("plugin_tail", 0)',label:"Edit tail"}]}));
- await page.getByRole("button",{name:"Edit tail"}).click();
+ await expect(page.getByRole("tab",{name:"Sample Editor"})).toHaveCount(0);
+ await page.evaluate(()=>window.libraryUpdate({tab:"editor",controls:[{key:'ProcessAction("plugin_tail", 0)',kind:"plugin_tail",label:"Edit tail"}]}));
+ await page.getByRole("combobox",{name:"Render settings"}).selectOption({label:"Edit tail"});
  expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({op:"editor",label:"Edit tail"});
  await page.evaluate(()=>window.libraryUpdate({tab:"editor",controls:[],field:["plugin_tail","Tail","2"]}));
- await page.getByRole("textbox").fill("3");await page.getByRole("button",{name:"Apply"}).click();
+ await page.getByRole("textbox").fill("3");await page.getByRole("button",{name:"Apply",exact:true}).click();
  expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({op:"field",kind:"plugin_tail",id:"Tail",value:"3"});
+});
+
+test("processing dock scales plugin values and keeps take actions below the scroll area",async({page})=>{
+ await page.setViewportSize({width:250,height:315});
+ await page.addInitScript(()=>{window.requests=[];window.ipc={postMessage:m=>window.requests.push(JSON.parse(m))}});
+ await page.goto(pathToFileURL(resolve("libraries.html")).href);
+ const controls=Array.from({length:18},(_,i)=>({key:"param"+i,kind:"plugin_param",label:"Test "+i,param:{key:"delay"+i,raw:.5,descriptor:{name:"Delay "+i,min:60,max:600,unit:"ms"}}}));
+ for(const kind of ["play","stop","listen","place"])controls.push({key:kind,kind,index:0,label:kind});
+ await page.evaluate(controls=>window.libraryUpdate({tab:"editor",source:"Ethereal Call.aif",chain:["vst3/PatchChatBucketDelay.vst3"],status:"ready",job:"test",controls}),controls);
+ const entry=page.getByRole("spinbutton",{name:"Delay 0 value",exact:true});
+ await expect(entry).toHaveValue("330"); await entry.fill("465");await entry.press("Enter");
+ expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({key:"param0",raw:.75});
+ await page.getByRole("slider",{name:"Delay 17",exact:true}).scrollIntoViewIfNeeded();
+ const button=page.getByRole("button",{name:"Apply take…"});await expect(button).toBeInViewport();
+ await button.click();await page.getByRole("button",{name:"place",exact:true}).click();
+ expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({key:"place"});
+});
+
+test("drag follows the pointer, commits once and holds its value until host acknowledgement", async ({page})=>{
+ await page.setViewportSize({width:290,height:480});
+ await page.addInitScript(()=>{window.requests=[];window.ipc={postMessage:m=>window.requests.push(JSON.parse(m))}});
+ await page.goto(pathToFileURL(resolve("libraries.html")).href);
+ const state={tab:"editor",input:{region:"r"},ack:0,source:"Bass",chain:["test/Ladder"],controls:[{kind:"plugin_param",key:"p",param:{key:"cutoff",plugin:"test/Ladder",raw:0.2},label:"Cutoff"}]};
+ await page.evaluate(s=>window.libraryUpdate(s),state);
+ const track=page.locator(".dial-hit"), box=await track.boundingBox(), y=box.y+box.height/2;
+ await page.mouse.move(box.x+box.width*.2,y);await page.mouse.down();
+ await page.mouse.move(box.x+box.width*.8,y,{steps:18});
+ const input=page.getByRole("spinbutton");
+ expect(Number(await input.inputValue())).toBeGreaterThan(70);
+ await page.evaluate(s=>window.libraryUpdate({...s,progress:25}),state);
+ expect(Number(await input.inputValue())).toBeGreaterThan(70);
+ await page.mouse.up();const value=await input.inputValue();
+ const calls=await page.evaluate(()=>window.requests.filter(x=>x.raw!==undefined));
+ expect(calls).toHaveLength(1);
+ await page.evaluate(s=>window.libraryUpdate({...s,progress:30}),state);
+ expect(await input.inputValue()).toBe(value);
+ await page.evaluate(({s,c})=>window.libraryUpdate({...s,ack:c.seq,controls:[{...s.controls[0],param:{...s.controls[0].param,raw:c.raw}}]}),{s:state,c:calls[0]});
+ expect(Number(await input.inputValue())).toBeCloseTo(+value,3);
+});
+
+test("one automation lane follows keyboard focus and switching lanes does not edit a take",async({page})=>{
+ await page.addInitScript(()=>{window.requests=[];window.ipc={postMessage:m=>window.requests.push(JSON.parse(m))}});
+ await page.goto(pathToFileURL(resolve("libraries.html")).href);
+ const controls=["delay","feedback"].map(key=>({kind:"plugin_param",key,param:{key,raw:.5},label:key}));
+ await page.evaluate(controls=>window.libraryUpdate({tab:"editor",source:"Loop",input:{asset:"loop"},chain:["Bucket Delay"],lanes:[{stage:0,name:"delay",mode:"step"},{stage:0,name:"feedback",mode:"smooth"}],controls}),controls);
+ const pick=page.getByRole("combobox",{name:"Displayed parameter"});
+ await page.getByRole("slider",{name:"feedback",exact:true}).focus();
+ await expect(pick).toHaveValue('[0,"feedback"]');
+ await pick.selectOption('[0,"delay"]');
+ const events=await page.evaluate(()=>window.requests.filter(r=>r.op==="focus-param"||r.op==="editor"));
+ expect(events.map(e=>[e.op,e.param])).toEqual([["focus-param","delay"],["focus-param","feedback"],["focus-param","delay"]]);
+});
+
+test("a newly selected source offers useful actions in a short dock",async({page})=>{
+ await page.setViewportSize({width:288,height:207});
+ await page.addInitScript(()=>{window.requests=[];window.ipc={postMessage:m=>window.requests.push(JSON.parse(m))}});
+ await page.goto(pathToFileURL(resolve("libraries.html")).href);
+ const state={tab:"editor",source:"Deep Dive Synth Bass 03.caf",bind:true,controls:[]};
+ await page.evaluate(s=>window.libraryUpdate(s),state);
+ await expect(page.getByRole("button",{name:"Apply take…"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Add plug-in"})).toBeInViewport();
+ await page.getByRole("button",{name:"Add plug-in"}).click();
+ expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({op:"bind",next:"plugins"});
+ await page.getByRole("button",{name:"Sample tools"}).click();
+ await page.evaluate(s=>window.libraryUpdate({...s,bind:false,controls:[{key:"hp",kind:"hpss",label:"Separate harmonic / percussive"}]}),state);
+ await page.getByRole("button",{name:"Separate harmonic / percussive"}).click();
+ expect(await page.evaluate(()=>window.requests.at(-1))).toMatchObject({op:"editor",key:"hp"});
+});
+
+test("lower editor uses the default shadcn tabs and follows the native selection", async ({ page }) => {
+  await page.setViewportSize({ width: 198, height: 34 });
+  await page.addInitScript(() => {
+    window.lowerEditorTabs = true;
+    window.tabRequests = [];
+    window.ipc = { postMessage: message => window.tabRequests.push(JSON.parse(message)) };
+  });
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  const update = active => page.evaluate(active => window.libraryUpdate({ tab: "lower-editor", active }), active);
+  await update("harmony");
+  await expect(page.getByRole("tablist", { name: "Lower editor" })).toHaveAttribute("data-variant", "default");
+  const harmony = page.getByRole("tab", { name: "Harmony" });
+  const sample = page.getByRole("tab", { name: "Sample Editor" });
+  await expect(harmony).toHaveAttribute("aria-selected", "true");
+  await harmony.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(sample).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await page.evaluate(() => window.tabRequests.at(-1))).toEqual({ op: "lower-editor-tab", tab: "sample" });
+  await update("sample");
+  await expect(sample).toHaveAttribute("aria-selected", "true");
+  if (process.env.FFRAMES_TAB_SCREENSHOT) {
+    await sample.blur();
+    await page.screenshot({ path: process.env.FFRAMES_TAB_SCREENSHOT, animations: "disabled" });
+  }
 });

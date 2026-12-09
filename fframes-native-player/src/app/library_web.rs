@@ -20,52 +20,31 @@ pub(super) struct LibraryWeb {
     previous: String,
     sampled: Option<Instant>,
 }
-impl App<'_, '_> {
-    pub(super) fn tick_library_web(&mut self) {
-        let host = self.config.studio.workspace.clone();
-        let rect = self
-            .studio_layout()
-            .filter(|_| self.studio_open && !self.config.studio.file_menu)
-            .and_then(|l| l.media_panel())
-            .filter(|_| {
-                host.as_ref().is_some_and(|w| {
-                    w.lock().unwrap().browser.as_ref().is_none_or(|b| {
-                        !b.corpus_open
-                            && (!b.processing_open || b.editor)
-                            && b.inspection.is_null()
-                            && b.match_search.is_null()
-                            && !b.inline_pool_menu()
-                    })
-                })
-            });
-        let panel = &mut self.agent.libraries;
-        let tab_height = 0;
-        let Some((r, host)) = rect.zip(host) else {
-            if panel.bounds.take().is_some() {
-                if let Some(web) = &panel.web {
-                    let _ = web.set_visible(false);
-                }
-                panel.previous.clear();
+impl LibraryWeb {
+    fn hide(&mut self) {
+        if self.bounds.take().is_some() {
+            if let Some(web) = &self.web {
+                let _ = web.set_visible(false);
             }
-            self.config.studio.library_web_visible = false;
-            return;
-        };
-        let coords = [
-            r.left as i32,
-            tab_height,
-            (r.width() as i32 - 4).max(1),
-            (r.height() as i32 - tab_height).max(1),
-        ];
+            self.previous.clear();
+        }
+    }
+
+    fn mount(
+        &mut self,
+        window: Option<&Window>,
+        wake: Option<winit::event_loop::EventLoopProxy<PlayerEvent>>,
+        coords: [i32; 4],
+        initial_script: &str,
+    ) -> bool {
+        let Some(window) = window else { return false };
+        let panel = self;
         let bounds = wry::Rect {
             position: wry::dpi::LogicalPosition::new(coords[0], coords[1]).into(),
             size: wry::dpi::LogicalSize::new(coords[2] as u32, coords[3] as u32).into(),
         };
-        if panel.web.is_none()
-            && !panel.failed
-            && let Some(window) = &self.window
-        {
+        if panel.web.is_none() && !panel.failed {
             let (tx, rx) = mpsc::channel();
-            let wake = self.agent.wake.clone();
             #[cfg(windows)]
             let mut ctx = wry::WebContext::new(
                 crate::projects::preferences()
@@ -78,6 +57,7 @@ impl App<'_, '_> {
             let builder = wry::WebViewBuilder::new();
             match builder
                 .with_html(include_str!("../../agent-ui/libraries.html"))
+                .with_initialization_script(initial_script)
                 .with_bounds(bounds)
                 .with_navigation_handler(|url| url == "about:blank")
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -89,7 +69,7 @@ impl App<'_, '_> {
                         }
                     }
                 })
-                .build_as_child(window.as_ref())
+                .build_as_child(window)
             {
                 Ok(web) => {
                     panel.web = Some(web);
@@ -101,7 +81,7 @@ impl App<'_, '_> {
                 }
             }
         }
-        let Some(web) = &panel.web else { return };
+        let Some(web) = &panel.web else { return false };
         if panel.bounds != Some(coords) {
             let _ = web.set_bounds(bounds);
             if panel.bounds.is_none() {
@@ -109,11 +89,187 @@ impl App<'_, '_> {
             }
             panel.bounds = Some(coords);
         }
-        self.config.studio.library_web_visible = panel.ready;
+        true
+    }
+}
+
+fn same_input(a: &Value, b: &Value) -> bool {
+    ["asset", "region", "library", "slice", "start", "end"]
+        .into_iter()
+        .all(|key| a[key] == b[key])
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MediaPane {
+    Libraries,
+    Chain,
+    Controls,
+    Toolbar,
+}
+
+impl super::agent_controls::AgentPanel {
+    fn media_web(&mut self, pane: MediaPane) -> &mut LibraryWeb {
+        match pane {
+            MediaPane::Libraries => &mut self.libraries,
+            MediaPane::Chain => &mut self.plugin_chain,
+            MediaPane::Controls => &mut self.editor_dock,
+            MediaPane::Toolbar => &mut self.sample_editor_toolbar,
+        }
+    }
+}
+
+impl App<'_, '_> {
+    fn open_editor_plugin_menu(
+        &mut self,
+        host: &std::sync::Arc<std::sync::Mutex<crate::projects::Workspace>>,
+        kind: &'static str,
+        event: &Value,
+        bounds: [i32; 4],
+    ) {
+        self.project_menu_action(A::ProcessAction(kind, 0));
+        let candidates = host
+            .lock()
+            .unwrap()
+            .sample_editor()
+            .and_then(|b| b.plugin_candidates.clone());
+        if let (Some(menu), Some(window), Some(candidates)) =
+            (&mut self.native_menu, &self.window, candidates)
+        {
+            let position = |field: &str, start: i32, span: i32| {
+                start as f64 + event[field].as_f64().unwrap_or(8.).clamp(0., span as f64)
+            };
+            menu.plugins(
+                window,
+                &candidates,
+                position("x", bounds[0], bounds[2]),
+                position("y", bounds[1], bounds[3]),
+            );
+        }
+    }
+
+    pub(super) fn tick_lower_editor_tabs(&mut self) {
+        let rect = self
+            .studio_layout()
+            .filter(|_| {
+                self.studio_open
+                    && self.config.studio.workspace.is_some()
+                    && !self.config.studio.file_menu
+            })
+            .and_then(|l| l.lower_editor_tab_bounds());
+        let panel = &mut self.agent.lower_editor_tabs;
+        let Some(r) = rect else {
+            panel.hide();
+            return;
+        };
+        let coords = [
+            r.left as i32,
+            r.top as i32,
+            r.width() as i32,
+            r.height() as i32,
+        ];
+        if !panel.mount(
+            self.window.as_deref(),
+            self.agent.wake.clone(),
+            coords,
+            "window.lowerEditorTabs = true;",
+        ) {
+            return;
+        }
+        let mut action = None;
+        for message in panel.rx.iter().flat_map(|rx| rx.try_iter()) {
+            let Ok(v) = serde_json::from_str::<Value>(&message) else {
+                continue;
+            };
+            match v["op"].as_str() {
+                Some("ready") => panel.ready = true,
+                Some("lower-editor-tab") => {
+                    action = match v["tab"].as_str() {
+                        Some("harmony") => Some(A::HarmonyStage),
+                        Some("sample") => Some(A::SampleStage),
+                        _ => None,
+                    };
+                }
+                _ => {}
+            }
+        }
+        if let Some(action) = action {
+            self.project_menu_action(action);
+        }
+        let panel = &mut self.agent.lower_editor_tabs;
+        let active = if self.config.studio.sample_stage.open {
+            "sample"
+        } else {
+            "harmony"
+        };
+        if panel.ready
+            && panel.previous != active
+            && let Some(web) = &panel.web
+        {
+            let snapshot = json!({"tab":"lower-editor","active":active});
+            if web
+                .evaluate_script(&format!("window.libraryUpdate({snapshot})"))
+                .is_ok()
+            {
+                panel.previous = active.into();
+            }
+        }
+    }
+
+    pub(super) fn tick_library_web(&mut self, pane: MediaPane) {
+        let editor = pane != MediaPane::Libraries;
+        let host = self.config.studio.workspace.clone();
+        let rect = if editor {
+            self.studio_layout()
+                .filter(|_| {
+                    self.studio_open
+                        && self.config.studio.sample_stage.open
+                        && !self.config.studio.file_menu
+                })
+                .and_then(|l| match pane {
+                    MediaPane::Chain => l.plugin_chain_panel(),
+                    MediaPane::Toolbar => l.sample_editor_toolbar(),
+                    _ => l.editor_dock_with_settings(self.config.studio.sample_settings_open()),
+                })
+        } else {
+            self.studio_layout()
+                .filter(|_| self.studio_open && !self.config.studio.file_menu)
+                .and_then(|l| l.media_panel())
+                .filter(|_| {
+                    host.as_ref().is_some_and(|w| {
+                        w.lock().unwrap().left_browser().is_none_or(|b| {
+                            !b.corpus_open
+                                && (!b.processing_open || b.editor)
+                                && b.inspection.is_null()
+                                && b.match_search.is_null()
+                                && !b.inline_pool_menu()
+                        })
+                    })
+                })
+        };
+        let wake = self.agent.wake.clone();
+        let panel = self.agent.media_web(pane);
+        let Some((r, host)) = rect.zip(host) else {
+            panel.hide();
+            if !editor {
+                self.config.studio.library_web_visible = false;
+            }
+            return;
+        };
+        let coords = [
+            r.left as i32,
+            r.top as i32,
+            (r.width() as i32 - 4).max(1),
+            (r.height() as i32).max(1),
+        ];
+        if !panel.mount(self.window.as_deref(), wake, coords, "") {
+            return;
+        }
+        if !editor {
+            self.config.studio.library_web_visible = panel.ready;
+        }
         let mut dirty = false;
         while let Some(m) = self
             .agent
-            .libraries
+            .media_web(pane)
             .rx
             .as_ref()
             .and_then(|r| r.try_recv().ok())
@@ -129,8 +285,152 @@ impl App<'_, '_> {
                 let s: Source = serde_json::from_value(v["source"].clone()).ok()?;
                 (e.source == s).then_some(s)
             };
-            let tab = host.lock().unwrap().media_tab();
             let op = v["op"].as_str().unwrap_or("");
+            if op == "ready" {
+                let panel = self.agent.media_web(pane);
+                panel.ready = true;
+                panel.last = 32;
+                continue;
+            }
+            if pane == MediaPane::Toolbar && op == "editor-window" {
+                match v["action"].as_str() {
+                    Some("expand") => self.project_menu_action(A::ExpandSampleStage),
+                    Some("close") => self.project_menu_action(A::CloseSampleStage),
+                    _ => {}
+                }
+                continue;
+            }
+            if pane == MediaPane::Toolbar && op == "open-library-sample" {
+                self.project_menu_action(A::ProcessView("library_file"));
+                continue;
+            }
+            if pane == MediaPane::Toolbar && op == "import-project-sample" {
+                self.project_menu_action(A::Import);
+                continue;
+            }
+            if pane == MediaPane::Toolbar && op == "open-project-sample" {
+                if let (Some(menu), Some(window)) = (&mut self.native_menu, &self.window) {
+                    let assets = host.lock().unwrap().song().ok().map(|song| song.doc.assets.iter().map(|a| (a.name.clone(),a.id.clone())).collect()).unwrap_or_default();
+                    menu.project_samples(window,assets,coords[0] as f64 + v["x"].as_f64().unwrap_or(0.),coords[1] as f64 + v["y"].as_f64().unwrap_or(0.));
+                }
+                continue;
+            }
+            if pane == MediaPane::Toolbar && op == "sample-display-options" {
+                let mut w = host.lock().unwrap();
+                if w.select_editor().is_err() {
+                    continue;
+                }
+                let Some(b) = w.browser.as_ref() else {
+                    continue;
+                };
+                if b.processing_input != v["input"] {
+                    continue;
+                }
+                let stage = &mut self.config.studio.sample_stage;
+                if let Some(all) = v["allParameters"].as_bool() {
+                    stage.show_all_parameters = all;
+                    if !all {
+                        stage.parameter_filter.clear();
+                    }
+                }
+                if let Some(query) = v["parameterFilter"].as_str() {
+                    stage.parameter_filter = query.chars().take(120).collect();
+                }
+                if let Some(index) = v["output"].as_u64()
+                    && let Some(job) = b.processing_state["id"].as_str()
+                    && b.processing_state["result"]["outputs"]
+                        .get(index as usize)
+                        .is_some()
+                {
+                    stage.preview_output = Some((job.into(), index as usize));
+                }
+                continue;
+            }
+            if pane == MediaPane::Chain && op == "select-primary-plugin" {
+                let mut w = host.lock().unwrap();
+                if w.select_editor().is_ok()
+                    && let Some(b) = &mut w.browser
+                    && b.processing_input == v["input"]
+                {
+                    b.plugin_info["selected_fx"] = Value::Null;
+                }
+                continue;
+            }
+            if editor && op == "focus-param" {
+                if let (Some(stage), Some(key)) = (v["stage"].as_u64(), v["param"].as_str()) {
+                    let w = host.lock().unwrap();
+                    if w.sample_editor()
+                        .is_some_and(|b| b.processing_input == v["input"])
+                    {
+                        self.config.studio.sample_stage.focus = Some((stage as usize, key.into()));
+                    }
+                }
+                continue;
+            }
+            if editor && op == "bind" {
+                if let Some(input) = self.stage_processing_input() {
+                    self.region_save_error = self
+                        .project_command(
+                            crate::session::SessionCommand::SetAudioProcessingBrowser {
+                                open: true,
+                                input: Some(input.to_string()),
+                                other: None,
+                            },
+                        )
+                        .err();
+                    if self.region_save_error.is_none() && v["next"] == "plugins" {
+                        self.open_editor_plugin_menu(&host, "plugins", &v, coords);
+                    } else if self.region_save_error.is_none() && v["next"] == "listen" {
+                        self.project_menu_action(A::ProcessView("listen"));
+                    } else if self.region_save_error.is_none() && pane == MediaPane::Toolbar {
+                        if v["next"] == "other" {
+                            self.project_menu_action(A::ProcessView("other"));
+                        } else if let Some(k) = ["hpss","sines","transients","nmf","nmf_cross","audio_transport","nmf_filter","nmf_morph","custom"].into_iter().find(|k| v["next"] == *k) {
+                            self.project_menu_action(A::ProcessAction(k,0));
+                        }
+                    }
+                }
+                continue;
+            }
+            if editor && op == "dismiss-plugin-search" {
+                if self
+                    .config
+                    .studio
+                    .metadata_input
+                    .as_ref()
+                    .is_some_and(|(kind, _, _)| kind == "plugin_search")
+                {
+                    self.config.studio.metadata_input = None;
+                }
+                continue;
+            }
+            if editor && !matches!(op, "editor" | "field") {
+                continue;
+            }
+            if !editor && matches!(op, "editor" | "field") {
+                continue;
+            }
+            if editor && let Some(seq) = v["seq"].as_u64() {
+                self.agent.media_web(pane).ack = seq;
+            }
+            let tab = {
+                let mut w = host.lock().unwrap();
+                if editor {
+                    if self.stage_processing_input().as_ref().is_some_and(|i| {
+                        w.sample_editor()
+                            .is_none_or(|b| !same_input(i, &b.processing_input))
+                    }) || w.select_editor().is_err()
+                    {
+                        continue;
+                    }
+                } else if w.media_tab() == "editor" && !matches!(op, "range" | "tab") {
+                    let libraries = w.left_browser().is_some();
+                    if w.select_media_tab(libraries).is_err() {
+                        continue;
+                    }
+                }
+                w.media_tab()
+            };
             if op == "tab" {
                 if let Some(t @ ("project" | "editor" | "libraries")) = v["tab"].as_str() {
                     self.region_save_error = self
@@ -153,12 +453,60 @@ impl App<'_, '_> {
                         l.browser_actions(&self.config.studio, b, true)
                             .into_iter()
                             .find_map(|(a, label, _)| {
-                                (format!("{a:?}") == v["key"] && label == v["label"]).then_some(a)
+                                let same_parameter = match a {
+                                    A::ProcessAction(
+                                        k @ ("plugin_param" | "plugin_fx_param"),
+                                        i,
+                                    ) if v["raw"].is_number() => {
+                                        let fx = &b.plugin_info["selected_fx"];
+                                        let (info, stage) = if k == "plugin_param" {
+                                            (&b.plugin_info, &b.plugin_draft)
+                                        } else {
+                                            (
+                                                &fx["info"],
+                                                &b.plugin_draft["effects"]
+                                                    [fx["index"].as_u64().unwrap_or(0) as usize],
+                                            )
+                                        };
+                                        info["parameters"]
+                                            .as_object()
+                                            .and_then(|params| params.keys().nth(i))
+                                            .is_some_and(|key| v["param"] == key.as_str())
+                                            && v["plugin"] == stage["plugin"]
+                                            && v["stageId"] == stage["id"]
+                                            && v["input"] == b.processing_input
+                                    }
+                                    _ => label == v["label"],
+                                };
+                                (format!("{a:?}") == v["key"] && same_parameter).then_some(a)
                             })
                     })
                 };
                 if let Some(a) = action {
-                    self.project_menu_action(a);
+                    if let A::ProcessAction(kind @ ("plugins" | "plugin_add_effect"), _) = a {
+                        self.open_editor_plugin_menu(&host, kind, &v, coords);
+                        continue;
+                    }
+                    if matches!(a, A::ProcessAction("plugin_pick", _)) {
+                        self.config.studio.metadata_input = None;
+                    }
+                    if let Some(raw) = v["raw"].as_f64() {
+                        if !matches!(a, A::ProcessAction("plugin_param" | "plugin_fx_param", _))
+                            || !(0.0..=1.0).contains(&raw)
+                        {
+                            continue;
+                        }
+                        self.project_menu_action(a);
+                        if let Some((kind, id, _)) = self.config.studio.metadata_input.take() {
+                            if matches!(kind.as_str(), "plugin_param" | "plugin_fx_param") {
+                                self.region_save_error =
+                                    self.edit_metadata(&kind, &id, &raw.to_string()).err();
+                            }
+                        }
+                    } else {
+                        self.project_menu_action(a);
+
+                    }
                 }
                 continue;
             }
@@ -192,11 +540,6 @@ impl App<'_, '_> {
                 continue;
             }
             let act = match v["op"].as_str().unwrap_or("") {
-                "ready" => {
-                    self.agent.libraries.ready = true;
-                    self.agent.libraries.last = 32;
-                    None
-                }
                 "range" => {
                     let p = &mut self.agent.libraries;
                     p.first = v["first"].as_u64().unwrap_or(0) as usize;
@@ -259,7 +602,12 @@ impl App<'_, '_> {
                 self.project_menu_action(a);
             }
         }
-        let p = &mut self.agent.libraries;
+        let expected = if editor {
+            self.stage_processing_input()
+        } else {
+            None
+        };
+        let p = self.agent.media_web(pane);
         if !p.ready
             || (!dirty
                 && self.clock.is_playing()
@@ -270,7 +618,23 @@ impl App<'_, '_> {
         }
         p.sampled = Some(Instant::now());
         let w = host.lock().unwrap();
-        let snapshot = if w.media_tab() == "project" {
+        let editor_panel = match pane {
+            MediaPane::Chain => "chain",
+            MediaPane::Toolbar => "toolbar",
+            _ => "controls",
+        };
+        let top_toolbar = self
+            .presenter
+            .as_ref()
+            .and_then(|p| p.studio_layout.as_ref())
+            .is_some_and(|l| l.sample_editor_toolbar().is_some());
+        let show_details = self
+            .presenter
+            .as_ref()
+            .and_then(|p| p.studio_layout.as_ref())
+            .is_some_and(|l| l.sample_details_visible());
+        let expanded_view = self.config.studio.sample_stage.expanded;
+        let snapshot = if !editor && w.left_browser().is_none() {
             let s = &self.config.studio;
             let entries = s.project_media.entries(&s.arrangement);
             let start = p.first.min(entries.len());
@@ -280,12 +644,76 @@ impl App<'_, '_> {
                 .find(|e| Some(&e.key) == s.media_detail.as_ref());
             let groups:Vec<_>=detail.into_iter().flat_map(|e|&e.tracks).map(|t|json!({"id":t.track_id,"info":t,"expanded":s.media_expanded.contains(&t.track_id),"placements":s.media_expanded.contains(&t.track_id).then(|| t.placements.iter().map(|(id,start,len)|(id,crate::studio::ProjectMedia::placement_label(s.arrangement.music,s.beat_ruler,*start,*len))).collect::<Vec<_>>())})).collect();
             json!({"tab":"project","total":entries.len(),"first":start,"rows":&entries[start..end],"detail":detail,"groups":groups,"highlight":s.media_highlight,"playing":s.media_playing,"auto":s.media_auto_preview,"locate":s.media_locate_region,"grid":s.media_grid,"cols":if s.media_grid{((coords[2]-16)/135).max(1)}else{1},"scroll":s.media_scroll}).to_string()
-        } else if w.media_tab() == "editor" {
-            let b = w.browser.as_ref().unwrap();
-            let controls=self.presenter.as_ref().and_then(|p|p.studio_layout.as_ref()).map(|l|l.browser_actions(&self.config.studio,b,true).into_iter().map(|(a,label,_)|json!({"key":format!("{a:?}"),"label":label,"text":matches!(a,A::PluginNotice|A::MatchLabel),"active":matches!(a,A::LaneMode(_,_,true))})).collect::<Vec<_>>());
-            json!({"tab":"editor","source":b.source_label,"controls":controls,"field":self.config.studio.metadata_input.as_ref().filter(|(k,_,_)|k=="audio_job"||k.starts_with("plugin_")||k=="match"||k=="inspection"),"error":self.region_save_error}).to_string()
+        } else if editor {
+            let b = w.sample_editor();
+            if b.is_none()
+                || expected
+                    .as_ref()
+                    .is_some_and(|i| b.is_none_or(|b| !same_input(&b.processing_input, i)))
+            {
+                self.config.studio.sample_stage.lane_recipe = Value::Null;
+                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"source":self.config.studio.sample_stage.name,"bind":expected.is_some(),"controls":[]}).to_string()
+            } else {
+                let b = b.unwrap();
+                let controls=self.presenter.as_ref().and_then(|p|p.studio_layout.as_ref()).map(|l|l.browser_actions(&self.config.studio,b,true).into_iter().map(|(a,label,_)|{
+                    let (kind,index)=match a {A::ProcessAction(k,i)=>(k,i), A::ProcessView(k)=>(k,0), A::LaneMode(i,_,_)=>("lane",i), A::PluginNotice=>("notice",0), A::MatchLabel=>("label",0), _=>("other",0)};
+                    let param=match kind {
+                        "plugin_param"|"plugin_fx_param"=>{
+                            let fx=&b.plugin_info["selected_fx"];
+                            let (info,stage)=if kind=="plugin_param"{(&b.plugin_info,&b.plugin_draft)}else{(&fx["info"],&b.plugin_draft["effects"][fx["index"].as_u64().unwrap_or(0) as usize])};
+                            info["parameters"].as_object().and_then(|m|m.iter().nth(index)).map(|(k,v)| json!({"key":k,"plugin":stage["plugin"],"stageId":stage["id"],"raw":stage["parameters"].get(k).unwrap_or(v),"descriptor":info["descriptors"].get(k)}))
+                        },_=>None
+                    };
+                    json!({"key":format!("{a:?}"),"kind":kind,"index":index,"param":param,"label":label,"text":matches!(a,A::PluginNotice|A::MatchLabel),"active":matches!(a,A::LaneMode(_,_,true))})
+                }).collect::<Vec<_>>());
+                let job = &b.processing_state;
+                let recipe = if b.plugin_draft.is_object() {
+                    &b.plugin_draft
+                } else {
+                    &job["result"]["recipe"]
+                };
+                let chain = std::iter::once(recipe)
+                    .chain(recipe["effects"].as_array().into_iter().flatten())
+                    .filter_map(|r| r["plugin"].as_str())
+                    .collect::<Vec<_>>();
+                let lanes = crate::projects::processing::plugins::automation_lanes(recipe)
+                    .into_iter()
+                    .map(|l| json!({"name":l.parameter,"stage":l.stage,"mode":l.mode}))
+                    .collect::<Vec<_>>();
+                let view = &mut self.config.studio.sample_stage;
+                let focus = view
+                    .focus
+                    .as_ref()
+                    .map(|(i, k)| (*i, k.as_str()))
+                    .or_else(|| {
+                        lanes.first().map(|l| {
+                            (
+                                l["stage"].as_u64().unwrap_or(0) as usize,
+                                l["name"].as_str().unwrap_or(""),
+                            )
+                        })
+                    });
+                let next_lane = focus.and_then(|(i,k)| {
+                    let stage = if i==0 {recipe} else {recipe["effects"].get(i-1)?};
+                    let points:Vec<_>=stage["automation"].as_array().into_iter().flatten().filter(|p|p["parameter"]==k).collect();
+                    let param=controls.as_ref().into_iter().flatten().map(|c|&c["param"]).find(|p|p["key"]==k && p["stageId"]==stage["id"] && p["plugin"]==stage["plugin"]);
+                    let raw=stage["parameters"][k].as_f64().or_else(||param.and_then(|p|p["raw"].as_f64()));
+                    let flat=points.is_empty();
+                    let automation=if flat {json!([{"parameter":k,"beat":0.0,"value":raw?}])} else {json!(points)};
+                    Some(json!({"laneStage":i,"laneKey":k,"plugin":stage["plugin"],"tempo":recipe["tempo"],"parameters":stage["parameters"],"automation":automation,"static":flat}))
+                }).unwrap_or(Value::Null);
+                if view.lane_recipe != next_lane {
+                    view.lane_recipe = next_lane;
+                    self.needs_redraw = true;
+                }
+                #[cfg(feature = "audio")]
+                let audition_active = self.audition_output.is_some_and(|a| a.audition_active());
+                #[cfg(not(feature = "audio"))]
+                let audition_active = false;
+                json!({"tab":"editor","panel":editor_panel,"expandedView":expanded_view,"topToolbar":top_toolbar,"showDetails":show_details,"allParameters":view.show_all_parameters,"parameterFilter":view.parameter_filter,"previewOutput":view.preview_output.as_ref().filter(|(id, _)| job["id"]==id.as_str()).map(|(_,index)|index),"auditionActive":audition_active,"focus":view.focus,"durationBeats":view.duration as f64 * recipe["tempo"].as_f64().unwrap_or(120.) / 60.,"ack":p.ack,"input":b.processing_input,"lanes":lanes,"progress":job["progress_percent"],"jobError":job["error"],"source":self.config.studio.sample_stage.name,"dirty":b.plugin_draft.is_object() && b.plugin_info["rendered_draft"]!=b.plugin_draft,"chain":chain,"selectedFx":b.plugin_info["selected_fx"]["index"],"job":job["id"],"status":job["status"],"controls":controls,"field":self.config.studio.metadata_input.as_ref().filter(|(k,_,_)|k=="audio_job"||k.starts_with("plugin_")||k=="match"||k=="inspection"),"error":self.region_save_error}).to_string()
+            }
         } else {
-            let b = w.browser.as_ref().unwrap();
+            let b = w.left_browser().unwrap();
             let start = p.first.min(b.entries.len());
             let end = p.last.min(b.entries.len()).max(start);
             let grid = b.layout == LibraryLayout::Grid;
@@ -300,6 +728,13 @@ impl App<'_, '_> {
                 .evaluate_script(&format!("window.libraryUpdate?.({snapshot})"));
             p.previous = snapshot;
         }
+    }
+    fn stage_processing_input(&self) -> Option<Value> {
+        let s = &self.config.studio;
+        s.sample_stage
+            .input
+            .clone()
+            .or_else(|| (s.selection.len() == 1).then(|| json!({"region":s.selection.first()})))
     }
     fn web_project_action(&mut self, v: &Value) {
         use crate::session::{RegionSelectionMode as M, SessionCommand as C};

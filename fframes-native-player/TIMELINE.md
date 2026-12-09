@@ -191,7 +191,7 @@ In Libraries, each sample row shows a short file summary. BPM and key here are e
 
 ## Project Media
 
-In landscape, Libraries, Project Media and Sample Editor share a full-height column on the left. The picture, transport and Arrange fit between Media and Agent. Drag the right edge of Media to resize it independently of Agent. The width is saved on this machine and temporarily limited in narrow windows. Live sessions use `set-layout --library-width PX` and read `get-session-state.layout`. On macOS and Windows the three media tabs share a React sidebar. Libraries and Project Media virtualize list and grid rows. Rust supplies the visible inventory and handles search, audition and edits. Sample Editor presents the native processing and plug-in commands. Waveforms, detailed analysis and matching views, corpus tools and Arrange still draw natively. Only results for the current query and folder are shown. The **Media** folder icon toggles the panel. Click the panel or open Media to focus it. Up and Down highlight the previous or next file in catalog order in either layout. Enter opens Used in and Escape returns to the catalog. In Used in, Up and Down inspect adjacent files. The speaker toggle auditions each newly highlighted, available sample. These keys leave the song transport alone. Agents can perform the same navigation with `browse-project-media next` or `previous`, and read the highlighted sample and browser keyboard focus with `list-project-media`. Its list/grid buttons and independent scrolling work like the web media browser. Each sample shows its key, duration, sample rate and the names of its arrangement tracks. Unused files stay in the inventory. Missing references appear first, with their keys and track usage intact. The preview skips their unavailable audio. Restore the same filename in `Samples/` and reopen, or assign an available source through the region inspector. Export still rejects missing references.
+In landscape, Libraries and Project Media share a full-height column on the left. On macOS and Windows the Sample Editor shows the plug-in chain in the lower pane’s left column. The waveform, automation and horizontal parameter controls sit to its right. Source, plug-in, automation and render settings are in the top row beside Expand. Source/Take audition, Play/Stop, Render and Apply stay in the footer. A short split gives the waveform all the space above the footer. Drag the divider taller to reveal the automation grid and horizontal controls together. Narrow windows group those actions into one menu. The Arrange inspector stays independent. The picture, transport and Arrange fit between Media and Agent. Drag the right edge of Media to resize it independently of Agent. The width is saved on this machine and temporarily limited in narrow windows. Live sessions use `set-layout --library-width PX` and read `get-session-state.layout`. On macOS and Windows the two media tabs share a React sidebar. Libraries and Project Media virtualize list and grid rows. Rust supplies the visible inventory and handles search, audition and edits. Sample Editor presents the native processing and plug-in commands. Waveforms, detailed analysis and matching views, corpus tools and Arrange still draw natively. Only results for the current query and folder are shown. The **Media** folder icon toggles the panel. Click the panel or open Media to focus it. Up and Down highlight the previous or next file in catalog order in either layout. Enter opens Used in and Escape returns to the catalog. In Used in, Up and Down inspect adjacent files. The speaker toggle auditions each newly highlighted, available sample. These keys leave the song transport alone. Agents can perform the same navigation with `browse-project-media next` or `previous`, and read the highlighted sample and browser keyboard focus with `list-project-media`. Its list/grid buttons and independent scrolling work like the web media browser. Each sample shows its key, duration, sample rate and the names of its arrangement tracks. Unused files stay in the inventory. Missing references appear first, with their keys and track usage intact. The preview skips their unavailable audio. Restore the same filename in `Samples/` and reopen, or assign an available source through the region inspector. Export still rejects missing references.
 
 `session list-project-media` reads the same inventory, including stable track IDs and per-track region counts, even with the panel closed. `session set-project-media --open true --layout grid --scroll 0` controls the view. These are session view settings. Opening or browsing does not edit the song. Disk contents are loaded at startup and arrangement edits update usage live. External libraries and Roll are outside this browser.
 
@@ -278,9 +278,11 @@ The Libraries menu opens [Corpus tools](CORPUS_TOOLS.md). Its dataset and model 
 
 [Audio processing jobs](AUDIO_PROCESSING.md) can audition a selected source interval and explicitly import or apply the resulting audio. Groove application creates editable regions in a single undo step.
 
-## Sample Editor tab
+## Sample Editor
 
-Open a library sample or a Project Media detail through **… → Open in Sample Editor**. The popup uses the platform menu on macOS and Windows. Find Matches opens the results in Libraries. Use `set-media-tab editor` to return to the retained sound, or `set-audio-processing-browser true --input JSON` to choose a source. Read `get-project.media_pane.tab` and `get-project.sample_editor` to see what the user opened. Processing previews leave the source and arrangement unchanged.
+Open a library sample or a Project Media detail through **… → Open in Sample Editor**. The popup uses the platform menu on macOS and Windows. Find Matches opens the results in Libraries. Use `set-media-tab editor` to return to the retained sound, or `set-audio-processing-browser true --input JSON` to choose a source. Read `get-project.media_pane.left_tab` and `get-project.sample_editor` to see what the user opened. Processing previews leave the source and arrangement unchanged.
+
+On macOS and Windows, Add plug-in, Change plug-in and Add effect open a native menu at the button. Browse Built-in, Audio Units or VST3, or choose Search Plug-ins to find a name across installed formats.
 
 The Libraries pool ellipsis opens a native dropdown on macOS and Windows. Dismissing it preserves the folder, selection and scroll position. Roll source choices appear for a track target, with the current choice checked.
 
@@ -412,11 +414,11 @@ Read the current “Trim start Δ s” or “Trim end Δ s” row with `get-regi
 
 ### Sample Editor view
 
-Choose Sample Editor beside the visualizers or in a single region’s Inspector. Selecting another region follows its source. From Project Media open a file’s … menu and choose Open in Sample Editor for the entire asset. The Sample Editor sidebar also opens the main display. Show Overview returns to the song.
+**Harmony** and **Sample Editor** share the resizable lower pane. Open Sample Editor from a region’s Inspector, a library sample, or Project Media. Drag the divider above the tabs to resize the split. Both tabs use the same split height and keep the Arrange divider in place. **Expand** gives the editor the main workspace and **Split View** restores Arrange. Short windows open the editor expanded automatically. The **×** button closes Sample Editor and restores the prior layout.
 
 The display uses source time. Highlighting covers offset through offset plus region duration times playback rate, bounded by the file. Reverse plays that interval backwards. Applied plug-in recipes show saved notes, step, linear or smooth automation and parameter values when present.
 
-Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an entire project file or `--editor` for the current Sample Editor input. Use `set-sample-editor-view false` to close. Read `get-session-state.sample_editor_view` for source, highlight in seconds, note and lane counts. Agent Plan and Edit can read this through `get_session_state`.
+Use `set-sample-editor-view true` for the Arrange selection, `--asset ID` for an entire project file or `--editor` for the current Sample Editor input. Use `--height PX` to resize the lower pane, `--expanded true|false` to choose a layout and `set-sample-editor-view false` to close the editor. Read the effective mode in `get-session-state.sample_editor_expanded`. Read `get-session-state.sample_editor_view` for source, highlight in seconds, note and lane counts. Agent Plan and Edit can read this through `get_session_state`.
 
 
 Each automation point’s optional `interpolation` controls the segment to the next point on the same parameter. `step` (default) holds the value, `linear` ramps at a constant rate and `smooth` eases in and out. Set a point at beat zero to start a ramp immediately. The last value holds through the tail. Source and chain effects use the same rules. The offline helper updates ramps every 64 samples at 48 kHz and keeps the authored boundaries. The main Sample Editor display is read-only. Render a new preview to hear changes.
@@ -424,6 +426,8 @@ Each automation point’s optional `interpolation` controls the segment to the n
 ### Changing automation and importing audio
 
 In Project Media open the take in Sample Editor and choose **Edit saved plug-in recipe…**. For a preview choose **Revise this plug-in take…**. Each automated parameter has Step, Linear and Smooth buttons. FX numbers follow chain order. Mixed indicates a lane with several shapes. Choosing one sets the whole lane while keeping its beats and values. Choose **Render preview**, listen, then apply. The large display shows the saved take until you open the applied version.
+
+Use the remove button beside a plug-in in the left chain, or run `remove-sample-plugin SLOT` with the displayed slot number. Removing the first plug-in promotes the next effect. Removing the last leaves the source available for audition. The current preview is detached, and already applied audio stays unchanged.
 
 Use `set-plugin-interpolation feedback smooth --asset ID` to start a draft or change the open draft. Omit the asset to edit the current draft. Use `--stage 1` for the first effect. Read `get-session-state.plugin_automation_lanes` or the full draft in `get-project`.
 
@@ -510,3 +514,23 @@ In **Libraries → …** choose **Install harmonic model (JIT-MPE)**. This copie
 Choose **View → Show Harmonic Analysis** and select regions in Arrange. Drag the upper edge of the roll to resize it. The roll starts hidden and analyzes selected sources on demand, even without library indexing. It follows Arrange time, zoom and the playhead. Gaps remain in place. Colors distinguish regions. Hover a note for pitch, tuning, frequency, time, detector strength and sample name. Gray labels indicate single pitches. A question mark means uncertain harmony. Silence and material without stable pitches can be blank.
 
 Use **Harmony** in a Project Media file detail or **Show sample harmonic analysis** in the Libraries menu for a selected sample to inspect the full source in source time. Selecting regions returns to the timeline. The panel accounts for trim, reverse and playback rate before region effects. It does not transcribe MIDI, change the mix or save anything in the song. See [live controls and Agent scopes](AI_COMMANDS.md#harmonic-analysis) and [detector validation](embeddings/jit/README.md).
+
+In Sample Editor, touching or keyboard-focusing a plug-in parameter displays its automation lane below the waveform. The Displayed parameter menu switches lanes without editing any points. A flat guide marked No automation shows the static setting. Use `session set-sample-editor-view true --editor --parameter feedback --stage 0` to focus the primary plug-in’s feedback, and inspect `sample_editor_view.focused_parameter` in session state.
+
+In the Sample Editor toolbar, **Samples** opens existing Project Media by name.
+**Import audio file…** copies an external file into the project and opens it in
+the editor. **Open library audio file…** opens audio from a registered library.
+Separation and two-sound processing each have their own group. **Plug-ins** manages
+the chain, instrument notes and visible parameters. **Automation** edits a curve
+or switches its parameter. **Takes** holds render settings and output selection.
+In a narrow toolbar these groups share the **Editor menu**. Audition and render
+remain in the footer.
+
+Touch a horizontal plug-in slider to show its single automation lane under the waveform.
+Click the lane to add a point. Drag a point in time or level and release to update the
+draft. Option-click (Alt-click on Windows) removes a point. Escape cancels a drag.
+For keyboard editing, choose **Automation → Edit exact point values…**. The point
+form also offers deletion and step, linear and smooth interpolation. Render a new
+preview to hear changes. The waveform ruler and points share the same time scale.
+The live command `set-plugin-automation '[{"parameter":"feedback","beat":0,"value":0.25,"interpolation":"linear"}]' --stage 0`
+replaces that stage’s points. Read the draft with `get-library-browser`.

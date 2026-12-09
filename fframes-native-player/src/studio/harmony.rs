@@ -52,7 +52,7 @@ impl View {
 impl Studio {
     pub fn harmonic_info(&self) -> Value {
         let h = &self.harmony;
-        json!({"visible":self.state.harmonic_visible,"height":self.state.harmonic_height,"running":h.busy(),"message":h.message,"target":h.source,"notes":h.report.as_ref().map(|r|r.notes.len()),"spans":h.report.as_ref().map(|r|r.chords.len())})
+        json!({"visible":self.state.harmonic_visible && !self.sample_stage.open,"height":self.state.harmonic_height,"running":h.busy(),"message":h.message,"target":h.source,"notes":h.report.as_ref().map(|r|r.notes.len()),"spans":h.report.as_ref().map(|r|r.chords.len())})
     }
     pub fn request_harmony(&mut self, w: &Workspace, a: Value) -> Result<(), String> {
         let song = w.song()?;
@@ -90,7 +90,10 @@ impl Studio {
         {
             self.harmony.revision = Some(self.timeline_revision)
         }
-        if self.state.harmonic_visible && self.harmony.revision != Some(self.timeline_revision) {
+        if self.state.harmonic_visible
+            && !self.sample_stage.open
+            && self.harmony.revision != Some(self.timeline_revision)
+        {
             let Some(host) = self.workspace.clone() else {
                 return false;
             };
@@ -135,7 +138,7 @@ impl StudioLayout {
         if self.harmonic_height < 60. {
             return;
         }
-        let top = self.harmony_top();
+        let top = self.lower_editor_strip().bottom;
         let t = self.tracks();
         let bottom = self.timeline.bottom;
         let panel = Rect::from_ltrb(self.timeline.left, top, t.right, bottom);
@@ -146,14 +149,6 @@ impl StudioLayout {
         ui.fill(
             Rect::from_xywh(self.timeline.left, top, t.right - self.timeline.left, 1.),
             LINE,
-        );
-        ui.clipped_text(
-            "Harmony",
-            Rect::from_ltrb(self.timeline.left + 8., top, t.left, top + 23.),
-            top + 17.,
-            12.,
-            TEXT,
-            true,
         );
         if !h.message.is_empty() {
             ui.clipped_text(

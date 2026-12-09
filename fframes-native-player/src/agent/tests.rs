@@ -1114,3 +1114,70 @@ fn musical_anchors_and_stretch_are_shared_by_chat_and_inspector() {
         .is_err()
     );
 }
+
+#[test]
+fn sample_plugin_removal_is_bound_to_the_edit_session() {
+    use crate::projects::{Workspace, agent_media::MediaDraft, document};
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        sync::{Arc, Mutex},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let prefs = temp.path().join("prefs");
+    let mut w = Workspace::new(prefs.clone()).unwrap();
+    w.open(document::new_project(&temp.path().join("Copy")).unwrap())
+        .unwrap();
+    w.reload = false;
+    w.select_editor().unwrap();
+    w.browser.as_mut().unwrap().plugin_draft = json!({"plugin":"builtin/Reverb","effects":[]});
+    let session = w.session.clone();
+    let shared = Arc::new(Mutex::new(w));
+    let mut edit = Draft::new(song(), 8., false);
+    edit.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+    let mut plan = Draft::new(song(), 8., true);
+    assert!(
+        !plan
+            .catalog()
+            .iter()
+            .any(|t| t["name"] == "remove_sample_plugin")
+    );
+    assert!(
+        plan.call("remove_sample_plugin", &json!({"slot":1}))
+            .is_err()
+    );
+    let endpoint = prefs.join(format!(".fframes-session-{}-test", std::process::id()));
+    fs::create_dir(&endpoint).unwrap();
+    let lock = fs::File::create(endpoint.join("live")).unwrap();
+    lock.lock().unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    fs::write(
+        endpoint.join("endpoint.json"),
+        json!({"port":listener.local_addr().unwrap().port(),"token":"test"}).to_string(),
+    )
+    .unwrap();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let q: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(q["session_id"], session);
+        assert_eq!(q["token"], "test");
+        let crate::session::SessionCommand::RemoveSamplePlugin { slot } =
+            serde_json::from_value(q["request"].clone()).unwrap()
+        else {
+            panic!("unexpected command")
+        };
+        serde_json::to_writer(
+            &mut stream,
+            &shared.lock().unwrap().remove_sample_plugin(slot),
+        )
+        .unwrap();
+    });
+    let result = edit
+        .call("remove_sample_plugin", &json!({"slot":1}))
+        .unwrap();
+    assert_eq!(result, json!({"removed_slot":1,"plugin_draft":null}));
+    worker.join().unwrap();
+}

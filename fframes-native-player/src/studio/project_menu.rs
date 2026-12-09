@@ -279,53 +279,59 @@ impl StudioLayout {
         let mut out = Vec::new();
         let library = host.lock().unwrap().browser.is_some();
         if !m.file_menu {
-            if m.sample_stage.open || self.stage.width() > 235. {
-                let gap = if m.sample_stage.open {
-                    6.
-                } else if m.state.mix_visualizer {
-                    187.
-                } else {
-                    116.
-                };
-                out.push((
-                    SampleStage,
-                    if m.sample_stage.open {
-                        "Show Overview"
-                    } else {
-                        "Sample Editor"
+            if self.harmonic_height > 0. || self.sample_editor_expanded {
+                let [harmony, sample] = self.lower_editor_tabs();
+                let strip = self.lower_editor_strip();
+                out.extend([
+                    (HarmonyStage, "Harmony".into(), harmony),
+                    (SampleStage, "Sample Editor".into(), sample),
+                ]);
+                if m.sample_stage.open && self.sample_editor_toolbar().is_none() {
+                    if strip.width() >= 330.
+                        && (!self.sample_editor_expanded || m.sample_stage.expanded)
+                    {
+                        out.push((
+                            ExpandSampleStage,
+                            if self.sample_editor_expanded {
+                                "Split View"
+                            } else {
+                                "Expand"
+                            }
+                            .into(),
+                            Rect::from_xywh(strip.right - 122., sample.top, 82., sample.height()),
+                        ));
                     }
-                    .into(),
-                    Rect::from_xywh(
-                        self.stage.right - gap - 106.,
-                        self.stage.bottom - 34.,
-                        106.,
-                        26.,
-                    ),
-                ));
+                    out.push((
+                        CloseSampleStage,
+                        "×".into(),
+                        Rect::from_xywh(strip.right - 34., sample.top, 26., sample.height()),
+                    ));
+                }
             }
-            if !m.sample_stage.open && cfg!(feature = "audio") && self.stage.width() > 145. {
+            if !self.sample_editor_expanded && cfg!(feature = "audio") && self.stage.width() > 210.
+            {
                 out.push((
                     MixVisualizer,
                     if m.state.mix_visualizer {
-                        "Show Overview"
+                        "Show Picture"
                     } else {
                         "Mix Visualizer"
                     }
                     .into(),
-                    Rect::from_xywh(self.stage.right - 110., self.stage.bottom - 34., 104., 26.),
+                    Rect::from_xywh(self.stage.right - 110., self.stage.top + 4., 104., 26.),
                 ));
-            }
-            if m.state.mix_visualizer && self.stage.width() > 230. {
-                out.push((
-                    VisualizerStyle,
-                    if m.state.string_style {
-                        "Rings"
-                    } else {
-                        "Strings"
-                    }
-                    .into(),
-                    Rect::from_xywh(self.stage.right - 181., self.stage.bottom - 34., 67., 26.),
-                ));
+                if m.state.mix_visualizer {
+                    out.push((
+                        VisualizerStyle,
+                        if m.state.string_style {
+                            "Rings"
+                        } else {
+                            "Strings"
+                        }
+                        .into(),
+                        Rect::from_xywh(self.stage.right - 181., self.stage.top + 4., 67., 26.),
+                    ));
+                }
             }
             #[cfg(not(any(target_os = "macos", windows)))]
             out.push((
@@ -566,7 +572,18 @@ impl StudioLayout {
         self.project_widgets(m)
             .into_iter()
             .rev()
-            .find(|(_, _, r)| r.contains(p))
+            .find(|(action, _, r)| {
+                r.contains(p)
+                    && (!self.sample_editor_expanded
+                        || !self.lower_editor_panel().contains(p)
+                        || matches!(
+                            action,
+                            MenuAction::HarmonyStage
+                                | MenuAction::SampleStage
+                                | MenuAction::ExpandSampleStage
+                                | MenuAction::CloseSampleStage
+                        ))
+            })
             .map(|(a, _, _)| Control::ProjectAction(a))
             .or_else(|| {
                 (m.file_menu
@@ -591,6 +608,34 @@ impl StudioLayout {
             {
                 self.draw_libraries(ui, m, b, workspace.auditioning.is_some(), hovered);
             }
+        }
+        if !m.file_menu {
+            let strip = self.stage_tab_strip();
+            ui.fill(strip, SURFACE);
+            ui.fill(
+                Rect::from_xywh(strip.left, strip.bottom - 1., strip.width(), 1.),
+                LINE,
+            );
+        }
+        if !m.file_menu && (self.harmonic_height > 0. || self.sample_editor_expanded) {
+            let strip = self.lower_editor_strip();
+            ui.fill(strip, SURFACE);
+            ui.fill(
+                Rect::from_xywh(strip.left, strip.top, strip.width(), 1.),
+                LINE,
+            );
+        }
+        if !m.file_menu && self.harmonic_height > 0. && !self.sample_editor_expanded {
+            let strip = self.lower_editor_strip();
+            ui.round(
+                Rect::from_xywh(strip.center_x() - 20., strip.top - 2., 40., 3.),
+                if hovered == Some(Control::HarmonyDivider) {
+                    TEXT
+                } else {
+                    QUIET
+                },
+                2.,
+            );
         }
         let widgets = self.project_widgets(m);
         if m.file_menu {
@@ -726,6 +771,39 @@ impl StudioLayout {
                     };
                     tip = Some((r, msg));
                 }
+                continue;
+            }
+            if self.sample_editor_expanded
+                && self.lower_editor_panel().intersects(r)
+                && !matches!(
+                    a,
+                    HarmonyStage | SampleStage | ExpandSampleStage | CloseSampleStage
+                )
+            {
+                continue;
+            }
+            if matches!(a, HarmonyStage | SampleStage) {
+                let active = (a == SampleStage) == m.sample_stage.open;
+                if a == HarmonyStage
+                    && let Some(bounds) = self.lower_editor_tab_bounds()
+                {
+                    ui.round(
+                        Rect::from_xywh(bounds.left, bounds.top, 192., 32.),
+                        AUDIO,
+                        8.,
+                    );
+                }
+                if active {
+                    ui.round(r, LINE, 7.);
+                }
+                ui.clipped_text(
+                    &label,
+                    Rect::from_ltrb(r.left + 8., r.top, r.right - 5., r.bottom),
+                    r.center_y() + 4.,
+                    12.,
+                    if active { TEXT } else { QUIET },
+                    active,
+                );
                 continue;
             }
             let quiet = matches!(a, Forget(_) | Dismiss);

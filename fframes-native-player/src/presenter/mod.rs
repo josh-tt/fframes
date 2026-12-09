@@ -91,7 +91,7 @@ impl Presenter {
             video_aspect: model.video_aspect,
         };
 
-        presenter.resize(&model.state)?;
+        presenter.resize(model)?;
         Ok(presenter)
     }
 
@@ -111,7 +111,7 @@ impl Presenter {
             size.height as f32,
             self.window.scale_factor() as f32,
         );
-        self.refresh_studio_layout(&config.studio.state, config.studio.audio_rows());
+        self.refresh_studio_layout(&config.studio);
     }
 
     pub(crate) fn is_gpu(&self) -> bool {
@@ -123,11 +123,8 @@ impl Presenter {
         &self.layout
     }
 
-    pub(crate) fn refresh_studio_layout(
-        &mut self,
-        state: &crate::studio::TimelineViewState,
-        rows: usize,
-    ) {
+    pub(crate) fn refresh_studio_layout(&mut self, model: &crate::studio::Studio) {
+        let rows = model.audio_rows();
         self.audio_rows = rows;
         let size = self.window.inner_size();
         let logical = size.to_logical::<f32>(self.window.scale_factor());
@@ -138,12 +135,13 @@ impl Presenter {
             self.video_aspect,
         );
         if let Some(layout) = &mut self.studio_layout {
-            layout.apply_view_state(state, logical.height, rows);
+            layout.apply_view_state(&model.state, logical.height, rows);
+            layout.apply_sample_editor_layout(model);
         }
     }
 
     /// Resizes the window images to the current window size.
-    pub(crate) fn resize(&mut self, state: &crate::studio::TimelineViewState) -> PlayerResult<()> {
+    pub(crate) fn resize(&mut self, model: &crate::studio::Studio) -> PlayerResult<()> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             // Minimized, keep the old images around until the window is visible again.
@@ -151,7 +149,7 @@ impl Presenter {
         }
 
         self.target.resize(size.width, size.height)?;
-        self.refresh_studio_layout(state, self.audio_rows);
+        self.refresh_studio_layout(model);
         self.layout = ControlsLayout::new(
             &self.controls,
             &self.duration_label,
@@ -201,14 +199,17 @@ impl Presenter {
             canvas.clear(mix(Color::BLACK, STUDIO_MATTE, studio));
             let size = canvas.base_layer_size();
             let window = Rect::from_iwh(size.width, size.height);
+            let sample_editor =
+                studio > 0. && view.is_some_and(|layout| layout.sample_editor_expanded);
             let picture = video_rect(
                 frame.map(usvgr::Tree::size),
                 window,
                 view,
+                model.workspace.is_some(),
                 studio,
                 pixel_scale,
             );
-            if let (Some(tree), Some(picture)) = (frame, picture) {
+            if !sample_editor && let (Some(tree), Some(picture)) = (frame, picture) {
                 if model.state.mix_visualizer && model.state.string_style {
                     draw_track_strings(
                         canvas,
@@ -257,7 +258,7 @@ impl Presenter {
                     draw_video(canvas, tree, picture, *background, render_cache);
                 }
             }
-            if let Some((progress, playing)) = controls.motion.flash {
+            if !sample_editor && let Some((progress, playing)) = controls.motion.flash {
                 let center = picture.unwrap_or(window).center();
                 bar.flash(canvas, center, pixel_scale, progress, playing);
             }
@@ -293,6 +294,7 @@ fn video_rect(
     video: Option<fframes::usvgr::Size>,
     window: Rect,
     view: Option<&StudioLayout>,
+    has_tabs: bool,
     studio: f32,
     pixel_scale: f32,
 ) -> Option<Rect> {
@@ -313,7 +315,11 @@ fn video_rect(
     let Some(ui) = view else {
         return Some(focus);
     };
-    let stage = ui.stage;
+    let stage = if has_tabs {
+        ui.stage_content()
+    } else {
+        ui.stage
+    };
     let staged = fit(
         Rect::from_ltrb(
             stage.left * pixel_scale,

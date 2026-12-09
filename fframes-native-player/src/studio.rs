@@ -23,6 +23,7 @@ mod harmony;
 mod library_browser;
 mod region_display;
 mod sample_stage;
+pub(crate) use sample_stage::LaneDrag;
 mod strings_overview;
 use region_display::RegionDisplay;
 mod project_media;
@@ -1818,6 +1819,8 @@ pub(crate) struct StudioLayout {
     audio_slots: usize,
     overview_visible: bool,
     harmonic_height: f32,
+    pub(crate) sample_editor_mode: Option<bool>,
+    pub(crate) sample_editor_expanded: bool,
     film_height: f32,
     inspector_width: f32,
     track_header_width: f32,
@@ -1872,6 +1875,8 @@ impl StudioLayout {
                 audio_slots: audio_rows.min(if panel >= 260. { 3 } else { 1 }),
                 overview_visible: true,
                 harmonic_height: 0.,
+                sample_editor_mode: None,
+                sample_editor_expanded: false,
                 film_height: 0.,
                 timeline_cache: None,
                 overview_strings: Default::default(),
@@ -1896,6 +1901,8 @@ impl StudioLayout {
             audio_slots,
             overview_visible: true,
             harmonic_height: 0.,
+            sample_editor_mode: None,
+            sample_editor_expanded: false,
             film_height,
             timeline_cache: None,
             overview_strings: Default::default(),
@@ -1996,6 +2003,38 @@ impl StudioLayout {
             .preview_height_fraction
             .map_or(default_height, |fraction| height * fraction);
         self.set_stage_height(stage_height, rows);
+    }
+
+    pub(crate) fn apply_sample_editor_layout(&mut self, model: &Studio) {
+        self.sample_editor_mode = model
+            .sample_stage
+            .open
+            .then_some(model.sample_stage.expanded);
+        if self.sample_editor_mode.is_none() && !model.state.harmonic_visible {
+            return;
+        }
+        let height = self.timeline.bottom;
+        let chrome = TRANSPORT
+            + toolbar_height(self.timeline.width(), self.native_arrange_menus)
+            + RULER
+            + SCENE_HEIGHT
+            + self.film_height
+            + 16.
+            + self.zoom.lane * 2.;
+        let available = height - chrome - 72.;
+        const MIN_EDITOR_HEIGHT: f32 = 208.;
+        let fits_split = !self.portrait && available >= MIN_EDITOR_HEIGHT;
+        self.sample_editor_expanded =
+            model.sample_stage.open && (model.sample_stage.expanded || !fits_split);
+        if fits_split && !self.sample_editor_expanded {
+            self.harmonic_height =
+                (model.state.harmonic_height as f32).clamp(MIN_EDITOR_HEIGHT, available);
+            let preview_height = model
+                .state
+                .preview_height_fraction
+                .map_or(120., |fraction| height * fraction);
+            self.set_stage_height(preview_height.clamp(72., 120.), model.audio_rows());
+        }
     }
 
     /// Move the landscape divider in logical pixels and fit whole lanes below it.
@@ -2242,7 +2281,16 @@ impl StudioLayout {
                     at(clip.frames.end),
                 );
                 if !continuous {
-                    ui.round(r, AUDIO, 3.);
+                    let fill = if model.view().kind == TimelineViewMode::Regions {
+                        region_display::region_fill(
+                            clip.region
+                                .as_ref()
+                                .is_some_and(|r| model.selection.contains(&r.id)),
+                        )
+                    } else {
+                        AUDIO
+                    };
+                    ui.round(r, fill, 4.);
                 }
                 if let Some(region) = clip
                     .region
@@ -2257,8 +2305,10 @@ impl StudioLayout {
                         Rect::from_wh(r.height(), r.width()),
                         clip,
                         model.state.track_waveform_display_normalized,
+                        model.selection.contains(&region.id),
                     );
                     canvas.restore();
+                    region_display::region_outline(ui, r, model.selection.contains(&region.id));
                     if model.selection.contains(&region.id)
                         && let Some(visible) = visible_part(r, track)
                     {
@@ -2516,12 +2566,16 @@ impl StudioLayout {
     }
 
     pub fn inspector(&self) -> Option<Rect> {
-        (self.inspector_width > 0.).then(|| {
+        (self.inspector_width > 0. && !self.sample_editor_expanded).then(|| {
             Rect::from_ltrb(
                 self.timeline.right - self.inspector_width,
                 self.tracks().top,
                 self.timeline.right,
-                self.timeline.bottom,
+                if self.harmonic_height > 0. {
+                    self.harmony_top()
+                } else {
+                    self.timeline.bottom
+                },
             )
         })
     }
@@ -3472,8 +3526,19 @@ impl StudioLayout {
         {
             return Some(Control::LibraryDivider);
         }
+        if !model.file_menu && !self.sample_editor_expanded && self.harmonic_height > 0. {
+            let strip = self.lower_editor_strip();
+            if Rect::from_ltrb(strip.left, strip.top - 12., strip.right, strip.top + 4.)
+                .contains(point)
+            {
+                return Some(Control::HarmonyDivider);
+            }
+        }
         if let Some(control) = self.project_hit(point, model) {
             return Some(control);
+        }
+        if self.sample_editor_expanded && self.lower_editor_panel().contains(point) {
+            return Some(Control::Bar);
         }
         if let Some(control) = self.media_hit(point, model) {
             return Some(control);
@@ -3590,11 +3655,7 @@ impl StudioLayout {
         }
         let tracks = self.tracks();
         if self.harmonic_height > 0. && point.y >= self.harmony_top() - 4. {
-            return Some(if point.y < self.harmony_top() + 6. {
-                Control::HarmonyDivider
-            } else {
-                Control::Bar
-            });
+            return Some(Control::Bar);
         }
         if self.track_headers_visible()
             && point.y >= tracks.top + RULER
@@ -3773,11 +3834,20 @@ impl StudioLayout {
             self.draw_project_menu(&ui, model, state.hovered);
             return;
         }
-        if model.sample_stage.open {
-            self.draw_sample_stage(&ui, &model.sample_stage);
+        if self.sample_editor_expanded {
+            if let Some(panel) = self.agent_panel() {
+                ui.fill(panel, SURFACE);
+            }
+            self.draw_sample_stage(&ui, &model.sample_stage, model.sample_settings_open());
+            self.draw_project_menu(&ui, model, state.hovered);
+            return;
         }
         self.draw_cached_timeline(&ui, state, model, scroll);
-        self.draw_harmony(&ui, model, state);
+        if model.sample_stage.open {
+            self.draw_sample_stage(&ui, &model.sample_stage, model.sample_settings_open());
+        } else {
+            self.draw_harmony(&ui, model, state);
+        }
         self.draw_live_strings(
             &ui,
             model,
@@ -5028,7 +5098,9 @@ impl StudioLayout {
                 if !continuous {
                     ui.round(
                         r,
-                        if selected {
+                        if model.view().kind == TimelineViewMode::Regions {
+                            region_display::region_fill(selected)
+                        } else if selected {
                             ORANGE
                         } else if model.view().kind != TimelineViewMode::PackedLanes {
                             Color::from_rgb(138, 194, 168)
@@ -5052,13 +5124,19 @@ impl StudioLayout {
                             Rect::from_ltrb(original.start, r.top, original.end, r.bottom),
                             clip,
                             model.state.track_waveform_display_normalized,
+                            selected,
                         );
                         canvas.restore();
                     } else {
-                        region
-                            .mix
-                            .draw(ui, r, clip, model.state.track_waveform_display_normalized);
+                        region.mix.draw(
+                            ui,
+                            r,
+                            clip,
+                            model.state.track_waveform_display_normalized,
+                            selected,
+                        );
                     }
+                    region_display::region_outline(ui, r, selected);
                     if selected && let Some(visible) = visible_part(r, track) {
                         region.mix.readout(ui, r, visible, false);
                     }
@@ -5390,9 +5468,10 @@ mod tests {
             layout.hit(StudioLayout::editor_button(panel).center(), &m),
             Some(Control::ProjectAction(MenuAction::RegionStage))
         );
-        let stage = layout.stage;
+        m.state.harmonic_visible = true;
+        layout.apply_view_state(&m.state, 900., 3);
         assert_eq!(
-            layout.hit(Point::new(stage.right - 160., stage.bottom - 20.), &m),
+            layout.hit(layout.lower_editor_tabs()[1].center(), &m),
             Some(Control::ProjectAction(MenuAction::SampleStage))
         );
         m.sample_stage.show(None);
@@ -5405,7 +5484,8 @@ mod tests {
         let controls = Controls::new();
         let mut surface = surfaces::raster_n32_premul((1200, 900)).unwrap();
         let ui = Ink::new(surface.canvas(), &controls);
-        layout.draw_sample_stage(&ui, &m.sample_stage);
+        layout.apply_sample_editor_layout(&m);
+        layout.draw_sample_stage(&ui, &m.sample_stage, m.sample_settings_open());
         layout.draw_project_menu(&ui, &m, None);
         if let Ok(output) = std::env::var("FFRAMES_STAGE_SNAPSHOT") {
             let bytes = surface

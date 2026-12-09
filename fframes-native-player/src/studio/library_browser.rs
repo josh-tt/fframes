@@ -491,7 +491,10 @@ impl StudioLayout {
         all: bool,
     ) -> Vec<(MenuAction, String, Rect)> {
         use MenuAction::*;
-        let Some(p) = self.media_panel() else {
+        let Some(p) = self
+            .media_panel()
+            .or_else(|| b.editor.then(|| self.editor_dock()).flatten())
+        else {
             return vec![];
         };
         let w = p.width();
@@ -535,6 +538,8 @@ impl StudioLayout {
                 22.,
             );
             let state = if b.processing_state["input"] == b.processing_input
+                || (b.plugin_info["rendered_job"].is_string()
+                    && b.plugin_info["rendered_job"] == b.processing_state["id"])
                 || b.processing_state["status"] == "running"
                 || b.processing_state["status"] == "cancelling"
             {
@@ -624,7 +629,9 @@ impl StudioLayout {
                 row(ProcessAction("cancel", 0), "Cancel job".into());
                 return out;
             }
-            if let Some(plugins) = &b.plugin_candidates {
+            if let Some(plugins) = &b.plugin_candidates
+                && (!all || editing.is_some_and(|(kind, _, _)| kind == "plugin_search"))
+            {
                 row(
                     ProcessAction("plugin_close", 0),
                     "‹ Back to Sample Editor".into(),
@@ -677,6 +684,22 @@ impl StudioLayout {
                     ProcessAction("plugin_revise", 0),
                     "Revise this plug-in take…".into(),
                 );
+            }
+            let chain = if b.plugin_draft.is_object() {
+                &b.plugin_draft
+            } else {
+                &state["result"]["recipe"]
+            };
+            for (i, stage) in std::iter::once(chain)
+                .chain(chain["effects"].as_array().into_iter().flatten())
+                .enumerate()
+            {
+                if let Some(name) = stage["plugin"].as_str() {
+                    row(
+                        ProcessAction("plugin_remove", i),
+                        format!("Remove {}", name),
+                    );
+                }
             }
             if b.plugin_draft.is_object() {
                 let q = &b.plugin_draft;
@@ -745,7 +768,7 @@ impl StudioLayout {
                                 "Move effect earlier".into(),
                             );
                         }
-                        row(ProcessAction("plugin_fx_remove", i), "Remove effect".into());
+
                         row(
                             ProcessAction("plugin_fx_auto", i),
                             "Edit effect automation…".into(),
@@ -806,8 +829,14 @@ impl StudioLayout {
                 }
                 if b.processing_input["asset"].is_string()
                     || b.processing_input["library"].is_string()
+                    || b.processing_input["region"].is_string()
                 {
                     row(ProcessView("listen"), "Audition source file".into());
+                    if !state["result"]["outputs"].is_array()
+                        && !state["previous_preview_id"].is_string()
+                    {
+                        row(ProcessAction("stop", 0), "Stop audition".into());
+                    }
                 }
                 row(ProcessView("input"), "Choose source…".into());
                 row(

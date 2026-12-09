@@ -673,7 +673,14 @@ impl<'s, 'media> App<'s, 'media> {
         if let Some(audio) = self.audio {
             let studio = &mut self.config.studio;
             let state = &mut studio.state;
-            let top_strings = state.mix_visualizer && state.string_style;
+            let show_visualizer = state.mix_visualizer
+                && !(self.studio_open
+                    && self
+                        .presenter
+                        .as_ref()
+                        .and_then(|p| p.studio_layout.as_ref())
+                        .is_some_and(|l| l.sample_editor_expanded));
+            let top_strings = show_visualizer && state.string_style;
             let strings = top_strings
                 || (self.studio_open
                     && state.overview_visible
@@ -699,8 +706,8 @@ impl<'s, 'media> App<'s, 'media> {
                 );
                 audio.track_string_levels(strings, owners, &mut state.string_levels);
             }
-            let levels = audio.visualizer_levels(state.mix_visualizer && !top_strings);
-            if state.mix_visualizer && state.mix_levels != levels {
+            let levels = audio.visualizer_levels(show_visualizer && !top_strings);
+            if show_visualizer && state.mix_levels != levels {
                 state.mix_levels = levels;
                 self.needs_redraw = true;
             }
@@ -878,6 +885,12 @@ impl<'s, 'media> App<'s, 'media> {
             return;
         }
 
+        if event.logical_key == Key::Named(NamedKey::Escape)
+            && self.config.studio.sample_stage.lane_drag.take().is_some()
+        {
+            self.needs_redraw = true;
+            return;
+        }
         if self.config.studio.report.show && event.logical_key == Key::Named(NamedKey::Escape) {
             self.config.studio.report.cancel();
             self.needs_redraw = true;
@@ -1577,8 +1590,7 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn refresh_lane_view(&mut self) {
         if let Some(presenter) = &mut self.presenter {
-            presenter
-                .refresh_studio_layout(&self.config.studio.state, self.config.studio.audio_rows());
+            presenter.refresh_studio_layout(&self.config.studio);
         }
         self.needs_redraw = true;
     }
@@ -1790,6 +1802,14 @@ impl<'s, 'media> App<'s, 'media> {
 
     fn on_pointer_moved(&mut self, position: PhysicalPosition<f64>) {
         self.cursor = position;
+        let p = self.pointer();
+        if let Some(d) = self.config.studio.sample_stage.lane_drag.as_mut() {
+            let (beat, value) = d.plot.values(p);
+            d.points[d.index]["beat"] = serde_json::json!(beat);
+            d.points[d.index]["value"] = serde_json::json!(value);
+            self.needs_redraw = true;
+            return;
+        }
         if self.config.studio.state.harmonic_visible {
             let p = self.pointer();
             let prev = self.config.studio.harmony.pointer.take();
@@ -1952,7 +1972,13 @@ impl<'s, 'media> App<'s, 'media> {
             && let Some(w) = &self.window
         {
             let h = w.inner_size().to_logical::<f32>(w.scale_factor()).height;
-            self.set_harmonic_view(true, Some((h - self.pointer().y) as u16));
+            if self.config.studio.sample_stage.open {
+                self.config.studio.state.harmonic_height =
+                    ((h - self.pointer().y) as u16).clamp(96, 640);
+                self.refresh_lane_view();
+            } else {
+                self.set_harmonic_view(true, Some((h - self.pointer().y) as u16));
+            }
         }
         if self.drag == Some(Control::PreviewTimelineDivider) {
             let y = self.pointer().y;
@@ -2055,7 +2081,141 @@ impl<'s, 'media> App<'s, 'media> {
         self.set_drag(Some(Control::RegionMarquee));
     }
 
+    fn press_sample_lane(&mut self) -> bool {
+        use serde_json::json;
+        let p = self.pointer();
+        let v = &self.config.studio.sample_stage;
+        if !self.studio_open
+            || !v.open
+            || self.config.studio.file_menu
+            || self.config.studio.sample_settings_open()
+        {
+            return false;
+        }
+        let Some(plot) = v.lane_plot.get().filter(|r| r.bounds.contains(p)) else {
+            return false;
+        };
+        let (Some(stage), Some(param)) = (
+            v.lane_recipe["laneStage"].as_u64(),
+            v.lane_recipe["laneKey"].as_str(),
+        ) else {
+            return false;
+        };
+        let at = plot.duration * f64::from((p.x - plot.bounds.left) / plot.bounds.width());
+        if at < plot.start || at > plot.end {
+            return true;
+        }
+        let stage = stage as usize;
+        let param = param.to_owned();
+        let Some(host) = self.config.studio.workspace.clone() else {
+            return false;
+        };
+        let revise = {
+            let mut w = host.lock().unwrap();
+            if w.select_editor().is_err() {
+                return false;
+            }
+            let Some(b) = w.browser.as_ref() else {
+                return false;
+            };
+            !b.plugin_draft.is_object() && b.processing_state["result"]["recipe"].is_object()
+        };
+        if revise {
+            self.project_menu_action(crate::projects::MenuAction::ProcessAction(
+                "plugin_revise",
+                0,
+            ));
+        }
+        let w = host.lock().unwrap();
+        let Some(b) = w.sample_editor() else {
+            return false;
+        };
+        let slot = if stage == 0 {
+            &b.plugin_draft
+        } else {
+            &b.plugin_draft["effects"][stage - 1]
+        };
+        if !slot["plugin"].is_string()
+            || slot["plugin"] != self.config.studio.sample_stage.lane_recipe["plugin"]
+        {
+            return false;
+        }
+        let original = slot["automation"].clone();
+        let mut points = original.as_array().cloned().unwrap_or_default();
+        let nearest = plot.nearest(p, &points, &param);
+        let (beat, value) = plot.values(p);
+        let index = nearest.unwrap_or_else(|| {
+            points.push(
+                json!({"parameter":param,"beat":beat,"value":value,"interpolation":"linear"}),
+            );
+            points.len() - 1
+        });
+        let drag = crate::studio::LaneDrag {
+            input: b.processing_input.clone(),
+            plugin: slot["plugin"].clone(),
+            stage,
+            param,
+            original,
+            points,
+            index,
+            plot,
+        };
+        drop(w);
+        let remove = self.modifiers.alt_key();
+        if remove && nearest.is_none() {
+            return true;
+        }
+        self.config.studio.sample_stage.lane_drag = Some(drag);
+        if remove {
+            self.config
+                .studio
+                .sample_stage
+                .lane_drag
+                .as_mut()
+                .unwrap()
+                .points
+                .remove(index);
+            self.finish_sample_lane();
+        }
+        self.needs_redraw = true;
+        true
+    }
+
+    fn finish_sample_lane(&mut self) -> bool {
+        let Some(d) = self.config.studio.sample_stage.lane_drag.take() else {
+            return false;
+        };
+        self.needs_redraw = true;
+        if let Some(host) = &self.config.studio.workspace {
+            let w = host.lock().unwrap();
+            let Some(b) = w.sample_editor() else {
+                return true;
+            };
+            let slot = if d.stage == 0 {
+                &b.plugin_draft
+            } else {
+                &b.plugin_draft["effects"][d.stage - 1]
+            };
+            if b.processing_input != d.input
+                || slot["plugin"] != d.plugin
+                || slot["automation"] != d.original
+            {
+                return true;
+            }
+        }
+        self.region_save_error = self
+            .project_command(crate::session::SessionCommand::SetPluginAutomation {
+                points: serde_json::Value::Array(d.points).to_string(),
+                stage: d.stage,
+            })
+            .err();
+        true
+    }
+
     fn on_pointer_pressed(&mut self) {
+        if self.press_sample_lane() {
+            return;
+        }
         self.toolbar_focus = None;
         if self
             .config
@@ -3196,9 +3356,7 @@ impl<'s, 'media> App<'s, 'media> {
             match kind {
                 "plugin_fx_auto" => {
                     let i = id.parse::<usize>().map_err(|_| "Invalid effect")?;
-                    let stage = q["effects"].get_mut(i).ok_or("Missing effect")?;
-                    stage["automation"] = serde_json::from_str(value)
-                        .map_err(|e| format!("Invalid automation: {e}"))?;
+                    crate::projects::processing::plugins::set_points(q, i + 1, value)?;
                 }
                 "plugin_fx_param" => {
                     let (i, k) = id.split_once('/').ok_or("Invalid effect parameter")?;
@@ -3263,8 +3421,7 @@ impl<'s, 'media> App<'s, 'media> {
                     }
                 }
                 "plugin_automation" => {
-                    q["automation"] = serde_json::from_str(value)
-                        .map_err(|e| format!("Invalid automation: {e}"))?
+                    crate::projects::processing::plugins::set_points(q, 0, value)?;
                 }
                 _ => {
                     let n = value.parse::<f64>().map_err(|_| "Enter a number")?;
@@ -3761,6 +3918,9 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw = true;
     }
     fn on_pointer_released(&mut self) {
+        if self.finish_sample_lane() {
+            return;
+        }
         self.pressed = None;
         if self.drag == Some(Control::LibraryDivider)
             && let Some(width) = self.config.studio.state.library_width
@@ -3964,8 +4124,10 @@ impl<'s, 'media> App<'s, 'media> {
     }
     fn set_harmonic_view(&mut self, visible: bool, height: Option<u16>) {
         let s = &mut self.config.studio;
-        if !visible {
-            s.harmony.reset()
+        if visible {
+            s.sample_stage.open = false;
+        } else {
+            s.harmony.reset();
         }
         s.state.harmonic_visible = visible;
         if let Some(h) = height {
@@ -4029,6 +4191,18 @@ impl<'s, 'media> App<'s, 'media> {
     }
     fn redraw(&mut self) -> Result<(), PlayerError> {
         self.redraw_pending = false;
+        let mode = self
+            .config
+            .studio
+            .sample_stage
+            .open
+            .then_some(self.config.studio.sample_stage.expanded);
+        if self
+            .studio_layout()
+            .is_some_and(|layout| layout.sample_editor_mode != mode)
+        {
+            self.refresh_lane_view();
+        }
         self.config.studio.update_sample_stage(self.config.media);
         let tier = self
             .studio_layout()
@@ -4268,7 +4442,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     .as_mut()
                     .and_then(|m| m.take_folder_command(&id))
                 {
-                    self.region_save_error = self.project_command(cmd).err();
+                    self.region_save_error = self.session_command(cmd).err();
                     self.needs_redraw = true;
                 } else if let Some(cmd) =
                     self.native_menu.as_ref().and_then(|m| m.agent_command(&id))
@@ -4349,7 +4523,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 if let Some(Err(err)) = self
                     .presenter
                     .as_mut()
-                    .map(|p| p.resize(&self.config.studio.state))
+                    .map(|p| p.resize(&self.config.studio))
                 {
                     return self.fail(event_loop, err);
                 }
@@ -4469,6 +4643,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => {
+                self.config.studio.sample_stage.lane_drag = None;
                 self.library_drag = None;
                 if self.config.studio.mixer_drag.take().is_some() {
                     self.publish_mixer();
@@ -4555,7 +4730,11 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         self.tick_agent();
         #[cfg(any(target_os = "macos", windows))]
         {
-            self.tick_library_web();
+            self.tick_library_web(library_web::MediaPane::Libraries);
+            self.tick_library_web(library_web::MediaPane::Chain);
+            self.tick_library_web(library_web::MediaPane::Controls);
+            self.tick_library_web(library_web::MediaPane::Toolbar);
+            self.tick_lower_editor_tabs();
             self.tick_inspector_web();
         }
 

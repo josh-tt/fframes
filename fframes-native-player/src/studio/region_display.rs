@@ -10,6 +10,31 @@ pub(super) struct RegionDisplay {
     curve: fframes::FadeCurve,
 }
 
+pub(super) fn region_fill(selected: bool) -> Color {
+    if selected {
+        Color::from_rgb(87, 49, 28)
+    } else {
+        Color::from_rgb(39, 61, 48)
+    }
+}
+pub(super) fn region_outline(ui: &Ink<'_>, r: Rect, selected: bool) {
+    if r.is_empty() {
+        return;
+    }
+    let width = r.width().min(r.height()).min(1.);
+    let mut paint = Ink::paint(if selected {
+        ORANGE
+    } else {
+        Color::from_rgb(91, 140, 110)
+    });
+    paint
+        .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+        .set_stroke_width(width)
+        .set_anti_alias(true);
+    let inner = r.with_inset((width / 2., width / 2.));
+    ui.canvas.draw_round_rect(inner, 3.5, 3.5, &paint);
+}
+
 impl RegionDisplay {
     pub(super) fn new(m: &fframes::TrackMix, duration: f64) -> Self {
         Self {
@@ -54,7 +79,7 @@ impl RegionDisplay {
         Some(path.detach())
     }
     // Coordinates run left to right in playback time, also for portrait's rotated canvas.
-    pub(super) fn draw(self, ui: &Ink<'_>, r: Rect, clip: &Clip, normalized: bool) {
+    pub(super) fn draw(self, ui: &Ink<'_>, r: Rect, clip: &Clip, normalized: bool, selected: bool) {
         if r.width() <= 0. || r.height() < 3. {
             return;
         }
@@ -71,7 +96,14 @@ impl RegionDisplay {
                 .as_ref()
                 .and_then(|v| v.faded_shape.as_ref())
                 .unwrap_or(&w.shape);
-            c.draw_path(shape, &Ink::paint(Color::from_rgb(86, 86, 86)));
+            c.draw_path(
+                shape,
+                &Ink::paint(if selected {
+                    Color::from_rgb(255, 161, 88)
+                } else {
+                    Color::from_rgb(133, 203, 155)
+                }),
+            );
             c.restore();
         }
         // Trace just the fades. Subdivide each interval separately so short fades

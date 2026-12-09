@@ -663,6 +663,105 @@ impl NativeMenu {
             Some(muda::dpi::LogicalPosition::new(x, y).into()),
         );
     }
+    pub(super) fn project_samples(&mut self, window: &Window, mut assets: Vec<(String,String)>, x:f64, y:f64) {
+        let menu = Menu::new();
+        self.folder_commands.clear();
+        assets.sort_by_cached_key(|a| a.0.to_lowercase());
+        if assets.is_empty() {
+            menu.append(&MenuItem::new("No samples in Project Media",false,None)).unwrap();
+        }
+        let grouped = assets.len() > 24;
+        let mut groups = std::collections::BTreeMap::new();
+        for (name,id) in assets {
+            let item = MenuItem::new(&name,true,None);
+            self.folder_commands.insert(item.id().clone(),crate::session::SessionCommand::SetSampleEditorView {
+                enabled:true,asset:Some(id),editor:false,expanded:None,height:None,stage:None,parameter:None,
+            });
+            if grouped {
+                let initial = name.chars().next().unwrap_or('#').to_ascii_uppercase();
+                groups.entry(initial).or_insert_with(|| Submenu::new(initial.to_string(),true)).append(&item).unwrap();
+            } else {menu.append(&item).unwrap();}
+        }
+        for sub in groups.into_values() { menu.append(&sub).unwrap(); }
+        Self::popup_at(window,&menu,Some(muda::dpi::LogicalPosition::new(x,y).into()));
+    }
+
+    pub(super) fn plugins(&mut self, window: &Window, candidates: &[String], x: f64, y: f64) {
+        use std::collections::BTreeMap;
+        let menu = Menu::new();
+        self.popup_actions.clear();
+        let search = MenuItem::new("Search Plug-ins…", !candidates.is_empty(), None);
+        self.popup_actions.insert(
+            search.id().clone(),
+            MenuAction::ProcessAction("plugin_search", 0),
+        );
+        menu.append_items(&[&search, &Standard::separator()])
+            .unwrap();
+
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for (index, key) in candidates.iter().enumerate() {
+            let file = key.rsplit('/').next().unwrap_or(key);
+            let (format, name) = if let Some(name) = file.strip_suffix(".component") {
+                ("Audio Units", name)
+            } else if let Some(name) = file.strip_suffix(".vst3") {
+                ("VST3", name)
+            } else {
+                ("Built-in", file)
+            };
+            groups.entry(format).or_default().push((name, key, index));
+        }
+        for (format, mut entries) in groups {
+            entries.sort_by_cached_key(|(name, _, _)| name.to_lowercase());
+            let group = Submenu::new(format, true);
+            let mut letters = BTreeMap::<char, Vec<MenuItem>>::new();
+            for &(name, key, index) in &entries {
+                // The same format can be installed at more than one path.
+                let duplicates = entries
+                    .iter()
+                    .filter(|(other, _, _)| *other == name)
+                    .count()
+                    > 1;
+                let label = if duplicates {
+                    format!("{name} · {key}")
+                } else {
+                    name.to_owned()
+                };
+                let item = MenuItem::new(label, true, None);
+                self.popup_actions.insert(
+                    item.id().clone(),
+                    MenuAction::ProcessAction("plugin_pick", index),
+                );
+                if entries.len() > 24 {
+                    let letter = name
+                        .chars()
+                        .next()
+                        .filter(char::is_ascii_alphabetic)
+                        .map_or('#', |c| c.to_ascii_uppercase());
+                    letters.entry(letter).or_default().push(item);
+                } else {
+                    group.append(&item).unwrap();
+                }
+            }
+            for (letter, items) in letters {
+                let sub = Submenu::new(letter.to_string(), true);
+                for item in items {
+                    sub.append(&item).unwrap();
+                }
+                group.append(&sub).unwrap();
+            }
+            menu.append(&group).unwrap();
+        }
+        if candidates.is_empty() {
+            menu.append(&MenuItem::new("No installed plug-ins found", false, None))
+                .unwrap();
+        }
+        Self::popup_at(
+            window,
+            &menu,
+            Some(muda::dpi::LogicalPosition::new(x, y).into()),
+        );
+    }
+
     pub(super) fn sample(window: &Window, available: bool, place: bool) {
         let menu = Menu::new();
         let a = MenuItem::with_id(

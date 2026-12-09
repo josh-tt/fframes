@@ -42,6 +42,22 @@ pub(crate) fn automation_lanes(recipe: &Value) -> Vec<AutomationLane<'_>> {
     lanes
 }
 
+pub(crate) fn set_points(draft: &mut Value, stage: usize, data: &str) -> Result<()> {
+    let points: Vec<Value> = serde_json::from_str(data).map_err(|_| "Expected a list of automation points")?;
+    let mut times = std::collections::HashSet::new();
+    for point in &points {
+        let parameter = point["parameter"].as_str().filter(|k| !k.is_empty()).ok_or("Choose a parameter")?;
+        let beat = point["beat"].as_f64().filter(|n| (0.0..=2048.0).contains(n)).ok_or("Beat must be between 0 and 2048")?;
+        if !times.insert((parameter, if beat == 0.0 {0} else {beat.to_bits()})) { return Err("Two points on the same lane cannot share a beat".into()); }
+        if !point["value"].as_f64().is_some_and(|n| (0.0..=1.0).contains(&n)) { return Err("Value must be between 0 and 100%".into()); }
+        if point.get("interpolation").is_some_and(|v| !matches!(v.as_str(), Some("step"|"linear"|"smooth"))) {return Err("Choose step, linear or smooth".into());}
+    }
+    let slot = if stage == 0 {draft} else {draft["effects"].get_mut(stage-1).ok_or("Unknown effect")?};
+    if !slot["plugin"].is_string() {return Err("Open an editable plug-in take first".into());}
+    slot["automation"] = Value::Array(points);
+    Ok(())
+}
+
 pub(crate) fn set_lane_mode(
     recipe: &mut Value,
     stage: usize,
@@ -254,13 +270,19 @@ fn helper(dir: &Path, req: Value, stop: &AtomicBool) -> Result<Value> {
     serde_json::from_slice(&fs::read(dir.join("response.json")).map_err(err)?).map_err(err)
 }
 pub(crate) fn inspect(plugin: &str) -> Result<Value> {
+    inspect_mode(plugin, "inspect")
+}
+pub(crate) fn inspect_ui(plugin: &str) -> Result<Value> {
+    inspect_mode(plugin, "inspect_ui")
+}
+fn inspect_mode(plugin: &str, op: &str) -> Result<Value> {
     let path = installed()
         .remove(plugin)
         .ok_or("Unknown installed plug-in")?;
     let dir = tempfile::tempdir().map_err(err)?;
     let mut details = helper(
         dir.path(),
-        json!({"version":1,"operation":"inspect","path":path}),
+        json!({"version":1,"operation":op,"path":path}),
         &AtomicBool::new(false),
     )?;
     details["plugin_key"] = json!(plugin);

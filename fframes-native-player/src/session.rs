@@ -215,6 +215,10 @@ pub enum SessionCommand {
     GetPluginClip {
         asset: String,
     },
+    /// Remove one plug-in from the open Sample Editor chain (slot 1 is the first).
+    RemoveSamplePlugin {
+        slot: usize,
+    },
     /// Set one Sample Editor draft lane. Stage 0 is the source, 1 is the first effect.
     SetPluginInterpolation {
         parameter: String,
@@ -225,6 +229,12 @@ pub enum SessionCommand {
         /// Load the saved take when it is not already the active draft.
         #[arg(long)]
         asset: Option<String>,
+    },
+    /// Replace automation points for one plug-in stage in the open draft.
+    SetPluginAutomation {
+        points: String,
+        #[arg(long, default_value_t = 0)]
+        stage: usize,
     },
     /// Start or revise a temporary offline plug-in render.
     RenderAudioPlugin {
@@ -921,8 +931,20 @@ pub enum SessionCommand {
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
     },
-    /// Show the whole project sample and its saved recipe, or return to the overview.
+    /// Show Sample Editor in the lower pane or close it.
     SetSampleEditorView {
+        /// Set the shared lower split height in logical pixels.
+        #[arg(long)]
+        height: Option<u16>,
+        /// Expand across the main workspace, or return to the split when it fits.
+        #[arg(long)]
+        expanded: Option<bool>,
+        /// Focus one automation parameter without changing its value or points.
+        #[arg(long)]
+        parameter: Option<String>,
+        /// Plug-in chain position, zero for the primary plug-in.
+        #[arg(long, requires = "parameter")]
+        stage: Option<usize>,
         #[arg(action=clap::ArgAction::Set)]
         enabled: bool,
         /// Project asset ID. Omit to follow the Arrange selection.

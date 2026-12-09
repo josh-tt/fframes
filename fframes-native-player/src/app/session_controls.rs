@@ -188,7 +188,9 @@ impl App<'_, '_> {
             | ListAudioPlugins { .. }
             | InspectAudioPlugin { .. }
             | GetPluginClip { .. }
+            | RemoveSamplePlugin { .. }
             | SetPluginInterpolation { .. }
+            | SetPluginAutomation { .. }
             | RenderAudioPlugin { .. }
             | RunAudioProcessing { .. }
             | AuditionAudioProcessing { .. }
@@ -605,17 +607,22 @@ impl App<'_, '_> {
                 let scenes=studio.video_scenes.iter().map(|s|json!({"name":s.name,"start_seconds":s.frames.start as f64/fps,"end_seconds":s.frames.end as f64/fps})).collect::<Vec<_>>();
                 let sections=studio.arrangement.sections.iter().enumerate().map(|(i,s)|json!({"id":s.id,"name":s.name,"start_seconds":s.start,"end_seconds":studio.section_bounds(i).end})).collect::<Vec<_>>();
                 return Ok(
-                    json!({"master_gain_db":studio.arrangement.master_gain_db.unwrap_or(0.),"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer,"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_track_ids":studio.selected_track_ids(),"selected_region_ids":studio.selection,
+                    json!({"master_gain_db":studio.arrangement.master_gain_db.unwrap_or(0.),"project_session":project_session,"project_id":project_id,"preview_pid":std::process::id(),"mix_visualizer":{"enabled":studio.state.mix_visualizer && !(self.studio_open && self.studio_layout().is_some_and(|l| l.sample_editor_expanded)),"style":if studio.state.string_style{"strings"}else{"rings"},"displayed_string":displayed.as_ref(),"hovered_string":displayed.as_ref().filter(|info|Some(info.track_number-1)==hovered),"track_peaks":studio.arrangement.tracks.iter().zip(&studio.state.string_levels).map(|(t,p)|(&t.id,p)).collect::<std::collections::BTreeMap<_,_>>(),"levels":studio.state.mix_levels,"gpu":self.presenter.as_ref().is_some_and(|p|p.is_gpu())},"active_track_id":active,"selected_track_ids":studio.selected_track_ids(),"selected_region_ids":studio.selection,
                     "duration_seconds":studio.duration_seconds(),"fps":fps,"available_views":studio.available_views(),"last_edit_error":self.region_save_error,"inspected_section_id":studio.selected_section,"marker_source":if studio.show_video_scenes || studio.arrangement.sections.is_empty(){"scenes"}else{"sections"},"toolbar_focus":self.toolbar_focus.and_then(crate::studio::transport_buttons::label),"keyboard_focus":if self.toolbar_focus.is_some(){json!("toolbar")}else if !interaction().is_null(){interaction()["kind"].clone()}else if self.track_list_focused{json!("track_list")}else{json!("window")},"music":studio.arrangement.music,"timeline":studio.arrangement.timing,"cycle_beats":studio.cycle_beats,"ruler":if studio.beat_ruler {"bars_beats"} else {"time"},"snap":studio.snap.label(),"snap_playhead":studio.state.snap_playhead,"effective_snap":self.effective_snap().label(),
                     "playhead_musical":musical(seconds),
                     "time_range_clipboard":studio.workspace.as_ref().and_then(|w|w.lock().unwrap().time_range_clipboard.as_ref().map(|c|json!({"start_seconds":c.range.start,"end_seconds":c.range.end,"region_count":c.count()}))),
                     "cycle":studio.cycle_range.as_ref().map(|r|json!({"start_frame":(r.start*fps).floor() as u64,"end_frame":(r.end*fps).ceil() as u64,
                     "start_musical":musical(r.start),"end_musical":musical(r.end),
                         "start_seconds":r.start,"end_seconds":r.end,"enabled":self.cycle_enabled})),
+                    "sample_plugin_chain":studio.workspace.as_ref().and_then(|host|{
+                        let w=host.lock().unwrap(); let b=w.sample_editor()?;
+                        let recipe=if b.plugin_draft.is_object(){&b.plugin_draft}else{&b.processing_state["result"]["recipe"]};
+                        Some(std::iter::once(recipe).chain(recipe["effects"].as_array().into_iter().flatten()).filter_map(|r|r["plugin"].as_str()).enumerate().map(|(i,id)|json!({"slot":i+1,"plugin":id})).collect::<Vec<_>>())
+                    }).unwrap_or_default(),
                     "plugin_automation_lanes":studio.workspace.as_ref().and_then(|host|{
                         let w = host.lock().unwrap();
                         w.sample_editor().map(|b| json!(crate::projects::processing::plugins::automation_lanes(&b.plugin_draft)))
-                    }),"harmonic_view":studio.harmonic_info(),"audio_report":{"visible":studio.report.show,"kind":studio.report.state["kind"],"status":studio.report.state["status"]},"sample_editor_view":studio.sample_stage.info(),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
+                    }),"harmonic_view":studio.harmonic_info(),"audio_report":{"visible":studio.report.show,"kind":studio.report.state["kind"],"status":studio.report.state["status"]},"sample_editor_view":studio.sample_stage.info(),"sample_editor_expanded":self.studio_layout().is_some_and(|l| l.sample_editor_expanded),"sample_editor_height":studio.sample_stage.open.then(||self.studio_layout().map(|l|l.sample_editor_height())).flatten(),"sample_editor_details":studio.sample_stage.open && self.studio_layout().is_some_and(|l|l.sample_details_visible()),"viewport":studio.state.viewport,"packed_lane":studio.selected_lane_summary(),"can_undo":studio.history_available(Direction::Undo),"can_redo":studio.history_available(Direction::Redo),
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"inspector_visible":self.studio_open && self.studio_layout().and_then(|l|l.inspector()).is_some(),"track_headers_open":studio.state.track_headers_open,"track_headers_visible":self.studio_open && self.studio_layout().is_some_and(|l|l.track_headers_visible()),"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
@@ -1025,43 +1032,59 @@ impl App<'_, '_> {
                 self.reveal_track_row(row);
             }
             SetSampleEditorView {
+                height,
+                expanded,
+                parameter,
+                stage,
                 enabled,
                 asset,
                 editor,
             } => {
-                let input = if let Some(id) = asset {
-                    if !studio
-                        .project_media
-                        .entries(&studio.arrangement)
-                        .iter()
-                        .any(|e| e.asset_id.as_ref() == Some(&id))
+                let input =
+                    if expanded.is_some() && asset.is_none() && !editor && studio.sample_stage.open
                     {
-                        return Err("Unknown project asset".into());
-                    }
-                    Some(json!({"asset":id}))
-                } else if editor {
-                    studio
-                        .workspace
-                        .as_ref()
-                        .and_then(|w| {
-                            w.lock()
-                                .unwrap()
-                                .sample_editor()
-                                .map(|b| b.processing_input.clone())
-                        })
-                        .filter(|v| !v.is_null())
-                } else {
-                    None
-                };
+                        studio.sample_stage.input.clone()
+                    } else if let Some(id) = asset {
+                        if !studio
+                            .project_media
+                            .entries(&studio.arrangement)
+                            .iter()
+                            .any(|e| e.asset_id.as_ref() == Some(&id))
+                        {
+                            return Err("Unknown project asset".into());
+                        }
+                        Some(json!({"asset":id}))
+                    } else if editor {
+                        studio
+                            .workspace
+                            .as_ref()
+                            .and_then(|w| {
+                                w.lock()
+                                    .unwrap()
+                                    .sample_editor()
+                                    .map(|b| b.processing_input.clone())
+                            })
+                            .filter(|v| !v.is_null())
+                    } else {
+                        None
+                    };
                 let s = &mut self.config.studio;
                 if enabled {
-                    s.state.mix_visualizer = false;
+                    if let Some(h) = height {
+                        s.state.harmonic_height = h.clamp(96, 640);
+                    }
+                    if let Some(expanded) = expanded {
+                        s.sample_stage.expanded = expanded;
+                    }
                     s.sample_stage.show(input);
                     s.update_sample_stage(self.config.media);
+                    if let Some(key) = parameter {
+                        s.sample_stage.focus = Some((stage.unwrap_or(0), key));
+                    }
                 } else {
                     s.sample_stage = Default::default();
                 }
-                self.needs_redraw = true;
+                self.refresh_lane_view();
             }
             SetMixVisualizer { enabled, style } => {
                 #[cfg(feature = "audio")]
@@ -1078,7 +1101,6 @@ impl App<'_, '_> {
                         _ => return Err("Expected strings or rings".into()),
                     };
                 }
-                self.config.studio.sample_stage = Default::default();
                 self.config.studio.state.mix_visualizer = enabled;
                 self.config.studio.state.mix_levels = [0.; 3];
                 self.needs_redraw = true;

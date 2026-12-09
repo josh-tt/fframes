@@ -205,8 +205,28 @@ def render_stage(path, q, expected, state, source, output):
 def run(req):
     if req["version"] != 1:
         raise ValueError("Unsupported helper protocol")
-    if req["operation"] == "inspect":
-        _, info, params = open_plugin(req["path"])
+    if req["operation"] in ("inspect", "inspect_ui"):
+        plugin, info, params = open_plugin(req["path"])
+        if req["operation"] == "inspect_ui":
+            descriptors = {}
+            for key, param in getattr(plugin, "parameters", {}).items():
+                d = {"name": param.name}
+                try:
+                    if param.type in (bool, str) and len(param.ranges) <= 128:
+                        d["choices"] = [{"name": str(label), "raw": (lo + hi) / 2}
+                                        for (lo, hi), label in param.ranges.items()]
+                        d["toggle"] = param.type is bool
+                    elif param.type is float:
+                        # Only offer engineering units when the reported scale is linear.
+                        vals = [float(param.get_text_for_raw_value(i / 8)) for i in range(9)]
+                        lo, hi = vals[0], vals[-1]
+                        if hi > lo and all(math.isclose(v, lo+(hi-lo)*i/8, abs_tol=(hi-lo)*0.0001)
+                                           for i,v in enumerate(vals)):
+                            d.update(min=lo, max=hi, unit=param.label or "")
+                except (ValueError, TypeError, RuntimeError, AttributeError):
+                    pass
+                descriptors[key] = d
+            info["descriptors"] = descriptors
         return dict(info, parameters=params)
     q = req["recipe"]
     stages = q.get("effects", [])

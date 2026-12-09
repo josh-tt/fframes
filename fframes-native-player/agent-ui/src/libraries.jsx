@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { ProjectPane, EditorPane } from "./media-panes";
+import { ProjectPane, EditorPane, PluginChainPane } from "./media-panes";
 import { createRoot } from "react-dom/client";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -428,6 +428,22 @@ function MediaSidebar() {
     send("ready");
     return () => delete window.libraryUpdate;
   }, []);
+  if (!s && window.lowerEditorTabs) return null;
+  if (s?.tab === "lower-editor") {
+    return (
+      <Tabs
+        className="lower-editor-tabs"
+        value={s.active}
+        onValueChange={tab => send("lower-editor-tab", { tab })}
+      >
+        <TabsList aria-label="Lower editor">
+          <TabsTrigger value="harmony">Harmony</TabsTrigger>
+          <TabsTrigger value="sample">Sample Editor</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    );
+  }
+  if (s?.tab === "editor") return s.panel === "chain" ? <PluginChainPane s={s} /> : <EditorPane s={s} />;
   const tab = s?.tab || "libraries";
   return (
     <Tabs
@@ -438,8 +454,7 @@ function MediaSidebar() {
       <TabsList variant="line" aria-label="Media browser">
         {[
           ["libraries", "Libraries"],
-          ["project", "Project"],
-          ["editor", "Sample Editor"],
+          ["project", "Project Media"],
         ].map(([v, label]) => (
           <TabsTrigger key={v} value={v}>
             {label}
@@ -448,9 +463,7 @@ function MediaSidebar() {
       </TabsList>
       {s && (
         <TabsContent className="pane-content" value={tab} key={tab}>
-          {tab === "editor" ? (
-            <EditorPane s={s} />
-          ) : tab === "project" ? (
+          {tab === "project" ? (
             <ProjectPane s={s} />
           ) : (
             <Libraries s={s} />

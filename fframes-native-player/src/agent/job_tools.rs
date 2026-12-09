@@ -51,6 +51,7 @@ pub(super) fn schemas(plan: bool) -> Vec<Value> {
     let automation = json!({"type":"array","items":{"type":"object","properties":{"beat":n,"parameter":s,"value":n,"interpolation":{"enum":["step","linear","smooth"],"description":"Shape from this point to the next on the same parameter. Default step holds, linear ramps, smooth eases in and out. Start at beat 0 for an immediate ramp."}},"required":["beat","parameter","value"],"additionalProperties":false}});
     let effects = json!({"type":"array","maxItems":16,"items":{"type":"object","properties":{"id":s,"plugin":s,"parameters":{"type":"object","additionalProperties":n},"automation":automation},"required":["plugin"],"additionalProperties":false}});
     v.extend([
+        tool("remove_sample_plugin","Remove one plug-in from the current Sample Editor preview chain. Read sample_plugin_chain with get_session_state for slot numbers and names. Slots start at 1. Returns the remaining draft. Does not edit the arrangement or applied takes.",json!({"slot":{"type":"integer","minimum":1}}),json!(["slot"])),
         tool("render_audio_plugin","Preview an installed effect on project audio or an instrument phrase. When designing or modifying a patch, inspect the plug-in first and use its reported parameter keys. Optional effects is an ordered chain after the source; each stage uses an installed effect key or builtin/Reverb, normalized parameters and beat-relative automation. On revision omit effects to preserve the chain, or send the complete ordered list retaining existing stage IDs. tail_seconds covers the entire chain. Supply render_name for the take label shown in Project Media and Arrange. Revise from_job or from_asset with only the fields to replace. Note IDs are stable, times are clip-relative beats, channels 1–16. Each render including tail can be up to 90 seconds. Render one take at a time. Poll get_audio_processing until ready before starting the next. Keep each job ID for audition and Apply. Apply explicitly.",json!({"request":{"type":"object","properties":{"plugin":s,"effects":effects,"render_name":s,"kind":{"enum":["effect","instrument"]},"input":input,"tempo":n,"tail_seconds":n,"notes":{"type":"array","items":{"type":"object","properties":{"id":s,"pitch":ix,"velocity":ix,"channel":ix,"start":n,"duration":n},"required":["id","pitch","velocity","start","duration"],"additionalProperties":false}},"parameters":{"type":"object","additionalProperties":n},"automation":automation,"from_job":s,"from_asset":s},"additionalProperties":false}}),json!(["request"])),
         tool("run_audio_processing","Start a temporary Sample Editor job. Poll its ID. Outputs are zero-based. No song edit until apply_audio_processing.",json!({"track_id":s,"request":{"type":"object","properties":{"method":{"enum":["hpss","sines","transients","nmf","nmf_cross","audio_transport","nmf_filter","nmf_morph"]},"input":input,"other":input,"components":ix,"iterations":ix,"seed":ix,"interpolation":n,"event_threshold":n,"min_gap_seconds":n,"gains_db":{"type":"array","items":n}},"required":["method","input"],"additionalProperties":false}}),json!(["request"])),
         tool("cancel_audio_processing","Cancel an unfinished audio job by ID.",id.clone(),need.clone()),
@@ -69,6 +70,7 @@ impl Draft {
                 | "list_audio_plugins"
                 | "inspect_audio_plugin"
                 | "get_plugin_clip"
+                | "remove_sample_plugin"
                 | "render_audio_plugin"
                 | "get_corpus_job"
                 | "run_audio_processing"
@@ -110,6 +112,9 @@ impl Draft {
                 a["plugin"].as_str().ok_or("Missing plug-in ID")?,
             )?,
             "get_plugin_clip" => m.plugin_clip(a["asset"].as_str().ok_or("Missing asset ID")?)?,
+            "remove_sample_plugin" => m.remove_sample_plugin(
+                serde_json::from_value(a["slot"].clone()).map_err(|_| "Expected a plug-in slot")?,
+            )?,
             "render_audio_plugin" => m.render_plugin(
                 serde_json::from_value(a["request"].clone()).map_err(|e| e.to_string())?,
             )?,
