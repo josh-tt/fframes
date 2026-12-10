@@ -428,6 +428,7 @@ impl FileCache {
             std::sync::atomic::Ordering::Release,
         );
     }
+    #[cfg(test)]
     pub(super) fn suspend(&self, mode: super::index_control::Mode) -> bool {
         use super::index_control::Mode;
         use std::sync::atomic::Ordering;

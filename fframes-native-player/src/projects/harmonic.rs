@@ -163,6 +163,7 @@ impl Jobs {
     pub fn running(&self) -> bool {
         !self.hold.load(Relaxed) && self.busy()
     }
+    #[cfg(test)]
     pub fn set_mode(&mut self, mode: Mode) {
         mode.apply(&self.hold, &self.stop);
         if mode == Mode::Stopped {
