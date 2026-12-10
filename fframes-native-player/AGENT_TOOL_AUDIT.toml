@@ -54,8 +54,8 @@ note = "The host resolves issued citation tokens. Keep reveal and audition gestu
 name = "search-agent-library-folders"
 domain = "library"
 disposition = "Available"
-note = "Folder suggestions include currently available folders from the Libraries media tree. Discovery grants no permission to import."
-both = { tool = "list_library_folders", args = { query = "Drums/" } }
+note = "Folder suggestions include currently available folders from the Libraries media tree. Agent browsing returns paginated results, total, next_offset and scoped recursive audio counts. Discovery grants no permission to import."
+both = { tool = "list_library_folders", args = { query = "Drums/", limit = 500 } }
 
 [[command]]
 name = "get-agent-settings"

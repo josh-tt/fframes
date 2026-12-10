@@ -68,11 +68,53 @@ impl MediaDraft {
     fn scopes(&self) -> Option<&[Source]> {
         (!self.mentions.is_empty()).then_some(&self.mentions)
     }
-    pub fn folders(&self, query: &str) -> Value {
-        self.workspace
-            .lock()
-            .unwrap()
-            .agent_folder_choices(query, 100)
+    pub fn folders(&self, query: &str, offset: usize, limit: usize) -> Result<Value> {
+        let w = self.bound_workspace()?;
+        let (_, scopes, exclusions, approved) = self.rules(None, true);
+        let (total, mut rows) = w.folder_page(query, offset, limit, true);
+        let mut counts = BTreeMap::new();
+        for row in &rows {
+            counts.insert(
+                (
+                    row["library"].as_str().unwrap(),
+                    row["path"].as_str().unwrap(),
+                ),
+                0usize,
+            );
+        }
+        if approved {
+            for l in &w.catalog.libraries {
+                if !scopes.iter().any(|s| s.library == l.id) {
+                    continue;
+                }
+                for f in &l.files {
+                    if !w.catalog.owns(l, f)
+                        || !super::library::included(scopes, exclusions, &l.id, f)
+                    {
+                        continue;
+                    }
+                    let mut path = f.as_str();
+                    loop {
+                        path = path.rsplit_once('/').map_or("", |v| v.0);
+                        if let Some(n) = counts.get_mut(&(l.id.as_str(), path)) {
+                            *n += 1;
+                        }
+                        if path.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let totals: Vec<_> = rows
+            .iter()
+            .map(|r| counts[&(r["library"].as_str().unwrap(), r["path"].as_str().unwrap())])
+            .collect();
+        for (row, n) in rows.iter_mut().zip(totals) {
+            row["eligible_samples"] = json!(n);
+        }
+        let end = offset.saturating_add(rows.len());
+        Ok(json!({"results":rows,"total":total,"next_offset":(end<total).then_some(end)}))
     }
     pub fn pool(&self, track: Option<&str>) -> Result<Value> {
         let w = self.bound_workspace()?;
@@ -708,6 +750,15 @@ impl Workspace {
         ))
     }
     pub fn agent_folder_choices(&self, query: &str, limit: usize) -> Value {
+        Value::Array(self.folder_page(query, 0, limit, false).1)
+    }
+    fn folder_page(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+        count_all: bool,
+    ) -> (usize, Vec<Value>) {
         let q = query.to_lowercase();
         let mut rows = vec![];
         for s in self.media_tree() {
@@ -755,13 +806,21 @@ impl Workspace {
             rows.push((rank, label, s));
         }
         rows.sort();
-        json!(
-            rows.into_iter()
-                .filter(|(_, _, source)| self.catalog.validate_pool_folder(source).is_ok())
-                .take(limit)
-                .map(|(_, label, s)| json!({"label":label,"library":s.library,"path":s.path}))
-                .collect::<Vec<_>>()
-        )
+        let mut valid = rows
+            .into_iter()
+            .filter(|(_, _, s)| self.catalog.validate_pool_folder(s).is_ok());
+        let mut total = 0;
+        let mut page = Vec::new();
+        for (_, label, s) in valid.by_ref() {
+            if total >= offset && page.len() < limit {
+                page.push(json!({"label":label,"library":s.library,"path":s.path}));
+            }
+            total += 1;
+            if !count_all && page.len() == limit {
+                break;
+            }
+        }
+        (total, page)
     }
 }
 
@@ -1131,7 +1190,10 @@ mod tests {
         w.begin_generation();
         let shared = Arc::new(Mutex::new(w));
         let mut draft = MediaDraft::new(shared.clone(), vec![]).unwrap();
-        assert_eq!(draft.folders("Pack/")[0]["path"], "Drums");
+        assert_eq!(
+            draft.folders("Pack/", 0, 500).unwrap()["results"][0]["path"],
+            "Drums"
+        );
         let id = draft.import(source.clone(), None).unwrap()["asset_id"]
             .as_str()
             .unwrap()

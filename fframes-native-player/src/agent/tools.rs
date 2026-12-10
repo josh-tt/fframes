@@ -132,7 +132,7 @@ impl Draft {
         ];
         v.push(tool("search_regions_by_sample_name","Find placed timeline regions by case-insensitive sample filename substring. Returns counts by asset and displays a navigable grouped result in chat. Pass asset_id to read ten exact placements at offset. Set show_in_chat=false for internal lookups.",json!({"query":string,"asset_id":string,"offset":{"type":"integer","minimum":0},"show_in_chat":{"type":"boolean"}}),json!(["query"])));
         let source = json!({"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false});
-        v.push(tool("list_library_folders","Discover available registered packs and folders for setup. Use list_libraries to diagnose offline roots. Empty query lists roots; a trailing slash browses children. Listing never grants sample access.",json!({"query":string}),json!([])));
+        v.push(tool("list_library_folders","Discover available registered packs and folders for setup. Use list_libraries to diagnose offline roots. Empty query lists roots. Use library name with trailing slash for immediate children, otherwise recursive text search. Returns results with approved recursive audio counts (eligible_samples), total and next_offset. Follow until null. Listing never grants access.",json!({"query":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500}}),json!([])));
         v.push(tool("get_library_pool","Diagnose the song or effective track pool: empty, inherited, local approval, and each folder online, offline, unavailable or unknown. Unknown IDs cannot be refreshed. Inspect before proposing a replacement.",json!({"track_id":string}),json!([])));
         let details = if settings.search_metadata {
             " Rows include available metadata, measurements, derived family, folder and estimated key."
@@ -527,7 +527,18 @@ impl Draft {
             let t = a["track_id"].as_str();
             let q = a["query"].as_str().unwrap_or("");
             return match name {
-                "list_library_folders" => Ok(m.folders(q)),
+                "list_library_folders" => m.folders(
+                    q,
+                    a["offset"].as_u64().unwrap_or(0) as usize,
+                    a["limit"]
+                        .as_u64()
+                        .unwrap_or(if q.is_empty() || q.ends_with('/') {
+                            500
+                        } else {
+                            100
+                        })
+                        .clamp(1, 500) as usize,
+                ),
                 "get_library_pool" => m.pool(t),
                 "list_project_assets" => m.assets(&self.song),
                 _ => m.agent_search(

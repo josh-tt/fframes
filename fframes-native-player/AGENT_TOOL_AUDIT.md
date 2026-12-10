@@ -72,7 +72,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder suggestions include currently available folders from the Libraries media tree. Discovery grants no permission to import. |
+| `search-agent-library-folders` | `list_library_folders` | `list_library_folders` | Available | Folder suggestions include currently available folders from the Libraries media tree. Agent browsing returns paginated results, total, next_offset and scoped recursive audio counts. Discovery grants no permission to import. |
 | `register-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `list-libraries` | `list_libraries` | `list_libraries` | Available | Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths. |
 | `relocate-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |

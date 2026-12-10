@@ -93,7 +93,9 @@ impl Draft {
                 }
             }
             "list_project_assets" | "list_library_folders" | "search_library_samples" => {
-                let rows = if tool == "search_library_samples" {
+                let rows = if tool == "search_library_samples"
+                    || (tool == "list_library_folders" && result.is_object())
+                {
                     result["results"].as_array_mut()
                 } else {
                     result.as_array_mut()

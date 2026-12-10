@@ -177,6 +177,16 @@ impl Record {
                 }
                 json!({"pages":pages,"results":rows})
             }
+            Ok(v) if tool == "list_library_folders" && v["results"].is_array() => {
+                let rows: Vec<_> = v["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .take(500)
+                    .map(|r| clean(r, 0, &mut 16))
+                    .collect();
+                json!({"results":rows,"total":v["total"],"next_offset":v["next_offset"]})
+            }
             Ok(v) if tool == "search_library_samples" => {
                 let mut summary = json!({"total":v["total"],"offset":v["offset"],"pool":clean(&v["pool"],0,&mut 128)});
                 summary["results"] = Value::Array(
@@ -290,6 +300,7 @@ fn category(tool: &str) -> &'static str {
 }
 fn items<'a>(c: &Call, v: &'a Value) -> &'a [Value] {
     let rows = match c.tool.as_str() {
+        "list_library_folders" if v.is_object() => v["results"].as_array(),
         "search_library_samples" | "get_library_matches" => v["results"].as_array(),
         "place_sample_regions" | "batch_edit_regions" => v["region_ids"].as_array(),
         _ => v.as_array(),
