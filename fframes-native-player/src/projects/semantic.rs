@@ -18,7 +18,7 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -89,11 +89,12 @@ pub struct Jobs {
     busy: Arc<AtomicBool>,
     state: Arc<Mutex<Value>>,
     catalog: Weak<Catalog>,
-    next: Option<Instant>,
+    refresh_pending: bool,
+    measured_libraries: std::collections::BTreeSet<String>,
     paused: bool,
     mode: super::index_control::Mode,
     hold: Arc<AtomicBool>,
-    watch: Arc<AtomicBool>,
+    pub(super) changed_files: Arc<Mutex<super::derived_tags::ChangedFiles>>,
     pub(crate) folders: Arc<Mutex<Progress>>,
     pub(super) rescan: Arc<Mutex<Vec<String>>>,
 }
@@ -180,7 +181,7 @@ impl Jobs {
         }
         self.hold.store(mode == Mode::Paused, Ordering::Release);
         if mode == Mode::Enabled && (!self.busy() || self.stop.load(Ordering::Acquire)) {
-            self.next = None;
+            self.refresh_pending = true;
         }
     }
 
@@ -198,8 +199,7 @@ impl Jobs {
     }
     pub fn new(prefs: &Path) -> Self {
         let jobs = Self::default();
-        *jobs.state.lock().unwrap() =
-            json!({"status":"idle","installed":pack::installed(prefs),"revision":pack::REVISION});
+        *jobs.state.lock().unwrap() = json!({"status":"idle","installed":pack::installed(prefs),"revision":pack::REVISION,"libraries":if prefs.join("audio-file-embeddings.sqlite").exists(){Value::Null}else{json!({})}});
         jobs
     }
     pub fn busy(&self) -> bool {
@@ -207,13 +207,6 @@ impl Jobs {
     }
     pub(super) fn indexing(&self) -> bool {
         self.busy() && self.mode == super::index_control::Mode::Enabled
-    }
-    pub fn next_wake(&self) -> Option<Instant> {
-        if self.paused || !self.watch.load(Ordering::Acquire) || self.busy() {
-            None
-        } else {
-            self.next
-        }
     }
     pub fn refresh_status(&self, previous: &mut Value) -> bool {
         if self.mode == super::index_control::Mode::Enabled {
@@ -241,16 +234,28 @@ impl Jobs {
         }
         state
     }
-    pub fn update(&mut self, prefs: &Path, c: &Arc<Catalog>) {
+    pub fn update(
+        &mut self,
+        prefs: &Path,
+        c: &Arc<Catalog>,
+        measured: &super::derived_tags::ChangedFiles,
+    ) {
+        self.measured_libraries.extend(measured.keys().cloned());
         if self.paused || self.busy.load(Ordering::Acquire) {
             return;
         }
+        if !self.measured_libraries.is_empty() {
+            let state = self.state.lock().unwrap();
+            self.refresh_pending |= std::mem::take(&mut self.measured_libraries)
+                .iter()
+                .any(|id| state["libraries"][id]["hits"] == true);
+        }
         let changed = !Weak::ptr_eq(&self.catalog, &Arc::downgrade(c));
-        if changed || self.next.is_none_or(|t| Instant::now() >= t) {
+        if changed || self.refresh_pending {
+            self.refresh_pending = false;
             if prefs.join("audio-file-embeddings.sqlite").exists() {
                 let _ = self.start(prefs.to_owned(), c.clone(), Action::Refresh);
             } else {
-                self.next = Some(Instant::now() + Duration::from_secs(120));
                 self.catalog = Arc::downgrade(c);
             }
         }
@@ -276,13 +281,12 @@ impl Jobs {
         }
         self.paused = matches!(action, Action::Remove);
         self.catalog = Arc::downgrade(&c);
-        self.next = Some(Instant::now() + Duration::from_secs(120));
         self.stop = Arc::new(AtomicBool::new(false));
         let stop = self.stop.clone();
         let busy = self.busy.clone();
         let state = self.state.clone();
         let rescan = self.rescan.clone();
-        let watch = self.watch.clone();
+        let changes = self.changed_files.clone();
         let folders = self.folders.clone();
         let playback = self.playback.clone();
         let hold = self.hold.clone();
@@ -298,12 +302,12 @@ impl Jobs {
             };
             super::file_metadata::lower_priority();
             let budget = indexing::Budget {playback: &playback, stop: &stop, check: &check};
-            let outcome=run_job(&prefs,&c,&action,&state,&rescan,&folders,&budget);
+            let mut written = Default::default();
+            let outcome=run_job(&prefs,&c,&action,&state,&rescan,&folders,&budget,&mut written);
+            for (lib,paths) in written { changes.lock().unwrap().entry(lib).or_default().extend(paths); }
             folders.lock().unwrap().finish(stop.load(Ordering::Relaxed)||matches!(action,Action::Remove)||outcome.is_err());
             let report=coverage(&prefs,&c);
             *state.lock().unwrap()=json!({"status":if stop.load(Ordering::Relaxed){"cancelled"}else if outcome.is_err(){"failed"}else{"complete"},"error":outcome.err().map(|e|e.to_string()),"installed":pack::installed(&prefs),"revision":pack::REVISION,"libraries":report,"storage_bytes":prefs.join("audio-file-embeddings.sqlite").metadata().map_or(0,|m|m.len())});
-            let observing=state.lock().unwrap()["libraries"].as_object().is_some_and(|libs|libs.values().any(|s|s["files"]==true||s["hits"]==true));
-            watch.store(observing&&pack::installed(&prefs),Ordering::Release);
             busy.store(false,Ordering::Release);
         });
         if let Err(e) = result {
@@ -322,6 +326,7 @@ fn run_job(
     rescan: &Mutex<Vec<String>>,
     folders: &Mutex<Progress>,
     budget: &indexing::Budget,
+    written: &mut super::derived_tags::ChangedFiles,
 ) -> Result<()> {
     let check = budget.check;
     let mut db = Store::open(prefs)?;
@@ -346,6 +351,10 @@ fn run_job(
         Action::Retry => db.retry_errors()?,
         Action::Clear { library } => {
             c.get(library)?;
+            written
+                .entry(library.clone())
+                .or_default()
+                .extend(db.paths(library)?);
             db.retire(library, None)?;
             db.forget(library)?;
             folders.lock().unwrap().libraries.remove(library);
@@ -438,6 +447,7 @@ fn run_job(
             check()?;
             if l.files.binary_search(&path).is_err() || !c.owns(l, &path) {
                 db.retire(&library, Some(&path))?;
+                written.entry(library.clone()).or_default().insert(path);
             }
         }
         if !(files || hits) || !pack::installed(prefs) {
@@ -463,7 +473,12 @@ fn run_job(
                 files,
                 hits,
             }
-            .process(&mut db, &library, paths)?;
+            .process(
+                &mut db,
+                &library,
+                paths,
+                written.entry(library.clone()).or_default(),
+            )?;
         }
     }
     Ok(())

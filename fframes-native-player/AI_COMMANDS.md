@@ -468,7 +468,7 @@ Auto (Optimized) is the default. High-Level Composition exposes compatible sound
 
 ## Derived tag operations
 
-Use `semantic-library REQUEST` with one JSON object below. Poll `get-semantic-library` under `tags` for completion or errors. Inspect and vocabulary return immediately. Configure replaces all provider settings for the specified registered library. Refresh and cancellation apply to the tag worker. These operations are independent of embedding installation.
+Use `semantic-library REQUEST` with one JSON object below. Poll `get-semantic-library` under `tags` for completion or errors. Inspect and vocabulary return immediately. Configure replaces all provider settings for the specified registered library. Refresh and cancellation apply to the tag worker. These operations are independent of embedding installation. Once a pass finishes, new audio measurements and embedding writes schedule tag updates for the affected files. An idle worker or unchanged embedding check does not restart tagging. Use Refresh Library to discover files added or changed on disk.
 
 ```json
 {"action":"tags","op":"configure","library":"pack","config":{"files":true,"hits":false,"experimental":true,"acoustic":true,"models":[]}}

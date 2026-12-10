@@ -120,6 +120,7 @@ enum Job {
 #[derive(Debug)]
 enum Update {
     Rows(String, Vec<Row>),
+    Measured(String, Vec<String>),
     Failure(String, String),
     Done(String),
     RhythmQueued(String),
@@ -146,6 +147,7 @@ impl Shards {
 pub(super) struct FileCache {
     analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
+    pub(super) measured: super::derived_tags::ChangedFiles,
     pub(super) names: super::derived_features::Names,
     dirty: std::collections::BTreeSet<String>,
     rhythm_pending: BTreeMap<String, usize>,
@@ -201,6 +203,7 @@ impl FileCache {
             analysis_reader: None,
             active_folder: None,
             jobs_pending: 0,
+            measured: Default::default(),
             names: Default::default(),
             dirty: Default::default(),
             rhythm_pending: Default::default(),
@@ -325,6 +328,7 @@ impl FileCache {
                     if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
+                    let mut measured = Vec::new();
                     if let Err(e) = process(
                         &conn,
                         &catalog,
@@ -339,12 +343,16 @@ impl FileCache {
                         &hold,
                         &suspend,
                         &mut backlog,
+                        &mut measured,
                         workers,
                     ) && tx.send(Update::Failure(key.clone(), e)).is_err()
                     {
                         break;
                     }
                     *current.lock().unwrap() = None;
+                    if !measured.is_empty() {
+                        let _ = tx.send(Update::Measured(key.clone(), measured));
+                    }
                     if tx.send(Update::Done(key)).is_err() {
                         break;
                     }
@@ -362,6 +370,7 @@ impl FileCache {
             },
             active_folder: None,
             jobs_pending: 0,
+            measured: Default::default(),
             names: Default::default(),
             dirty: Default::default(),
             rhythm_pending: Default::default(),
@@ -464,6 +473,7 @@ impl FileCache {
             };
             changed = true;
             match update {
+                Update::Measured(k, paths) => self.measured.entry(k).or_default().extend(paths),
                 Update::Rows(k, rows) => {
                     if let Ok(l) = c.get(&k) {
                         let map = self.rows.entry(k).or_default();
@@ -680,6 +690,7 @@ fn process(
     held: &std::sync::atomic::AtomicBool,
     suspended: &std::sync::atomic::AtomicBool,
     backlog: &mut std::collections::VecDeque<(String, PathBuf, String, String)>,
+    measured: &mut Vec<String>,
     workers: usize,
 ) -> Result<()> {
     let version = if analysis {
@@ -743,6 +754,9 @@ fn process(
                     ],
                 )
                 .map_err(err)?;
+                if analysis {
+                    measured.push(p.to_owned());
+                }
                 (r, profile)
             }
         };

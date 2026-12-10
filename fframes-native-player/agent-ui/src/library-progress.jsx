@@ -9,7 +9,7 @@ export function folderStages(row, view) {
       : view.indexing?.[mode] === "paused" || data?.paused ? "Paused"
       : data?.active_source ? "Running" : error && !failed ? "Worker error"
       : total == null ? "No report yet" : !total ? "No eligible files"
-      : waiting ? "Pending" : failed ? "Finished with errors" : "Ready";
+      : waiting && mode==="tags" && view.tagStatus==="idle" ? "Idle" : waiting ? "Pending" : failed ? "Finished with errors" : "Ready";
     return {name, status, total, ready, failed, waiting, data, error};
   };
   const base = (key, ready) => p.total == null || row.library_offline ? null : ({
@@ -38,7 +38,7 @@ export function folderLabel(stages) {
 export function FolderDetails({stages}) {
   return <div className="index-card">
       {stages.map(s=><section key={s.name}><div><b>{s.name}</b><span>{s.status}</span></div>
-        {s.total!=null && <small>{count(s.ready)} / {count(s.total)} ready{s.waiting>0 && " · "+count(s.waiting)+" pending"}{s.failed>0 && " · "+count(s.failed)+" failed"}</small>}
+        {s.total!=null && <small>{count(s.ready)} / {count(s.total)} ready{s.waiting>0 && " · "+count(s.waiting)+(s.status==="Idle" ? " without tag evidence" : " pending")}{s.failed>0 && " · "+count(s.failed)+" failed"}</small>}
         {typeof s.data?.active_source==="string" && <small>{s.data.active_source}</small>}
         {s.data?.hits_total>0 && <small>{count(s.data.hits_done)} / {count(s.data.hits_total)} hits in current file</small>}
         {s.data?.awaiting_hits>0 && <small>{count(s.data.awaiting_hits)} awaiting hit detection</small>}

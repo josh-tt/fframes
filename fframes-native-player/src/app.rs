@@ -4887,13 +4887,6 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 })
                 .map(|_| now + Duration::from_millis(80))
         });
-        let next_motion_frame = next_motion_frame.or_else(|| {
-            self.config
-                .studio
-                .workspace
-                .as_ref()
-                .and_then(|w| w.lock().unwrap().semantic.next_wake())
-        });
         event_loop.set_control_flow(match (self.clock.next_frame_at(), next_motion_frame) {
             (Some(next_frame), Some(motion)) => ControlFlow::WaitUntil(next_frame.min(motion)),
             (Some(next_frame), None) => ControlFlow::WaitUntil(next_frame),

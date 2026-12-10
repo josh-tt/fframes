@@ -226,7 +226,7 @@ fn read_saved_track_roll_sources<'de, D: serde::Deserializer<'de>>(
         })
         .collect())
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub id: String,
     pub name: String,
@@ -384,7 +384,6 @@ impl Workspace {
         key: String,
         (files, folders, midi_folders, stamps): Index,
     ) -> Result<()> {
-        let mut c = (*self.catalog).clone();
         let l = Library {
             id: key.clone(),
             name: root
@@ -398,13 +397,16 @@ impl Workspace {
             midi_folders,
             file_stamps: Some(stamps),
         };
-        if let Some(old) = c.libraries.iter_mut().find(|l| l.id == key) {
-            *old = l
-        } else {
-            c.libraries.push(l)
+        if self.catalog.get(&key).ok() != Some(&l) {
+            let mut c = (*self.catalog).clone();
+            if let Some(old) = c.libraries.iter_mut().find(|l| l.id == key) {
+                *old = l
+            } else {
+                c.libraries.push(l)
+            }
+            c.persist(&self.prefs)?;
+            self.catalog = c.into();
         }
-        c.persist(&self.prefs)?;
-        self.catalog = c.into();
         self.analysis
             .schedule(self.catalog.clone(), key.clone(), true);
         self.metadata.schedule(self.catalog.clone(), key, true);
@@ -651,14 +653,20 @@ impl Workspace {
             self.semantic.playback.clone(),
             self.indexing.harmonic,
         );
-        self.semantic.update(&self.prefs, &self.catalog);
+        let measured = std::mem::take(&mut self.analysis.measured);
+        self.semantic.update(&self.prefs, &self.catalog, &measured);
         let corpus = self.corpus.poll();
         self.derived.update(
             &self.prefs,
             &self.catalog,
             &self.semantic,
-            corpus,
-            self.analysis.jobs_pending > 0,
+            corpus
+                && self.corpus.state["status"] == "complete"
+                && matches!(
+                    self.corpus.state["operation"].as_str(),
+                    Some("fit_model" | "delete" | "delete_model")
+                ),
+            measured,
         );
         let mut semantic_changed = self
             .derived

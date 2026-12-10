@@ -222,6 +222,11 @@ fn descendants(ts: &[Term], id: String) -> BTreeSet<String> {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    #[serde(skip)]
+    InputsChanged {
+        paths: ChangedFiles,
+        reconcile_catalog: bool,
+    },
     Configure {
         library: String,
         config: Config,
@@ -350,6 +355,8 @@ fn info(db: &Connection, source: &Source, c: &Catalog) -> Result<Value> {
         json!({"source":source,"labels":rows,"experimental":true,"units":"auto cosine, acoustic native units"}),
     )
 }
+pub type ChangedFiles = BTreeMap<String, BTreeSet<String>>;
+
 #[derive(Debug, Default)]
 pub struct Jobs {
     pub state: Arc<Mutex<Value>>,
@@ -360,7 +367,7 @@ pub struct Jobs {
     mode: super::index_control::Mode,
     hold: Arc<AtomicBool>,
     waiting: bool,
-    analyzing: bool,
+    pending_paths: ChangedFiles,
     pub progress: Arc<Mutex<semantic::progress::Progress>>,
     pub dirty: Arc<AtomicBool>,
 }
@@ -436,18 +443,46 @@ impl Jobs {
         c: &Arc<Catalog>,
         sem: &semantic::Jobs,
         changed: bool,
-        analyzing: bool,
+        measured: ChangedFiles,
     ) {
-        self.waiting |= changed || sem.indexing() || (self.analyzing && !analyzing);
-        self.analyzing = analyzing;
+        let embedded = std::mem::take(&mut *sem.changed_files.lock().unwrap());
+        if !measured.is_empty() || !embedded.is_empty() {
+            let state = self.state.lock().unwrap();
+            for (inputs, audio) in [(measured, true), (embedded, false)] {
+                for (id, paths) in inputs {
+                    let cfg = &state["libraries"][&id];
+                    // Before the first snapshot a full pass will establish coverage.
+                    let uses = if audio {
+                        cfg["acoustic"] == true
+                            || cfg["hits"] == true
+                            || cfg["models"].as_array().is_some_and(|m| !m.is_empty())
+                    } else {
+                        cfg["experimental"] == true && (cfg["hits"] == true || cfg["files"] == true)
+                    };
+                    if uses && !paths.is_empty() {
+                        self.pending_paths.entry(id).or_default().extend(paths);
+                    }
+                }
+            }
+        }
+        self.waiting |= changed;
         if self.paused || self.busy.load(Ordering::Acquire) || sem.indexing() {
             return;
         }
-        if self.waiting || !Weak::ptr_eq(&self.catalog, &Arc::downgrade(c)) {
+        let full = self.waiting || !Weak::ptr_eq(&self.catalog, &Arc::downgrade(c));
+        if full || !self.pending_paths.is_empty() {
             self.waiting = false;
             self.catalog = Arc::downgrade(c);
+            let action = if self.pending_paths.is_empty() {
+                Action::Refresh
+            } else {
+                Action::InputsChanged {
+                    paths: std::mem::take(&mut self.pending_paths),
+                    reconcile_catalog: full,
+                }
+            };
             if p.join(DB).exists() {
-                let _ = self.start(p.into(), c.clone(), sem.playback.clone(), Action::Refresh);
+                let _ = self.start(p.into(), c.clone(), sem.playback.clone(), action);
             }
         }
     }
@@ -549,7 +584,19 @@ fn run(
 ) -> Result<()> {
     let mut db = open(p)?;
     let tx = db.transaction()?;
+    let mut subset = None;
+    let mut changed_during_refresh = None;
     match a {
+        Action::InputsChanged {
+            paths,
+            reconcile_catalog,
+        } => {
+            if reconcile_catalog {
+                changed_during_refresh = Some(paths)
+            } else {
+                subset = Some(paths)
+            }
+        }
         Action::Configure { library, config } => {
             c.get(&library)?;
             for id in &config.models {
@@ -629,16 +676,23 @@ fn run(
     let cfg = configs(&tx)?;
     let terms = vocab(&tx)?;
     tx.commit()?;
-    *state.lock().unwrap() = json!({"status":"running","libraries":cfg,"validated":0,"experimental_terms":terms.iter().filter(|t|!t.prompts.is_empty()).count()});
-    {
-        let mut g = progress.lock().unwrap();
-        g.libraries.clear();
-        g.generation += 1;
+    if subset.is_none() {
+        // Keep published coverage visible until each new snapshot is ready.
+        let mut guard = progress.lock().unwrap();
+        guard
+            .libraries
+            .retain(|id, _| cfg.contains_key(id) && c.get(id).is_ok());
+        guard.generation += 1;
+        drop(guard);
+        *state.lock().unwrap() = json!({"status":"running","libraries":cfg,"validated":0,"experimental_terms":terms.iter().filter(|t|!t.prompts.is_empty()).count()});
     }
     let analysis = read(&p.join("audio-file-analysis.sqlite")).ok();
     let store = Store::reader(p).ok();
     let mut recipes = None;
     for (id, opt) in cfg {
+        if subset.as_ref().is_some_and(|m| !m.contains_key(&id)) {
+            continue;
+        }
         let Ok(lib) = c.get(&id) else {
             retire(&db, &id, None)?;
             continue;
@@ -684,26 +738,58 @@ fn run(
                     .collect::<Vec<_>>()
             ))?)
         );
-        let mut old = db
-            .prepare("SELECT DISTINCT path FROM intervals WHERE lib=?")?
-            .query_map([&id], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-        {
-            let mut g = progress.lock().unwrap();
-            let tree = g.libraries.entry(id.clone()).or_default();
+        let partial = subset.as_ref().and_then(|m| m.get(&id));
+        let mut old = BTreeSet::new();
+        let mut previous_ready = BTreeSet::new();
+        let work;
+        let files = if let Some(paths) = partial {
+            work = paths
+                .iter()
+                .filter(|p| lib.files.binary_search(p).is_ok())
+                .cloned()
+                .collect::<Vec<_>>();
+            work.as_slice()
+        } else {
+            for row in db
+                .prepare("SELECT DISTINCT path,stamp FROM intervals WHERE lib=?")?
+                .query_map([&id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+            {
+                let (path, stamp) = row?;
+                if lib
+                    .file_stamps
+                    .as_ref()
+                    .and_then(|m| m.get(&path))
+                    .is_some_and(|s| serde_json::to_string(s).ok().as_deref() == Some(&stamp))
+                {
+                    previous_ready.insert(path.clone());
+                }
+                old.insert(path);
+            }
+            let mut tree = semantic::progress::Tree::new();
             for path in &lib.files {
                 if c.owns(lib, path) {
-                    semantic::progress::ancestors(tree, path, |f| f.total += 1);
+                    semantic::progress::ancestors(&mut tree, path, |f| {
+                        f.total += 1;
+                        f.ready += usize::from(previous_ready.contains(path));
+                    });
                 }
             }
+            let mut g = progress.lock().unwrap();
+            g.libraries.insert(id.clone(), tree);
             g.generation += 1;
-        }
-        let mut count = 0;
-        let total = progress.lock().unwrap().libraries[&id]
-            .get("")
-            .map_or(0, |f| f.total);
+            lib.files.as_slice()
+        };
+        let (total, mut count) = progress
+            .lock()
+            .unwrap()
+            .libraries
+            .get(&id)
+            .and_then(|t| t.get(""))
+            .map_or((0, 0), |f| (f.total, f.ready));
         state.lock().unwrap()["libraries"][&id]["total"] = json!(total);
-        for chunk in lib.files.chunks(if opt.hits { 4 } else { 64 }) {
+        for chunk in files.chunks(if opt.hits { 4 } else { 64 }) {
             check()?;
             let tx = db.transaction()?;
             for path in chunk {
@@ -717,7 +803,19 @@ fn run(
                 let Some(stamp) = semantic::catalog_stamp(c, &src) else {
                     continue;
                 };
-                let had_previous = old.remove(path);
+                let had_previous = if partial.is_some() {
+                    tx.prepare_cached(
+                        "SELECT EXISTS(SELECT 1 FROM intervals WHERE lib=? AND path=?)",
+                    )?
+                    .query_row(params![id, path], |r| r.get::<_, bool>(0))?
+                } else {
+                    old.remove(path)
+                };
+                let was_ready = if partial.is_some() {
+                    had_previous
+                } else {
+                    previous_ready.contains(path)
+                };
                 let mut guard = progress.lock().unwrap();
                 guard.active(&id, path, 0, 0);
                 drop(guard);
@@ -733,7 +831,11 @@ fn run(
                         intervals.push((i as i64, s, e));
                     }
                 }
-                let current=had_previous && opt.models.is_empty() && !opt.acoustic && !opt.hits &&
+                let forced = changed_during_refresh
+                    .as_ref()
+                    .and_then(|m| m.get(&id))
+                    .is_some_and(|s| s.contains(path));
+                let current=!forced && partial.is_none() && had_previous && opt.models.is_empty() && (!opt.acoustic || !auto) && !opt.hits &&
                     tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM intervals WHERE lib=? AND path=? AND stamp=? AND recipe=? AND slice=-1)")?
                         .query_row(params![id,path,stamp,recipe],|r|r.get::<_,bool>(0))?;
                 let mut ready = current;
@@ -828,12 +930,13 @@ fn run(
                         ready = true;
                     }
                 }
-                count += usize::from(ready);
+                count = count.saturating_sub(usize::from(was_ready)) + usize::from(ready);
                 let mut g = progress.lock().unwrap();
                 if let Some(tree) = g.libraries.get_mut(&id) {
                     semantic::progress::ancestors(tree, path, |f| {
                         f.completed(path);
-                        f.ready += usize::from(ready);
+                        f.ready =
+                            f.ready.saturating_sub(usize::from(was_ready)) + usize::from(ready);
                     });
                 }
                 g.generation += 1;
@@ -1176,6 +1279,66 @@ pub(super) fn roll(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_refresh_and_single_file_updates_preserve_other_tags() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let p = dir.path();
+        let c: Catalog = serde_json::from_value(
+            json!({"libraries":[{"id":"L","name":"L","root":p,"files":["a","b"],"file_stamps":{"a":{"bytes":1,"modified_ns":1},"b":{"bytes":1,"modified_ns":1}}}],"grants":{}}),
+        )?;
+        let analysis = Connection::open(p.join("audio-file-analysis.sqlite"))?;
+        analysis.execute_batch("CREATE TABLE records(library,path,stamp,version,data);")?;
+        for path in ["a", "b"] {
+            let stamp = semantic::catalog_stamp(
+                &c,
+                &Source {
+                    library: "L".into(),
+                    path: path.into(),
+                },
+            )
+            .unwrap();
+            analysis.execute(
+                "INSERT INTO records VALUES('L',?,?,?,?)",
+                params![
+                    path,
+                    stamp,
+                    file_analysis::VERSION,
+                    r#"{"analysis":{"families":{"timbre":{"mean_centroid_hz":500}}}}"#
+                ],
+            )?;
+        }
+        let state = Mutex::new(Value::Null);
+        let progress = Mutex::default();
+        let pass = |op| run(p, &c, op, &state, &progress, || Ok(()));
+        pass(Action::Configure {
+            library: "L".into(),
+            config: Config {
+                acoustic: true,
+                ..Default::default()
+            },
+        })?;
+        let db = open(p)?;
+        assert_eq!(state.lock().unwrap()["libraries"]["L"]["indexed"], 2);
+        db.execute_batch("CREATE TABLE audit(path);CREATE TRIGGER audit_insert AFTER INSERT ON intervals BEGIN INSERT INTO audit VALUES(NEW.path); END; CREATE TRIGGER audit_delete AFTER DELETE ON intervals BEGIN INSERT INTO audit VALUES(OLD.path); END;")?;
+        pass(Action::Refresh)?;
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, usize>(0))?,
+            0
+        );
+        analysis.execute("UPDATE records SET data='{}' WHERE path='a'", [])?;
+        pass(Action::InputsChanged {
+            reconcile_catalog: false,
+            paths: BTreeMap::from([("L".into(), BTreeSet::from(["a".into()]))]),
+        })?;
+        assert_eq!(state.lock().unwrap()["libraries"]["L"]["indexed"], 1);
+        assert_eq!(
+            db.query_row("SELECT group_concat(path) FROM audit", [], |r| r
+                .get::<_, String>(0))?,
+            "a"
+        );
+        assert_eq!(progress.lock().unwrap().libraries["L"][""].ready, 1);
+        Ok(())
+    }
     #[test]
     fn subtype_roll_excludes_siblings_and_missing_coverage() -> Result<()> {
         let dir = tempfile::tempdir()?;

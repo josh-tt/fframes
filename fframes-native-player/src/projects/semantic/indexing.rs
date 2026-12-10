@@ -100,6 +100,7 @@ impl Batch<'_> {
         db: &mut Store,
         library: &str,
         paths: Vec<(Source, String, bool)>,
+        written: &mut std::collections::BTreeSet<String>,
     ) -> Result<()> {
         let Self {
             prefs,
@@ -193,6 +194,7 @@ impl Batch<'_> {
                         let signature = serde_json::to_string(&(files, hits, &bounds))?;
                         if !files && bounds.is_empty() {
                             db.replace(library, &src.path, &stamp, &signature, &[], None)?;
+                            written.insert(src.path.clone());
                             processed += 1;
                             self.state.lock().unwrap()["processed"] = json!(processed);
                             continue;
@@ -237,6 +239,7 @@ impl Batch<'_> {
                     if error.is_some() { &[] } else { &task.rows },
                     error.as_deref(),
                 )?;
+                written.insert(path.clone());
                 processed += 1;
                 self.state.lock().unwrap()["processed"] = json!(processed);
                 let waiting = hits && task.bounds.is_empty();
