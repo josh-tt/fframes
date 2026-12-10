@@ -23,6 +23,9 @@ pub(super) fn open(p: &Path) -> Any<Connection> {
 /// Nonblocking lookup for Agent results. A miss never schedules analysis.
 pub(crate) struct SummaryReader(Connection);
 impl SummaryReader {
+    pub(super) fn connection(&self) -> &Connection {
+        &self.0
+    }
     pub(crate) fn open(prefs: &Path) -> Option<Self> {
         let db =
             Connection::open_with_flags(prefs.join(DB), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)

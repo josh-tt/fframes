@@ -337,6 +337,11 @@ impl Workspace {
         workspace
             .derived
             .restore_mode(indexing.tags, &workspace.prefs, &workspace.catalog);
+        if indexing.harmonic != index_control::Mode::Enabled {
+            workspace
+                .harmonic
+                .restore_paused(&workspace.prefs, &workspace.catalog);
+        }
         workspace.harmonic.schedule(
             &workspace.prefs,
             &workspace.catalog,

@@ -403,14 +403,47 @@ impl Jobs {
             let mut s = json!({"libraries":cfg,"bytes":p.join(DB).metadata().map_or(0,|m|m.len())});
             for id in cfg.keys() {
                 let Ok(l) = c.get(id) else { continue };
-                let total = l.files.iter().filter(|p| c.owns(l, p)).count();
-                let n = db
-                    .query_row(
-                        "SELECT count(DISTINCT path) FROM intervals WHERE lib=?",
-                        [id],
-                        |r| r.get::<_, usize>(0),
-                    )
-                    .unwrap_or_default();
+                let Ok(mut stmt) =
+                    db.prepare("SELECT DISTINCT path,stamp FROM intervals WHERE lib=?")
+                else {
+                    continue;
+                };
+                let Ok(rows) = stmt.query_map([id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }) else {
+                    continue;
+                };
+                let Ok(records) = rows.collect::<rusqlite::Result<Vec<_>>>() else {
+                    continue;
+                };
+                let ready: BTreeSet<_> = records
+                    .into_iter()
+                    .filter_map(|(path, stamp)| {
+                        (l.file_stamps
+                            .as_ref()
+                            .and_then(|m| m.get(&path))
+                            .and_then(|s| serde_json::to_string(s).ok())
+                            .as_ref()
+                            == Some(&stamp))
+                        .then_some(path)
+                    })
+                    .collect();
+                let mut tree = semantic::progress::Tree::new();
+                for path in &l.files {
+                    if c.owns(l, path) {
+                        let done = ready.contains(path);
+                        semantic::progress::ancestors(&mut tree, path, |f| {
+                            f.total += 1;
+                            f.ready += usize::from(done)
+                        });
+                    }
+                }
+                let (total, n) = tree.get("").map(|f| (f.total, f.ready)).unwrap_or_default();
+                {
+                    let mut g = self.progress.lock().unwrap();
+                    g.libraries.insert(id.clone(), tree);
+                    g.generation += 1;
+                }
                 let v = &mut s["libraries"][id];
                 v["total"] = json!(total);
                 v["indexed"] = json!(n);

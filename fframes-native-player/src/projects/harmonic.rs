@@ -37,6 +37,53 @@ fn enabled(p: &Path) -> BTreeSet<String> {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
+// Build coverage from stored results across all libraries before processing any one library.
+fn saved_progress(
+    db: &rusqlite::Connection,
+    c: &Catalog,
+    ids: &BTreeSet<String>,
+    stop: &AtomicBool,
+) -> Any<(Progress, BTreeMap<String, BTreeSet<String>>)> {
+    let mut tree = Progress::default();
+    let mut indexed = BTreeMap::new();
+    let mut query = db.prepare("SELECT path,stamp FROM members JOIN evidence USING(id) WHERE lib=? AND version=? AND id LIKE ?")?;
+    for l in c.libraries.iter().filter(|l| ids.contains(&l.id)) {
+        let mut ready = BTreeSet::new();
+        for result in query.query_map(
+            rusqlite::params![l.id, cache::LABELS, format!("{}:%", backend::REV)],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )? {
+            if stop.load(Relaxed) {
+                return Err("Cancelled".into());
+            }
+            let (path, stamp) = result?;
+            if l.file_stamps
+                .as_ref()
+                .and_then(|m| m.get(&path))
+                .and_then(|s| serde_json::to_string(s).ok())
+                .as_ref()
+                == Some(&stamp)
+            {
+                ready.insert(path);
+            }
+        }
+        let t = tree.libraries.entry(l.id.clone()).or_default();
+        for path in &l.files {
+            if stop.load(Relaxed) {
+                return Err("Cancelled".into());
+            }
+            if c.owns(l, path) {
+                let done = ready.contains(path);
+                progress::ancestors(t, path, |v| {
+                    v.total += 1;
+                    v.ready += usize::from(done)
+                });
+            }
+        }
+        indexed.insert(l.id.clone(), ready);
+    }
+    Ok((tree, indexed))
+}
 #[derive(Default, Debug)]
 pub(crate) struct Jobs {
     pub progress: Arc<Mutex<Progress>>,
@@ -78,6 +125,14 @@ impl Jobs {
             libs[l] = json!({"enabled":true,"coverage":pg.libraries.get(l).and_then(|t|t.get(""))})
         }
         json!({"installed":self.installed,"revision":backend::REV,"running":self.busy(),"libraries":libs,"error":self.error.lock().unwrap().clone()})
+    }
+    pub(super) fn restore_paused(&mut self, p: &Path, c: &Catalog) {
+        if let Some(db) = cache::SummaryReader::open(p)
+            && let Ok((mut tree, _)) = saved_progress(db.connection(), c, &self.enabled, &self.stop)
+        {
+            tree.generation = 1;
+            *self.progress.lock().unwrap() = tree;
+        }
     }
     pub fn schedule(&mut self, p: &Path, c: &Arc<Catalog>, play: Arc<AtomicBool>, mode: Mode) {
         self.run(p, c, play, mode, None)
@@ -145,26 +200,14 @@ impl Jobs {
                 backend::verify(&p)?;
                 let mut db = cache::open(&p)?;
                 let mut net = None;
+                let mut indexed = BTreeMap::new();
                 if retry.is_none() {
-                    let mut tree = Progress::default();
-                    for l in &c.libraries {
-                        if ids.contains(&l.id) {
-                            let t = tree.libraries.entry(l.id.clone()).or_default();
-                            for f in &l.files {
-                                if stop.load(Relaxed) {
-                                    return Ok(());
-                                }
-                                if c.owns(l, f) {
-                                    progress::ancestors(t, f, |v| v.total += 1)
-                                }
-                            }
-                        }
-                    }
-                    {
-                        let mut g = pg.lock().unwrap();
-                        tree.generation = g.generation + 1;
-                        *g = tree;
-                    }
+                    let (mut tree, saved) = saved_progress(&db, &c, &ids, &stop)?;
+                    indexed = saved;
+                    let mut g = pg.lock().unwrap();
+                    tree.generation = g.generation + 1;
+                    *g = tree;
+                    dirty.store(true, Relaxed);
                 }
                 for l in &c.libraries {
                     if retry.as_ref().is_some_and(|id| id != &l.id) || !ids.contains(&l.id) {
@@ -234,6 +277,9 @@ impl Jobs {
                             progress::ancestors(t, f, |v| {
                                 if retry.is_some() {
                                     v.failed = v.failed.saturating_sub(1);
+                                }
+                                if indexed.get(&l.id).is_some_and(|paths| paths.contains(f)) {
+                                    v.ready -= 1;
                                 }
                                 v.completed(f);
                                 if one.is_ok() {
