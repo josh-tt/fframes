@@ -58,13 +58,39 @@ def run(exe, root):
         user.GetWindowThreadProcessId(user.GetForegroundWindow(), ctypes.byref(pid))
         return pid.value == player.pid
 
+    # An embedded WebView2 child can own keyboard focus even when the
+    # foreground window belongs to the player. Target the native Arrange
+    # window explicitly, as a click in the timeline would do.
+    user.SetFocus.argtypes = [wintypes.HWND]
+    user.SetFocus.restype = wintypes.HWND
+    user.GetFocus.restype = wintypes.HWND
+    user.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+
+    def focus_arrange():
+        hwnd = user.GetForegroundWindow()
+        pid = wintypes.DWORD()
+        owner = user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value != player.pid:
+            return False
+        current = ctypes.windll.kernel32.GetCurrentThreadId()
+        if not user.AttachThreadInput(current, owner, True):
+            return False
+        try:
+            if user.GetForegroundWindow() != hwnd:
+                return False
+            user.SetFocus(hwnd)
+            return user.GetFocus() == hwnd
+        finally:
+            user.AttachThreadInput(current, owner, False)
+
     def press(letter, ctrl=False):
+        until(focus_arrange)
         assert focused(), "Test player must have keyboard focus"
         keys = ([0x11] if ctrl else []) + [ord(letter)]
         for key in keys:
-            user.keybd_event(key, 0, 0, 0)
+            user.keybd_event(key, user.MapVirtualKeyW(key, 0), 0, 0)
         for key in reversed(keys):
-            user.keybd_event(key, 0, 2, 0)
+            user.keybd_event(key, user.MapVirtualKeyW(key, 0), 2, 0)
 
     def placements():
         return json.loads(project.read_text())["arrangement"]["tracks"][0]["regions"]
