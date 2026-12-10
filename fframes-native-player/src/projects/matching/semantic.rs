@@ -219,6 +219,7 @@ fn query(
                 wanted_hit = hit;
             }
             eligible += 1;
+            progress.fetch_add(1, Ordering::Relaxed);
             let data = store.rows(&lib.id, path, &st, hits)?;
             if data.is_empty() {
                 continue;
@@ -290,7 +291,6 @@ fn query(
                     scores.push((a, s));
                     rows.push(result);
                 }
-                progress.fetch_add(1, Ordering::Relaxed);
             }
         }
     }

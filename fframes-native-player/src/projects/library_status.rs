@@ -25,6 +25,206 @@ fn line(name: &str, mode: Mode, on: bool, ready: u64, total: u64, failed: u64) -
 }
 
 impl Workspace {
+    /// Coverage and worker activity for exactly one displayed folder. No filesystem access.
+    pub(crate) fn stage_report(
+        &self,
+        b: &super::library::Browser,
+        r: &super::library::BrowserEntry,
+    ) -> Value {
+        use super::index_control::Group::*;
+        let Some(p) = r.folder_progress.as_ref() else {
+            return Value::Null;
+        };
+        let id = &r.source.library;
+        let path = &r.source.path;
+        let holds = self.catalog.holds.read().unwrap();
+        let root = path.is_empty();
+        let sem = &b.semantic_state["libraries"][id];
+        let h = &b.harmonic_state;
+        let t = &b.tag_state["libraries"][id];
+        let scan = self.scan_status.get(id).unwrap_or(&Value::Null);
+        let shared = holds.held(id, Catalog);
+        let scan_state = if r.library_offline {
+            "Offline"
+        } else if root && scan["state"] == "scanning" {
+            if shared { "Paused" } else { "Running" }
+        } else if root && scan["state"] == "failed" {
+            "Failed"
+        } else {
+            "Catalog available"
+        };
+        let mut stages = vec![
+            json!({"name":"File discovery","status":scan_state,"error":if root{scan["error"].clone()}else{Value::Null}}),
+        ];
+        for (name, group, mode, enabled, model, f, base, error) in [
+            (
+                "Metadata",
+                Catalog,
+                "catalog",
+                true,
+                true,
+                None,
+                Some((
+                    p.metadata,
+                    p.metadata_failed,
+                    self.metadata.active_file(id, path),
+                )),
+                p.metadata_error.as_ref(),
+            ),
+            (
+                "Audio analysis",
+                Analysis,
+                "analysis",
+                true,
+                true,
+                None,
+                Some((
+                    p.analyzed,
+                    p.analysis_failed,
+                    self.analysis.active_file(id, path),
+                )),
+                p.analysis_error.as_ref(),
+            ),
+            (
+                "CLAP embeddings",
+                Semantic,
+                "semantic",
+                sem["files"] == true || sem["hits"] == true,
+                b.semantic_state["installed"] != false,
+                p.semantic.as_ref(),
+                None,
+                None,
+            ),
+            (
+                "Harmony",
+                Harmonic,
+                "harmonic",
+                h["libraries"][id]["enabled"] == true,
+                h["installed"] != false,
+                p.harmonic.as_ref(),
+                None,
+                None,
+            ),
+            (
+                "Derived tags",
+                Tags,
+                "tags",
+                t["acoustic"] == true
+                    || t["experimental"] == true
+                    || t["models"].as_array().is_some_and(|v| !v.is_empty()),
+                true,
+                p.derived.as_ref(),
+                None,
+                None,
+            ),
+        ] {
+            let mut data = f.map(|f| json!(f)).unwrap_or(Value::Null);
+            if let Some((n, e, current)) = base {
+                let cache = if group == Catalog {
+                    &self.metadata
+                } else {
+                    &self.analysis
+                };
+                if let Some((n, e)) = cache.display_counts(id, path, n, e, p.total) {
+                    data = json!({"total":p.total,"ready":n,"failed":e,"active_source":current});
+                }
+            }
+            if group == Semantic && data.is_null() {
+                if root
+                    && let (Some(n), Some(e), Some(k)) = (
+                        sem["indexed"].as_u64(),
+                        sem["errors"].as_u64(),
+                        sem["pending"].as_u64(),
+                    )
+                {
+                    data = json!({"total":n+e+k,"ready":n,"failed":e,"awaiting_hits":sem["hit_files_without_bounds"]});
+                } else if !enabled
+                    && b.semantic_state["libraries"].is_object()
+                    && (sem.is_null() || sem["vectors"] == 0)
+                {
+                    data = json!({"total":p.total,"ready":0});
+                }
+            }
+            let total = data["total"].as_u64();
+            let ready = data["ready"].as_u64().unwrap_or(0);
+            let failed = data["failed"].as_u64().unwrap_or(0);
+            let waiting = total
+                .unwrap_or(0)
+                .saturating_sub(ready + failed + data["without_evidence"].as_u64().unwrap_or(0));
+            let active = data["active_source"].is_string();
+            let held = holds.held(id, group);
+            let local = holds.libraries.get(id).is_some_and(|g| g.contains(&group));
+            let checking = match group {
+                Semantic => !b.semantic_state["libraries"].is_object(),
+                Tags => !b.tag_state["libraries"].is_object(),
+                _ => false,
+            };
+            let status = if checking {
+                "Checking saved results"
+            } else if r.library_offline {
+                "Offline"
+            } else if !enabled {
+                "Off for library"
+            } else if !model {
+                "Model unavailable"
+            } else if held && active {
+                "Pausing"
+            } else if active {
+                "Running"
+            } else if total.is_some() && waiting == 0 {
+                if failed > 0 {
+                    "Finished with errors"
+                } else if data["without_evidence"].as_u64().unwrap_or(0) > 0 {
+                    "Finished without evidence"
+                } else if total == Some(0) {
+                    "No eligible files"
+                } else {
+                    "Up to date"
+                }
+            } else if total.is_none() {
+                "Checking saved results"
+            } else if local {
+                "Paused"
+            } else if holds.global {
+                "Waiting for global resume"
+            } else if held {
+                "Library paused"
+            } else if error.is_some() && failed == 0 {
+                "Worker error"
+            } else if data["awaiting_hits"].as_u64().unwrap_or(0) > 0 {
+                "Waiting for hit detection"
+            } else if total.is_none() {
+                "Checking saved results"
+            } else if group == Tags
+                && t["acoustic"] == true
+                && p.analyzed + p.analysis_failed < p.total
+            {
+                "Waiting for audio analysis"
+            } else if group == Tags
+                && t["experimental"] == true
+                && sem["pending"].as_u64().unwrap_or(0) > 0
+            {
+                "Waiting for embeddings"
+            } else {
+                if group == Catalog && self.metadata.queued_for(id)
+                    || group == Analysis && self.analysis.queued_for(id)
+                {
+                    "Queued"
+                } else {
+                    "Remaining"
+                }
+            };
+            let note = if group == Semantic && !root && total.is_none() {
+                sem["indexed"]
+                    .as_u64()
+                    .map(|n| format!("Library total · {n} ready"))
+            } else {
+                None
+            };
+            stages.push(json!({"name":name,"mode":mode,"enabled":enabled,"status":status,"ready":ready,"total":total,"failed":failed,"waiting":waiting,"data":data,"error":error,"note":note,"held":held,"localPause":local}));
+        }
+        json!(stages)
+    }
     pub(crate) fn library_status_menu(&self, id: &str) -> Vec<(MenuAction, String)> {
         let Ok(l) = self.catalog.get(id) else {
             return Vec::new();
@@ -45,13 +245,20 @@ impl Workspace {
         let h = &harmony["libraries"][id];
         let n = |v: &Value| v.as_u64().unwrap_or_default();
         let total = n(&a["total"]);
-        let controls = self.indexing;
+        use super::index_control::Group;
+        let mode = |group| {
+            if self.catalog.held(id, group) {
+                Mode::Paused
+            } else {
+                Mode::Enabled
+            }
+        };
         let mut retries = Vec::new();
         for (name, action, mode, on, ready, count, failed) in [
             (
                 "Audio",
                 "retry-audio",
-                controls.analysis,
+                mode(Group::Analysis),
                 true,
                 n(&a["ready"]),
                 total,
@@ -60,7 +267,7 @@ impl Workspace {
             (
                 "Metadata",
                 "retry-metadata",
-                controls.catalog,
+                mode(Group::Catalog),
                 true,
                 n(&m["ready"]),
                 n(&m["total"]),
@@ -69,7 +276,7 @@ impl Workspace {
             (
                 "CLAP",
                 "retry-semantic",
-                controls.semantic,
+                mode(Group::Semantic),
                 s["files"] == true || s["hits"] == true,
                 n(&s["indexed"]),
                 n(&s["indexed"]) + n(&s["pending"]) + n(&s["errors"]),
@@ -78,7 +285,7 @@ impl Workspace {
             (
                 "Auto tags",
                 "",
-                controls.tags,
+                mode(Group::Tags),
                 t["experimental"] == true && (t["files"] == true || t["hits"] == true),
                 n(&t["indexed"]),
                 n(&t["total"]),
@@ -87,7 +294,7 @@ impl Workspace {
             (
                 "Harmony (JIT)",
                 "retry-harmonic",
-                controls.harmonic,
+                mode(Group::Harmonic),
                 h["enabled"] == true,
                 n(&h["coverage"]["ready"]),
                 h["coverage"]["total"].as_u64().unwrap_or(total),
@@ -136,7 +343,7 @@ impl Workspace {
                 info,
                 line(
                     "Acoustic tags",
-                    controls.tags,
+                    mode(Group::Tags),
                     true,
                     n(&t["indexed"]),
                     n(&t["total"]),
@@ -163,7 +370,14 @@ impl Workspace {
             "harmonic" => self.indexing.harmonic,
             _ => return Err("Unknown analysis group".into()),
         };
-        if mode != Mode::Enabled {
+        use super::index_control::Group;
+        let g = match group {
+            "audio" => Group::Analysis,
+            "metadata" => Group::Catalog,
+            "harmonic" => Group::Harmonic,
+            _ => Group::Semantic,
+        };
+        if mode != Mode::Enabled || self.catalog.held(id, g) {
             return Err("Resume or start indexing for this group first.".into());
         }
         let c = self.catalog.clone();

@@ -107,7 +107,7 @@ impl MediaDraft {
         experimental: bool,
         acoustic: bool,
     ) -> Result<Value> {
-        self.semantic_library(Some(id), None)?;
+        let id = self.whole_library_ref(id)?;
         let mut w = self.bound_workspace()?;
         let (p, c, play) = (
             w.prefs.clone(),
@@ -135,14 +135,34 @@ impl MediaDraft {
         Ok(json!({"library":id,"status":"queued"}))
     }
     pub fn configure_harmony(&self, id: &str, on: bool) -> Result<Value> {
-        self.semantic_library(Some(id), None)?;
+        let id = self.whole_library_ref(id)?;
         let mut w = self.bound_workspace()?;
         let s = w.harmonic_action(&json!({"op":if on{"enable"}else{"disable"},"library":id}))?;
         Ok(json!({"library":id,"enabled":on,"running":s["running"]}))
     }
+    pub fn control_library_indexing(
+        &self,
+        id: &str,
+        group: super::super::index_control::Group,
+        op: super::super::index_control::Operation,
+    ) -> Result<Value> {
+        let id = self.whole_library_ref(id)?;
+        let mut w = self.bound_workspace()?;
+        w.scoped_indexing(Some(id), group, op)?;
+        let h = w.catalog.holds.read().unwrap();
+        Ok(json!({"global_paused":h.global,"local_holds":h.libraries.get(id),"library":id}))
+    }
     pub fn retry_library_analysis(&self, id: &str, group: &str) -> Result<Value> {
-        self.semantic_library(Some(id), None)?;
+        let id = self.whole_library_ref(id)?;
         self.bound_workspace()?.retry_library_failed(id, group)
+    }
+    fn whole_library_ref<'a>(&'a self, input: &str) -> Result<&'a str> {
+        let (_, inc, exc, approved) = self.rules(None, true);
+        let id = self.library_ref(input, inc)?;
+        if !approved || !included(inc, exc, id, "") || exc.iter().any(|s| s.library == id) {
+            return Err("This operation needs the entire library in the approved pool. Folder-scoped sample searches remain available.".into());
+        }
+        Ok(id)
     }
     pub fn semantic_library(
         &self,
@@ -150,12 +170,9 @@ impl MediaDraft {
         configure: Option<(bool, bool)>,
     ) -> Result<Value> {
         let mut w = self.bound_workspace()?;
+        let library = library.map(|key| self.whole_library_ref(key)).transpose()?;
         let mut state = w.semantic.status();
         if let Some(id) = library {
-            let (_, inc, exc, ok) = self.rules(None, true);
-            if !ok || !included(inc, exc, id, "") || exc.iter().any(|s| s.library == id) {
-                return Err("Whole-library approval is required for semantic indexing".into());
-            }
             if let Some((files, hits)) = configure {
                 let c = w.catalog.clone();
                 let prefs = w.prefs.clone();
@@ -178,7 +195,7 @@ impl MediaDraft {
             state["tags"] = tags;
         }
         Ok(
-            json!({"harmonic":{"installed":w.harmonic.installed,"library":library.map(|l|w.harmonic.status()["libraries"][l].clone())},"indexing":w.indexing,"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
+            json!({"library_id":library,"harmonic":{"installed":w.harmonic.installed,"library":library.map(|l|w.harmonic.status()["libraries"][l].clone())},"global_paused":w.catalog.holds.read().unwrap().global,"local_holds":library.and_then(|id|w.catalog.holds.read().unwrap().libraries.get(id).cloned()),"visible_stages":library.and_then(|id|w.browser.as_ref().and_then(|b|b.entries.iter().find(|r|r.source.library==id && r.source.path.is_empty()).map(|r|w.stage_report(b,r)))),"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
         )
     }
     pub fn set_roll_filter(

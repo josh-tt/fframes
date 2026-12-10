@@ -86,6 +86,10 @@ impl Jobs {
                         let (flag, count) = {
                             let mut j = jobs.lock().unwrap();
                             let Some(s) = j.get_mut(&id) else { continue };
+                            if s.flag.load(Ordering::Relaxed) {
+                                s.state["status"] = json!("cancelled");
+                                continue;
+                            }
                             s.state["status"] = json!("running");
                             (s.flag.clone(), s.count.clone())
                         };
@@ -113,15 +117,23 @@ impl Jobs {
         let jobs = self.jobs.lock().unwrap();
         let j = jobs.get(id).ok_or("Unknown or expired search")?;
         let mut v = j.state.clone();
+        if v["status"] == "running" && j.flag.load(Ordering::Relaxed) {
+            v["status"] = json!("cancelling");
+        }
         v["processed"] = json!(j.count.load(Ordering::Relaxed));
         Ok(v)
     }
     pub fn cancel(&self, id: &str) -> Result<()> {
-        let jobs = self.jobs.lock().unwrap();
-        jobs.get(id)
-            .ok_or("Unknown search")?
-            .flag
-            .store(true, Ordering::Relaxed);
+        let mut q = self.queue.0.lock().unwrap();
+        let mut jobs = self.jobs.lock().unwrap();
+        let job = jobs.get_mut(id).ok_or("Unknown search")?;
+        if job.state["status"] == "running" || job.state["status"] == "queued" {
+            job.flag.store(true, Ordering::Relaxed);
+            if job.state["status"] == "queued" {
+                q.items.retain(|(key, _, _)| key != id);
+                job.state["status"] = json!("cancelled");
+            }
+        }
         Ok(())
     }
 }
@@ -133,5 +145,31 @@ impl Drop for Jobs {
             j.flag.store(true, Ordering::Relaxed)
         }
         self.queue.1.notify_one()
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    #[test]
+    fn cancellation_readback_distinguishes_queued_running_and_finished() {
+        let jobs = Jobs::default();
+        for (state, expected) in [
+            ("queued", "cancelled"),
+            ("running", "cancelling"),
+            ("complete", "complete"),
+        ] {
+            jobs.jobs.lock().unwrap().insert(
+                state.into(),
+                Job {
+                    flag: Default::default(),
+                    count: Default::default(),
+                    state: json!({"id":state,"status":state}),
+                    browser: false,
+                },
+            );
+            jobs.cancel(state).unwrap();
+            assert_eq!(jobs.status(state).unwrap()["status"], expected);
+        }
     }
 }

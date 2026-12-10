@@ -79,6 +79,8 @@ pub enum Action {
         library: String,
     },
     Cancel,
+    #[serde(skip)]
+    Remaining,
     Refresh,
 }
 
@@ -174,15 +176,12 @@ pub(super) fn hit_bounds(
 impl Jobs {
     pub(super) fn set_mode(&mut self, mode: super::index_control::Mode) {
         use super::index_control::Mode;
-        self.mode = mode;
-        self.paused = mode != Mode::Enabled;
-        if mode == Mode::Stopped {
-            self.stop.store(true, Ordering::Release);
-        }
-        self.hold.store(mode == Mode::Paused, Ordering::Release);
-        if mode == Mode::Enabled && (!self.busy() || self.stop.load(Ordering::Acquire)) {
+        if self.mode == Mode::Stopped && mode == Mode::Enabled {
             self.refresh_pending = true;
         }
+        self.mode = mode;
+        self.paused = mode != Mode::Enabled;
+        mode.apply(&self.hold, &self.stop);
     }
 
     pub(super) fn restore_mode(&mut self, mode: super::index_control::Mode, p: &Path, c: &Catalog) {
@@ -201,6 +200,9 @@ impl Jobs {
         let jobs = Self::default();
         *jobs.state.lock().unwrap() = json!({"status":"idle","installed":pack::installed(prefs),"revision":pack::REVISION,"libraries":if prefs.join("audio-file-embeddings.sqlite").exists(){Value::Null}else{json!({})}});
         jobs
+    }
+    pub(super) fn request_remaining(&mut self) {
+        self.refresh_pending = true;
     }
     pub fn busy(&self) -> bool {
         self.busy.load(Ordering::Acquire)
@@ -254,7 +256,7 @@ impl Jobs {
         if changed || self.refresh_pending {
             self.refresh_pending = false;
             if prefs.join("audio-file-embeddings.sqlite").exists() {
-                let _ = self.start(prefs.to_owned(), c.clone(), Action::Refresh);
+                let _ = self.start(prefs.to_owned(), c.clone(), Action::Remaining);
             } else {
                 self.catalog = Arc::downgrade(c);
             }
@@ -303,6 +305,7 @@ impl Jobs {
             super::file_metadata::lower_priority();
             let budget = indexing::Budget {playback: &playback, stop: &stop, check: &check};
             let mut written = Default::default();
+            if state.lock().unwrap()["libraries"].as_object().is_none_or(|v|v.is_empty()){let report=coverage(&prefs,&c);state.lock().unwrap()["libraries"]=report;}
             let outcome=run_job(&prefs,&c,&action,&state,&rescan,&folders,&budget,&mut written);
             for (lib,paths) in written { changes.lock().unwrap().entry(lib).or_default().extend(paths); }
             folders.lock().unwrap().finish(stop.load(Ordering::Relaxed)||matches!(action,Action::Remove)||outcome.is_err());
@@ -373,14 +376,33 @@ fn run_job(
     };
     let mut pending = std::collections::BTreeMap::<String, Vec<_>>::new();
     let mut snapshot = std::collections::BTreeMap::new();
-    for (library, files, hits) in db.libraries()? {
-        if !(files || hits) {
-            continue;
-        }
+    let libraries = db.libraries()?;
+    for (library, files, hits) in libraries.iter().cloned() {
         let Ok(l) = c.get(&library) else {
             continue;
         };
         let mut tree = Tree::new();
+        if !(files || hits) {
+            tree.entry(String::new()).or_default().cached_only = true;
+            for (path, stamp) in db.cached_paths(&library)? {
+                check()?;
+                let src = Source {
+                    library: library.clone(),
+                    path: path.clone(),
+                };
+                if l.files.binary_search(&path).is_ok()
+                    && c.owns(l, &path)
+                    && catalog_stamp(c, &src).as_ref() == Some(&stamp)
+                {
+                    ancestors(&mut tree, &path, |f| {
+                        f.ready += 1;
+                        f.cached_only = true;
+                    });
+                }
+            }
+            snapshot.insert(library, tree);
+            continue;
+        }
         for path in &l.files {
             check()?;
             if !c.owns(l, path) {
@@ -427,7 +449,7 @@ fn run_job(
         f.libraries = snapshot;
         f.generation += 1;
     }
-    for (library, files, hits) in db.libraries()? {
+    for (library, files, hits) in libraries {
         if retry.is_some_and(|target| target != &library) {
             continue;
         }
@@ -439,8 +461,12 @@ fn run_job(
             continue;
         }
         let Ok(l) = c.get(&library) else {
-            db.retire(&library, None)?;
-            db.forget(&library)?;
+            // Library removal is reconciled against the published catalog. A
+            // worker can hold an older snapshot while registration is in flight.
+            if Catalog::load(prefs)?.get(&library).is_err() {
+                db.retire(&library, None)?;
+                db.forget(&library)?;
+            }
             continue;
         };
         for path in db.paths(&library)? {
@@ -450,7 +476,10 @@ fn run_job(
                 written.entry(library.clone()).or_default().insert(path);
             }
         }
-        if !(files || hits) || !pack::installed(prefs) {
+        if c.held(&library, super::index_control::Group::Semantic)
+            || !(files || hits)
+            || !pack::installed(prefs)
+        {
             continue;
         }
         if matches!(action, Action::Refresh)
@@ -749,16 +778,44 @@ mod tests {
 
 fn coverage(prefs: &Path, c: &Catalog) -> Value {
     let mut report = json!({});
-    if let Ok(db) = Store::reader(prefs) {
-        for (lib, files, hits) in db.libraries().unwrap_or_default() {
+    if !prefs.join("audio-file-embeddings.sqlite").exists() {
+        return report;
+    }
+    let Ok(db) = Store::reader(prefs) else {
+        return Value::Null;
+    };
+    let Ok(libraries) = db.libraries() else {
+        return Value::Null;
+    };
+    {
+        for (lib, files, hits) in libraries {
             if let Ok(l) = c.get(&lib)
                 && let Ok((done, vectors, errors)) = db.counts(&lib)
             {
                 let total = l.files.iter().filter(|p| c.owns(l, p)).count();
                 let (bytes, without_hits) = db.details(&lib).unwrap_or_default();
                 report[lib] = json!({"files":files,"hits":hits,"indexed":done.saturating_sub(errors+if files{0}else{without_hits}),"vectors":vectors,"errors":errors,"pending":total.saturating_sub(done)+if hits&&!files{without_hits}else{0},"hit_files_without_bounds":if hits{without_hits}else{0},"vector_bytes":bytes});
+            } else if c.get(&lib).is_ok() {
+                return Value::Null;
             }
         }
     }
     report
+}
+
+#[cfg(test)]
+mod pause_scheduling_tests {
+    use super::Jobs;
+    use crate::projects::index_control::Mode;
+
+    #[test]
+    fn pause_and_resume_idle_work_does_not_request_another_pass() {
+        let mut jobs = Jobs::default();
+        jobs.set_mode(Mode::Paused);
+        jobs.set_mode(Mode::Enabled);
+        assert!(!jobs.refresh_pending);
+        jobs.set_mode(Mode::Stopped);
+        jobs.set_mode(Mode::Enabled);
+        assert!(jobs.refresh_pending);
+    }
 }

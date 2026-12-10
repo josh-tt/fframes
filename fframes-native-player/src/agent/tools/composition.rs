@@ -25,7 +25,7 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     v.push(json!({
         "name":"find_compatible_sounds",
         "description":format!("Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. With Match loops enabled, set bpm_tolerance (e.g. 8 for ±8 BPM) to include nearby tempos, closest first. Zero or omitted is exact. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds, source BPM when tolerance > 0, optional analysis]. {SUMMARY_FIELDS} IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement."),
-        "inputSchema":{"type":"object","properties":{"bpm":bpm,"bpm_tolerance":{"type":"number","minimum":0,"maximum":998},"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
+        "inputSchema":{"type":"object","properties":{"library_id":{"type":"string","description":"Exact approved library name or ID. Omit to search the effective pool."},"bpm":bpm,"bpm_tolerance":{"type":"number","minimum":0,"maximum":998},"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
     }));
     if read_only {
         return;
@@ -72,6 +72,7 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Find {
+    library_id: Option<String>,
     #[serde(default)]
     bpm_tolerance: f64,
     bpm: Option<f64>,
@@ -201,7 +202,14 @@ impl Draft {
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
-            let page = media.search(None, &query, offset, 200, preferred)?;
+            let page = media.search(
+                f.library_id.as_deref(),
+                None,
+                &query,
+                offset,
+                200,
+                preferred,
+            )?;
             let rows = page["results"].as_array().ok_or("Missing search results")?;
             for row in rows {
                 let Some(sound) = f.candidate(row) else {
@@ -250,7 +258,13 @@ impl Draft {
                 break;
             }
         }
-        Ok(json!({"bpm":f.bpm,"results":results,"total":matched}))
+        let mut page = json!({"bpm":f.bpm,"results":results,"total":matched});
+        if matched == 0 && f.loops_only && f.bpm_tolerance == 0. {
+            page["hint"] = json!(
+                "No matches with the exact BPM and current filters. Try bpm_tolerance for nearby tempos, or omit bpm and loops_only to include unmetered sounds."
+            );
+        }
+        Ok(page)
     }
 }
 

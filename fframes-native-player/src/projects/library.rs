@@ -242,6 +242,8 @@ pub struct Library {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
+    #[serde(skip)]
+    pub(crate) holds: Arc<std::sync::RwLock<super::index_control::Holds>>,
     pub libraries: Vec<Library>,
     grants: BTreeMap<String, Vec<Source>>,
     #[serde(default)]
@@ -404,7 +406,24 @@ impl Workspace {
             } else {
                 c.libraries.push(l)
             }
+            let new_library = self.catalog.get(&key).is_err();
             c.persist(&self.prefs)?;
+            let mut configure = || -> Result<()> {
+                if new_library {
+                    // Configure stages independently of their global worker holds.
+                    fframes_embeddings::storage::Store::open(&self.prefs)
+                        .and_then(|db| db.configure(&key, true, false))
+                        .map_err(|e| e.to_string())?;
+                    super::derived_tags::register_defaults(&self.prefs, &key)
+                        .map_err(|e| e.to_string())?;
+                    self.harmonic.enable_registered(&self.prefs, &key)?;
+                }
+                Ok(())
+            };
+            if let Err(err) = (configure)() {
+                self.catalog.persist(&self.prefs)?;
+                return Err(err);
+            }
             self.catalog = c.into();
         }
         self.analysis
@@ -499,6 +518,8 @@ impl Workspace {
         }
         let paused = self.scans.paused.clone();
         let cancelled = self.scans.cancelled.clone();
+        let scopes = self.catalog.holds.clone();
+        let scan_id = key.clone();
         let worker = root.clone();
         self.scan_status
             .insert(key.clone(), json!({"state":"scanning","root":root}));
@@ -508,6 +529,14 @@ impl Workspace {
                 root,
                 std::thread::spawn(move || {
                     scan_checked(&worker, || {
+                        while scopes
+                            .read()
+                            .unwrap()
+                            .held(&scan_id, super::index_control::Group::Catalog)
+                            && !cancelled.load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                        }
                         if super::index_control::wait(&paused, &cancelled) {
                             Ok(())
                         } else {
@@ -1348,10 +1377,9 @@ impl Browser {
             if p.state == "offline" {
                 continue;
             }
-            let semantic = snapshot
-                .libraries
-                .get(&entry.source.library)
-                .and_then(|t| t.get(&entry.source.path));
+            let tree = snapshot.libraries.get(&entry.source.library);
+            let cached_only = tree.and_then(|t| t.get("")).is_some_and(|f| f.cached_only);
+            let semantic = tree.and_then(|t| t.get(&entry.source.path));
             let derived = tags
                 .libraries
                 .get(&entry.source.library)
@@ -1365,7 +1393,14 @@ impl Browser {
                 }
                 f
             };
-            let sem_display = semantic.map(|s| held(s, self.indexing.semantic));
+            let sem_display = if cached_only {
+                let mut f = semantic.cloned().unwrap_or_default();
+                f.cached_only = true;
+                f.total = p.total;
+                Some(f)
+            } else {
+                semantic.map(|s| held(s, self.indexing.semantic))
+            };
             let tag_display = derived.map(|s| held(s, self.indexing.tags));
             let semantic = sem_display.as_ref();
             let derived = tag_display.as_ref();
@@ -1394,7 +1429,7 @@ impl Browser {
                 String::new()
             };
             entry.metadata_summary = existing;
-            if let Some(s) = semantic {
+            if let Some(s) = semantic.filter(|s| !s.cached_only) {
                 p.state = if s.active_source.is_some() || p.base_state == "working" {
                     "working"
                 } else if s.failed > 0 || p.failed > 0 || p.base_state == "warning" {

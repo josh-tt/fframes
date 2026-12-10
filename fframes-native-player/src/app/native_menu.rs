@@ -461,8 +461,7 @@ impl NativeMenu {
                 SemanticAction(
                     "install" | "remove" | "harmonic-install" | "harmonic-remove" | "cancel",
                 ) => 7,
-                SemanticAction("harmonic-refresh" | "tags-refresh" | "retry")
-                | IndexControl(..) => 6,
+                SemanticAction("harmonic-refresh" | "tags-refresh" | "retry") => 6,
                 SemanticAction(k) if k.starts_with("tags-") => 3,
                 SemanticAction(k) if k.starts_with("harmonic-") => 4,
                 SemanticAction(_) => 2,
@@ -528,8 +527,6 @@ impl NativeMenu {
     ) {
         let menu = Menu::new();
         self.popup_actions.clear();
-        let indexing = Submenu::new("Indexing · all libraries", true);
-        let mut added_indexing = false;
         let filters = Submenu::new("Filter by Similar", true);
         let selected = items
             .iter()
@@ -550,22 +547,6 @@ impl NativeMenu {
         let mut groups = HashMap::new();
         let libraries = Submenu::new("Track libraries", true);
         for (action, label, enabled) in items {
-            if let MenuAction::IndexControl(group, _) = action {
-                if group == crate::projects::index_control::Group::All {
-                    let item = MenuItem::new(label, enabled, None);
-                    menu.append(&item).unwrap();
-                    self.popup_actions.insert(item.id().clone(), action);
-                } else {
-                    if !added_indexing {
-                        menu.append(&indexing).unwrap();
-                        added_indexing = true;
-                    }
-                    let item = MenuItem::new(label, enabled, None);
-                    indexing.append(&item).unwrap();
-                    self.popup_actions.insert(item.id().clone(), action);
-                }
-                continue;
-            }
             if let MenuAction::HeaderLibraryIncluded(_, index, _) = action
                 && let Some(sub) = folders.remove(&index)
             {
@@ -663,27 +644,55 @@ impl NativeMenu {
             Some(muda::dpi::LogicalPosition::new(x, y).into()),
         );
     }
-    pub(super) fn project_samples(&mut self, window: &Window, mut assets: Vec<(String,String)>, x:f64, y:f64) {
+    pub(super) fn project_samples(
+        &mut self,
+        window: &Window,
+        mut assets: Vec<(String, String)>,
+        x: f64,
+        y: f64,
+    ) {
         let menu = Menu::new();
         self.folder_commands.clear();
         assets.sort_by_cached_key(|a| a.0.to_lowercase());
         if assets.is_empty() {
-            menu.append(&MenuItem::new("No samples in Project Media",false,None)).unwrap();
+            menu.append(&MenuItem::new("No samples in Project Media", false, None))
+                .unwrap();
         }
         let grouped = assets.len() > 24;
         let mut groups = std::collections::BTreeMap::new();
-        for (name,id) in assets {
-            let item = MenuItem::new(&name,true,None);
-            self.folder_commands.insert(item.id().clone(),crate::session::SessionCommand::SetSampleEditorView {
-                enabled:true,asset:Some(id),editor:false,expanded:None,height:None,stage:None,parameter:None,
-            });
+        for (name, id) in assets {
+            let item = MenuItem::new(&name, true, None);
+            self.folder_commands.insert(
+                item.id().clone(),
+                crate::session::SessionCommand::SetSampleEditorView {
+                    enabled: true,
+                    asset: Some(id),
+                    editor: false,
+                    expanded: None,
+                    height: None,
+                    stage: None,
+                    parameter: None,
+                },
+            );
             if grouped {
                 let initial = name.chars().next().unwrap_or('#').to_ascii_uppercase();
-                groups.entry(initial).or_insert_with(|| Submenu::new(initial.to_string(),true)).append(&item).unwrap();
-            } else {menu.append(&item).unwrap();}
+                groups
+                    .entry(initial)
+                    .or_insert_with(|| Submenu::new(initial.to_string(), true))
+                    .append(&item)
+                    .unwrap();
+            } else {
+                menu.append(&item).unwrap();
+            }
         }
-        for sub in groups.into_values() { menu.append(&sub).unwrap(); }
-        Self::popup_at(window,&menu,Some(muda::dpi::LogicalPosition::new(x,y).into()));
+        for sub in groups.into_values() {
+            menu.append(&sub).unwrap();
+        }
+        Self::popup_at(
+            window,
+            &menu,
+            Some(muda::dpi::LogicalPosition::new(x, y).into()),
+        );
     }
 
     pub(super) fn plugins(&mut self, window: &Window, candidates: &[String], x: f64, y: f64) {

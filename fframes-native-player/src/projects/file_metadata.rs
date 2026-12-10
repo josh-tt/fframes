@@ -119,6 +119,7 @@ enum Job {
 }
 #[derive(Debug)]
 enum Update {
+    Baseline(String, super::semantic::progress::Tree),
     Rows(String, Vec<Row>),
     Measured(String, Vec<String>),
     Failure(String, String),
@@ -145,6 +146,10 @@ impl Shards {
 }
 #[derive(Debug)]
 pub(super) struct FileCache {
+    in_flight: Arc<std::sync::Mutex<std::collections::BTreeSet<(String, String)>>>,
+    queued: BTreeMap<String, usize>,
+    baseline: BTreeMap<String, super::semantic::progress::Tree>,
+    hydrated: std::collections::BTreeSet<String>,
     analysis_reader: Option<Connection>,
     pub(super) jobs_pending: usize,
     pub(super) measured: super::derived_tags::ChangedFiles,
@@ -200,6 +205,10 @@ impl FileCache {
 
     pub fn idle() -> Self {
         Self {
+            in_flight: Default::default(),
+            queued: Default::default(),
+            baseline: Default::default(),
+            hydrated: Default::default(),
             analysis_reader: None,
             active_folder: None,
             jobs_pending: 0,
@@ -220,11 +229,7 @@ impl FileCache {
         }
     }
     pub fn new(prefs: &Path, analysis: bool) -> Result<Self> {
-        Self::with_workers(
-            prefs,
-            analysis,
-            if analysis { analysis_workers() } else { 1 },
-        )
+        Self::with_workers(prefs, analysis, if analysis { file_workers(8) } else { 1 })
     }
     fn with_workers(prefs: &Path, analysis: bool, workers: usize) -> Result<Self> {
         let path = prefs.join(if analysis {
@@ -248,6 +253,8 @@ impl FileCache {
         let (tx, updates) = mpsc::channel();
         let running = Arc::new(std::sync::Mutex::new(None));
         let current = running.clone();
+        let in_flight = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let active_files = in_flight.clone();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let suspended = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -271,6 +278,8 @@ impl FileCache {
                 // slots between scan jobs, one file at a time, and resume by stamp.
                 let mut backlog =
                     std::collections::VecDeque::<(String, PathBuf, String, String)>::new();
+                let mut restored=std::collections::BTreeSet::new();
+                let mut scopes=Arc::new(std::sync::RwLock::new(super::index_control::Holds::default()));
                 loop {
                     let job = if backlog.is_empty() {
                         rx.recv().ok()
@@ -282,7 +291,7 @@ impl FileCache {
                     }
                     if let Some(Job::Derive(c, key)) = job {
                         let names = match super::derived_features::warm(
-                            &prefs, &c, &key, &stopping, &busy, &hold,
+                            &prefs, &c, &key, &stopping, &busy, &hold, &suspend,
                         ) {
                             Ok(n) => n,
                             Err(e) => {
@@ -305,10 +314,11 @@ impl FileCache {
                         let Some((lib, path, rel, sig)) = backlog.pop_front() else {
                             break;
                         };
-                        if hold.load(std::sync::atomic::Ordering::Acquire) {
+                        if scopes.read().unwrap().held(&lib,super::index_control::Group::Analysis) || hold.load(std::sync::atomic::Ordering::Acquire) {
                             let _ = tx.send(Update::RhythmDone(lib));
                             continue;
                         }
+                        active_files.lock().unwrap().insert((lib.clone(),rel.clone()));
                         *current.lock().unwrap() = Some((lib.clone(), rel.clone()));
                         if let Err(e) = super::rhythm::ensure(
                             &conn,
@@ -321,6 +331,7 @@ impl FileCache {
                         {
                             eprintln!("Rhythm analysis {rel}: {e}")
                         }
+                        active_files.lock().unwrap().remove(&(lib.clone(),rel));
                         *current.lock().unwrap() = None;
                         let _ = tx.send(Update::RhythmDone(lib));
                         continue;
@@ -328,6 +339,26 @@ impl FileCache {
                     if stopping.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
+                    // Restore counts for every known library before loading detailed records for the first.
+                    for lib in &catalog.libraries {
+                        if lib.file_stamps.is_none() || !restored.insert(lib.id.clone()) { continue; }
+                        let key=&lib.id;
+                        let version=if analysis {super::file_analysis::VERSION}else{READER_VERSION};
+                        let saved=(||->rusqlite::Result<_>{
+                            let mut tree=super::semantic::progress::Tree::new();
+                            let mut stmt=conn.prepare("SELECT path,stamp,json_extract(data,'$.error') IS NOT NULL FROM records WHERE library=? AND version=?")?;
+                            for r in stmt.query_map(params![key,version],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?)))? {
+                                if stopping.load(std::sync::atomic::Ordering::Relaxed){break;}
+                                let(path,stamp,failed)=r?;
+                                if lib.file_stamps.as_ref().and_then(|m|m.get(&path)).and_then(|s|serde_json::to_string(s).ok()).as_ref()==Some(&stamp) && catalog.owns(lib,&path){
+                                    super::semantic::progress::ancestors(&mut tree,&path,|f|if failed{f.failed+=1}else{f.ready+=1});
+                                }
+                            }
+                            Ok(tree)
+                        })();
+                        if let Ok(tree)=saved {let _=tx.send(Update::Baseline(key.clone(),tree));}
+                    }
+                    scopes=catalog.holds.clone();
                     let mut measured = Vec::new();
                     if let Err(e) = process(
                         &conn,
@@ -338,6 +369,7 @@ impl FileCache {
                         &tx,
                         analysis,
                         &current,
+                        &active_files,
                         &stopping,
                         &busy,
                         &hold,
@@ -360,6 +392,10 @@ impl FileCache {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            in_flight,
+            queued: Default::default(),
+            baseline: Default::default(),
+            hydrated: Default::default(),
             analysis_reader: if analysis {
                 Some(
                     Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -392,12 +428,20 @@ impl FileCache {
             std::sync::atomic::Ordering::Release,
         );
     }
-    pub(super) fn suspend(&self, mode: super::index_control::Mode) {
-        self.set_mode(mode);
+    pub(super) fn suspend(&self, mode: super::index_control::Mode) -> bool {
+        use super::index_control::Mode;
+        use std::sync::atomic::Ordering;
+        // A held worker hydrates existing records but skips misses (startup or stop).
+        // A parked worker keeps its cursor and must never skip or reschedule misses.
+        let was_held = self.held.load(Ordering::Acquire);
+        if mode != Mode::Paused {
+            self.held.store(mode == Mode::Stopped, Ordering::Release);
+        }
         self.suspended.store(
             mode == super::index_control::Mode::Paused,
             std::sync::atomic::Ordering::Release,
         );
+        was_held && mode == Mode::Enabled
     }
     pub(super) fn polling(&self) -> bool {
         self.jobs_pending > 0
@@ -435,6 +479,7 @@ impl FileCache {
             .as_ref()
             .is_some_and(|jobs| jobs.send(Job::Scan(c, key.clone(), retry, only)).is_ok())
         {
+            *self.queued.entry(key).or_default() += 1;
             self.jobs_pending += 1
         } else {
             self.errors.insert(key, "Library worker unavailable".into());
@@ -473,6 +518,9 @@ impl FileCache {
             };
             changed = true;
             match update {
+                Update::Baseline(k, tree) => {
+                    self.baseline.insert(k, tree);
+                }
                 Update::Measured(k, paths) => self.measured.entry(k).or_default().extend(paths),
                 Update::Rows(k, rows) => {
                     if let Ok(l) = c.get(&k) {
@@ -510,6 +558,11 @@ impl FileCache {
                     }
                 }
                 Update::Done(k) => {
+                    if let Some(n) = self.queued.get_mut(&k) {
+                        *n = n.saturating_sub(1);
+                    }
+                    self.hydrated.insert(k.clone());
+                    self.baseline.remove(&k);
                     self.jobs_pending -= 1;
                     if let Some(map) = self.rows.get_mut(&k)
                         && let Ok(l) = c.get(&k)
@@ -531,6 +584,7 @@ impl FileCache {
         reader.errors = self.errors.clone();
         reader.running = self.running.clone();
         reader.held = self.held.clone();
+        reader.suspended = self.suspended.clone();
         reader.active_folder = self.active_folder.clone();
         reader
     }
@@ -538,8 +592,38 @@ impl FileCache {
         let (stamp, r) = self.rows.get(&l.id)?.0[Shards::index(p)].get(p)?;
         (l.file_stamps.as_ref()?.get(p).copied() == *stamp).then_some(r)
     }
+    pub(super) fn display_counts(
+        &self,
+        id: &str,
+        path: &str,
+        ready: usize,
+        failed: usize,
+        total: usize,
+    ) -> Option<(usize, usize)> {
+        if self.hydrated.contains(id) {
+            Some((ready, failed))
+        } else {
+            self.baseline.get(id).map(|t| {
+                let f = t.get(path);
+                let r = ready.max(f.map_or(0, |f| f.ready)).min(total);
+                (r, failed.max(f.map_or(0, |f| f.failed)).min(total - r))
+            })
+        }
+    }
+    pub(super) fn active_file(&self, key: &str, dir: &str) -> Option<String> {
+        self.in_flight
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(id, path)| id == key && super::library::under(path, dir))
+            .map(|(_, p)| p.clone())
+    }
+    pub(super) fn queued_for(&self, id: &str) -> bool {
+        self.queued.get(id).copied().unwrap_or_default() > 0
+    }
     pub fn working_under(&self, key: &str, dir: &str) -> bool {
         !self.held.load(std::sync::atomic::Ordering::Acquire)
+            && !self.suspended.load(std::sync::atomic::Ordering::Acquire)
             && self.active_folder.as_ref().is_some_and(|(k, p)| {
                 k == key && (dir.is_empty() || p == dir || super::library::under(p, dir))
             })
@@ -632,8 +716,8 @@ enum Outcome {
 }
 type Completed = (String, Option<FileStamp>, String, Outcome);
 
-pub(super) fn analysis_workers() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).clamp(1, 4))
+pub(super) fn file_workers(cap: usize) -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).clamp(1, cap))
 }
 
 pub(super) fn concurrency(workers: usize, playing: bool, stamp: Option<FileStamp>) -> usize {
@@ -685,6 +769,7 @@ fn process(
     tx: &mpsc::Sender<Update>,
     analysis: bool,
     running: &std::sync::Mutex<Option<(String, String)>>,
+    active_files: &std::sync::Mutex<std::collections::BTreeSet<(String, String)>>,
     stopping: &std::sync::atomic::AtomicBool,
     busy: &std::sync::atomic::AtomicBool,
     held: &std::sync::atomic::AtomicBool,
@@ -722,6 +807,16 @@ fn process(
         )
         .map_err(err)?;
     }
+    let local_hold = || {
+        c.held(
+            key,
+            if analysis {
+                super::index_control::Group::Analysis
+            } else {
+                super::index_control::Group::Catalog
+            },
+        )
+    };
     let mut rows = vec![];
     let mut last = std::time::Instant::now();
     let mut publish = |rows: &mut Vec<Row>,
@@ -765,7 +860,7 @@ fn process(
             super::matching::index::store(conn, key, p, &sig, version, &data).map_err(err)?;
         }
         if analysis {
-            if record.error.is_none() && l.root.is_dir() {
+            if !local_hold() && record.error.is_none() && l.root.is_dir() {
                 if let Some(profile) = fresh {
                     super::rhythm::store(conn, key, p.as_bytes(), &sig, &profile).map_err(err)?
                 } else if !held.load(std::sync::atomic::Ordering::Acquire)
@@ -791,7 +886,7 @@ fn process(
                     .map_err(err)?;
                 m
             };
-            if !held.load(std::sync::atomic::Ordering::Acquire) {
+            if !local_hold() && !held.load(std::sync::atomic::Ordering::Acquire) {
                 super::key_estimate::ensure(conn, key, p, &sig, &l.root.join(p)).map_err(err)?;
             }
             record.filter_facts =
@@ -838,7 +933,7 @@ fn process(
             if !super::index_control::wait(suspended, stopping) {
                 return Ok(());
             }
-            *running.lock().unwrap() = Some((key.into(), p.clone()));
+
             let stamp = stamps.get(p).copied();
             let sig = serde_json::to_string(&stamp).unwrap();
             let saved: Option<(i32, String)> = conn
@@ -891,6 +986,10 @@ fn process(
             if held.load(std::sync::atomic::Ordering::Acquire) {
                 continue;
             }
+            if local_hold() {
+                continue;
+            }
+            *running.lock().unwrap() = Some((key.into(), p.clone()));
             let limit = concurrency(
                 workers,
                 busy.load(std::sync::atomic::Ordering::Relaxed),
@@ -910,7 +1009,11 @@ fn process(
             let path = l.root.join(p);
             if limit == 1 {
                 pace(busy, stopping);
-                publish(&mut rows, p, stamp, sig, measure(&path, stamp, analysis))?;
+                let pair = (key.to_owned(), p.clone());
+                active_files.lock().unwrap().insert(pair.clone());
+                let result = measure(&path, stamp, analysis);
+                active_files.lock().unwrap().remove(&pair);
+                publish(&mut rows, p, stamp, sig, result)?;
                 continue;
             }
             let index = if let Some(i) = idle.pop() {
@@ -934,10 +1037,13 @@ fn process(
                                 break;
                             }
                             pace(busy, stopping);
+                            let pair = (key.to_owned(), name.clone());
+                            active_files.lock().unwrap().insert(pair.clone());
                             let outcome = std::panic::catch_unwind(|| measure(&path, stamp, true))
                                 .unwrap_or_else(|_| {
                                     Outcome::Measured(Err("Audio analysis panicked".into()))
                                 });
+                            active_files.lock().unwrap().remove(&pair);
                             if reply.send((i, (name, stamp, sig, outcome))).is_err() {
                                 break;
                             }
@@ -1098,12 +1204,12 @@ mod worker_tests {
             bytes: 4096,
             modified_ns: 1,
         });
-        assert_eq!(concurrency(4, true, stamp), 2);
-        assert_eq!(concurrency(4, false, stamp), 4);
+        assert_eq!(concurrency(8, true, stamp), 2);
+        assert_eq!(concurrency(8, false, stamp), 8);
         assert_eq!(concurrency(1, true, stamp), 1);
         assert_eq!(
             concurrency(
-                4,
+                8,
                 false,
                 Some(FileStamp {
                     bytes: 32 << 20,
@@ -1114,7 +1220,7 @@ mod worker_tests {
         );
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
-        for i in 1..=7u32 {
+        for i in 1..=12u32 {
             let size = 4096 * i;
             let mut wav = b"RIFF".to_vec();
             wav.extend((36 + size).to_le_bytes());
@@ -1129,8 +1235,8 @@ mod worker_tests {
             fs::write(root.join(format!("{i}.wav")), wav).unwrap();
         }
         let expected = scan(&root, 1, false).1;
-        assert!(scan(&root, 4, false).1 == expected);
-        assert!(scan(&root, 4, true).1 == expected);
+        assert!(scan(&root, 8, false).1 == expected);
+        assert!(scan(&root, 8, true).1 == expected);
     }
 
     #[test]

@@ -234,21 +234,21 @@ test("lower editor uses the default shadcn tabs and follows the native selection
 
 test("folder indexing explains running, disabled and failed stages without leaving the folder", async ({page})=>{
   await page.setViewportSize({width:310,height:620});
-  await page.addInitScript(()=>{window.ipc={postMessage:()=>{}}});
+  await page.addInitScript(()=>{window.ipc={postMessage:raw=>{window.lastIndexRequest=JSON.parse(raw)}}});
   await page.goto(pathToFileURL(resolve("libraries.html")).href);
   await page.evaluate(()=>window.libraryUpdate(window.folderView={tab:"libraries",location:null,query:"",ack:0,
     cols:1,first:0,total:1,scroll:0,crumbs:["Libraries"],indexActive:{harmonic:true},indexing:{tags:"paused"},
     clapLibraries:{},harmonyLibraries:{drive:{enabled:true}},tagLibraries:{drive:{acoustic:true}},
     rows:[{name:"Drums",membership:"none",source:{library:"drive",path:"Drums"},
       folder_progress:{state:"working",total:100,metadata:100,analyzed:99,analysis_failed:1,
-        analysis_error:"Kick.wav · Decode failed",harmonic:{ready:38,total:100,active_source:"Snare.wav"}}}]
+        analysis_error:"Kick.wav · Decode failed",derived:{total:100,ready:25},harmonic:{ready:38,total:100,active_source:"Snare.wav"}}}]
   }));
   const footer=page.getByRole("contentinfo",{name:"Library indexing"});
   await expect(footer).toBeVisible();
   const initialBox=await footer.boundingBox();
   const row=page.locator(".main"); await expect(page.locator(".index-status")).toContainText("Harmony · 38%");
   await row.hover();
-  await expect(footer.locator("header")).toHaveText("DrumsIndexing");
+  await expect(footer.locator("header")).toHaveText("drive / DrumsPause library");
   await page.getByRole("button",{name:"Index details for Drums"}).click();
   const card=page.locator(".index-card");await expect(card).toBeVisible();
   for (const txt of ["CLAP embeddings","Off for library","Kick.wav · Decode failed","Snare.wav","38 / 100 ready","Paused"])
@@ -263,7 +263,24 @@ test("folder indexing explains running, disabled and failed stages without leavi
       ...r.folder_progress,harmonic:{ready:45,total:100,active_source:"Hat.wav"}}}});
   });
   await expect(card).toContainText("45 / 100 ready");
-  await expect(footer.getByRole("button")).toHaveCount(0);
+  await expect(card.locator("section").filter({hasText:"CLAP embeddings"})).toContainText("0 / 100 ready");
+  await footer.getByRole("button",{name:"Pause Derived tags · drive"}).click();
+  expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",library:"drive",group:"tags",operation:"pause"});
+  await footer.getByRole("button",{name:"Pause Discovery and metadata · drive"}).click();
+  expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",library:"drive",group:"catalog",operation:"pause"});
+  await page.getByRole("button",{name:"Pause all indexing"}).click();
+  expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",group:"all",operation:"pause"});
+  await page.evaluate(()=>{
+    const v=window.folderView,r=v.rows[0];
+    window.libraryUpdate({...v,indexing:{tags:"enabled"},tagStatus:"idle",clapLibraries:{drive:{files:false,hits:false,vectors:7}},rows:[{...r,folder_progress:{...r.folder_progress,derived:{total:100,ready:99},semantic:{cached_only:true,total:100,ready:5}}}]});
+  });
+  const tags = card.locator("section").filter({hasText:"Derived tags"});
+  await expect(tags).toContainText("Incomplete");
+  await expect(tags).toContainText("1 awaiting tags");
+  const cached = card.locator("section").filter({hasText:"CLAP embeddings"});
+  await expect(cached).toContainText("5 / 100 ready");
+  await expect(cached).not.toContainText("pending");
+  await expect(cached.getByRole("button")).toHaveCount(0);
   await expect(footer).toBeVisible();
   expect(await footer.boundingBox()).toEqual(initialBox);
   await expect(card).toBeVisible();
@@ -284,4 +301,122 @@ test("a delayed index snapshot cannot undo a newer scroll gesture",async({page})
   await expect.poll(()=>page.locator(".scroll").evaluate(e=>e.scrollTop)).toBe(2200);
   await page.evaluate(()=>window.libraryUpdate({...window.state,scrollAck:window.lastScroll.seq,scroll:100}));
   await expect.poll(()=>page.locator(".scroll").evaluate(e=>e.scrollTop)).toBe(100);
+});
+
+for (const width of [212,436]) {
+  test(`index footer keeps its rows and controls still at ${width}px`, async ({page})=>{
+    await page.setViewportSize({width,height:1000});
+    await page.goto(pathToFileURL(resolve("libraries.html")).href);
+    await page.evaluate(()=>{
+      window.updateFooter=long=>window.libraryUpdate({tab:"libraries",cols:1,first:0,total:1,crumbs:["Libraries"],indexing:{analysis:long?"paused":"enabled"},
+        rows:[{name:long?"Long library name ".repeat(20):"Kit",membership:"none",source:{library:"drive",path:""},folder_progress:{total:120380,analyzed:long?118735:9,analysis_error:long?"Loops/Deep/Construction/Very long filename.wav · Could not open audio container":null}}]});
+      window.updateFooter(false);
+    });
+    const foot=page.locator(".index-footer");
+    await expect(foot.locator("header strong")).toHaveText("Kit");
+    await page.evaluate(()=>document.fonts.ready);
+    const boxes=()=>foot.locator("section,section button").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+    const before=await boxes();
+    await page.evaluate(()=>window.updateFooter(true));
+    await expect(foot.locator(".index-detail").filter({hasText:"Very long filename.wav"})).toBeVisible();
+    expect(await boxes()).toEqual(before);
+  });
+}
+
+for (const width of [230, 390, 1440]) {
+  test(`folder progress keeps its place between files at ${width}px`, async ({page}) => {
+    await page.setViewportSize({width, height:620});
+    await page.addInitScript(() => { window.ipc = {postMessage() {}} });
+    await page.goto(pathToFileURL(resolve("libraries.html")).href);
+    const update = (ready, file, mode = "enabled") => page.evaluate(([ready, file, mode]) => {
+      window.libraryUpdate({tab:"libraries", cols:1, first:0, total:1, scroll:0,
+        query:"", crumbs:["Libraries"], indexing:{harmonic:mode},
+        rows:[{name:"native-access-content", membership:"full", source:{library:"drive",path:""},
+          folder_progress:{total:100, metadata:100, analyzed:99, analysis_failed:1,
+            harmonic:{ready, total:100, active_source:file}}}]});
+    }, [ready,file,mode]);
+    const status = page.locator(".index-status");
+    const checkbox = page.getByRole("checkbox");
+    await update(9,"Clap.wav");
+    await expect(status).toHaveText("Harmony · 9%");
+    await checkbox.focus();
+    const geometry = () => Promise.all([page.locator(".main"),status,checkbox].map(e=>e.boundingBox()));
+    const before = await geometry();
+    for (const [ready,file] of [[9,null],[10,"Kick.wav"],[10,null],[84,"Snare.wav"]]) {
+      await update(ready,file);
+      await expect(status).toHaveText(`Harmony · ${ready}%`);
+      expect(await geometry()).toEqual(before);
+      await expect(checkbox).toBeFocused();
+    }
+    await update(84,null,"paused");
+    await expect(status).not.toContainText("84%");
+    expect(await geometry()).toEqual(before);
+  });
+}
+
+test("folder rows distinguish local Harmony coverage from a global Audio analysis pause", async ({page})=>{
+  await page.addInitScript(()=>{window.ipc={postMessage(){}}});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    const folder=(name,ready,file=null)=>({name,membership:"full",source:{library:"drive",path:name},
+      folder_progress:{total:160,metadata:160,analyzed:160,harmonic:{total:160,ready,active_source:file}}});
+    window.libraryUpdate({tab:"libraries",cols:1,first:0,total:3,location:{library:"drive",path:""},
+      scroll:0,query:"",crumbs:["Libraries","drive"],indexing:{analysis:"paused",semantic:"paused"},
+      clapLibraries:{drive:{files:true}},tagLibraries:{},harmonyLibraries:{drive:{enabled:true}},
+      rows:[folder("80s New Wave Library",160),folder("Working",83,"Snare.wav"),folder("Later",0)]});
+  });
+  await expect(page.locator(".index-status")).toHaveText(["Harmony · ready","Harmony · 51%","Harmony · queued"]);
+  const audio=page.locator(".index-card section").filter({hasText:"Audio analysis"});
+  await expect(audio).toContainText("Ready");
+  await expect(audio.getByRole("button",{name:"Pause Audio analysis · drive"})).toBeVisible();
+});
+
+test("Logic footer separates a completed error from global pause and enables the pinned library", async ({page})=>{
+  await page.addInitScript(()=>{window.ipc={postMessage:raw=>window.lastMessage=JSON.parse(raw)}});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>window.libraryUpdate({tab:"libraries",cols:1,total:1,first:0,scroll:0,query:"",crumbs:["Libraries"],
+    indexing:{analysis:"paused"},harmonyInstalled:true,harmonyLibraries:{},rows:[{name:"Logic",source:{library:"logic",path:""},membership:"none",
+    folder_progress:{total:38806,analyzed:38805,analysis_failed:1,analysis_error:"Modulated Sine SW.caf · No finite audio buffer"}}]}));
+  const audio=page.locator(".index-card section").filter({hasText:"Audio analysis"});
+  await expect(audio).toContainText("Finished with errors");
+  await expect(audio).toContainText("1 failed");
+  await expect(audio).not.toContainText("Paused");
+  await page.getByRole("button",{name:"Enable Harmony for this library"}).click();
+  expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"enable-folder-harmony",library:"logic"});
+});
+
+test("paused CLAP shows saved library coverage without attributing it to a subfolder", async ({page})=>{
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    const view={tab:"libraries",query:"",ack:0,cols:1,first:0,total:1,scroll:0,crumbs:["Libraries"],
+      clapLibraries:{drive:{files:true,hits:false,indexed:37,errors:2,pending:61}},indexing:{semantic:"paused"}};
+    window.showCoverage=(path,semantic)=>window.libraryUpdate({...view,location:path?{library:"drive",path:""}:null,rows:[{name:"Samples",membership:"none",
+      source:{library:"drive",path},folder_progress:{total:path?5:100,semantic}}]});
+    window.showCoverage("");
+  });
+  const stage=page.locator(".index-card section").filter({hasText:"CLAP embeddings"});
+  await expect(stage).toContainText("37 / 100 ready");
+  await expect(stage).toContainText("2 failed");
+  await page.evaluate(()=>window.showCoverage("Drums"));
+  await expect(stage).toContainText("Library total · 37 / 100 ready");
+  await page.evaluate(()=>window.showCoverage("Drums",{ready:4,total:5}));
+  await expect(stage).toContainText("4 / 5 ready");
+  await expect(stage).not.toContainText("Library total");
+});
+
+test("global, library and stage buttons send distinct scopes", async ({page})=>{
+  await page.addInitScript(()=>{window.ipc={postMessage:raw=>window.lastMessage=JSON.parse(raw)}});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>window.libraryUpdate({tab:"libraries",cols:1,first:0,total:1,scroll:0,query:"",crumbs:["Libraries"],
+    scopes:{global:true,libraries:{alpha:["semantic"]}},libraryNames:{alpha:"Alpha"},
+    stageReports:{alpha:[{name:"CLAP embeddings",mode:"semantic",enabled:true,status:"Paused",data:{total:100,ready:37},total:100,ready:37}]},
+    rows:[{name:"Alpha",membership:"full",source:{library:"alpha",path:""},folder_progress:{total:100}}]}));
+  for (const [label,payload] of [
+    ["Resume all indexing",{group:"all",operation:"resume"}],
+    ["Pause library · Alpha",{library:"alpha",group:"all",operation:"pause"}],
+    ["Resume CLAP embeddings · Alpha",{library:"alpha",group:"semantic",operation:"resume"}],
+  ]) {
+    await page.getByRole("button",{name:label,exact:true}).click();
+    expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"index-control",...payload});
+  }
 });

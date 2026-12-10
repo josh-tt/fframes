@@ -156,7 +156,7 @@ impl Record {
                 let mut pages = Vec::new();
                 for (i, page) in v["results"].as_array().into_iter().flatten().enumerate() {
                     let mut info = json!({"request_index":i});
-                    for key in ["id", "status", "offset", "total", "error"] {
+                    for key in ["id", "status", "processed", "offset", "total", "error"] {
                         if let Some(value) = page.get(key) {
                             info[key] = clean(value, 0, &mut 16);
                         }

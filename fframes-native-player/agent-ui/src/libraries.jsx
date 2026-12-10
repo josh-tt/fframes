@@ -13,7 +13,7 @@ import {
   Settings2,
   Search,
   Plus,
-  MoreHorizontal,
+  MoreHorizontal, Pause, Play,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -306,7 +306,7 @@ function Libraries({ s }) {
         key={JSON.stringify(r.source)}
       >
         {main}
-        {folder && <button className="index-status" tabIndex={tab}
+        {folder && <button className="index-status" tabIndex={tab} title={detail}
           aria-label={`Index details for ${r.name}`} aria-controls="library-index-footer" aria-pressed={!!pinnedRow && same(r.source,pinnedRow.source)}
           onClick={()=>showDetails(r,i)}>{detail}</button>}
         <ItemActions>
@@ -333,6 +333,11 @@ function Libraries({ s }) {
       </Item>
     );
   }
+  const libraryId=pinnedRow?.source.library, libraryName=s.libraryNames?.[libraryId] ?? libraryId;
+  const local=s.scopes?.libraries?.[libraryId] ?? [], libraryHeld=local.includes("all");
+  const libraryAction=libraryHeld?"Resume library":"Pause library";
+  const control=(group,paused)=>send("index-control",{library:libraryId,group,operation:paused?"resume":"pause"});
+  const globalAction=s.scopes?.global?"Resume all indexing":"Pause all indexing";
   return (
     <>
       <header>
@@ -358,9 +363,11 @@ function Libraries({ s }) {
             }}
           />
         </div>
+        <Button size="icon-xs" variant="ghost" aria-label={globalAction} title={globalAction} onClick={()=>send("index-control",{group:"all",operation:s.scopes?.global?"resume":"pause"})}>{s.scopes?.global?<Play/>:<Pause/>}</Button>
         {button("add", "Add library", <Plus />)}
         {button("pool", "Library options", <MoreHorizontal />)}
       </header>
+      {s.scopes?.global && <small className="index-global-note">Indexing paused for all libraries</small>}
       <div className="pool-bar">
         <label htmlFor="pool-target">Include in</label>
         <NativeSelect
@@ -435,8 +442,11 @@ function Libraries({ s }) {
         </div>
       </div>
       <footer id="library-index-footer" className="index-footer" aria-label="Library indexing">
-        <header><strong>{pinnedRow?.name ?? "Library folders"}</strong><span>Indexing</span></header>
-        {pinnedRow ? <FolderDetails stages={folderStages(pinnedRow,s)}/>
+        <header><strong title={pinnedRow?.name}>{pinnedRow?.source.path ? (libraryName+" / "+pinnedRow.name) : (pinnedRow?.name ?? "Library folders")}</strong>
+          {pinnedRow && <Button size="xs" variant="outline" title={libraryAction+" · "+libraryName} aria-label={libraryAction+" · "+libraryName} onClick={()=>control("all",libraryHeld)}>{libraryAction}</Button>}
+        </header>
+        {pinnedRow ? <FolderDetails stages={folderStages(pinnedRow,s)} library={libraryName} root={!pinnedRow.source.path} local={local} control={control}
+          onRetry={group=>send("retry-index-stage",{library:libraryId,group})} onEnableHarmony={()=>send("enable-folder-harmony",{library:libraryId})}/>
           : <div className="index-card"><small>No folder in this view.</small></div>}
       </footer>
     </>

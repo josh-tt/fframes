@@ -264,6 +264,14 @@ impl Workspace {
         } else {
             Default::default()
         };
+        let catalog = library::Catalog::load(&prefs)?;
+        let indexing = if index_libraries {
+            *catalog.holds.write().unwrap() =
+                index_control::Holds::load(&prefs, &catalog, indexing)?;
+            index_control::Controls::default()
+        } else {
+            indexing
+        };
         let mut workspace = Self {
             indexing,
             scans: Default::default(),
@@ -314,7 +322,7 @@ impl Workspace {
             scan_status: Default::default(),
             auditioning: None,
             auditioning_default_slice: None,
-            catalog: Arc::new(library::Catalog::load(&prefs)?),
+            catalog: Arc::new(catalog),
             prefs,
             recents,
             agent_queue_handoff: None,
@@ -368,7 +376,7 @@ impl Workspace {
     pub(crate) fn library_work_pending(&self) -> bool {
         self.browser_search.busy()
             || self.browser_search.progress_dirty
-            || self.harmonic.busy()
+            || self.harmonic.running()
             || self
                 .harmonic
                 .dirty
@@ -710,7 +718,6 @@ pub(crate) enum MenuAction {
     HeaderDice(usize),
     RollSelected(usize),
     AutoTagChoice(usize, derived_tags::Choice),
-    IndexControl(index_control::Group, index_control::Operation),
     SemanticRollField(usize, &'static str),
     TrackRollFilter(usize, library::RollFilter, bool),
     TrackRollSource(usize, library::TrackRollSource),

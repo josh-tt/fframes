@@ -479,15 +479,19 @@ Use `get-semantic-library` for installation and coverage, and `semantic-library`
 
 Libraries shows semantic progress on each opted-in folder and its ancestors. The spinning badge follows the active source. The row shows ready files, progress within a file with detected hits, failures, and files awaiting hit detection. Cancelling stops the spinner and retains committed counts. When several sources share a folder, its hit counter tracks one active file until it finishes.
 
-Semantic indexing uses the same low-priority file scheduling as signal analysis. Each indexer uses up to four workers (available parallelism minus one, minimum one). During transport playback each submits at most two files at a time and waits 3 ms before measuring each file. Already submitted work finishes normally. Files over 16 MiB run alone within that indexer. Semantic queries and Roll take priority over background encoding between model windows.
+Semantic indexing uses the same low-priority file scheduling as signal analysis. With playback paused, audio analysis processes up to eight files concurrently and semantic indexing processes up to four. Each pool reserves one logical CPU where possible and always has at least one worker. During transport playback each submits at most two files at a time and waits 3 ms before measuring each file. Already submitted work finishes normally. Files over 16 MiB run alone within that indexer. Semantic queries and Roll take priority over background encoding between model windows.
 
 ### Background library indexing
 
-Open **Libraries → …** to pause or stop all indexing. **Indexing · all libraries** on Mac and Windows contains individual controls for folders and metadata, audio analysis and rhythm, semantic indexing, and tagging. The inline menu lists the same actions. They apply across all libraries on this profile. Changing projects or stopping an Agent chat leaves the jobs alone.
+New libraries start with discovery, metadata, audio analysis, whole-file CLAP embeddings, Harmony and acoustic tags enabled. Global holds still apply, and models must be installed before model-based analysis runs. Existing library choices survive refresh. Hit embeddings, experimental predictions and user-trained models remain separate options.
 
-**Resume paused indexing** continues only paused groups. **Stop all indexing** cancels outstanding work and prevents automatic restarts. **Start stopped indexing** checks registered libraries for missing work using the current opt-ins. A stopped folder addition or relocation that never published needs to be requested again. Completed data stays searchable. A file or batch in progress may finish before the change takes effect. On restart the player loads existing cache entries, keeps indexing holds and resumes from saved results only when enabled.
+The sticky footer shows saved coverage for the named library or folder. The pause buttons there apply to the named library, including when viewing a subfolder. **Pause library** holds all its stages. The button on a stage holds just that stage. Discovery and metadata share the catalog control. **Enable** on a disabled Harmony row enables Harmony for that library.
 
-Use `semantic-library '{"action":"indexing","group":"all","op":"pause"}'`. Replace `all` with `catalog`, `analysis`, `semantic` or `tags` to target one group. Use `resume`, `stop` or `start` for the other operations. Read `get-semantic-library` → `indexing.controls` or the Libraries browser’s `indexing` field. Machine-wide controls are outside song undo history.
+The Libraries header has one global pause/resume. Resuming globally preserves every local pause. Resuming a library also preserves its individual stage pauses. A file already in progress may finish. Completed files remain searchable and completed stages stay up to date when paused.
+
+**Running** means a worker is processing a file in the displayed scope. **Checking saved results** means coverage is still loading. A finished pass can report files with errors or without tag evidence. Retry failed files from the affected stage at the library root.
+
+Use `semantic-library '{"action":"indexing","group":"all","op":"pause"}'` for the global hold. Supply `library` to pause a library or one of its stages (`catalog`, `analysis`, `semantic`, `harmonic`, `tags`). Resume releases only that scope. The Libraries header controls global pause. The sticky footer controls its named library, including when browsing a subfolder. Read `get-semantic-library` → `indexing.scopes` for saved choices and `get-library-browser` → `entries[].stages` for coverage and activity. These machine-local controls survive relaunch and do not change the song.
 
 ### Derived tags in Roll
 
@@ -509,7 +513,7 @@ Choose **Retry failed** for the affected stage. This preserves successful measur
 
 ## Harmonic analysis
 
-In **Libraries → …** choose **Install harmonic model (JIT-MPE)**. This copies and verifies bundled weights locally. Open a library and use the same menu to enable background harmonic analysis for that library. Folder progress counts are separate from tags and audio analysis. Pause or stop harmonic indexing independently. Search with `chord:Am7`, `contains-note:C4` or both. Existing `note:` behavior is unchanged. Only completed, enabled library files can match.
+In **Libraries → …** choose **Install harmonic model (JIT-MPE)**. This copies and verifies bundled weights locally. Open a library and use the same menu to enable background harmonic analysis for that library. Folder progress counts are separate from tags and audio analysis. Pause Harmony independently using the library footer. Search with `chord:Am7`, `contains-note:C4` or both. Existing `note:` behavior is unchanged. Only completed, enabled library files can match.
 
 Choose **View → Show Harmonic Analysis** and select regions in Arrange. Drag the upper edge of the roll to resize it. The roll starts hidden and analyzes selected sources on demand, even without library indexing. It follows Arrange time, zoom and the playhead. Gaps remain in place. Colors distinguish regions. Hover a note for pitch, tuning, frequency, time, detector strength and sample name. Gray labels indicate single pitches. A question mark means uncertain harmony. Silence and material without stable pitches can be blank.
 

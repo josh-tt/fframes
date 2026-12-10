@@ -43,8 +43,13 @@ fn saved_progress(
     c: &Catalog,
     ids: &BTreeSet<String>,
     stop: &AtomicBool,
-) -> Any<(Progress, BTreeMap<String, BTreeSet<String>>)> {
+) -> Any<(
+    Progress,
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeSet<(String, String)>,
+)> {
     let mut tree = Progress::default();
+    let mut failed = BTreeSet::new();
     let mut indexed = BTreeMap::new();
     let mut query = db.prepare("SELECT path,stamp FROM members JOIN evidence USING(id) WHERE lib=? AND version=? AND id LIKE ?")?;
     for l in c.libraries.iter().filter(|l| ids.contains(&l.id)) {
@@ -67,6 +72,30 @@ fn saved_progress(
                 ready.insert(path);
             }
         }
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='failed_files' AND type='table')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            let mut q = db
+                .prepare_cached("SELECT path,stamp FROM failed_files WHERE lib=? AND revision=?")?;
+            for row in q.query_map(rusqlite::params![l.id, backend::REV], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })? {
+                let (path, stamp) = row?;
+                if !ready.contains(&path)
+                    && c.owns(l, &path)
+                    && l.file_stamps
+                        .as_ref()
+                        .and_then(|m| m.get(&path))
+                        .and_then(|s| serde_json::to_string(s).ok())
+                        .as_ref()
+                        == Some(&stamp)
+                {
+                    failed.insert((l.id.clone(), path));
+                }
+            }
+        }
         let t = tree.libraries.entry(l.id.clone()).or_default();
         for path in &l.files {
             if stop.load(Relaxed) {
@@ -74,7 +103,9 @@ fn saved_progress(
             }
             if c.owns(l, path) {
                 let done = ready.contains(path);
+                let bad = !done && failed.contains(&(l.id.clone(), path.clone()));
                 progress::ancestors(t, path, |v| {
+                    v.failed += usize::from(bad);
                     v.total += 1;
                     v.ready += usize::from(done)
                 });
@@ -82,7 +113,7 @@ fn saved_progress(
         }
         indexed.insert(l.id.clone(), ready);
     }
-    Ok((tree, indexed))
+    Ok((tree, indexed, failed))
 }
 #[derive(Default, Debug)]
 pub(crate) struct Jobs {
@@ -91,6 +122,7 @@ pub(crate) struct Jobs {
     pub installed: bool,
     failures: Arc<Mutex<BTreeSet<(String, String)>>>,
     seen: Weak<Catalog>,
+    hold: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
     error: Arc<Mutex<Option<String>>>,
@@ -115,8 +147,27 @@ impl Jobs {
         jobs.installed = backend::path(p).is_file();
         jobs
     }
+    pub(super) fn enable_registered(&mut self, p: &Path, id: &str) -> Result<()> {
+        let mut ids = self.enabled.clone();
+        ids.insert(id.to_owned());
+        document::atomic(
+            &p.join("harmonic-libraries.json"),
+            &serde_json::to_vec(&ids).unwrap(),
+        )?;
+        self.enabled = ids;
+        Ok(())
+    }
     pub fn busy(&self) -> bool {
         self.worker.as_ref().is_some_and(|h| !h.is_finished())
+    }
+    pub fn running(&self) -> bool {
+        !self.hold.load(Relaxed) && self.busy()
+    }
+    pub fn set_mode(&mut self, mode: Mode) {
+        mode.apply(&self.hold, &self.stop);
+        if mode == Mode::Stopped {
+            self.shutdown();
+        }
     }
     pub fn status(&self) -> Value {
         let pg = self.progress.lock().unwrap();
@@ -124,18 +175,25 @@ impl Jobs {
         for l in &self.enabled {
             libs[l] = json!({"enabled":true,"coverage":pg.libraries.get(l).and_then(|t|t.get(""))})
         }
-        json!({"installed":self.installed,"revision":backend::REV,"running":self.busy(),"libraries":libs,"error":self.error.lock().unwrap().clone()})
+        json!({"installed":self.installed,"revision":backend::REV,"running":self.running(),"libraries":libs,"error":self.error.lock().unwrap().clone()})
     }
     pub(super) fn restore_paused(&mut self, p: &Path, c: &Catalog) {
         if let Some(db) = cache::SummaryReader::open(p)
-            && let Ok((mut tree, _)) = saved_progress(db.connection(), c, &self.enabled, &self.stop)
+            && let Ok((mut tree, _, failed)) =
+                saved_progress(db.connection(), c, &self.enabled, &self.stop)
         {
+            *self.failures.lock().unwrap() = failed;
             tree.generation = 1;
             *self.progress.lock().unwrap() = tree;
         }
     }
+    pub(super) fn request_remaining(&mut self) {
+        self.seen = Weak::new();
+    }
     pub fn schedule(&mut self, p: &Path, c: &Arc<Catalog>, play: Arc<AtomicBool>, mode: Mode) {
-        self.run(p, c, play, mode, None)
+        if !self.busy() {
+            self.run(p, c, play, mode, None)
+        }
     }
     pub(super) fn retry_failed(
         &mut self,
@@ -190,6 +248,7 @@ impl Jobs {
             c.clone(),
             p.to_owned(),
         );
+        let hold = self.hold.clone();
         let failures = self.failures.clone();
         if retry.is_none() {
             failures.lock().unwrap().clear();
@@ -202,7 +261,8 @@ impl Jobs {
                 let mut net = None;
                 let mut indexed = BTreeMap::new();
                 if retry.is_none() {
-                    let (mut tree, saved) = saved_progress(&db, &c, &ids, &stop)?;
+                    let (mut tree, saved, bad) = saved_progress(&db, &c, &ids, &stop)?;
+                    *failures.lock().unwrap() = bad;
                     indexed = saved;
                     let mut g = pg.lock().unwrap();
                     tree.generation = g.generation + 1;
@@ -214,18 +274,24 @@ impl Jobs {
                         continue;
                     }
                     for f in &l.files {
+                        if indexed.get(&l.id).is_some_and(|paths| paths.contains(f)) {
+                            continue;
+                        }
+                        if c.held(&l.id, super::index_control::Group::Harmonic) {
+                            break;
+                        }
                         while super::semantic::INTERACTIVE.load(Relaxed) > 0 && !stop.load(Relaxed)
                         {
                             thread::sleep(std::time::Duration::from_millis(15))
                         }
-                        if stop.load(Relaxed) {
+                        if !super::index_control::wait(&hold, &stop) {
                             return Ok(());
                         }
                         if !c.owns(l, f) {
                             continue;
                         }
                         if retry.is_some()
-                            && !failures
+                            != failures
                                 .lock()
                                 .unwrap()
                                 .contains(&(l.id.clone(), f.clone()))
@@ -244,7 +310,7 @@ impl Jobs {
                                 pg.lock().unwrap().active(&l.id, f, 0, 0);
                                 let mut tick = 0;
                                 let (id, _) = cache::analyze(&mut db, &p, &mut net, &file, || {
-                                    if stop.load(Relaxed) {
+                                    if !super::index_control::wait(&hold, &stop) {
                                         return Err("Cancelled".into());
                                     }
                                     tick += 1;
@@ -267,9 +333,25 @@ impl Jobs {
                             return Ok(());
                         }
                         if let Err(e) = &one {
+                            if let Some(stamp) = l.file_stamps.as_ref().and_then(|m| m.get(f)) {
+                                db.execute(
+                                    "INSERT OR REPLACE INTO failed_files VALUES(?,?,?,?,?)",
+                                    rusqlite::params![
+                                        l.id,
+                                        f,
+                                        serde_json::to_string(stamp)?,
+                                        backend::REV,
+                                        e.to_string()
+                                    ],
+                                )?;
+                            }
                             failures.lock().unwrap().insert((l.id.clone(), f.clone()));
                             *error.lock().unwrap() = Some(format!("{f} · {e}"))
                         } else if retry.is_some() {
+                            db.execute(
+                                "DELETE FROM failed_files WHERE lib=? AND path=?",
+                                rusqlite::params![l.id, f],
+                            )?;
                             failures.lock().unwrap().remove(&(l.id.clone(), f.clone()));
                         }
                         let mut g = pg.lock().unwrap();
@@ -294,7 +376,7 @@ impl Jobs {
                 }
                 Ok(())
             })();
-            pg.lock().unwrap().finish(mode == Mode::Paused);
+            pg.lock().unwrap().finish(false);
             if let Err(e) = result {
                 *error.lock().unwrap() = Some(e.to_string())
             }
@@ -508,4 +590,37 @@ pub(crate) fn targets(
         return Err("Unknown region".into());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+    #[test]
+    fn parked_job_survives_scheduling_and_resumes_its_cursor() {
+        let catalog = Arc::new(Catalog::default());
+        let mut jobs = Jobs::default();
+        jobs.installed = true;
+        jobs.seen = Arc::downgrade(&catalog);
+        jobs.enabled.insert("lib".into());
+        let hold = jobs.hold.clone();
+        let stop = jobs.stop.clone();
+        jobs.set_mode(Mode::Paused);
+        let (tx, rx) = std::sync::mpsc::channel();
+        jobs.worker = Some(thread::spawn(move || {
+            tx.send(97_000).unwrap();
+            if super::super::index_control::wait(&hold, &stop) {
+                tx.send(97_001).unwrap();
+            }
+        }));
+        assert_eq!(rx.recv().unwrap(), 97_000);
+        assert!(!jobs.running());
+        let id = jobs.worker.as_ref().unwrap().thread().id();
+        jobs.set_mode(Mode::Enabled);
+        jobs.schedule(Path::new("."), &catalog, Default::default(), Mode::Enabled);
+        assert_eq!(jobs.worker.as_ref().unwrap().thread().id(), id);
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+            97_001
+        );
+    }
 }

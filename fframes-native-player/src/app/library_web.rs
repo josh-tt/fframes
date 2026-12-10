@@ -312,8 +312,25 @@ impl App<'_, '_> {
             }
             if pane == MediaPane::Toolbar && op == "open-project-sample" {
                 if let (Some(menu), Some(window)) = (&mut self.native_menu, &self.window) {
-                    let assets = host.lock().unwrap().song().ok().map(|song| song.doc.assets.iter().map(|a| (a.name.clone(),a.id.clone())).collect()).unwrap_or_default();
-                    menu.project_samples(window,assets,coords[0] as f64 + v["x"].as_f64().unwrap_or(0.),coords[1] as f64 + v["y"].as_f64().unwrap_or(0.));
+                    let assets = host
+                        .lock()
+                        .unwrap()
+                        .song()
+                        .ok()
+                        .map(|song| {
+                            song.doc
+                                .assets
+                                .iter()
+                                .map(|a| (a.name.clone(), a.id.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    menu.project_samples(
+                        window,
+                        assets,
+                        coords[0] as f64 + v["x"].as_f64().unwrap_or(0.),
+                        coords[1] as f64 + v["y"].as_f64().unwrap_or(0.),
+                    );
                 }
                 continue;
             }
@@ -358,8 +375,11 @@ impl App<'_, '_> {
                 }
                 continue;
             }
-            if editor && op=="sample-automation" {
-                self.region_save_error=self.sample_automation(v["action"].as_str().unwrap_or(""),v["value"].as_str()).err();continue;
+            if editor && op == "sample-automation" {
+                self.region_save_error = self
+                    .sample_automation(v["action"].as_str().unwrap_or(""), v["value"].as_str())
+                    .err();
+                continue;
             }
             if editor && op == "focus-param" {
                 if let (Some(stage), Some(key)) = (v["stage"].as_u64(), v["param"].as_str()) {
@@ -367,7 +387,14 @@ impl App<'_, '_> {
                     if w.sample_editor()
                         .is_some_and(|b| b.processing_input == v["input"])
                     {
-                        let view=&mut self.config.studio.sample_stage;let next=Some((stage as usize,key.into()));if view.focus!=next{view.selected=None;view.shape_range=None;}view.focus=next;self.needs_redraw=true;
+                        let view = &mut self.config.studio.sample_stage;
+                        let next = Some((stage as usize, key.into()));
+                        if view.focus != next {
+                            view.selected = None;
+                            view.shape_range = None;
+                        }
+                        view.focus = next;
+                        self.needs_redraw = true;
                     }
                 }
                 continue;
@@ -390,8 +417,21 @@ impl App<'_, '_> {
                     } else if self.region_save_error.is_none() && pane == MediaPane::Toolbar {
                         if v["next"] == "other" {
                             self.project_menu_action(A::ProcessView("other"));
-                        } else if let Some(k) = ["hpss","sines","transients","nmf","nmf_cross","audio_transport","nmf_filter","nmf_morph","custom"].into_iter().find(|k| v["next"] == *k) {
-                            self.project_menu_action(A::ProcessAction(k,0));
+                        } else if let Some(k) = [
+                            "hpss",
+                            "sines",
+                            "transients",
+                            "nmf",
+                            "nmf_cross",
+                            "audio_transport",
+                            "nmf_filter",
+                            "nmf_morph",
+                            "custom",
+                        ]
+                        .into_iter()
+                        .find(|k| v["next"] == *k)
+                        {
+                            self.project_menu_action(A::ProcessAction(k, 0));
                         }
                     }
                 }
@@ -501,10 +541,21 @@ impl App<'_, '_> {
                         {
                             continue;
                         }
-                        if let Some(t)=v["pointBeat"].as_f64(){
-                            if self.config.studio.sample_stage.selected==Some(t)&&self.config.studio.sample_stage.focus.as_ref().is_some_and(|(_,k)|Some(k.as_str())==v["param"].as_str()){
-                                self.region_save_error=self.sample_automation("value",Some(&raw.to_string())).err();
-                            }continue;
+                        if let Some(t) = v["pointBeat"].as_f64() {
+                            if self.config.studio.sample_stage.selected == Some(t)
+                                && self
+                                    .config
+                                    .studio
+                                    .sample_stage
+                                    .focus
+                                    .as_ref()
+                                    .is_some_and(|(_, k)| Some(k.as_str()) == v["param"].as_str())
+                            {
+                                self.region_save_error = self
+                                    .sample_automation("value", Some(&raw.to_string()))
+                                    .err();
+                            }
+                            continue;
                         }
                         self.project_menu_action(a);
                         if let Some((kind, id, _)) = self.config.studio.metadata_input.take() {
@@ -515,7 +566,6 @@ impl App<'_, '_> {
                         }
                     } else {
                         self.project_menu_action(a);
-
                     }
                 }
                 continue;
@@ -550,9 +600,36 @@ impl App<'_, '_> {
                 continue;
             }
             let act = match v["op"].as_str().unwrap_or("") {
+                "enable-folder-harmony" => {
+                    if let Some(id) = v["library"].as_str() {
+                        self.region_save_error = self
+                            .project_command(crate::session::SessionCommand::SemanticLibrary {
+                                request: json!({"action":"harmonic","op":"enable","library":id})
+                                    .to_string(),
+                            })
+                            .err();
+                    }
+                    None
+                }
+                "index-control" | "retry-index-stage" => {
+                    let req = if op == "index-control" {
+                        json!({"action":"indexing","group":v["group"],"op":v["operation"],"library":v["library"]})
+                    } else {
+                        json!({"action":"retry_failed","group":v["group"],"library":v["library"]})
+                    };
+                    self.region_save_error = self
+                        .project_command(crate::session::SessionCommand::SemanticLibrary {
+                            request: req.to_string(),
+                        })
+                        .err();
+                    None
+                }
                 "index-detail" => {
-                    self.agent.libraries.index_detail = v["i"].as_u64().and_then(|i|
-                        serde_json::from_value(v["source"].clone()).ok().map(|src| (i as usize, src)));
+                    self.agent.libraries.index_detail = v["i"].as_u64().and_then(|i| {
+                        serde_json::from_value(v["source"].clone())
+                            .ok()
+                            .map(|src| (i as usize, src))
+                    });
                     None
                 }
                 "range" => {
@@ -650,11 +727,11 @@ impl App<'_, '_> {
             .and_then(|p| p.studio_layout.as_ref())
             .is_some_and(|l| l.sample_details_visible());
         let expanded_view = self.config.studio.sample_stage.expanded;
-        #[cfg(feature="audio")]
-        let editor_audition_active=self.audition_output.is_some_and(|o|o.audition_active());
-        #[cfg(not(feature="audio"))]
-        let editor_audition_active=false;
-        let song_tempo=self.config.studio.arrangement.music.map(|g|g.bpm);
+        #[cfg(feature = "audio")]
+        let editor_audition_active = self.audition_output.is_some_and(|o| o.audition_active());
+        #[cfg(not(feature = "audio"))]
+        let editor_audition_active = false;
+        let song_tempo = self.config.studio.arrangement.music.map(|g| g.bpm);
         let snapshot = if !editor && w.left_browser().is_none() {
             let s = &self.config.studio;
             let entries = s.project_media.entries(&s.arrangement);
@@ -736,7 +813,7 @@ impl App<'_, '_> {
             let start = p.first.min(b.entries.len());
             let end = p.last.min(b.entries.len()).max(start);
             let grid = b.layout == LibraryLayout::Grid;
-            json!({"tab":"libraries","indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagStatus":b.tag_state["status"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{((coords[2]-16)/135).max(1)}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
+            json!({"tab":"libraries","indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"stageReports":b.entries[start..end].iter().chain(p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src))).filter(|r|r.folder_progress.is_some()).map(|r|(r.source.spec(),w.stage_report(b,r))).collect::<std::collections::BTreeMap<_,_>>(),"scopes":w.catalog.holds.read().unwrap().clone(),"libraryNames":w.catalog.libraries.iter().map(|l|(&l.id,&l.name)).collect::<std::collections::BTreeMap<_,_>>(),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagStatus":b.tag_state["status"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{((coords[2]-16)/135).max(1)}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
         };
         drop(w);
         if p.previous != snapshot {
@@ -834,4 +911,9 @@ impl App<'_, '_> {
     }
 }
 
-fn next_point(lane:&serde_json::Value,t:f64)->Option<&serde_json::Value>{lane["automation"].as_array()?.iter().find(|p|p["beat"].as_f64()==Some(t)&&lane["static"]!=true)}
+fn next_point(lane: &serde_json::Value, t: f64) -> Option<&serde_json::Value> {
+    lane["automation"]
+        .as_array()?
+        .iter()
+        .find(|p| p["beat"].as_f64() == Some(t) && lane["static"] != true)
+}

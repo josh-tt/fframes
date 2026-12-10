@@ -1980,6 +1980,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
+ "tempfile",
  "ttf-parser",
  "usvgr",
  "wasm-bindgen",

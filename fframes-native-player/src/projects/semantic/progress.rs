@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Folder {
+    pub cached_only: bool,
     pub total: usize,
     pub ready: usize,
     pub failed: usize,
+    pub without_evidence: usize,
     pub awaiting_hits: usize,
     pub active_source: Option<String>,
     pub hits_done: usize,

@@ -27,31 +27,7 @@ impl Studio {
             ));
             return items;
         }
-        use crate::projects::index_control::{GROUPS, Operation};
         let mut actions = Vec::new();
-        for (group, title) in GROUPS {
-            for (op, verb) in [
-                (Operation::Pause, "Pause"),
-                (Operation::Resume, "Resume"),
-                (Operation::Stop, "Stop"),
-                (Operation::Start, "Start"),
-            ] {
-                if b.indexing.available(group, op) {
-                    actions.push((
-                        IndexControl(group, op),
-                        match (group, op) {
-                            (crate::projects::index_control::Group::All, Operation::Resume) => {
-                                "Resume paused indexing".into()
-                            }
-                            (crate::projects::index_control::Group::All, Operation::Start) => {
-                                "Start stopped indexing".into()
-                            }
-                            _ => format!("{verb} {}", title.to_lowercase()),
-                        },
-                    ));
-                }
-            }
-        }
         actions.push((CorpusOpen(true), "Corpus tools…".into()));
         let sem = &b.semantic_state;
         actions.push((

@@ -246,6 +246,7 @@ pub(super) fn warm(
     stop: &AtomicBool,
     busy: &AtomicBool,
     held: &AtomicBool,
+    paused: &AtomicBool,
 ) -> Result<Names> {
     let l = c.get(lib)?;
     let err = |e: rusqlite::Error| e.to_string();
@@ -258,7 +259,7 @@ pub(super) fn warm(
     let mut map = HashMap::new();
     let mut missing = Vec::new();
     for path in &l.files {
-        if stop.load(Ordering::Relaxed) {
+        if !super::index_control::wait(paused, stop) {
             return Err("Cancelled".into());
         }
         if !c.owns(l, path) {
@@ -282,7 +283,10 @@ pub(super) fn warm(
         }
     }
     for chunk in missing.chunks(32) {
-        if held.load(Ordering::Acquire) {
+        if c.held(lib, super::index_control::Group::Analysis)
+            || !super::index_control::wait(paused, stop)
+            || held.load(Ordering::Acquire)
+        {
             break;
         }
         super::file_metadata::pace(busy, stop);

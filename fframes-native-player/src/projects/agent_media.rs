@@ -78,14 +78,31 @@ impl MediaDraft {
         let w = self.bound_workspace()?;
         Ok(self.pool_view(&w, track, false))
     }
+    /// Plain names only select among the effective pool's libraries. IDs take precedence.
+    fn library_ref<'a>(&'a self, input: &str, scopes: &[Source]) -> Result<&'a str> {
+        let key = input.trim();
+        if let Ok(l) = self.catalog.get(key) {
+            return Ok(&l.id);
+        }
+        let mut found = self.catalog.libraries.iter().filter(|l| {
+            scopes.iter().any(|s| s.library == l.id) && l.name.eq_ignore_ascii_case(key)
+        });
+        let l=found.next().ok_or("Unknown library name or ID in this pool. Use get_library_pool to see available names and IDs.")?;
+        if found.next().is_some() {
+            return Err("Multiple libraries in this pool have that name. Use a library ID from get_library_pool.".into());
+        }
+        Ok(&l.id)
+    }
     pub fn agent_search(
         &self,
+        library: Option<&str>,
         track: Option<&str>,
         query: &str,
         offset: usize,
         limit: usize,
     ) -> Result<Value> {
         self.search_with_details(
+            library,
             track,
             query,
             offset,
@@ -97,16 +114,18 @@ impl MediaDraft {
     }
     pub fn search(
         &self,
+        library: Option<&str>,
         track: Option<&str>,
         query: &str,
         offset: usize,
         limit: usize,
         preferred: Option<(f64, f64)>,
     ) -> Result<Value> {
-        self.search_with_details(track, query, offset, limit, true, true, preferred)
+        self.search_with_details(library, track, query, offset, limit, true, true, preferred)
     }
     fn search_with_details(
         &self,
+        library: Option<&str>,
         track: Option<&str>,
         query: &str,
         offset: usize,
@@ -116,7 +135,22 @@ impl MediaDraft {
         preferred: Option<(f64, f64)>,
     ) -> Result<Value> {
         let w = self.bound_workspace()?;
-        let (_, inc, exc, approved) = self.rules(track, true);
+        let (mode, inc, exc, approved) = self.rules(track, true);
+        let narrowed;
+        let inc = if let Some(input) = library {
+            let id = self.library_ref(input, inc)?;
+            narrowed = inc
+                .iter()
+                .filter(|s| s.library == id)
+                .cloned()
+                .collect::<Vec<_>>();
+            if !approved || narrowed.is_empty() {
+                return Err("Library is outside the approved search pool".into());
+            }
+            &narrowed[..]
+        } else {
+            inc
+        };
         w.search_rules(
             inc,
             exc,
@@ -124,7 +158,7 @@ impl MediaDraft {
             query,
             offset,
             limit,
-            self.pool_view(&w, track, true),
+            self.catalog.describe_pool(mode, track, inc, exc, approved),
             (details, rhythm),
             preferred,
         )
@@ -736,6 +770,93 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     #[test]
+    fn plan_named_library_without_mention_respects_song_pool() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let mut w = Workspace::new(root.join("prefs")).unwrap();
+        w.open(document::new_project(&root.join("Song")).unwrap())
+            .unwrap();
+        let mut ids = Vec::new();
+        for rel in [
+            "one/native-access-content",
+            "two/Other",
+            "three/native-access-content",
+        ] {
+            let dir = root.join(rel);
+            fs::create_dir_all(dir.join("Drums")).unwrap();
+            fs::write(dir.join("Drums/Kick.wav"), []).unwrap();
+            ids.push(w.register_library(&dir).unwrap());
+        }
+        let src = |i: usize, path: &str| Source {
+            library: ids[i].clone(),
+            path: path.into(),
+        };
+        w.set_pool(None, Some(vec![src(0, ""), src(1, "")]))
+            .unwrap();
+        w.begin_generation();
+        let song = w.song().unwrap().doc.arrangement.clone();
+        let shared = Arc::new(Mutex::new(w));
+        let draft = || {
+            let mut p = crate::agent::Draft::new(song.clone(), 16., true);
+            p.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+            p
+        };
+        let mut p = draft();
+        let key = "native-access-content";
+        let report = p
+            .call("get_semantic_library", &json!({"library_id":key}))
+            .unwrap();
+        assert_eq!(report["library_id"], ids[0]);
+        let page = p
+            .call(
+                "search_library_samples",
+                &json!({"library_id":key,"query":"kick"}),
+            )
+            .unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(
+            p.call("get_semantic_library", &json!({"library_id":"missing"}))
+                .unwrap_err()
+                .contains("Unknown library"),
+            true
+        );
+        shared
+            .lock()
+            .unwrap()
+            .set_pool(None, Some(vec![src(0, "Drums")]))
+            .unwrap();
+        let mut p = draft();
+        assert!(
+            p.call("get_semantic_library", &json!({"library_id":key}))
+                .unwrap_err()
+                .contains("entire library")
+        );
+        assert_eq!(
+            p.call(
+                "search_library_samples",
+                &json!({"library_id":key,"query":"kick"})
+            )
+            .unwrap()["total"],
+            1
+        );
+        shared
+            .lock()
+            .unwrap()
+            .set_pool(None, Some(vec![src(0, ""), src(2, "")]))
+            .unwrap();
+        let mut p = draft();
+        assert!(
+            p.call("get_semantic_library", &json!({"library_id":key}))
+                .unwrap_err()
+                .contains("Multiple libraries")
+        );
+        assert_eq!(
+            p.call("get_semantic_library", &json!({"library_id":ids[0]}))
+                .unwrap()["library_id"],
+            ids[0]
+        );
+    }
+    #[test]
     fn semantic_agent_modes_and_approved_library_boundary() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
@@ -811,35 +932,34 @@ mod tests {
             shared
                 .lock()
                 .unwrap()
-                .control_indexing(Group::All, Operation::Pause)
+                .scoped_indexing(None, Group::All, Operation::Pause)
                 .unwrap();
             assert_eq!(
-                plan.call("get_semantic_library", &json!({})).unwrap()["indexing"]["semantic"],
-                "paused"
+                plan.call("get_semantic_library", &json!({})).unwrap()["global_paused"],
+                true
             );
+            let hold = json!({"library_id":id,"group":"tags","operation":"pause"});
+            assert!(edit.call("control_library_indexing", &hold).is_err());
+            assert!(plan.call("control_library_indexing", &hold).is_err());
             assert_eq!(
-                approved.call("get_semantic_library", &json!({})).unwrap()["indexing"]["tags"],
-                "paused"
-            );
-            assert!(
-                approved
-                    .call("configure_derived_tags", &opts)
-                    .unwrap_err()
-                    .contains("paused")
-            );
-            assert!(
-                approved
-                    .call(
-                        "configure_semantic_library",
-                        &json!({"library_id":id,"files":true,"hits":true})
-                    )
-                    .unwrap_err()
-                    .contains("paused")
+                approved.call("control_library_indexing", &hold).unwrap()["local_holds"],
+                json!(["tags"])
             );
             shared
                 .lock()
                 .unwrap()
-                .control_indexing(Group::All, Operation::Resume)
+                .scoped_indexing(None, Group::All, Operation::Resume)
+                .unwrap();
+            let read = approved
+                .call("get_semantic_library", &json!({"library_id":id}))
+                .unwrap();
+            assert_eq!(read["global_paused"], false);
+            assert_eq!(read["local_holds"], json!(["tags"]));
+            approved
+                .call(
+                    "control_library_indexing",
+                    &json!({"library_id":id,"group":"tags","operation":"resume"}),
+                )
                 .unwrap();
         }
         assert_eq!(
@@ -1574,7 +1694,7 @@ fn verify_roll_combinations(semantic: bool) {
             for key in ["derived", "measurements", "metadata", "file_properties"] {
                 assert!(basic[0].get(key).is_none());
             }
-            let page = media.agent_search(None, "Kick 01", 0, 1).unwrap();
+            let page = media.agent_search(None, None, "Kick 01", 0, 1).unwrap();
             assert!(page["results"][0]["path"].is_string());
             assert!(page["results"][0].get("derived").is_none());
             media.settings = saved;

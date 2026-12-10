@@ -31,6 +31,7 @@ fn read(p: &Path) -> Result<Connection> {
 fn open(p: &Path) -> Result<Connection> {
     let db = Connection::open(p.join(DB))?;
     db.execute_batch("PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS no_evidence(lib TEXT,path TEXT,stamp TEXT,recipe TEXT,PRIMARY KEY(lib,path)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS config(lib TEXT PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS custom(id TEXT PRIMARY KEY,data TEXT);
  CREATE TABLE IF NOT EXISTS intervals(lib TEXT,path TEXT,stamp TEXT,slice INTEGER,start INTEGER,end INTEGER,recipe TEXT,PRIMARY KEY(lib,path,slice)) WITHOUT ROWID;
@@ -52,6 +53,17 @@ pub struct Config {
     pub experimental: bool,
     pub acoustic: bool,
     pub models: Vec<String>,
+}
+pub(super) fn register_defaults(p: &Path, id: &str) -> Result<()> {
+    let config = Config {
+        acoustic: true,
+        ..Config::default()
+    };
+    open(p)?.execute(
+        "INSERT OR IGNORE INTO config VALUES(?,?)",
+        params![id, serde_json::to_string(&config)?],
+    )?;
+    Ok(())
 }
 fn configs(db: &Connection) -> Result<BTreeMap<String, Config>> {
     let mut q = db.prepare("SELECT lib,data FROM config")?;
@@ -223,6 +235,10 @@ fn descendants(ts: &[Term], id: String) -> BTreeSet<String> {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     #[serde(skip)]
+    ResumeLibraries {
+        ids: BTreeSet<String>,
+    },
+    #[serde(skip)]
     InputsChanged {
         paths: ChangedFiles,
         reconcile_catalog: bool,
@@ -255,7 +271,7 @@ pub enum Action {
     Vocabulary,
 }
 fn retire(db: &Connection, lib: &str, path: Option<&str>) -> Result<()> {
-    for table in ["labels", "intervals"] {
+    for table in ["labels", "intervals", "no_evidence"] {
         if let Some(path) = path {
             db.prepare_cached(&format!("DELETE FROM {table} WHERE lib=? AND path=?"))?
                 .execute(params![lib, path])?;
@@ -368,6 +384,7 @@ pub struct Jobs {
     hold: Arc<AtomicBool>,
     waiting: bool,
     pending_paths: ChangedFiles,
+    resumes: BTreeSet<String>,
     pub progress: Arc<Mutex<semantic::progress::Progress>>,
     pub dirty: Arc<AtomicBool>,
 }
@@ -379,17 +396,12 @@ impl Drop for Jobs {
 impl Jobs {
     pub(super) fn set_mode(&mut self, mode: super::index_control::Mode) {
         use super::index_control::Mode;
-        self.mode = mode;
-        self.paused = mode != Mode::Enabled;
-        if mode == Mode::Stopped {
-            self.stop.store(true, Ordering::Release);
-        }
-        self.hold.store(mode == Mode::Paused, Ordering::Release);
-        if mode == Mode::Enabled
-            && (!self.busy.load(Ordering::Acquire) || self.stop.load(Ordering::Acquire))
-        {
+        if self.mode == Mode::Stopped && mode == Mode::Enabled {
             self.waiting = true;
         }
+        self.mode = mode;
+        self.paused = mode != Mode::Enabled;
+        mode.apply(&self.hold, &self.stop);
     }
 
     pub(super) fn restore_mode(&mut self, mode: super::index_control::Mode, p: &Path, c: &Catalog) {
@@ -470,6 +482,9 @@ impl Jobs {
         }
         state
     }
+    pub(super) fn request_remaining(&mut self, id: &str) {
+        self.resumes.insert(id.into());
+    }
     pub fn update(
         &mut self,
         p: &Path,
@@ -503,10 +518,15 @@ impl Jobs {
             return;
         }
         let full = self.waiting || !Weak::ptr_eq(&self.catalog, &Arc::downgrade(c));
-        if full || !self.pending_paths.is_empty() {
+        if full || !self.pending_paths.is_empty() || !self.resumes.is_empty() {
             self.waiting = false;
             self.catalog = Arc::downgrade(c);
-            let action = if self.pending_paths.is_empty() {
+            let action = if !full && self.pending_paths.is_empty() && !self.resumes.is_empty() {
+                Action::ResumeLibraries {
+                    ids: std::mem::take(&mut self.resumes),
+                }
+            } else if self.pending_paths.is_empty() {
+                self.resumes.clear();
                 Action::Refresh
             } else {
                 Action::InputsChanged {
@@ -617,9 +637,11 @@ fn run(
 ) -> Result<()> {
     let mut db = open(p)?;
     let tx = db.transaction()?;
+    let mut resumed = None;
     let mut subset = None;
     let mut changed_during_refresh = None;
     match a {
+        Action::ResumeLibraries { ids } => resumed = Some(ids),
         Action::InputsChanged {
             paths,
             reconcile_catalog,
@@ -709,7 +731,7 @@ fn run(
     let cfg = configs(&tx)?;
     let terms = vocab(&tx)?;
     tx.commit()?;
-    if subset.is_none() {
+    if subset.is_none() && resumed.is_none() {
         // Keep published coverage visible until each new snapshot is ready.
         let mut guard = progress.lock().unwrap();
         guard
@@ -722,7 +744,10 @@ fn run(
     let analysis = read(&p.join("audio-file-analysis.sqlite")).ok();
     let store = Store::reader(p).ok();
     let mut recipes = None;
-    for (id, opt) in cfg {
+    'libraries: for (id, opt) in cfg {
+        if resumed.as_ref().is_some_and(|ids| !ids.contains(&id)) {
+            continue;
+        }
         if subset.as_ref().is_some_and(|m| !m.contains_key(&id)) {
             continue;
         }
@@ -743,20 +768,6 @@ fn run(
                 "Experimental · cosine scores"
             });
         }
-        if auto && recipes.is_none() {
-            recipes = Some(tags::prepare(&db, p, terms.clone(), &check)?);
-        }
-        let mut trained = BTreeMap::new();
-        for model in &opt.models {
-            if let Ok(rows) = super::corpus::publication(p, c, model, &id) {
-                for (path, ix, label) in rows {
-                    trained
-                        .entry((path, ix))
-                        .or_insert_with(Vec::new)
-                        .push((model.clone(), slug(&label)));
-                }
-            }
-        }
         let recipe = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&(
@@ -774,6 +785,25 @@ fn run(
         let partial = subset.as_ref().and_then(|m| m.get(&id));
         let mut old = BTreeSet::new();
         let mut previous_ready = BTreeSet::new();
+        let mut empty = BTreeSet::new();
+        for row in db
+            .prepare("SELECT path,stamp FROM no_evidence WHERE lib=? AND recipe=?")?
+            .query_map(params![id, recipe], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+        {
+            let (path, stamp) = row?;
+            if lib
+                .file_stamps
+                .as_ref()
+                .and_then(|m| m.get(&path))
+                .and_then(|s| serde_json::to_string(s).ok())
+                .as_ref()
+                == Some(&stamp)
+            {
+                empty.insert(path);
+            }
+        }
         let work;
         let files = if let Some(paths) = partial {
             work = paths
@@ -806,6 +836,8 @@ fn run(
                     semantic::progress::ancestors(&mut tree, path, |f| {
                         f.total += 1;
                         f.ready += usize::from(previous_ready.contains(path));
+                        f.without_evidence +=
+                            usize::from(empty.contains(path) && !previous_ready.contains(path));
                     });
                 }
             }
@@ -822,8 +854,28 @@ fn run(
             .and_then(|t| t.get(""))
             .map_or((0, 0), |f| (f.total, f.ready));
         state.lock().unwrap()["libraries"][&id]["total"] = json!(total);
+        if c.held(&id, super::index_control::Group::Tags) {
+            continue;
+        }
+        if auto && recipes.is_none() {
+            recipes = Some(tags::prepare(&db, p, terms.clone(), &check)?);
+        }
+        let mut trained = BTreeMap::new();
+        for model in &opt.models {
+            if let Ok(rows) = super::corpus::publication(p, c, model, &id) {
+                for (path, ix, label) in rows {
+                    trained
+                        .entry((path, ix))
+                        .or_insert_with(Vec::new)
+                        .push((model.clone(), slug(&label)));
+                }
+            }
+        }
         for chunk in files.chunks(if opt.hits { 4 } else { 64 }) {
             check()?;
+            if c.held(&id, super::index_control::Group::Tags) {
+                continue 'libraries;
+            }
             let tx = db.transaction()?;
             for path in chunk {
                 if !c.owns(lib, path) {
@@ -871,6 +923,8 @@ fn run(
                 let current=!forced && partial.is_none() && had_previous && opt.models.is_empty() && (!opt.acoustic || !auto) && !opt.hits &&
                     tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM intervals WHERE lib=? AND path=? AND stamp=? AND recipe=? AND slice=-1)")?
                         .query_row(params![id,path,stamp,recipe],|r|r.get::<_,bool>(0))?;
+                let was_empty = empty.contains(path);
+                let mut finished_empty = false;
                 let mut ready = current;
                 if !current {
                     if had_previous {
@@ -893,6 +947,19 @@ fn run(
                     } else {
                         None
                     };
+                    // A missing upstream measurement may still arrive. Only record a terminal
+                    // empty outcome when all configured inputs for this file are accounted for.
+                    let audio_done = if opt.acoustic
+                        && measured.is_none()
+                        && let Some(a) = &analysis
+                    {
+                        a.prepare_cached("SELECT EXISTS(SELECT 1 FROM records WHERE library=? AND path=? AND stamp=? AND version=?)")?.query_row(params![id,path,stamp,file_analysis::VERSION],|r|r.get::<_,bool>(0))?
+                    } else {
+                        !opt.acoustic || measured.is_some()
+                    };
+                    let inputs_done = audio_done
+                        && (!auto || !vectors.is_empty())
+                        && (!opt.hits || intervals.iter().any(|(slice, _, _)| *slice >= 0));
                     let data: Value = serde_json::from_str(measured.as_deref().unwrap_or("null"))?;
                     for (ix, start, end) in intervals {
                         let v = vectors
@@ -962,12 +1029,24 @@ fn run(
                         }
                         ready = true;
                     }
+                    finished_empty = !ready && inputs_done;
+                    if finished_empty {
+                        tx.prepare_cached("INSERT OR REPLACE INTO no_evidence VALUES(?,?,?,?)")?
+                            .execute(params![id, path, stamp, recipe])?;
+                    }
+                }
+                if was_empty && !finished_empty {
+                    tx.prepare_cached("DELETE FROM no_evidence WHERE lib=? AND path=?")?
+                        .execute(params![id, path])?;
                 }
                 count = count.saturating_sub(usize::from(was_ready)) + usize::from(ready);
                 let mut g = progress.lock().unwrap();
                 if let Some(tree) = g.libraries.get_mut(&id) {
                     semantic::progress::ancestors(tree, path, |f| {
                         f.completed(path);
+                        f.without_evidence =
+                            f.without_evidence.saturating_sub(usize::from(was_empty))
+                                + usize::from(finished_empty);
                         f.ready =
                             f.ready.saturating_sub(usize::from(was_ready)) + usize::from(ready);
                     });
@@ -985,6 +1064,7 @@ fn run(
         let mut v = state.lock().unwrap();
         v["libraries"][&id]["indexed"] = json!(count);
         v["libraries"][&id]["pending"] = json!(total.saturating_sub(count));
+        v["libraries"][&id]["pass_complete"] = json!(true);
         v["libraries"][&id]["labels"] = json!(db.query_row(
             "SELECT count(*) FROM current_labels WHERE lib=?",
             [&id],
@@ -1506,4 +1586,21 @@ fn benchmark_cached_tags() -> Result<()> {
         println!("{q} {count} matches, first {cold:?}, warm {:?}", times[5]);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pause_scheduling_tests {
+    use super::Jobs;
+    use crate::projects::index_control::Mode;
+
+    #[test]
+    fn pause_and_resume_idle_work_does_not_request_another_pass() {
+        let mut jobs = Jobs::default();
+        jobs.set_mode(Mode::Paused);
+        jobs.set_mode(Mode::Enabled);
+        assert!(!jobs.waiting);
+        jobs.set_mode(Mode::Stopped);
+        jobs.set_mode(Mode::Enabled);
+        assert!(jobs.waiting);
+    }
 }

@@ -930,7 +930,11 @@ impl App<'_, '_> {
             SetPluginAutomation { points, stage } => {
                 w.select_editor()?;
                 let b = w.browser.as_mut().ok_or("Open Sample Editor")?;
-                crate::projects::processing::plugins::set_points(&mut b.plugin_draft,stage,&points)?;
+                crate::projects::processing::plugins::set_points(
+                    &mut b.plugin_draft,
+                    stage,
+                    &points,
+                )?;
                 self.needs_redraw = true;
                 return Ok(self.library_browser_info(&w));
             }
@@ -1063,7 +1067,11 @@ impl App<'_, '_> {
                         serde_json::from_value(req["group"].clone()).map_err(|e| e.to_string())?;
                     let op =
                         serde_json::from_value(req["op"].clone()).map_err(|e| e.to_string())?;
-                    let status = w.control_indexing(group, op)?;
+                    let id = match req.get("library") {
+                        None | Some(serde_json::Value::Null) => None,
+                        Some(v) => Some(v.as_str().ok_or("Expected library ID")?),
+                    };
+                    let status = w.scoped_indexing(id, group, op)?;
                     self.needs_redraw = true;
                     return Ok(status);
                 }
@@ -1543,6 +1551,17 @@ impl App<'_, '_> {
                 value["visible_editor_actions"] =
                     json!(layout.visible_editor_actions(&self.config.studio, b));
             }
+            value["scopes"] = json!(w.catalog.holds.read().unwrap().clone());
+            for (entry, row) in value["entries"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .zip(&b.entries)
+            {
+                if row.folder_progress.is_some() {
+                    entry["stages"] = w.stage_report(b, row);
+                }
+            }
             value["match_audition"] = w.match_audition.clone();
             value["track_target_label"] = json!(self.config.studio.library_track_target_label(b));
         }
@@ -1828,11 +1847,19 @@ impl App<'_, '_> {
             ProcessView(how) => {
                 let picked = if matches!(how, "input" | "other" | "library_file") {
                     let title = match how {
-                        "other" => "Choose a second sound from project media or a registered library",
+                        "other" => {
+                            "Choose a second sound from project media or a registered library"
+                        }
                         "library_file" => "Open audio from a registered library",
                         _ => "Open project or registered library audio",
                     };
-                    let Some(p) = rfd::FileDialog::new().set_title(title).add_filter("Audio", document::AUDIO_EXTENSIONS).pick_file() else { return };
+                    let Some(p) = rfd::FileDialog::new()
+                        .set_title(title)
+                        .add_filter("Audio", document::AUDIO_EXTENSIONS)
+                        .pick_file()
+                    else {
+                        return;
+                    };
                     Some(p)
                 } else {
                     None
@@ -2201,9 +2228,6 @@ impl App<'_, '_> {
                     }
                 }
             }
-            IndexControl(group, op) => Some(C::SemanticLibrary {
-                request: json!({"action":"indexing","group":group,"op":op}).to_string(),
-            }),
             SemanticAction(action) => {
                 let w = host.lock().unwrap();
                 let location = w.browser.as_ref().and_then(|b| b.location.as_ref());

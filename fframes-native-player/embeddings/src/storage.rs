@@ -78,6 +78,14 @@ impl Store {
         Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
+    /// File headers with usable cached vectors. Never reads the vector blobs.
+    pub fn cached_paths(&self, lib: &str) -> Result<Vec<(String, String)>> {
+        let mut q = self.0.prepare("SELECT f.path,f.stamp FROM files f WHERE f.library=?1 AND f.model=?2 AND f.preprocess=?3 AND f.error IS NULL AND EXISTS(SELECT 1 FROM vectors v WHERE v.library=f.library AND v.path=f.path)")?;
+        Ok(q.query_map(params![lib, pack::REVISION, PREPROCESS], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
     pub fn cached_failure(
         &self,
         lib: &str,

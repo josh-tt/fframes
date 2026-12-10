@@ -450,7 +450,7 @@ edit = { tool = "set_library_pool", args = { track_id = "track", inherit_song = 
 name = "search-library"
 domain = "library"
 disposition = "Partial"
-note = "Search the approved song/track pool or explicitly mentioned source. Results separate metadata, measurements and derived features including family, folder and available loop accents up to 16 bars, with frequency bands for the first five eligible complete loops per page. Scope is narrower than arbitrary native browsing. Batch independent queries with separate pagination and scope. BPM falls back to Apple beat count and duration if explicit tempo is absent."
+note = "Search the approved song/track pool or explicitly mentioned source. An optional library_id narrows that scope by ID or exact display name. Results separate metadata, measurements and derived features including family, folder and available loop accents up to 16 bars, with frequency bands for the first five eligible complete loops per page. Scope is narrower than arbitrary native browsing. Batch independent queries with separate pagination and scope. BPM falls back to Apple beat count and duration if explicit tempo is absent."
 both = { tool = "search_library_samples", args = { requests = [ { query = "tag:kick tag:distorted", limit = 10 }, { query = "shaker", limit = 5 } ] } }
 
 [[command]]
@@ -1256,14 +1256,14 @@ edit = { tool = "update_arrangement", args = { duration_seconds = 120, tracks = 
 name = "semantic-library"
 domain = "analysis"
 disposition = "Partial"
-note = "Edit can configure file, hit, harmonic and derived tag indexing and retry failed analysis for an entirely approved library. The user controls machine-wide pause, resume, stop, start, model and cache actions in Libraries. Agent configuration respects these holds."
+note = "Edit can configure file, hit, harmonic and derived tag indexing and retry failed analysis for an entirely approved library. Edit may pause or resume an approved library or one stage. Only the user or live session controls the independent global hold. Agent configuration respects these holds."
 edit = { tool = "configure_semantic_library", args = { library_id = "pack", files = true, hits = false } }
 
 [[command]]
 name = "get-semantic-library"
 domain = "analysis"
 disposition = "Available"
-note = "Read machine-wide indexing modes, model readiness and approved library embedding, harmonic and derived tag coverage."
+note = "Read model readiness and approved whole-library coverage by ID or exact pool display name."
 both = { tool = "get_semantic_library", args = {} }
 
 [[command]]
@@ -1272,6 +1272,12 @@ domain = "library"
 disposition = "Available"
 note = "Stage undoable semantic ranking, same_type or same_subtype, and required_tags for an unlocked track."
 edit = { tool = "set_semantic_roll", args = { track_id = "track", settings = { enabled = true, strength = 50, description = "metallic percussion", required_tags = "", same_type = false, same_subtype = true } } }
+
+[[provider_only]]
+name = "control_library_indexing"
+domain = "analysis"
+note = "Pause or resume only a fully approved library or one stage in Edit. Global holds remain user-controlled."
+edit = {tool="control_library_indexing",args={library_id="pack",group="semantic",operation="pause"}}
 
 [[provider_only]]
 name = "retry_library_analysis"

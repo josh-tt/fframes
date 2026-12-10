@@ -15,6 +15,7 @@ pub(super) fn open(p: &Path) -> Any<Connection> {
  CREATE TABLE IF NOT EXISTS evidence(id TEXT PRIMARY KEY,pcm BLOB,version INTEGER,report BLOB);
  CREATE TABLE IF NOT EXISTS terms(id TEXT,term TEXT, PRIMARY KEY(term,id));
  CREATE INDEX IF NOT EXISTS by_id ON terms(id);
+ CREATE TABLE IF NOT EXISTS failed_files(lib TEXT,path TEXT,stamp TEXT,revision TEXT,error TEXT,PRIMARY KEY(lib,path));
  CREATE TABLE IF NOT EXISTS members(lib TEXT,path TEXT,stamp TEXT,id TEXT,PRIMARY KEY(lib,path));
  CREATE INDEX IF NOT EXISTS by_audio ON members(id);",
     )?;

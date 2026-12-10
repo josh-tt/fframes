@@ -15,6 +15,9 @@ pub enum ChannelMode {
 }
 
 pub struct AudioDecoder {
+    _recovered_input: Option<tempfile::NamedTempFile>,
+    pcm_layout: Option<(std::path::PathBuf, u16)>,
+    pcm_pad: Option<i64>,
     out_channels: usize,
     fmt_context: *mut AVFormatContext,
     decoding_ctx: *mut AVCodecContext,
@@ -35,10 +38,19 @@ impl AudioDecoder {
         sample_rate: Option<u32>,
         channel_mode: ChannelMode,
     ) -> Result<Self> {
+        Self::open(filename.as_ref(), sample_rate, channel_mode, None)
+    }
+
+    fn open(
+        path: &Path,
+        sample_rate: Option<u32>,
+        channel_mode: ChannelMode,
+        recovered: Option<tempfile::NamedTempFile>,
+    ) -> Result<Self> {
         unsafe {
             av_log_set_level(AV_LOG_FATAL);
 
-            let filename = std::ffi::CString::new(filename.as_ref().to_string_lossy().as_ref())?;
+            let filename = std::ffi::CString::new(path.to_string_lossy().as_ref())?;
 
             let mut fmt_context = avformat_alloc_context();
             if fmt_context.is_null() {
@@ -56,6 +68,12 @@ impl AudioDecoder {
 
             if ret < 0 {
                 avformat_free_context(fmt_context);
+                if recovered.is_none()
+                    && let Ok(Some(copy)) = crate::wave_recovery::readable_copy(path)
+                {
+                    let input = copy.path().to_owned();
+                    return Self::open(&input, sample_rate, channel_mode, Some(copy));
+                }
                 return Err(FFramesMediaError::LibAVAudioDecodingError((
                     ret,
                     "Could not open file".to_string(),
@@ -210,6 +228,16 @@ impl AudioDecoder {
             }
 
             Ok(Self {
+                pcm_layout: if codec_id == AVCodecID::AV_CODEC_ID_PCM_S24LE {
+                    u16::try_from((*decoding_ctx).block_align)
+                        .ok()
+                        .filter(|&align| align > 1)
+                        .map(|align| (path.to_owned(), align))
+                } else {
+                    None
+                },
+                pcm_pad: None,
+                _recovered_input: recovered,
                 out_channels,
                 fmt_context,
                 decoding_ctx,
@@ -267,6 +295,30 @@ impl AudioDecoder {
         unsafe {
             let mut ret;
 
+            let packet = &mut *self.avpkt;
+            // Inspect the RIFF chunks only if the demuxer delivers a partial
+            // PCM frame. Well-formed files need no second open or seek.
+            if packet.size > 0
+                && packet.pos >= 0
+                && self
+                    .pcm_layout
+                    .as_ref()
+                    .is_some_and(|(_, align)| packet.size % i32::from(*align) != 0)
+                && let Some((path, align)) = self.pcm_layout.take()
+            {
+                self.pcm_pad = crate::wave_recovery::pcm_pad_position(&path, align);
+            }
+            if packet.size > 0
+                && packet.pos >= 0
+                && self.pcm_pad.is_some_and(|pad| {
+                    packet.pos.checked_add(i64::from(packet.size) - 1) == Some(pad)
+                })
+            {
+                packet.size -= 1;
+                if packet.size == 0 {
+                    return Ok(());
+                }
+            }
             ret = avcodec_send_packet(self.decoding_ctx, self.avpkt);
             if ret < 0 {
                 return Err(FFramesMediaError::LibAVAudioDecodingError((

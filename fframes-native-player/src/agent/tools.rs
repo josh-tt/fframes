@@ -145,9 +145,9 @@ impl Draft {
             ""
         };
         let search = format!(
-            "Search the song pool by default. Harmonic indexes support chord:Am7 and contains-note:C4.{details}{rhythm} An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples."
+            "Search the song pool by default. For a library named in plain text, use library_id with its exact display name or pool ID. Put only sample terms in query. Harmonic indexes support chord:Am7 and contains-note:C4.{details}{rhythm} An explicit library mention scopes this request; otherwise optional track_id searches the effective track pool. For multiple embedded tags, combine tag:WORD filters in one query. All must match on the same file. Each result includes matched_tags with the actual authored values. Attached sources are searchable by text, bpm:146 and pack:Pack_Name; additional_metadata gives the source and values. Empty query lists eligible samples."
         );
-        v.push(tool("search_library_samples",&search,json!({"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
+        v.push(tool("search_library_samples",&search,json!({"library_id":string,"query":string,"track_id":string,"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}),json!([])));
         let details = if settings.project_details {
             " Includes available metadata, file properties, whole-file measurements and derived key and family."
         } else {
@@ -531,6 +531,7 @@ impl Draft {
                 "get_library_pool" => m.pool(t),
                 "list_project_assets" => m.assets(&self.song),
                 _ => m.agent_search(
+                    a["library_id"].as_str(),
                     t,
                     q,
                     a["offset"].as_u64().unwrap_or(0) as usize,

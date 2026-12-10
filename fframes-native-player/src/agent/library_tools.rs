@@ -20,7 +20,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     let mut v = vec![
         tool(
             "get_semantic_library",
-            "Read machine-wide indexing modes, local model readiness and approved library embedding, harmonic and derived tag coverage. Respect paused and stopped groups.",
+            "Read model readiness and saved coverage. For an approved library named in the prompt, pass its exact display name or ID from get_library_pool. No @ mention is required.",
             json!({"library_id":s}),
             json!([]),
         ),
@@ -32,7 +32,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         ),
         tool(
             "find_library_matches",
-            "Rank library candidates by acoustic measurements and optional local semantic embeddings. Text-only search uses semantic.enabled=true, strength=100 and a description with no reference. Layer accepts brightness and decay. Rhythm presets compare whole 4/4 loops by sixteenth accents or gaps. all_libraries explicitly searches all registered libraries. Supply a source (library ID/path) or a project region ID. Scope defaults to song pool for a source or its track pool for a region. Library mentions constrain the search. Each request queues a job. Poll returned IDs via get_library_matches in this turn.",
+            "Rank library candidates by acoustic measurements and optional local semantic embeddings. Text-only search uses semantic.enabled=true, strength=100 and a description with no reference. Layer accepts brightness and decay. Rhythm presets compare whole 4/4 loops by sixteenth accents or gaps. all_libraries explicitly searches all registered libraries. Supply a source (library ID/path) or a project region ID. Scope defaults to song pool for a source or its track pool for a region. Library mentions constrain the search. Each request queues a job. Poll returned IDs via get_library_matches in this turn. A running or queued search has no final results yet. Cancel only when abandoning the search.",
             json!({"semantic":settings,"property_filter":s,"source":s,"region":s,"slice":ix,"source_hit":b,"hits":b,"track":s,"song_pool":b,"preset":{"enum":["similar","contrast","layer","similar_rhythm","interlocking_rhythm"]},"all_libraries":b,"brightness":{"enum":["any","brighter","darker"]},"decay":{"enum":["any","shorter","longer"]},"criteria":{"type":"array","items":rule},"k":{"type":"integer","minimum":1,"maximum":200},"radius":n,"slice_set":set,"use_metadata":b,"use_analysis":b,"use_names":b,"tag":s,"name":s}),
             json!([]),
         ),
@@ -57,6 +57,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     ];
     if !read_only {
         v.extend([
+        tool("control_library_indexing","Pause or resume one approved whole library or one analysis stage within it. Preserves parent holds and saved evidence.",json!({"library_id":s,"group":{"enum":["all","catalog","analysis","semantic","harmonic","tags"]},"operation":{"enum":["pause","resume"]}}),json!(["library_id","group","operation"])),
         tool("retry_library_analysis","On request retry only failed files for one approved whole library. Use semantic for CLAP. Does not rescan folders or enable analysis.",json!({"library_id":s,"group":{"enum":["audio","metadata","semantic","harmonic"]}}),json!(["library_id","group"])),
         tool("configure_derived_tags","Configure whole-file or hit labels for an approved entire library, using existing vectors and measurements. Experimental predictions need explicit consent.",json!({"library_id":s,"files":b,"hits":b,"experimental":b,"acoustic":b}),json!(["library_id","files","hits","experimental","acoustic"])),
         tool("configure_harmonic_library","On request enable or disable background harmonic analysis for one approved whole library. Requires installed JIT-MPE.",json!({"library_id":s,"enabled":b}),json!(["library_id","enabled"])),tool("configure_semantic_library","Opt an approved whole library into file or hit indexing.",json!({"library_id":s,"files":b,"hits":b}),json!(["library_id","files","hits"])),
@@ -122,6 +123,19 @@ impl Draft {
         }))
     }
     pub(super) fn library_write(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "control_library_indexing" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .control_library_indexing(
+                        a["library_id"].as_str().ok_or("Missing library")?,
+                        serde_json::from_value(a["group"].clone()).map_err(|e| e.to_string())?,
+                        serde_json::from_value(a["operation"].clone())
+                            .map_err(|e| e.to_string())?,
+                    )?,
+            ));
+        }
         if name == "retry_library_analysis" {
             let media = self.media.as_ref().ok_or("Open a project")?;
             return Ok(Some(media.retry_library_analysis(

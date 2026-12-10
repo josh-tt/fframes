@@ -3,7 +3,7 @@ use super::{
     Catalog, Encoder, Ordering, Progress, Result, Row, Source, Store, ancestors, check_current,
     hit_bounds, pcm,
 };
-use crate::projects::file_metadata::{analysis_workers, concurrency, lower_priority, pace};
+use crate::projects::file_metadata::{concurrency, file_workers, lower_priority, pace};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -111,7 +111,7 @@ impl Batch<'_> {
             hits,
             ..
         } = *self;
-        let workers = analysis_workers().min(paths.len());
+        let workers = file_workers(4).min(paths.len());
         let check = budget.check;
         let l = catalog.get(library)?;
         {
@@ -162,7 +162,11 @@ impl Batch<'_> {
             let mut processed = 0;
             while pending.peek().is_some() || idle.len() < workers {
                 check()?;
-                if let Some((src, _, _)) = pending.peek() {
+                if catalog.held(library, crate::projects::index_control::Group::Semantic) {
+                    if idle.len() == workers {
+                        break;
+                    }
+                } else if let Some((src, _, _)) = pending.peek() {
                     let stamp = l
                         .file_stamps
                         .as_ref()

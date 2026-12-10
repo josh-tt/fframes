@@ -137,6 +137,13 @@ fn wave_fields(path: &Path, meta: &mut AudioFileMetadata) -> std::io::Result<()>
 pub fn read_audio_file_metadata(
     path: &Path,
 ) -> Result<(AudioFileProperties, AudioFileMetadata), String> {
+    probe(path, true)
+}
+
+fn probe(
+    path: &Path,
+    allow_recovery: bool,
+) -> Result<(AudioFileProperties, AudioFileMetadata), String> {
     let name = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
     unsafe {
         let mut ctx = ptr::null_mut();
@@ -157,6 +164,9 @@ pub fn read_audio_file_metadata(
         let opened = avformat_open_input(&mut ctx, name.as_ptr(), ptr::null_mut(), &mut options);
         av_dict_free(&mut options);
         if opened < 0 {
+            if allow_recovery && let Ok(Some(copy)) = crate::wave_recovery::readable_copy(path) {
+                return probe(copy.path(), false);
+            }
             return Err("Cannot open audio container".into());
         }
         struct Input(*mut AVFormatContext);
