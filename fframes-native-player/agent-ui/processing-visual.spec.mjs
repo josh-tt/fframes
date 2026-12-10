@@ -52,7 +52,7 @@ test('wide rack exposes controls, keeps audition separate from selection and pre
  expect(await page.evaluate(()=>window.events.at(-1).label)).toBe('listen');
  await page.evaluate(s=>window.libraryUpdate({...s,auditionActive:true}),state);
  await page.getByRole('button',{name:'Stop audition'}).click();
- expect(await page.evaluate(()=>window.events.at(-1).label)).toBe('stop');
+ expect(await page.evaluate(()=>window.events.at(-1))).toMatchObject({op:'sample-automation',action:'stop',input:state.input});
  await page.evaluate(s=>window.libraryUpdate(s),state);await page.getByRole('button',{name:'Take',exact:true}).click();
  if(process.env.FFRAMES_REVIEW_IMAGES){mkdirSync(process.env.FFRAMES_REVIEW_IMAGES,{recursive:true});await page.screenshot({path:join(process.env.FFRAMES_REVIEW_IMAGES,'effects-rack.png')});}
 });
@@ -62,7 +62,7 @@ test('left chain selects a plug-in and the right panel keeps its sliders horizon
  if(folder)mkdirSync(folder,{recursive:true});
  const action=(kind,label)=>({kind,label,key:kind,index:0});
  const makeParam=(kind,key,name)=>({...action(kind,name),key,param:{key,raw:.5,descriptor:{name,min:0,max:100,unit:'%'}}});
- const snapshot={tab:'editor',source:'Ethereal Call.aif',input:{asset:'sample'},chain:['Bucket Delay.vst3','Reverb'],controls:[
+ const snapshot={tab:'editor',topToolbar:true,showDetails:true,source:'Ethereal Call.aif',input:{asset:'sample'},chain:['Bucket Delay.vst3','Reverb'],controls:[
   action('plugins','Change plug-in'),action('plugin_add_effect','Add effect'),action('plugin_fx_open','Reverb'),
   makeParam('plugin_param','delay_time_ms','Delay time'),makeParam('plugin_param','feedback','Feedback'),
   makeParam('plugin_fx_param','wet_level','Wet level'),action('plugin_render','Render preview')]};
