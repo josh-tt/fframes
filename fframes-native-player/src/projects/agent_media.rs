@@ -203,6 +203,12 @@ impl MediaDraft {
             .map(|a| (a.id.as_str(), a.name.as_str()))
             .collect()
     }
+    /// Resolve loop timing from the full asset, independently of the search request.
+    pub(crate) fn loop_bpm(&self, id: &str, seconds: f64) -> Option<f64> {
+        let asset = self.doc.assets.iter().find(|a| a.id == id)?;
+        self.bound_workspace().ok()?.loop_bpm(asset, seconds)
+    }
+
     pub fn source_seconds(&self, name: &str) -> Option<f64> {
         let w = self.bound_workspace().ok()?;
         let data = self

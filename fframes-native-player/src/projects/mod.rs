@@ -362,6 +362,7 @@ impl Workspace {
     }
     pub(crate) fn library_work_pending(&self) -> bool {
         self.browser_search.busy()
+            || self.browser_search.progress_dirty
             || self.harmonic.busy()
             || self
                 .harmonic
@@ -599,9 +600,6 @@ impl Workspace {
         Ok(ids)
     }
     fn loop_bpm(&self, a: &document::Asset, seconds: f64) -> Option<f64> {
-        if let Some(bpm) = a.loop_bpm {
-            return Some(bpm);
-        }
         let meta = a
             .origin
             .as_ref()
@@ -612,9 +610,17 @@ impl Workspace {
             .and_then(|r| r.audio_file_metadata.as_ref())
             .and_then(|m| serde_json::to_value(m).ok())
             .unwrap_or_default();
-        matching::rhythm::loop_tempo(&a.name, seconds, &meta, None, true)
-            .ok()
-            .map(|t| t.0)
+        matching::rhythm::loop_tempo(
+            a.origin
+                .as_ref()
+                .map_or(a.name.as_str(), |s| s.path.as_str()),
+            seconds,
+            &meta,
+            a.loop_bpm.map(|b| (b, 0.)),
+            true,
+        )
+        .ok()
+        .map(|t| t.0)
     }
     pub fn place(&mut self, asset: &str, track: &str, start: f64) -> Result<String> {
         self.place_anchored(asset, track, start, None)

@@ -50,6 +50,24 @@ struct Pattern {
 fn filename(path: &str) -> Option<f64> {
     let name = path.rsplit('/').next()?.to_ascii_lowercase();
     let mut found = None;
+    // Construction kits commonly use Kick[174]. Only treat bare bracketed
+    // numbers as tempo in a loop folder, never as a general sample number.
+    if path
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case("loops"))
+    {
+        for part in name.split('[').skip(1) {
+            if let Some((n, _)) = part.split_once(']')
+                && let Ok(bpm) = n.parse::<f64>()
+                && (20.0..=400.0).contains(&bpm)
+            {
+                if found.is_some_and(|old| old != bpm) {
+                    return None;
+                }
+                found = Some(bpm);
+            }
+        }
+    }
     for (i, _) in name.match_indices("bpm") {
         if name[i + 3..].starts_with(char::is_alphabetic) {
             continue;
@@ -673,6 +691,17 @@ pub(in crate::projects) fn loop_tempo(
             .and_then(|s| s.parse::<f64>().ok())
             .or_else(|| v.as_f64())
     };
+    if path.split('/').any(|p| {
+        matches!(
+            p.to_ascii_lowercase().replace([' ', '-', '_'], "").as_str(),
+            "oneshot" | "oneshots"
+        )
+    }) || props["loop_type"]
+        .as_str()
+        .is_some_and(|s| s.to_ascii_lowercase().contains("one"))
+    {
+        return Err("one-shot");
+    }
     if props["time_signature"].as_str().is_some_and(|s| s != "4/4") {
         return Err("requires 4/4");
     }

@@ -42,7 +42,7 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
             description.push_str(" Pattern variations replace the sequence every Nth cycle. An empty sequence rests for that cycle. The last matching rule wins.");
         }
     }
-    description.push_str(" Ranges can overlap and do not advance the grid. Range start and end use unit (default seconds, overridable per range). Bars start at 1, meter beats and seconds at 0. Fractional times allowed. Omit end for song end. Each entry retriggers. No stretching. sections maps zero-based block indices to names. Imports, trims and names. Errors roll back.");
+    description.push_str(" Ranges can overlap and do not advance the grid. Range start and end use unit (default seconds, overridable per range). Bars start at 1, meter beats and seconds at 0. Fractional times allowed. Omit end for song end. Each entry retriggers. With Match loops enabled, recognized whole loops follow tempo in Stretch mode, including sources found by name. Pattern hits retain their original speed. sections maps zero-based block indices to names. Imports, trims and names. Errors roll back.");
     if settings.balance {
         description.push_str(" Balances levels. Optional targets_db per slot.");
     }
@@ -111,6 +111,23 @@ impl Find {
             let whole = beats.round() as usize;
             (matches!(tag("time_signature"), "" | "4/4")
                 && !tag("loop_type").to_lowercase().contains("one")
+                && !row["path"].as_str().unwrap_or("").split('/').any(|part| {
+                    matches!(
+                        part.to_ascii_lowercase()
+                            .replace([' ', '-', '_'], "")
+                            .as_str(),
+                        "oneshot" | "oneshots"
+                    )
+                })
+                && !meta["tag_groups"]["Content Type"]
+                    .as_array()
+                    .is_some_and(|tags| {
+                        tags.iter().filter_map(Value::as_str).any(|t| {
+                            t.to_ascii_lowercase()
+                                .replace([' ', '-'], "")
+                                .starts_with("oneshot")
+                        })
+                    })
                 && (4..=128).contains(&whole)
                 && whole % 4 == 0
                 && (beats - whole as f64).abs() <= 0.01)
@@ -657,10 +674,19 @@ impl Draft {
                     .source_seconds(name)
                     .filter(|s| s.is_finite() && *s > 0.)
                     .ok_or("Invalid source duration")?;
+                let recognized_bpm = song
+                    .timing
+                    .auto_match
+                    .then(|| media.loop_bpm(&asset_id, seconds))
+                    .flatten();
+                let loop_beats = loop_beats
+                    .or_else(|| recognized_bpm.map(|bpm| (seconds * bpm / 60.).round() as usize));
                 for window in &windows {
                     if !window.slots.contains(&slot) {
                         continue;
                     }
+                    let match_loop =
+                        song.timing.auto_match && window.triggers.is_none() && loop_beats.is_some();
                     let mut place = |start: f64, len: f64, delta: f32| -> Result<(), String> {
                         if regions >= 16384 {
                             return Err("Maximum 16384 regions".into());
@@ -681,16 +707,14 @@ impl Draft {
                             .regions
                             .last_mut()
                             .ok_or("Placement failed")?;
-                        if song.timing.auto_match
-                            && window.triggers.is_none()
-                            && window.repeat != Some(false)
-                            && let Some(beats) = loop_beats
-                        {
+                        if match_loop && let Some(beats) = loop_beats {
                             let q = beats as f64;
                             let span = seconds * len / (q * grid.quarter());
-                            region.mix.timing.source_bpm = Some(60. * q / seconds);
+                            region.mix.timing.source_bpm =
+                                Some(recognized_bpm.unwrap_or(60. * q / seconds));
                             region.set_stretch(true);
                             region.mix.timing.source_seconds = Some(span);
+                            region.mix.timing.fit_quarters = Some(len / grid.quarter());
                             region.follow(true, Some(grid))?;
                         }
                         region.mix.gain_db = (gain + delta).clamp(-96., 24.);
@@ -714,7 +738,7 @@ impl Draft {
                     }
                     let repeat = window.repeat.unwrap_or(loop_beats.is_some());
                     // Use exact grid periods for tempo-matched loops. Free audio plays at its decoded length.
-                    let period = if repeat {
+                    let period = if repeat || match_loop {
                         loop_beats
                             .map(|beats| beats as f64 * grid.quarter())
                             .unwrap_or(seconds)
@@ -898,6 +922,83 @@ mod tests {
 }
 
 #[cfg(test)]
+#[test]
+fn name_only_loop_placement_follows_grid_but_one_shots_do_not() {
+    use crate::projects::{Workspace, agent_media::MediaDraft, document};
+    use std::sync::{Arc, Mutex};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let pack = root.join("Pack");
+    let bar = 240.0_f64 / 174.;
+    let frames = (bar * 44100.).round() as usize;
+    let samples: Vec<_> = (0..frames)
+        .map(|i| (i as f32 * 0.05).sin() * 0.25)
+        .collect();
+    let wav = fframes::encode_wav(&samples, &samples, 44100, false);
+    for sub in ["Loops", "One Shots"] {
+        std::fs::create_dir_all(pack.join(sub)).unwrap();
+        std::fs::write(pack.join(sub).join(format!("Kit[174] {sub}.wav")), &wav).unwrap();
+    }
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    let lib = w.register_library(&pack).unwrap();
+    w.set_pool(
+        None,
+        Some(vec![Source {
+            library: lib,
+            path: String::new(),
+        }]),
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    while w.library_work_pending() {
+        w.finish_scans();
+        assert!(start.elapsed().as_secs() < 60);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    w.begin_generation();
+    let song = w.song().unwrap().doc.arrangement.clone();
+    let shared = Arc::new(Mutex::new(w));
+    for enabled in [false, true] {
+        let mut d = Draft::new(song.clone(), 32., false);
+        d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+        d.song.timing.auto_match = enabled;
+        d.settings.mix_check = false;
+        d.settings.balance = false;
+        let found = d
+            .call("find_compatible_sounds", &json!({"query":"Kit"}))
+            .unwrap();
+        let rows = found["results"].as_array().unwrap();
+        let id = |suffix: &str| {
+            rows.iter()
+                .find(|r| r[1].as_str().unwrap().ends_with(suffix))
+                .unwrap()[0]
+                .as_u64()
+                .unwrap()
+        };
+        d.call("create_arrangement",&json!({"bpm":174,"duration_seconds":4.*bar,"tracks":[id("Loops"),id("One Shots")],"blocks":[{"start":0,"end":bar*4.,"unit":"seconds","tracks":[0,1],"repeat":false}]})).unwrap();
+        let mut grid = d.song.music.unwrap();
+        grid.bpm = 180.;
+        let (faster, _) = d.song.retime(grid, d.duration, true).unwrap();
+        for (i, track) in d.song.tracks.iter().enumerate() {
+            let r = &track.regions[0];
+            assert_eq!(r.mix.timing.follow_tempo, enabled && i == 0);
+            assert_eq!(r.mix.timing.pitch_cents.is_some(), enabled && i == 0);
+            assert!((r.mix.rate - 1.).abs() < 0.0001);
+            let after = &faster.tracks[i].regions[0];
+            if enabled && i == 0 {
+                assert_eq!(r.mix.timing.source_bpm, Some(174.));
+                assert!((after.mix.rate - 180. / 174.).abs() < 0.0001);
+                assert!((after.duration - 240. / 180.).abs() < 1e-8);
+            } else {
+                assert_eq!(after.duration, r.duration);
+                assert_eq!(after.mix.rate, r.mix.rate);
+            }
+        }
+    }
+}
+
 #[test]
 fn compact_draft_imports_roll_back_and_commit_as_one_revision() {
     use crate::projects::{Workspace, agent_media::MediaDraft, document};
