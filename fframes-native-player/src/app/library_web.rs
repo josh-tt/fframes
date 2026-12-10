@@ -17,6 +17,8 @@ pub(super) struct LibraryWeb {
     first: usize,
     last: usize,
     ack: u64,
+    scroll_ack: u64,
+    index_detail: Option<(usize, Source)>,
     previous: String,
     sampled: Option<Instant>,
 }
@@ -548,6 +550,11 @@ impl App<'_, '_> {
                 continue;
             }
             let act = match v["op"].as_str().unwrap_or("") {
+                "index-detail" => {
+                    self.agent.libraries.index_detail = v["i"].as_u64().and_then(|i|
+                        serde_json::from_value(v["source"].clone()).ok().map(|src| (i as usize, src)));
+                    None
+                }
                 "range" => {
                     let p = &mut self.agent.libraries;
                     p.first = v["first"].as_u64().unwrap_or(0) as usize;
@@ -556,6 +563,7 @@ impl App<'_, '_> {
                     None
                 }
                 "scroll" => {
+                    self.agent.libraries.scroll_ack = v["seq"].as_u64().unwrap_or(0);
                     if let Some(b) = &mut host.lock().unwrap().browser {
                         b.scroll = v["y"].as_f64().unwrap_or(0.).max(0.) as f32;
                     }
@@ -728,7 +736,7 @@ impl App<'_, '_> {
             let start = p.first.min(b.entries.len());
             let end = p.last.min(b.entries.len()).max(start);
             let grid = b.layout == LibraryLayout::Grid;
-            json!({"tab":"libraries","auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{((coords[2]-16)/135).max(1)}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
+            json!({"tab":"libraries","indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{((coords[2]-16)/135).max(1)}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
         };
         drop(w);
         if p.previous != snapshot {

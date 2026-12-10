@@ -534,6 +534,9 @@ impl FileCache {
                 k == key && (dir.is_empty() || p == dir || super::library::under(p, dir))
             })
     }
+    pub fn worker_error(&self, key: &str) -> Option<&str> {
+        self.errors.get(key).map(String::as_str)
+    }
     pub fn worker_failed(&self, key: &str) -> bool {
         self.errors.contains_key(key)
     }

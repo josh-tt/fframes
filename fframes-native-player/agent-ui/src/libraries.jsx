@@ -1,3 +1,4 @@
+import { FolderDetails, folderStages, folderLabel } from "./library-progress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ProjectPane, EditorPane, PluginChainPane } from "./media-panes";
@@ -95,6 +96,7 @@ function Path({ parts }) {
 function Libraries({ s }) {
   const [query, setQuery] = useState(""),
     scroller = useRef(null),
+    scrollSeq = useRef(0),
     drag = useRef(null),
     search = useRef(null),
     edit = useRef(0);
@@ -115,14 +117,32 @@ function Libraries({ s }) {
   useLayoutEffect(() => {
     if (s) send("range", { first, last });
   }, [first, last, s?.total, cols]);
+  const scope = JSON.stringify([s?.location,s?.query]);
+  const [pinned, pin] = useState(null);
+  const showDetails = (r, i) => {
+    pin({row:r, scope});
+    send("index-detail", {i, source:r.source});
+  };
+  const same = (a,b) => a?.library === b?.library && a?.path === b?.path;
+  const visibleFolders = s.rows.filter(r => r.membership != null);
+  const initialFolder = visibleFolders.find(r => same(r.source,s.selected)) ?? visibleFolders[0];
+  const pinnedRow = pinned?.scope === scope
+    ? s.rows.find(r=>same(r.source,pinned.row.source))
+      ?? (same(s.indexDetail?.source,pinned.row.source) ? s.indexDetail : pinned.row)
+    : initialFolder;
+  useEffect(() => {
+    if (pinned?.scope === scope) return;
+    if (initialFolder) showDetails(initialFolder, s.first + s.rows.indexOf(initialFolder));
+    else send("index-detail",{});
+  }, [scope, pinned?.scope, initialFolder?.source.library, initialFolder?.source.path]);
   useLayoutEffect(() => {
     if (
-      s &&
+      s && (s.scrollAck == null || s.scrollAck >= scrollSeq.current) &&
       scroller.current &&
       Math.abs(scroller.current.scrollTop - s.scroll) > 1
     )
       scroller.current.scrollTop = s.scroll;
-  }, [s?.scroll, s?.location, s?.query]);
+  }, [s?.scroll, scope, s?.scrollAck]);
   useEffect(() => {
     virtual.measure();
   }, [cols, h]);
@@ -131,8 +151,7 @@ function Libraries({ s }) {
     else if (document.activeElement === search.current) search.current?.blur();
   }, [s?.focus]);
   const [active, setActive] = useState(0);
-  const pendingFocus = useRef(null),
-    scope = JSON.stringify([s?.location, s?.query]);
+  const pendingFocus = useRef(null);
   function go(index) {
     if (!s?.total) return;
     const n = Math.max(0, Math.min(index, s.total - 1));
@@ -223,33 +242,11 @@ function Libraries({ s }) {
           ? `Analysis ${p.analyzed}/${p.total} · Metadata ${p.metadata}/${p.total} · ${p.failed} failed`
           : r.metadata_summary;
     const state = r.library_offline ? "offline" : p?.state;
-    const status = {
-      offline: "Offline",
-      warning: p?.failed ? `${p.failed} failed` : "Needs attention",
-      working: "Indexing…",
-      queued: "Queued",
-      paused: "Paused",
-      stopped: "Stopped",
-    }[state];
-    const detail = folder ? status || "" : summary;
+    const stages = folder ? folderStages(r,s) : null;
+    const detail = folder ? folderLabel(stages) : summary;
     const tab =
       (active >= first && active < last ? active : first) === i ? 0 : -1;
-    return (
-      <Item
-        role="listitem"
-        size="xs"
-        aria-posinset={i + 1}
-        aria-setsize={s.total}
-        className={
-          "entry " +
-          (s.selected?.library === r.source.library &&
-          s.selected?.path === r.source.path
-            ? "selected"
-            : "")
-        }
-        key={JSON.stringify(r.source)}
-      >
-        <button
+    const main = (<button
           className="main"
           data-index={i}
           tabIndex={
@@ -286,13 +283,32 @@ function Libraries({ s }) {
             <ItemTitle className="title">
               {folder ? r.name : r.name.split("/").at(-1)}
             </ItemTitle>
-            {detail && (
+            {detail && !folder && (
               <ItemDescription className="summary" data-state={state}>
                 {detail}
               </ItemDescription>
             )}
           </ItemContent>
-        </button>
+        </button>);
+    return (
+      <Item
+        role="listitem"
+        size="xs"
+        aria-posinset={i + 1}
+        aria-setsize={s.total}
+        className={
+          "entry " +
+          (s.selected?.library === r.source.library &&
+          s.selected?.path === r.source.path
+            ? "selected"
+            : "")
+        }
+        key={JSON.stringify(r.source)}
+      >
+        {main}
+        {folder && <button className="index-status" tabIndex={tab}
+          aria-label={`Index details for ${r.name}`} aria-controls="library-index-footer" aria-pressed={!!pinnedRow && same(r.source,pinnedRow.source)}
+          onClick={()=>showDetails(r,i)}>{detail}</button>}
         <ItemActions>
           {folder ? (
             <Checkbox
@@ -394,7 +410,7 @@ function Libraries({ s }) {
         role="list"
         aria-label="Library results"
         ref={scroller}
-        onScroll={e => send("scroll", { y: e.currentTarget.scrollTop })}
+        onScroll={e => send("scroll", { y: e.currentTarget.scrollTop, seq: scrollSeq.current = Math.max(scrollSeq.current, s.scrollAck ?? 0) + 1 })}
       >
         {(s.pending || s.error || !s.total) && (
           <p>{s.pending ? "Searching…" : s.error || "No matches"}</p>
@@ -418,6 +434,11 @@ function Libraries({ s }) {
           ))}
         </div>
       </div>
+      <footer id="library-index-footer" className="index-footer" aria-label="Library indexing">
+        <header><strong>{pinnedRow?.name ?? "Library folders"}</strong><span>Indexing</span></header>
+        {pinnedRow ? <FolderDetails stages={folderStages(pinnedRow,s)}/>
+          : <div className="index-card"><small>No folder in this view.</small></div>}
+      </footer>
     </>
   );
 }

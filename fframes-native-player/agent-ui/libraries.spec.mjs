@@ -231,3 +231,57 @@ test("lower editor uses the default shadcn tabs and follows the native selection
     await page.screenshot({ path: process.env.FFRAMES_TAB_SCREENSHOT, animations: "disabled" });
   }
 });
+
+test("folder indexing explains running, disabled and failed stages without leaving the folder", async ({page})=>{
+  await page.setViewportSize({width:310,height:620});
+  await page.addInitScript(()=>{window.ipc={postMessage:()=>{}}});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>window.libraryUpdate(window.folderView={tab:"libraries",location:null,query:"",ack:0,
+    cols:1,first:0,total:1,scroll:0,crumbs:["Libraries"],indexActive:{harmonic:true},indexing:{tags:"paused"},
+    clapLibraries:{},harmonyLibraries:{drive:{enabled:true}},tagLibraries:{drive:{acoustic:true}},
+    rows:[{name:"Drums",membership:"none",source:{library:"drive",path:"Drums"},
+      folder_progress:{state:"working",total:100,metadata:100,analyzed:99,analysis_failed:1,
+        analysis_error:"Kick.wav · Decode failed",harmonic:{ready:38,total:100,active_source:"Snare.wav"}}}]
+  }));
+  const footer=page.getByRole("contentinfo",{name:"Library indexing"});
+  await expect(footer).toBeVisible();
+  const initialBox=await footer.boundingBox();
+  const row=page.locator(".main"); await expect(page.locator(".index-status")).toContainText("Harmony · 38%");
+  await row.hover();
+  await expect(footer.locator("header")).toHaveText("DrumsIndexing");
+  await page.getByRole("button",{name:"Index details for Drums"}).click();
+  const card=page.locator(".index-card");await expect(card).toBeVisible();
+  for (const txt of ["CLAP embeddings","Off for library","Kick.wav · Decode failed","Snare.wav","38 / 100 ready","Paused"])
+    await expect(card).toContainText(txt);
+  const box=await card.boundingBox(); expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(311);
+  await expect(page.locator(".scroll")).toBeVisible();
+  expect((await page.locator(".scroll").boundingBox()).y + (await page.locator(".scroll").boundingBox()).height).toBeLessThanOrEqual(box.y);
+  if (process.env.FFRAMES_INDEX_CARD_CAPTURE) await page.screenshot({path:process.env.FFRAMES_INDEX_CARD_CAPTURE});
+  await page.evaluate(()=>{
+    const v=window.folderView, r=v.rows[0];
+    window.libraryUpdate({...v,rows:[],first:12,total:50,indexDetail:{...r,folder_progress:{
+      ...r.folder_progress,harmonic:{ready:45,total:100,active_source:"Hat.wav"}}}});
+  });
+  await expect(card).toContainText("45 / 100 ready");
+  await expect(footer.getByRole("button")).toHaveCount(0);
+  await expect(footer).toBeVisible();
+  expect(await footer.boundingBox()).toEqual(initialBox);
+  await expect(card).toBeVisible();
+});
+
+test("a delayed index snapshot cannot undo a newer scroll gesture",async({page})=>{
+  await page.setViewportSize({width:310,height:420});
+  await page.addInitScript(()=>{window.ipc={postMessage:raw=>{const m=JSON.parse(raw);if(m.op==="scroll")window.lastScroll=m;}}});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    window.state={tab:"libraries",location:{library:"drive",path:"Samples"},query:"",ack:0,scrollAck:0,
+      cols:1,first:0,total:5000,scroll:0,crumbs:["Libraries","Samples"],rows:[]};
+    window.libraryUpdate(window.state);
+  });
+  await page.locator(".scroll").evaluate(e=>{e.scrollTop=2200});
+  await expect.poll(()=>page.evaluate(()=>window.lastScroll?.y)).toBe(2200);
+  await page.evaluate(()=>window.libraryUpdate({...window.state,location:{...window.state.location},scroll:50}));
+  await expect.poll(()=>page.locator(".scroll").evaluate(e=>e.scrollTop)).toBe(2200);
+  await page.evaluate(()=>window.libraryUpdate({...window.state,scrollAck:window.lastScroll.seq,scroll:100}));
+  await expect.poll(()=>page.locator(".scroll").evaluate(e=>e.scrollTop)).toBe(100);
+});

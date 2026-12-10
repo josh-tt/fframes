@@ -345,11 +345,12 @@ impl Catalog {
         )
     }
     pub(super) fn owns(&self, lib: &Library, relative: &str) -> bool {
-        let p = lib.root.join(relative);
-        !self
-            .libraries
-            .iter()
-            .any(|l| l.root != lib.root && l.root.starts_with(&lib.root) && p.starts_with(&l.root))
+        let p = Path::new(relative);
+        !self.libraries.iter().any(|l| {
+            l.root
+                .strip_prefix(&lib.root)
+                .is_ok_and(|root| !root.as_os_str().is_empty() && p.starts_with(root))
+        })
     }
     pub fn get(&self, id: &str) -> Result<&Library> {
         self.libraries
@@ -572,7 +573,8 @@ impl Workspace {
         } else {
             done
         };
-        let updated = !done.is_empty();
+        let catalog_changed = !done.is_empty();
+        let updated = catalog_changed;
         for key in done {
             let (root, h) = self.pending.remove(&key).unwrap();
             let result = h
@@ -587,8 +589,10 @@ impl Workspace {
         if self.metadata.jobs_pending == 0 {
             self.analysis.derive_pending(&self.catalog);
         }
-        if updated {
+        if catalog_changed {
             let _ = self.refresh_browser();
+        }
+        if updated {
             if let Some(b) = &self.browser
                 && let Some(source) = b.inspection["source"]
                     .as_str()
@@ -664,8 +668,17 @@ impl Workspace {
             .harmonic
             .dirty
             .swap(false, std::sync::atomic::Ordering::Relaxed);
-        if semantic_changed {
-            let _ = self.refresh_browser();
+        self.browser_search.progress_dirty |= updated || semantic_changed;
+        if self.browser_search.progress_dirty
+            && !self.browser_search.busy()
+            && self
+                .browser_search
+                .last_progress
+                .is_none_or(|last| last.elapsed().as_secs() >= 2)
+        {
+            self.browser_search.progress_dirty = false;
+            self.browser_search.last_progress = Some(std::time::Instant::now());
+            let _ = self.queue_browser_search(false, true);
         }
         if let Some(b) = &mut self.browser {
             let tags = self.derived.status();
@@ -1295,6 +1308,12 @@ pub struct FolderProgress {
     pub harmonic: Option<super::semantic::progress::Folder>,
     pub derived: Option<super::semantic::progress::Folder>,
     pub total: usize,
+    pub analysis_active: bool,
+    pub metadata_active: bool,
+    pub analysis_failed: usize,
+    pub metadata_failed: usize,
+    pub analysis_error: Option<String>,
+    pub metadata_error: Option<String>,
     pub analyzed: usize,
     pub metadata: usize,
     pub failed: usize,
@@ -1647,8 +1666,9 @@ impl Workspace {
         if b.editor {
             return Ok(());
         }
+        self.browser_search.cancel.store(true, Ordering::Relaxed);
         if b.interactive_search {
-            self.queue_browser_search(false)?;
+            self.queue_browser_search(false, false)?;
             return Ok(());
         }
         let folder = b.location.as_ref();
@@ -1793,6 +1813,16 @@ impl SearchData<'_> {
         };
         let start = l.files.partition_point(|p| p < &prefix);
         let mut v = FolderProgress::default();
+        v.analysis_active = self.analysis.working_under(&l.id, dir);
+        v.metadata_active = self.metadata.working_under(&l.id, dir);
+        v.analysis_error = self
+            .analysis
+            .worker_error(&l.id)
+            .map(|e| format!("Library worker: {e}"));
+        v.metadata_error = self
+            .metadata
+            .worker_error(&l.id)
+            .map(|e| format!("Library worker: {e}"));
         for p in l.files[start..]
             .iter()
             .take_while(|p| p.starts_with(&prefix))
@@ -1806,6 +1836,16 @@ impl SearchData<'_> {
                 .metadata
                 .get(l, p)
                 .filter(|r| r.stale_version.is_none());
+            if let Some(error) = a.and_then(|r| r.error.as_ref()) {
+                v.analysis_failed += 1;
+                v.analysis_error
+                    .get_or_insert_with(|| format!("{p} · {error}"));
+            }
+            if let Some(error) = m.and_then(|r| r.error.as_ref()) {
+                v.metadata_failed += 1;
+                v.metadata_error
+                    .get_or_insert_with(|| format!("{p} · {error}"));
+            }
             v.total += 1;
             v.analyzed += usize::from(a.is_some_and(|r| r.error.is_none()));
             v.metadata += usize::from(m.is_some_and(|r| r.error.is_none()));
@@ -1956,6 +1996,12 @@ impl SearchData<'_> {
                 if i % 128 == 0 && cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                     return Ok(vec![]);
                 }
+                if query.is_empty()
+                    && folder
+                        .is_some_and(|s| f.rsplit_once('/').map_or("", |(dir, _)| dir) != s.path)
+                {
+                    continue;
+                }
                 if self.catalog.owns(l, f)
                     && f.rsplit_once('/')
                         .is_none_or(|(parent, _)| browsable_dir(parent))
@@ -1989,6 +2035,8 @@ pub(super) struct SearchWorker {
         std::thread::JoinHandle<Result<Vec<BrowserEntry>>>,
     )>,
     queued: bool,
+    pub(super) progress_dirty: bool,
+    last_progress: Option<std::time::Instant>,
     cancel: Arc<AtomicBool>,
 }
 impl SearchWorker {
@@ -1999,7 +2047,7 @@ impl SearchWorker {
 impl Workspace {
     fn search_key(&self) -> Option<SearchKey> {
         let b = self.browser.as_ref()?;
-        (b.interactive_search && !b.editor).then(|| {
+        (!b.editor).then(|| {
             (
                 self.session.clone(),
                 b.track.clone(),
@@ -2017,9 +2065,9 @@ impl Workspace {
         b.search_error = None;
         b.entries.clear();
         b.search_pending = true;
-        self.queue_browser_search(true)
+        self.queue_browser_search(true, false)
     }
-    fn queue_browser_search(&mut self, typed: bool) -> Result<()> {
+    fn queue_browser_search(&mut self, typed: bool, progress_only: bool) -> Result<()> {
         let Some(key) = self.search_key() else {
             return Ok(());
         };
@@ -2038,15 +2086,17 @@ impl Workspace {
         let folder = key.2.clone();
         let query = key.3.clone();
         let a = self.effective_assignment(key.1.as_deref())?.clone();
-        let pool = self.pool_info(key.1.as_deref(), None)?;
-        let roll = key
-            .1
-            .as_deref()
-            .map(|t| self.track_roll_source(t))
-            .transpose()?;
-        let b = self.browser.as_mut().unwrap();
-        b.pool = pool;
-        b.track_roll_source = roll;
+        if !progress_only {
+            let pool = self.pool_info(key.1.as_deref(), None)?;
+            let roll = key
+                .1
+                .as_deref()
+                .map(|t| self.track_roll_source(t))
+                .transpose()?;
+            let b = self.browser.as_mut().unwrap();
+            b.pool = pool;
+            b.track_roll_source = roll;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         self.browser_search.cancel = cancel.clone();
         self.browser_search.active = Some((
@@ -2110,7 +2160,7 @@ impl Workspace {
             );
         }
         if std::mem::take(&mut self.browser_search.queued)
-            && let Err(e) = self.queue_browser_search(false)
+            && let Err(e) = self.queue_browser_search(false, false)
             && let Some(b) = self.browser.as_mut()
         {
             b.search_error = Some(e);
