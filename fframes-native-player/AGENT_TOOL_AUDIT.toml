@@ -1237,19 +1237,19 @@ edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ tra
 [[provider_only]]
 name = "find_compatible_sounds"
 domain = "library"
-note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. BPM is exact by default. Positive bpm_tolerance ranks nearby source tempos by distance before pagination. Rows include cached summaries with estimated rhythmic feel and up to three CLAP auto-tags when available. Handles are local to this turn."
+note = "Read compact audio candidates, optionally filtered to whole-bar loops from the approved song pool or explicit mention. BPM is exact by default. Positive bpm_tolerance ranks nearby source tempos by distance before pagination. Rows include cached summaries with estimated rhythmic feel and up to three CLAP auto-tags when available. Use pack for an exact top-level folder. Batch up to 64 searches when enabled. Numeric IDs are turn-local. Cite selections from the sources map for validated source_ref reuse."
 both = { tool = "find_compatible_sounds", args = { bpm = 124, bpm_tolerance = 6, loops_only = true, key = "A minor" } }
 
 [[provider_only]]
 name = "create_arrangement"
 domain = "regions"
-note = "Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, initial levels, sections and master measurement together."
-edit = { tool = "create_arrangement", args = { tracks = [0, 1], duration_seconds = 16, blocks = [[0], { unit = "bars", start = 1.5, tracks = [1], pattern_unit = "seconds", repeat_every = 1, pattern = [0, {offset = 0.75, duration = 0.2, gain_db = -3}], variations = [{every = 4, pattern = [0, 0.5, 0.875]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }
+note = "Expand regular blocks, fractional ranges and repeating patterns timed independently in bars, beats or seconds with hit variations into editable regions on a blank single-track draft. Stage imports, names, initial levels, sections and master measurement together. Tracks accept numeric IDs or named source_id or source_ref objects."
+edit = { tool = "create_arrangement", args = { tracks = [{source_id = 0, name = "Kick"}, {source_ref = "{{ref:t1s5}}", name = "Bass"}], duration_seconds = 16, blocks = [[0], { unit = "bars", start = 1.5, tracks = [1], pattern_unit = "seconds", repeat_every = 1, pattern = [0, {offset = 0.75, duration = 0.2, gain_db = -3}], variations = [{every = 4, pattern = [0, 0.5, 0.875]}] }, [0, 1]], sections = { "0" = "Intro", "2" = "Groove" } } }
 
 [[provider_only]]
 name = "update_arrangement"
 domain = "regions"
-note = "Add placements on existing or new tracks and copy or move phrases in an Edit draft. Preserve unspecified material, grid and master. Respect track locks and library scope."
+note = "Add placements on existing or new tracks and copy or move phrases in an Edit draft. Preserve unspecified material, grid and master. Respect track locks and library scope. Accept asset_id, source_id or a revalidated source_ref. Only new tracks take names."
 edit = { tool = "update_arrangement", args = { duration_seconds = 120, tracks = [{track_id = "drums", asset_id = "snare"}], blocks = [{unit = "beats", start = 32.5, tracks = [0]}], phrases = [{unit = "bars", start = 1, end = 9, copy_to = [17]}] } }
 
 [[command]]

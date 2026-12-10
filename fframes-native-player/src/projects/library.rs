@@ -14,6 +14,18 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+pub(crate) struct SearchPage {
+    pub query: String,
+    pub preferred: Option<(f64, f64)>,
+    pub pack: Option<String>,
+    pub offset: usize,
+    pub limit: usize,
+}
+impl SearchPage {
+    fn accepts(&self, path: &str) -> bool {
+        self.pack.as_ref().is_none_or(|pack| under(path, pack))
+    }
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Source {
     pub library: String,
@@ -1131,15 +1143,59 @@ impl Workspace {
         (details, rhythm): (bool, bool),
         preferred: Option<(f64, f64)>,
     ) -> Result<Value> {
-        let mut matches = Vec::new();
-        let mut results = vec![];
-        let summary_db = std::cell::OnceCell::new();
-        let mut bands_left = 5;
-        let (mut measured, mut analysis_failed) = (0, 0);
-        let mut total = 0;
-        let (mut eligible, mut ready, mut failed) = (0, 0, 0);
-        let q = super::library_filters::Query::parse(query)?;
-        let derived = super::derived_tags::Filter::load(&self.prefs, &self.catalog, query)?;
+        Ok(self
+            .search_pages(
+                scopes,
+                exclusions,
+                approved,
+                &[SearchPage {
+                    query: query.into(),
+                    preferred,
+                    pack: None,
+                    offset,
+                    limit,
+                }],
+                pool,
+                (details, rhythm),
+                None,
+            )?
+            .remove(0))
+    }
+
+    // Share scope checks and cached file reads across independent musical roles.
+    pub(super) fn search_pages(
+        &self,
+        scopes: &[Source],
+        exclusions: &[Source],
+        approved: bool,
+        requests: &[SearchPage],
+        pool: Value,
+        (details, rhythm): (bool, bool),
+        stop: Option<&AtomicBool>,
+    ) -> Result<Vec<Value>> {
+        #[derive(Default)]
+        struct Page<'a> {
+            matches: Vec<(
+                &'a Library,
+                &'a String,
+                Option<&'a super::file_metadata::Record>,
+                Option<usize>,
+                Option<f64>,
+            )>,
+            eligible: usize,
+            ready: usize,
+            failed: usize,
+            measured: usize,
+            analysis_failed: usize,
+            total: usize,
+        }
+        let mut pages = Vec::new();
+        for request in requests {
+            let query = &request.query;
+            let q = super::library_filters::Query::parse(query)?;
+            let derived = super::derived_tags::Filter::load(&self.prefs, &self.catalog, query)?;
+            pages.push((q, derived, request, Page::default()));
+        }
         if approved {
             for l in &self.catalog.libraries {
                 let dirs = scopes
@@ -1149,47 +1205,50 @@ impl Workspace {
                 if dirs.is_empty() || !l.root.is_dir() {
                     continue;
                 }
-                for f in &l.files {
-                    if derived.first(&l.id, f, None).is_some()
-                        && self.catalog.owns(l, f)
-                        && dirs.iter().any(|s| under(f, &s.path))
-                        && included(scopes, exclusions, &l.id, f)
+                for (index, f) in l.files.iter().enumerate() {
+                    if index % 512 == 0 && stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+                        return Err("Cancelled".into());
+                    }
+                    if !requests.iter().any(|r| r.accepts(f))
+                        || !self.catalog.owns(l, f)
+                        || !dirs.iter().any(|s| under(f, &s.path))
+                        || !included(scopes, exclusions, &l.id, f)
                     {
-                        eligible += 1;
-                        if let Some(r) = self
-                            .analysis
-                            .get(l, f)
-                            .filter(|r| r.stale_version.is_none())
-                        {
-                            if r.error.is_none() {
-                                measured += 1
+                        continue;
+                    }
+                    let r = self.metadata.get(l, f);
+                    let analysis = self.analysis.get(l, f);
+                    let extra = self.enrichment.get(&l.id, f);
+                    for (q, derived, request, page) in &mut pages {
+                        if !request.accepts(f) || derived.first(&l.id, f, None).is_none() {
+                            continue;
+                        }
+                        page.eligible += 1;
+                        if let Some(v) = analysis.filter(|v| v.stale_version.is_none()) {
+                            if v.error.is_none() {
+                                page.measured += 1
                             } else {
-                                analysis_failed += 1
+                                page.analysis_failed += 1
                             }
                         }
-                        let r = self.metadata.get(l, f);
                         if let Some(v) = r {
-                            if v.error.is_some() {
-                                failed += 1
+                            if v.error.is_none() {
+                                page.ready += 1
                             } else {
-                                ready += 1
+                                page.failed += 1
                             }
                         }
-                        let Some(hit) = q.evaluate_sources(
-                            f,
-                            r,
-                            self.analysis.get(l, f),
-                            self.enrichment.get(&l.id, f),
-                        ) else {
+                        let Some(hit) = q.evaluate_sources(f, r, analysis, extra) else {
                             continue;
                         };
+                        let preferred = request.preferred;
                         let Some(hit) = derived.first(&l.id, f, hit) else {
                             continue;
                         };
                         let bpm = if let Some((target, tolerance)) = preferred {
                             let Some(bpm) = super::library_filters::nearest_bpm(
                                 r,
-                                self.enrichment.get(&l.id, f),
+                                extra,
                                 target - tolerance,
                                 target + tolerance,
                                 target,
@@ -1201,62 +1260,90 @@ impl Workspace {
                             None
                         };
                         if preferred.is_some()
-                            || (total >= offset && matches.len() < limit.min(200))
+                            || (page.total >= request.offset
+                                && page.matches.len() < request.limit.min(200))
                         {
-                            matches.push((l, f, r, hit, bpm));
+                            page.matches.push((l, f, r, hit, bpm));
                         }
-                        total += 1;
+                        page.total += 1;
                     }
                 }
             }
         }
-        // Keep catalogue order for ties and enrich only the requested page.
-        let skip = if let Some((target, _)) = preferred {
-            matches.sort_by(|a, b| {
-                (a.4.unwrap() - target)
-                    .abs()
-                    .total_cmp(&(b.4.unwrap() - target).abs())
-            });
-            offset
-        } else {
-            0
-        };
-        for (l, f, r, hit, bpm) in matches.into_iter().skip(skip).take(limit.min(200)) {
-            let mut row = json!({"library":l.id,"path":f});
-            if let Some(fields) = self.enrichment.get(&l.id, f) {
-                row["additional_metadata"] = json!(fields);
-            }
-            let tags = q.matched_tags(r);
-            if !tags.is_empty() {
-                row["matched_tags"] = json!(tags);
-            }
-            if let Some(i) = hit {
-                row["first_matching_slice_index"] = json!(i);
-            }
-            let source = Source {
-                library: l.id.clone(),
-                path: f.clone(),
+        let summary_db = std::cell::OnceCell::new();
+        let mut output = Vec::new();
+        for (
+            q,
+            _,
+            request,
+            Page {
+                mut matches,
+                eligible,
+                ready,
+                failed,
+                measured,
+                analysis_failed,
+                total,
+            },
+        ) in pages
+        {
+            let SearchPage {
+                offset,
+                limit,
+                preferred,
+                ..
+            } = *request;
+            let mut results = Vec::new();
+            let mut bands_left = 5;
+            // Keep catalogue order for ties and enrich only the requested page.
+            let skip = if let Some((target, _)) = preferred {
+                matches.sort_by(|a, b| {
+                    (a.4.unwrap() - target)
+                        .abs()
+                        .total_cmp(&(b.4.unwrap() - target).abs())
+                });
+                offset
+            } else {
+                0
             };
-            if details || rhythm {
-                let mut extra = json!({});
-                let db = summary_db.get_or_init(|| super::derived_features::open(self));
-                super::derived_features::attach(
-                    self,
-                    db.as_ref(),
-                    &source,
-                    &mut extra,
-                    Some(&mut bands_left),
-                );
-                super::derived_features::include(&mut row, extra, details, rhythm);
+            for (l, f, r, hit, bpm) in matches.into_iter().skip(skip).take(limit.min(200)) {
+                let mut row = json!({"library":l.id,"path":f});
+                if let Some(fields) = self.enrichment.get(&l.id, f) {
+                    row["additional_metadata"] = json!(fields);
+                }
+                let tags = q.matched_tags(r);
+                if !tags.is_empty() {
+                    row["matched_tags"] = json!(tags);
+                }
+                if let Some(i) = hit {
+                    row["first_matching_slice_index"] = json!(i);
+                }
+                let source = Source {
+                    library: l.id.clone(),
+                    path: f.clone(),
+                };
+                if details || rhythm {
+                    let mut extra = json!({});
+                    let db = summary_db.get_or_init(|| super::derived_features::open(self));
+                    super::derived_features::attach(
+                        self,
+                        db.as_ref(),
+                        &source,
+                        &mut extra,
+                        Some(&mut bands_left),
+                    );
+                    super::derived_features::include(&mut row, extra, details, rhythm);
+                }
+                if let Some(bpm) = bpm {
+                    row["source_bpm"] = json!(bpm);
+                }
+                results.push(row);
             }
-            if let Some(bpm) = bpm {
-                row["source_bpm"] = json!(bpm);
-            }
-            results.push(row);
-        }
-        Ok(
+            output.push(
             json!({"pool":pool,"results":results,"total":total,"offset":offset,"audio_file_analysis_progress":{"total":eligible,"ready":measured,"failed":analysis_failed,"pending":eligible-measured-analysis_failed},"audio_file_metadata_progress":{"total":eligible,"ready":ready,"failed":failed,"pending":eligible-ready-failed}}),
-        )
+        );
+        }
+        Ok(output)
     }
     pub(super) fn exclusions(&self, track: Option<&str>, explicit: bool) -> Result<&[Source]> {
         Ok(if explicit {

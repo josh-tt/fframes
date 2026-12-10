@@ -322,7 +322,9 @@ impl Draft {
         }
         if self.settings.composition {
             match name {
-                "find_compatible_sounds" => return self.find_sounds(a, stop),
+                "find_compatible_sounds" if a.get("requests").is_none() => {
+                    return self.find_sounds(a, stop, None);
+                }
                 "create_arrangement" | "update_arrangement" if !self.plan => {
                     return self.compose(a, stop, name == "update_arrangement");
                 }
@@ -393,6 +395,9 @@ impl Draft {
                     }
                 }
                 return Ok(json!({"results":results}));
+            }
+            if name == "find_compatible_sounds" {
+                return self.find_roles(rows, stop);
             }
             if name == "analyze_mix"
                 && rows.len() > 1
@@ -1130,7 +1135,8 @@ impl Draft {
 fn batch_limit(name: &str) -> Option<usize> {
     match name {
         "find_library_matches" => Some(crate::projects::matching::MAX_QUEUED),
-        "list_regions"
+        "find_compatible_sounds"
+        | "list_regions"
         | "set_track_mix"
         | "import_library_sample"
         | "create_arrangement_section"

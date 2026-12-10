@@ -36,7 +36,7 @@ pub(super) fn schema(create: &Value, timing: &str) -> Value {
     let mut entry = create.clone();
     entry["name"] = json!("update_arrangement");
     entry["description"] = json!(format!(
-        "Develop an existing song in one edit. Preserve existing tracks, grid, master and original audio unless explicitly moving it. Supply tracks and blocks, phrases, or both. Each zero-based slot in tracks takes asset_id from list_project_assets OR source_id from find_compatible_sounds. Give track_id for an existing lane or omit it to append a new lane with optional name. Use repeat=true for repeating project assets. Phrases reuse the original draft on the original tracks with effects intact: give region_ids (relative to earliest start) OR start and end (all tracks, end exclusive), and copy_to positions and/or one move_to position. Copies trim to range, moves require whole regions. duration_seconds can extend the song. {timing}"
+        "Develop an existing song in one edit. Preserve existing tracks, grid, master and original audio unless explicitly moving it. Supply tracks and blocks, phrases, or both. Each zero-based slot in tracks takes asset_id from list_project_assets OR source_id from find_compatible_sounds OR source_ref from a selected sample citation. Give track_id for an existing lane or omit it to append a new lane with optional name. Use repeat=true for repeating project assets. Phrases reuse the original draft on the original tracks with effects intact: give region_ids (relative to earliest start) OR start and end (all tracks, end exclusive), and copy_to positions and/or one move_to position. Copies trim to range, moves require whole regions. duration_seconds can extend the song. {timing}"
     ));
     let schema = &mut entry["inputSchema"];
     schema["required"] = json!([]);
@@ -47,8 +47,8 @@ pub(super) fn schema(create: &Value, timing: &str) -> Value {
     let id = json!({"type":"string","minLength":1});
     let time = json!({"type":"number","minimum":0});
     props["tracks"] = json!({"type":"array","minItems":1,"maxItems":128,"items":{
-        "type":"object","additionalProperties":false,"properties":{"track_id":id,"asset_id":id,"name":id,"source_id":{"type":"integer","minimum":0}},
-        "oneOf":[{"required":["source_id"]},{"required":["asset_id"]}]
+        "type":"object","additionalProperties":false,"properties":{"track_id":id,"asset_id":id,"name":id,"source_ref":id,"source_id":{"type":"integer","minimum":0}},
+        "oneOf":[{"required":["source_id"]},{"required":["asset_id"]},{"required":["source_ref"]}]
     }});
     props["phrases"] = json!({"type":"array","minItems":1,"maxItems":128,"items":{
         "type":"object","additionalProperties":false,"properties":{"start":time,"end":time,"unit":props["unit"],"region_ids":{"type":"array","items":id,"minItems":1,"maxItems":16384,"uniqueItems":true},"copy_to":{"type":"array","items":time,"minItems":1,"maxItems":1024},"move_to":time}

@@ -434,6 +434,11 @@ impl Chat {
         let context=self.history.turns[..i].iter().rev().filter(|t|t.status=="complete").take(16).map(|t|json!({"turn_id":t.id,"user":t.text,"assistant":t.answer,"citations":t.citations,"affected_regions":t.affected,"references":t.refs})).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>();
         let mut input = json!({"editor":"Use the fframes tools for song reads and edits. Region IDs identify sample placements. When naming a sample or library folder in your reply, insert the exact citation token from its tool result in place of the filename. The app displays its name.","conversation":context,"references":t.refs,"request":t.text,"mode":if t.plan{"plan (read only)"}else{"edit"}});
         let settings = t.settings.unwrap_or_default();
+        if settings.composition {
+            input["sample_selection"] = json!(
+                "For open-ended new songs, first review all eligible pack names and counts via list_library_folders with trailing slash and next_offset. Respect requested packs. Alphabetical order is navigation only. Cite chosen samples in the plan using exact {{ref:...}} tokens. Reuse those citations as source_ref in arrangement tracks. Search only for missing roles or unavailable samples. Use find_compatible_sounds requests for independent roles when available, e.g. {\"requests\":[{\"pack\":\"Example Library\",\"query\":\"kick\",\"limit\":6},{\"pack\":\"Example Library\",\"query\":\"bass\",\"limit\":6}]}. Use exact folder paths from the overview. Compare shortlists before paging. Name tracks when creating them."
+            );
+        }
         if settings.composition
             && !t.plan
             && song.tracks.len() == 1

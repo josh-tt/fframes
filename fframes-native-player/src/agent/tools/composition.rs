@@ -2,7 +2,7 @@
 mod pattern;
 mod update;
 use super::*;
-use crate::projects::library::Source;
+use crate::projects::library::{SearchPage, Source};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -24,8 +24,8 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     let bpm = json!({"type":"number","minimum":1,"maximum":999});
     v.push(json!({
         "name":"find_compatible_sounds",
-        "description":format!("Compact approved library search for any audio, including one-shots, vocals, textures and loops. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. With Match loops enabled, set bpm_tolerance (e.g. 8 for ±8 BPM) to include nearby tempos, closest first. Zero or omitted is exact. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds, source BPM when tolerance > 0, optional analysis]. {SUMMARY_FIELDS} IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement."),
-        "inputSchema":{"type":"object","properties":{"library_id":{"type":"string","description":"Exact approved library name or ID. Omit to search the effective pool."},"bpm":bpm,"bpm_tolerance":{"type":"number","minimum":0,"maximum":998},"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
+        "description":format!("Compact approved library search for any audio, including one-shots, vocals, textures and loops. Use pack separately from query. Query matches contiguous text. Batch focused role searches with small limits instead of paging through entire packs. Omit bpm to include untagged or unmetered audio. For whole-bar 4/4 loops use loops_only=true with bpm. With Match loops enabled, set bpm_tolerance (e.g. 8 for ±8 BPM) to include nearby tempos, closest first. Zero or omitted is exact. Optional exact key keeps drums/percussion. Rows [source ID, name, loop quarter notes or null, category, key, genre, duration seconds, source BPM when tolerance > 0, optional analysis]. {SUMMARY_FIELDS} sources maps IDs to pack and citation. Cite selected sounds in plans for reuse via source_ref. Numeric IDs last this turn across searches. Use these IDs in create_arrangement or as source_id in update_arrangement."),
+        "inputSchema":{"type":"object","properties":{"pack":{"type":"string","description":"Exact top-level folder path from list_library_folders, including Library suffix. Use alongside a short query like kick."},"library_id":{"type":"string","description":"Exact approved library name or ID. Omit to search the effective pool."},"bpm":bpm,"bpm_tolerance":{"type":"number","minimum":0,"maximum":998},"loops_only":{"type":"boolean"},"key":{"type":"string"},"genres":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"offset":id,"limit":{"type":"integer","minimum":1,"maximum":200}},"required":[],"additionalProperties":false}
     }));
     if read_only {
         return;
@@ -51,11 +51,12 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     }
     v.push(json!({
         "name":"create_arrangement",
-        "description":format!("Build an editable song on a blank single-track draft. tracks lists distinct source IDs in mixer order. Use every slot. If all blocks are regular, cover the full duration. Set bpm and meter or inherit project grid and selected loop tempo. Match loops uses Stretch for recognized loops across tempos. {description}"),
+        "description":format!("Build an editable song on a blank single-track draft. tracks lists distinct sounds in mixer order. Prefer {{source_ref,name}} using a planned sample citation or {{source_id,name}} for current searches. Numeric IDs alone default to file names. Set musical names here to avoid separate renames. Use every slot. If all blocks are regular, cover the full duration. Set bpm and meter or inherit project grid and selected loop tempo. Match loops uses Stretch for recognized loops across tempos. {description}"),
         "inputSchema":{"type":"object","properties":{"tracks":ids,"blocks":{"type":"array","items":{"oneOf":[ids,range,pattern]},"minItems":1,"maxItems":1024},"duration_seconds":{"type":"number","exclusiveMinimum":0,"maximum":3600},"block_bars":{"type":"number","exclusiveMinimum":0},"unit":unit,"bpm":bpm,"numerator":{"type":"integer","minimum":1,"maximum":64},"denominator":{"enum":[1,2,4,8,16,32]},"sections":{"type":"object","additionalProperties":{"type":"string"}},"targets_db":{"type":"array","items":{"type":"number","minimum":-60,"maximum":-6}}},"required":["tracks","blocks","duration_seconds"],"additionalProperties":false}
     }));
     let entry = v.last_mut().unwrap();
     let props = &mut entry["inputSchema"]["properties"];
+    props["tracks"]["items"] = json!({"oneOf":[id,{"type":"object","additionalProperties":false,"properties":{"name":{"type":"string","minLength":1},"source_id":id,"source_ref":{"type":"string","minLength":1}},"oneOf":[{"required":["source_id"]},{"required":["source_ref"]}]}]});
     if !settings.patterns {
         props["blocks"]["items"]["oneOf"]
             .as_array_mut()
@@ -69,9 +70,10 @@ pub(super) fn advertise(v: &mut Vec<Value>, read_only: bool, settings: AgentSett
     v.push(update);
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Find {
+    pack: Option<String>,
     library_id: Option<String>,
     #[serde(default)]
     bpm_tolerance: f64,
@@ -171,9 +173,19 @@ impl Find {
     }
 }
 
-impl Draft {
-    pub(super) fn find_sounds(&mut self, a: &Value, stop: &AtomicBool) -> Result<Value, String> {
-        let f: Find = serde_json::from_value(a.clone()).map_err(|e| e.to_string())?;
+impl Find {
+    fn direct_page(&self) -> bool {
+        !self.loops_only && self.key.trim().is_empty() && self.genres.is_empty()
+    }
+    fn search_spec(&self) -> Result<SearchPage, String> {
+        if self
+            .pack
+            .as_ref()
+            .is_some_and(|v| v.trim().is_empty() || v.contains('/') || v == "." || v == "..")
+        {
+            return Err("Use a top-level pack name from list_library_folders".into());
+        }
+        let f = self;
         let limit = f.limit.unwrap_or(200);
         if !(1..=200).contains(&limit)
             || f.bpm.is_some_and(|b| !(1.0..=999.).contains(&b))
@@ -188,28 +200,98 @@ impl Draft {
             .bpm
             .filter(|_| f.bpm_tolerance > 0.)
             .map(|b| (b, f.bpm_tolerance));
-        let media = self.media.as_ref().ok_or("Open a project")?;
+
         let query = match f.bpm {
             Some(_) if preferred.is_some() => f.query.clone(),
             Some(bpm) => format!("bpm:{bpm} {}", f.query),
             None => f.query.clone(),
         };
+        Ok(SearchPage {
+            query,
+            preferred,
+            pack: self.pack.clone(),
+            offset: if self.direct_page() { self.offset } else { 0 },
+            limit: if self.direct_page() { limit } else { 200 },
+        })
+    }
+}
+impl Draft {
+    pub(super) fn find_roles(
+        &mut self,
+        rows: &[Value],
+        stop: &AtomicBool,
+    ) -> Result<Value, String> {
+        let mut results = Vec::new();
+        // Bound the number of simultaneous tempo sorts and release the workspace between chunks.
+        for chunk in rows.chunks(8) {
+            if stop.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
+            let mut groups = std::collections::BTreeMap::new();
+            let mut pages = vec![None; chunk.len()];
+            for (i, row) in chunk.iter().enumerate() {
+                if let Ok(f) = serde_json::from_value::<Find>(row.clone())
+                    && let Ok(spec) = f.search_spec()
+                {
+                    groups
+                        .entry(f.library_id)
+                        .or_insert_with(Vec::new)
+                        .push((i, spec));
+                }
+            }
+            for (lib, items) in groups {
+                let (indices, requests): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+                // A malformed filter must not invalidate its siblings. Fall back to isolated calls.
+                if let Ok(found) = self.media.as_ref().ok_or("Open a project")?.sound_pages(
+                    lib.as_deref(),
+                    &requests,
+                    stop,
+                ) {
+                    for (i, page) in indices.into_iter().zip(found) {
+                        pages[i] = Some(page)
+                    }
+                }
+            }
+            for (row, page) in chunk.iter().zip(pages) {
+                if stop.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                results.push(
+                    self.find_sounds(row, stop, page)
+                        .unwrap_or_else(|error| json!({"error":error})),
+                );
+            }
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        Ok(json!({"batched":true,"results":results}))
+    }
+    pub(super) fn find_sounds(
+        &mut self,
+        a: &Value,
+        stop: &AtomicBool,
+        mut first: Option<Value>,
+    ) -> Result<Value, String> {
+        let f: Find = serde_json::from_value(a.clone()).map_err(|e| e.to_string())?;
+        let mut spec = f.search_spec()?;
+        let preferred = spec.preferred;
+        let limit = f.limit.unwrap_or(200);
+        let media = self.media.as_ref().ok_or("Open a project")?;
         let mut results = vec![];
-        let mut offset = 0;
-        let mut matched = 0;
+        let mut matched = spec.offset;
         let readers = media.summary_reader();
         loop {
             if stop.load(Ordering::Relaxed) {
                 return Err("Cancelled".into());
             }
-            let page = media.search(
-                f.library_id.as_deref(),
-                None,
-                &query,
-                offset,
-                200,
-                preferred,
-            )?;
+            let page = if let Some(page) = first.take() {
+                page
+            } else {
+                media
+                    .sound_pages(f.library_id.as_deref(), std::slice::from_ref(&spec), stop)?
+                    .remove(0)
+            };
             let rows = page["results"].as_array().ok_or("Missing search results")?;
             for row in rows {
                 let Some(sound) = f.candidate(row) else {
@@ -253,8 +335,16 @@ impl Draft {
                 }
                 results.push(candidate);
             }
-            offset += rows.len();
-            if rows.is_empty() || offset >= page["total"].as_u64().unwrap_or(0) as usize {
+            spec.offset = spec.offset.saturating_add(rows.len());
+            let total = page["total"].as_u64().unwrap_or(0) as usize;
+            if f.direct_page() {
+                if spec.offset < total {
+                    return Ok(json!({"bpm":f.bpm,"results":results,"next_offset":spec.offset}));
+                }
+                matched = total;
+                break;
+            }
+            if rows.is_empty() || spec.offset >= total {
                 break;
             }
         }
@@ -511,7 +601,53 @@ fn active_slots(song: &SampleArrangement, duration: f64) -> (usize, usize) {
 }
 
 impl Draft {
+    pub(in crate::agent) fn sound_identity(
+        &self,
+        id: usize,
+    ) -> Option<(Source, Option<f64>, Option<f64>)> {
+        let s = self.sounds.get(id)?;
+        Some((s.source.clone(), s.bpm, s.preferred_bpm))
+    }
+
+    fn resolve_selection(&mut self, reference: &str, track: Option<&str>) -> Result<usize, String> {
+        let key = reference
+            .strip_prefix("{{ref:")
+            .and_then(|s| s.strip_suffix("}}"))
+            .unwrap_or(reference);
+        let (source, selection) = self
+            .citations
+            .get(key)
+            .and_then(|c| Some((c.source.as_ref()?, c.planned.as_ref()?)))
+            .ok_or_else(|| format!("Unknown or expired sample reference {key}. Search again."))?;
+        let row = self
+            .media
+            .as_ref()
+            .ok_or("Open a project")?
+            .planned_sample(source, selection.stamp, track)
+            .map_err(|e| format!("{key}: {e}"))?;
+        let find = Find {
+            bpm: selection.bpm,
+            ..Default::default()
+        };
+        let mut sound = find.candidate(&row).ok_or("Invalid selected sample")?;
+        sound.preferred_bpm = selection.preferred_bpm;
+        self.sounds.push(sound);
+        Ok(self.sounds.len() - 1)
+    }
+
+    // Resolve citations only for this operation. Never expose synthetic numeric IDs across calls.
     pub(super) fn compose(
+        &mut self,
+        a: &Value,
+        stop: &AtomicBool,
+        updating: bool,
+    ) -> Result<Value, String> {
+        let mark = self.sounds.len();
+        let result = self.compose_selected(a, stop, updating);
+        self.sounds.truncate(mark);
+        result
+    }
+    fn compose_selected(
         &mut self,
         a: &Value,
         stop: &AtomicBool,
@@ -541,6 +677,62 @@ impl Draft {
                 }
             }
         }
+        let original_ids = self.sounds.len();
+        let mut input = a.clone();
+        let mut names = Vec::new();
+        if let Some(tracks) = input.get_mut("tracks").and_then(Value::as_array_mut) {
+            if tracks.len() > 128 {
+                return Err("Expected at most 128 slots".into());
+            }
+            for slot in tracks {
+                if stop.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                if let Some(obj) = slot.as_object_mut() {
+                    if let Some(reference) = obj.remove("source_ref") {
+                        if obj.contains_key("source_id") || obj.contains_key("asset_id") {
+                            return Err("Specify exactly one source per slot".into());
+                        }
+                        let id = self.resolve_selection(
+                            reference.as_str().ok_or("Invalid source_ref")?,
+                            obj.get("track_id").and_then(Value::as_str),
+                        )?;
+                        obj.insert("source_id".into(), json!(id));
+                    } else if obj
+                        .get("source_id")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|id| id >= original_ids as u64)
+                    {
+                        return Err(
+                            "Use source IDs from find_compatible_sounds in this turn".into()
+                        );
+                    }
+                    if !updating {
+                        let id = obj
+                            .remove("source_id")
+                            .ok_or("Expected source_id or source_ref")?;
+                        let name = obj
+                            .remove("name")
+                            .map(serde_json::from_value::<String>)
+                            .transpose()
+                            .map_err(|e| e.to_string())?;
+                        if !obj.is_empty() {
+                            return Err("Unexpected Create track field".into());
+                        }
+                        names.push(name);
+                        *slot = id;
+                    }
+                } else if !updating {
+                    if slot.as_u64().is_some_and(|id| id >= original_ids as u64) {
+                        return Err(
+                            "Use source IDs from find_compatible_sounds in this turn".into()
+                        );
+                    }
+                    names.push(None);
+                }
+            }
+        }
+        let a = &input;
         let mut song = self.song.clone();
         let mut affected = BTreeSet::new();
         let (score, slots) = if updating {
@@ -656,7 +848,10 @@ impl Draft {
                     .unwrap_or(name);
                 if target_slot.rename {
                     crate::edit_history::ArrangementEdit::apply_metadata(
-                        &mut song, "track", &track, label,
+                        &mut song,
+                        "track",
+                        &track,
+                        names.get(slot).and_then(|n| n.as_deref()).unwrap_or(label),
                     )?;
                 }
                 let before = song.tracks[lane].regions.len();
@@ -1310,5 +1505,147 @@ fn feature_switches_control_both_schema_and_execution() {
             .catalog()
             .iter()
             .any(|t| t["name"] == "create_arrangement" || t["name"] == "update_arrangement")
+    );
+}
+#[cfg(test)]
+#[test]
+fn pack_pages_and_planned_tracks_survive_a_new_draft() {
+    use crate::projects::{Workspace, agent_media::MediaDraft, document};
+    use std::sync::{Arc, Mutex};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let pack = root.join("Packs");
+    let samples: Vec<_> = (0..4410).map(|i| (i as f32 * 0.06).sin() * 0.25).collect();
+    let wav = fframes::encode_wav(&samples, &samples, 44100, false);
+    for i in 0..108 {
+        let sub = pack.join(format!("Pack{i:03}/Drums"));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("Kick.wav"), &wav).unwrap();
+    }
+    let mut w = Workspace::new(root.join("prefs")).unwrap();
+    w.open(document::new_project(&root.join("Song")).unwrap())
+        .unwrap();
+    let library = w.register_library(&pack).unwrap();
+    w.set_pool(
+        None,
+        Some(vec![Source {
+            library: library.clone(),
+            path: String::new(),
+        }]),
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    while w.library_work_pending() {
+        w.finish_scans();
+        assert!(start.elapsed().as_secs() < 60);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    w.begin_generation();
+    let song = w.song().unwrap().doc.arrangement.clone();
+    let shared = Arc::new(Mutex::new(w));
+    let mut plan = Draft::new(song.clone(), 32., true);
+    plan.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+    let folders = "list_library_folders";
+    let page = plan
+        .call(folders, &json!({"query":"Packs/","limit":100}))
+        .unwrap();
+    assert_eq!(page["total"], 108);
+    assert_eq!(page["next_offset"], 100);
+    let tail = plan
+        .call(folders, &json!({"query":"Packs/","offset":100}))
+        .unwrap();
+    assert_eq!(tail["results"].as_array().unwrap().len(), 8);
+    assert_eq!(tail["results"][7]["path"], "Pack107");
+    assert_eq!(tail["results"][7]["eligible_samples"], 1);
+    assert!(tail["next_offset"].is_null());
+    let find = "find_compatible_sounds";
+    let requests = json!({"requests":[{"query":"Kick","limit":47},{"query":"Pack107"},{"loops_only":true},{"query":"Kick","offset":47,"limit":1}]});
+    plan.settings.batching = false;
+    assert!(plan.call(find, &requests).is_err());
+    plan.settings.batching = true;
+    let mut batch = plan.call(find, &requests).unwrap();
+    for i in [0, 1, 3] {
+        assert_eq!(
+            batch["results"][i],
+            plan.call(find, &requests["requests"][i]).unwrap()
+        );
+    }
+    assert!(batch["results"][2]["error"].is_string());
+    let scoped=plan.call(find,&json!({"requests":[{"pack":"Pack107","query":"Kick"},{"pack":"Pack000","query":"Kick"},{"query":"Kick","offset":200}]})).unwrap();
+    assert_eq!(scoped["results"][0], batch["results"][1]);
+    assert_eq!(scoped["results"][1]["results"][0][0], 0);
+    assert_eq!(scoped["results"][2]["total"], 108);
+    assert_eq!(scoped["results"][2]["results"], json!([]));
+    plan.cite_result(find, &mut batch);
+    let first = &batch["results"][0];
+    assert_eq!(first["sources"]["0"]["pack"], "Pack000");
+    let mut tracks:Vec<_>=(0..47).map(|i|json!({"source_ref":first["sources"][i.to_string()]["citation"],"name":format!("Role {i}")})).collect();
+    let mut search = plan
+        .call("search_library_samples", &json!({"query":"Pack107"}))
+        .unwrap();
+    plan.cite_result("search_library_samples", &mut search);
+    let last = &search["results"][0]["citation"];
+    tracks.push(json!({"source_ref":last,"name":"Last"}));
+    let mut edit = Draft::new(song.clone(), 32., false);
+    edit.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
+    edit.citations = serde_json::from_value(json!(plan.citations)).unwrap();
+    edit.settings.balance = false;
+    edit.settings.mix_check = false;
+    let args =
+        json!({"duration_seconds":8,"tracks":tracks,"blocks":[(0..48).collect::<Vec<_>>() ]});
+    edit.call("create_arrangement", &args).unwrap();
+    assert!(edit.sounds.is_empty());
+    assert_eq!(edit.song.tracks.len(), 48);
+    assert_eq!(edit.song.tracks[0].name, "Role 0");
+    assert_eq!(edit.song.tracks[47].name, "Last");
+    let old = edit.song.clone();
+    let id = &old.tracks[0].id;
+    let mut update = json!({"tracks":[{"source_ref":last,"track_id":id,"name":"Wrong"},{"source_ref":last,"name":"Extra"}],"blocks":[{"start":2,"tracks":[0,1]}],"phrases":[{"region_ids":[old.tracks[0].regions[0].id],"copy_to":[4]}]});
+    assert!(
+        edit.call("update_arrangement", &update)
+            .unwrap_err()
+            .contains("rename_track")
+    );
+    assert_eq!(json!(edit.song), json!(old));
+    update["tracks"][0].as_object_mut().unwrap().remove("name");
+    edit.call("update_arrangement", &update).unwrap();
+    assert_eq!(edit.song.tracks[0].name, "Role 0");
+    assert_eq!(edit.song.tracks[0].regions.len(), 3);
+    assert_eq!(edit.song.tracks[48].name, "Extra");
+    assert_eq!(json!(old.tracks[0].state), json!(edit.song.tracks[0].state));
+    let before = json!(edit.song);
+    let path = pack.join("Pack107/Drums/Kick.wav");
+    std::fs::write(&path, b"changed").unwrap();
+    assert!(
+        edit.call("update_arrangement", &update)
+            .unwrap_err()
+            .contains("changed")
+    );
+    std::fs::remove_file(path).unwrap();
+    assert!(
+        edit.call("update_arrangement", &update)
+            .unwrap_err()
+            .contains("missing")
+    );
+    assert_eq!(before, json!(edit.song));
+    shared
+        .lock()
+        .unwrap()
+        .set_pool(
+            None,
+            Some(vec![Source {
+                library,
+                path: "Pack003".into(),
+            }]),
+        )
+        .unwrap();
+    let mut revoked = Draft::new(song, 32., false);
+    revoked.media = Some(MediaDraft::new(shared, vec![]).unwrap());
+    revoked.citations = edit.citations;
+    assert!(
+        revoked
+            .call("create_arrangement", &args)
+            .unwrap_err()
+            .contains("outside")
     );
 }

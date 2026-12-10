@@ -339,6 +339,7 @@ fn citation(tool: &str, v: &Value) -> Option<Citation> {
         asset_id,
         folder: false,
         interval: v.get("interval").cloned(),
+        planned: None,
     })
 }
 impl Chat {

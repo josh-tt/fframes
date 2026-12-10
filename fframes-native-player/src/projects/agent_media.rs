@@ -2,6 +2,7 @@
 pub(super) mod jobs;
 mod library_operations;
 mod summaries;
+pub(crate) use super::file_metadata::FileStamp;
 use super::{
     Shared, Workspace,
     document::{self, Document, Result},
@@ -67,6 +68,32 @@ impl MediaDraft {
     }
     fn scopes(&self) -> Option<&[Source]> {
         (!self.mentions.is_empty()).then_some(&self.mentions)
+    }
+    pub(crate) fn indexed_stamp(&self, source: &Source) -> Option<FileStamp> {
+        self.catalog
+            .get(&source.library)
+            .ok()?
+            .file_stamps
+            .as_ref()?
+            .get(&source.path)
+            .copied()
+    }
+    pub(crate) fn planned_sample(
+        &self,
+        source: &Source,
+        stamp: FileStamp,
+        track: Option<&str>,
+    ) -> Result<Value> {
+        self.check_scope(track, source)?;
+        let w = self.bound_workspace()?;
+        let path = w.catalog.indexed_path(source)?;
+        if self.indexed_stamp(source) != Some(stamp) || FileStamp::read(&path) != Some(stamp) {
+            return Err("Sample changed since selection. Search again.".into());
+        }
+        let mut row = json!(source);
+        let db = super::derived_features::open(&w);
+        super::derived_features::attach(&w, db.as_ref(), source, &mut row, Some(&mut 0));
+        Ok(row)
     }
     pub fn folders(&self, query: &str, offset: usize, limit: usize) -> Result<Value> {
         let w = self.bound_workspace()?;
@@ -143,56 +170,10 @@ impl MediaDraft {
         offset: usize,
         limit: usize,
     ) -> Result<Value> {
-        self.search_with_details(
-            library,
-            track,
-            query,
-            offset,
-            limit,
-            self.settings.search_metadata,
-            self.settings.rhythm,
-            None,
-        )
-    }
-    pub fn search(
-        &self,
-        library: Option<&str>,
-        track: Option<&str>,
-        query: &str,
-        offset: usize,
-        limit: usize,
-        preferred: Option<(f64, f64)>,
-    ) -> Result<Value> {
-        self.search_with_details(library, track, query, offset, limit, true, true, preferred)
-    }
-    fn search_with_details(
-        &self,
-        library: Option<&str>,
-        track: Option<&str>,
-        query: &str,
-        offset: usize,
-        limit: usize,
-        details: bool,
-        rhythm: bool,
-        preferred: Option<(f64, f64)>,
-    ) -> Result<Value> {
         let w = self.bound_workspace()?;
         let (mode, inc, exc, approved) = self.rules(track, true);
-        let narrowed;
-        let inc = if let Some(input) = library {
-            let id = self.library_ref(input, inc)?;
-            narrowed = inc
-                .iter()
-                .filter(|s| s.library == id)
-                .cloned()
-                .collect::<Vec<_>>();
-            if !approved || narrowed.is_empty() {
-                return Err("Library is outside the approved search pool".into());
-            }
-            &narrowed[..]
-        } else {
-            inc
-        };
+        let inc = self.narrow_library(library, inc, approved)?;
+        let inc = inc.as_ref();
         w.search_rules(
             inc,
             exc,
@@ -201,9 +182,48 @@ impl MediaDraft {
             offset,
             limit,
             self.catalog.describe_pool(mode, track, inc, exc, approved),
-            (details, rhythm),
-            preferred,
+            (self.settings.search_metadata, self.settings.rhythm),
+            None,
         )
+    }
+    pub(crate) fn sound_pages(
+        &self,
+        library: Option<&str>,
+        requests: &[super::library::SearchPage],
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<Value>> {
+        let w = self.bound_workspace()?;
+        let (_, inc, exc, approved) = self.rules(None, true);
+        let scopes = self.narrow_library(library, inc, approved)?;
+        w.search_pages(
+            &scopes,
+            exc,
+            approved,
+            requests,
+            Value::Null,
+            (true, true),
+            Some(stop),
+        )
+    }
+    fn narrow_library<'a>(
+        &self,
+        library: Option<&str>,
+        inc: &'a [Source],
+        approved: bool,
+    ) -> Result<std::borrow::Cow<'a, [Source]>> {
+        let Some(input) = library else {
+            return Ok(std::borrow::Cow::Borrowed(inc));
+        };
+        let id = self.library_ref(input, inc)?;
+        let narrowed = inc
+            .iter()
+            .filter(|s| s.library == id)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !approved || narrowed.is_empty() {
+            return Err("Library is outside the approved search pool".into());
+        }
+        Ok(std::borrow::Cow::Owned(narrowed))
     }
     pub(crate) fn harmony(
         &self,
