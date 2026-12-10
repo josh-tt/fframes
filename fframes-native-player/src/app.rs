@@ -716,6 +716,16 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw |= self.config.studio.poll_harmony();
         self.needs_redraw |= self.config.studio.report.poll();
         self.finish_ready_roll();
+        if self
+            .config
+            .studio
+            .roll_notice
+            .as_ref()
+            .is_some_and(|(_, start)| start.elapsed().as_secs() >= 6)
+        {
+            self.config.studio.roll_notice = None;
+            self.needs_redraw = true;
+        }
         self.needs_redraw |= self.config.studio.sample_stage.poll();
         if self
             .config
@@ -874,7 +884,7 @@ impl<'s, 'media> App<'s, 'media> {
             let _ = write!(title, " | {selected} selected");
         }
         if let Some(error) = &self.region_save_error {
-            let _ = write!(title, " | Edit unsaved: {error}");
+            let _ = write!(title, " | Edit failed: {error}");
         }
         window.set_title(&title);
     }

@@ -65,6 +65,7 @@ pub(crate) struct Studio {
     pub roll_menu: Option<usize>,
     pub harmony: harmony::View,
     pub report: crate::projects::measurements::Job,
+    pub roll_notice: Option<(String, Instant)>,
     pub roll_in_progress: Option<(Vec<String>, Instant)>,
     pub dice_hover: Option<usize>,
     pub history: EditHistory,
@@ -378,6 +379,7 @@ impl Studio {
             roll_menu: None,
             harmony: Default::default(),
             report: Default::default(),
+            roll_notice: None,
             roll_in_progress: None,
             dice_hover: None,
             project_media,
@@ -3983,6 +3985,25 @@ impl StudioLayout {
                 },
             );
         }
+        if let Some((message, _)) = &model.roll_notice {
+            let font = ui.medium.with_size(12.).unwrap();
+            let tracks = self.tracks();
+            let space = tracks.right - self.timeline.left - 40.;
+            let measure = |text: &str| font.measure_str(text, None).0;
+            let label = project_menu::fit_pool_label(message, space, measure);
+            if !label.is_empty() {
+                let width = measure(&label) + 24.;
+                let panel = Rect::from_xywh(
+                    (self.timeline.left + tracks.right - width) / 2.,
+                    tracks.top + 8.,
+                    width,
+                    32.,
+                );
+                ui.round(panel, LINE, 7.);
+                ui.round(panel.with_inset((1., 1.)), SURFACE, 6.);
+                ui.text(&label, panel.left + 12., panel.top + 20., 12., TEXT, true);
+            }
+        }
         if model.report.show {
             let (title, body) = crate::projects::measurements::display(&model.report.state);
             let panel = self.report_panel(&body);
@@ -5355,6 +5376,7 @@ mod tests {
             roll_menu: None,
             harmony: Default::default(),
             report: Default::default(),
+            roll_notice: None,
             roll_in_progress: None,
             dice_hover: None,
             project_media: Default::default(),

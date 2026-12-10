@@ -186,6 +186,7 @@ impl App<'_, '_> {
             .lock()
             .unwrap()
             .roll_input(&tracks[0], entire, &regions)?;
+        self.config.studio.roll_notice = None;
         self.config.studio.roll_in_progress = Some((tracks.clone(), std::time::Instant::now()));
         self.pending_roll = Some(PendingRoll {
             worker: std::thread::spawn(move || job.prepare_tracks(&tracks[1..])),
@@ -217,6 +218,10 @@ impl App<'_, '_> {
             Ok(result)
         })();
         self.region_save_error = result.as_ref().err().cloned();
+        self.config.studio.roll_notice = self
+            .region_save_error
+            .clone()
+            .map(|message| (message, std::time::Instant::now()));
         self.needs_redraw = true;
         if let Some(reply) = pending.reply {
             let _ = reply.send(result);
@@ -1674,11 +1679,7 @@ impl App<'_, '_> {
             _ => return cmd,
         };
         let tracks = self.config.studio.roll_targets(target);
-        if tracks.len() > 1 {
-            C::SetTrackRollState { tracks, change }
-        } else {
-            cmd
-        }
+        C::SetTrackRollState { tracks, change }
     }
     pub(super) fn project_menu_action(&mut self, a: MenuAction) {
         use MenuAction::*;

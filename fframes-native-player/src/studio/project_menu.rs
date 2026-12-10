@@ -2,7 +2,7 @@ use super::*;
 use crate::projects::MenuAction;
 
 // Fit the visible label without changing the underlying pool description.
-fn fit_pool_label(
+pub(super) fn fit_pool_label(
     label: &str,
     width: f32,
     measure: impl Fn(&str) -> f32,

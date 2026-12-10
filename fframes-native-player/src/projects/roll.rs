@@ -399,6 +399,17 @@ impl RollInput {
                 .iter()
                 .filter(|c| a.origin.as_ref() != Some(*c))
                 .collect::<Vec<_>>();
+            if candidates.is_empty() {
+                return Err(
+                    "No alternatives in this pool. Choose a folder with indexed samples.".into(),
+                );
+            }
+            if choices.is_empty() {
+                return Err(format!(
+                    "No alternative. The only sample is already in use: {}",
+                    a.name
+                ));
+            }
             let name = a
                 .origin
                 .as_ref()
@@ -530,8 +541,21 @@ impl RollInput {
                         && selected.iter().any(|(id, _)| id == &r.id)
                 })
                 .collect();
+            let available = choices.len();
+            let mut timing_rejections = 0;
             let (source, path) = loop {
                 if choices.is_empty() {
+                    if available == 0 {
+                        return Err(format!(
+                            "No alternative matches the Roll filters for {}",
+                            a.name
+                        ));
+                    }
+                    if timing_rejections == available {
+                        return Err(format!(
+                            "No alternative fits tempo sync ({available} checked). Try a full 4/4 loop."
+                        ));
+                    }
                     return Err(format!("No alternative for {}", a.name));
                 }
                 let mut rand = [0; 8];
@@ -589,12 +613,14 @@ impl RollInput {
                         None,
                         true,
                     ) else {
+                        timing_rejections += 1;
                         continue;
                     };
                     let grid = doc.arrangement.music.ok_or("Missing tempo")?;
                     if synced.iter().any(|r| {
                         r.duration * grid.bpm / bpm + f64::from(r.mix.offset) > seconds + 0.0001
                     }) {
+                        timing_rejections += 1;
                         continue;
                     }
                     tempos.insert(old.clone(), (bpm, seconds));
