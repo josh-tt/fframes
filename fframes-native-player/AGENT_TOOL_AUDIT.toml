@@ -1089,7 +1089,7 @@ edit = { tool = "set_inspector", args = { enabled = true } }
 name = "set-layout"
 domain = "workspace"
 disposition = "Partial"
-note = "Edit can resize the library column. Other layout dimensions remain user controls. Both modes can inspect layout."
+note = "Edit can resize the library column. Other layout dimensions remain user controls. In split view the last divider adjusted takes priority when space is limited. Both modes can inspect layout."
 edit = { tool = "set_library_width", args = { width = 320 } }
 
 [[command]]

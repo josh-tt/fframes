@@ -182,7 +182,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-agent-pane BOOL` | Open or close the empty Agent sidebar. Read `get-session-state.agent_pane_open`. |
 | `set-track-headers BOOL` | Show or hide the left Arrange track headers. Read `get-session-state.track_headers_visible`. |
 | `set-inspector BOOL` | Show or hide the inspector. |
-| `set-layout [--library-width PX] [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. Library width (minimum 176) is remembered per machine. Edit can use `set_library_width`. Read requested and visible widths in `get-session-state.layout`. |
+| `set-layout [--library-width PX] [--header-width PX] [--inspector-width PX] [--picture-fraction N]` | Set panel sizes in logical pixels and picture height as a fraction from 0 to 1. In split view, the most recently set picture fraction or lower editor height takes priority when space is limited. Library width (minimum 176) is remembered per machine. Edit can use `set_library_width`. Read requested and visible widths and the resulting `visible_picture_height` in logical pixels in `get-session-state.layout`. |
 | `set-fullscreen BOOL` | Enter or leave fullscreen. |
 | `set-focus-view BOOL` | Switch between the picture-focused view and the studio. |
 | `set-controls-visible BOOL` | Enable or disable the controls dock. |

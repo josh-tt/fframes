@@ -626,7 +626,7 @@ impl App<'_, '_> {
                     "view":studio.view_mode().label(),"selected_row":studio.selected_row().map(|n|n+1),"follow":studio.state.follow_playhead,
                     "expand":studio.state.selected_track_height_expanded,"normalize_display":studio.state.track_waveform_display_normalized,"arrange_overview_visible":studio.state.overview_visible,"arrange_overview_style":studio.state.overview_style,"arrange_overview_frame_sizes":studio.overview_frame_sizes(),"inspector":studio.state.inspector_open,"inspector_visible":self.studio_open && self.studio_layout().and_then(|l|l.inspector()).is_some(),"track_headers_open":studio.state.track_headers_open,"track_headers_visible":self.studio_open && self.studio_layout().is_some_and(|l|l.track_headers_visible()),"agent_pane_open":studio.state.agent_open,
                     "fullscreen":self.is_fullscreen(),"focus_view":!self.studio_open,"controls_enabled":self.controls_enabled,
-                    "layout":{"library_width":studio.state.library_width,"visible_library_width":self.studio_layout().and_then(|l|l.media_panel()).map(|r|r.width()),"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction},
+                    "layout":{"library_width":studio.state.library_width,"visible_library_width":self.studio_layout().and_then(|l|l.media_panel()).map(|r|r.width()),"header_width":studio.state.track_header_width,"inspector_width":studio.state.inspector_width,"picture_fraction":studio.state.preview_height_fraction,"visible_picture_height":self.studio_layout().filter(|l|self.studio_open && !l.sample_editor_expanded).map(|l|l.stage.height())},
                     "video_scenes":scenes,"arrangement_sections":sections,"sections":if sections.is_empty(){scenes}else{sections},
                     "section_launch_quantization":studio.launch_quantization,
                     "pending_section_launch":studio.pending_launch.as_ref().map(|p|json!({"section_id":p.section_id,"destination_seconds":p.destination,"remaining_seconds":(p.deadline-self.clock.exact_position()/self.clock.fps).max(0.)})),
@@ -1072,7 +1072,7 @@ impl App<'_, '_> {
                 let s = &mut self.config.studio;
                 if enabled {
                     if let Some(h) = height {
-                        s.state.harmonic_height = h.clamp(96, 640);
+                        s.state.resize_lower_editor(h);
                     }
                     if let Some(expanded) = expanded {
                         s.sample_stage.expanded = expanded;
@@ -1146,8 +1146,8 @@ impl App<'_, '_> {
                 if let Some(n) = inspector_limit {
                     state.inspector_width = n;
                 }
-                if picture_fraction.is_some() {
-                    state.preview_height_fraction = picture_fraction;
+                if let Some(fraction) = picture_fraction {
+                    state.resize_preview(fraction);
                 }
                 self.refresh_lane_view();
             }

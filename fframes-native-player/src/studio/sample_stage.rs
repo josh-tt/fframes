@@ -364,7 +364,7 @@ impl StudioLayout {
                 if self.portrait {
                     self.window_width
                 } else {
-                    self.timeline.right
+                    self.agent_left
                 },
                 self.timeline.bottom,
             );

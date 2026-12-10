@@ -201,16 +201,18 @@ impl Presenter {
             let window = Rect::from_iwh(size.width, size.height);
             let sample_editor =
                 studio > 0. && view.is_some_and(|layout| layout.sample_editor_expanded);
-            let picture = video_rect(
+            let strings = model.state.mix_visualizer && model.state.string_style;
+            let picture = preview_rect(
                 frame.map(usvgr::Tree::size),
                 window,
                 view,
                 model.workspace.is_some(),
+                strings,
                 studio,
                 pixel_scale,
             );
             if !sample_editor && let (Some(tree), Some(picture)) = (frame, picture) {
-                if model.state.mix_visualizer && model.state.string_style {
+                if strings {
                     draw_track_strings(
                         canvas,
                         picture,
@@ -288,13 +290,14 @@ impl Presenter {
 
 const STUDIO_MATTE: Color = Color::from_rgb(14, 14, 14);
 
-/// Where the video sits, in physical pixels: letterboxed into the window in the focus
-/// view, into the stage of the studio, and in between while the view changes.
-fn video_rect(
+/// Physical preview bounds. Strings use the whole stage so moving the Arrange
+/// divider changes their length without shifting tracks or their hit targets.
+fn preview_rect(
     video: Option<fframes::usvgr::Size>,
     window: Rect,
     view: Option<&StudioLayout>,
     has_tabs: bool,
+    strings: bool,
     studio: f32,
     pixel_scale: f32,
 ) -> Option<Rect> {
@@ -320,15 +323,17 @@ fn video_rect(
     } else {
         ui.stage
     };
-    let staged = fit(
-        Rect::from_ltrb(
-            stage.left * pixel_scale,
-            stage.top * pixel_scale,
-            stage.right * pixel_scale,
-            stage.bottom * pixel_scale,
-        ),
-        ui.portrait,
+    let viewport = Rect::from_ltrb(
+        stage.left * pixel_scale,
+        stage.top * pixel_scale,
+        stage.right * pixel_scale,
+        stage.bottom * pixel_scale,
     );
+    let staged = if strings {
+        viewport
+    } else {
+        fit(viewport, ui.portrait)
+    };
     let lerp = |a: f32, b: f32| a + (b - a) * studio;
     Some(Rect::from_ltrb(
         lerp(focus.left, staged.left),
@@ -620,6 +625,27 @@ impl Presenter {
 mod string_selection_tests {
     use super::*;
     use fframes_skia_renderer::skia_safe::surfaces;
+    #[test]
+    fn strings_keep_the_workspace_width_when_arrange_moves_up() {
+        let mut ui = StudioLayout::new(1400., 900., 6, 16. / 9.).unwrap();
+        ui.stage.left = 210.;
+        ui.stage.right = 1120.;
+        let video = usvgr::Size::from_wh(1920., 1080.).unwrap();
+        let window = Rect::from_wh(2800., 1800.);
+        for height in [360., 120.] {
+            ui.stage.bottom = height;
+            let rect = |strings| {
+                preview_rect(Some(video), window, Some(&ui), true, strings, 1., 2.).unwrap()
+            };
+            let area = rect(true);
+            assert_eq!(
+                area,
+                Rect::from_ltrb(420., ui.stage_content().top * 2., 2240., height * 2.)
+            );
+            assert!(rect(false).width() < area.width());
+        }
+    }
+
     #[test]
     fn dot_and_hit_targets_follow_the_rendered_picture() {
         let mut surface = surfaces::raster_n32_premul((640, 320)).unwrap();

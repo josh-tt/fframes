@@ -142,6 +142,8 @@ pub(crate) struct TimelineViewState {
     header_anchor: Option<String>,
     pub harmonic_visible: bool,
     pub harmonic_height: u16,
+    // When the two requested heights conflict, honor the last divider moved.
+    preview_resize_priority: bool,
     pub overview_visible: bool,
     pub overview_style: crate::session::OverviewStyle,
     pub mix_visualizer: bool,
@@ -167,6 +169,18 @@ pub(crate) struct TimelineViewState {
     pub preview_height_fraction: Option<f32>,
 }
 
+impl TimelineViewState {
+    pub(crate) fn resize_preview(&mut self, fraction: f32) {
+        self.preview_height_fraction = Some(fraction.clamp(0., 1.));
+        self.preview_resize_priority = true;
+    }
+
+    pub(crate) fn resize_lower_editor(&mut self, height: u16) {
+        self.harmonic_height = height.clamp(96, 640);
+        self.preview_resize_priority = false;
+    }
+}
+
 impl Default for TimelineViewState {
     fn default() -> Self {
         Self {
@@ -183,6 +197,7 @@ impl Default for TimelineViewState {
             inspector_width: 232.,
             harmonic_visible: false,
             harmonic_height: 172,
+            preview_resize_priority: false,
             overview_visible: true,
             overview_style: Default::default(),
             mix_visualizer: false,
@@ -1825,7 +1840,7 @@ pub(crate) struct StudioLayout {
     pub(crate) sample_editor_mode: Option<bool>,
     pub(crate) sample_editor_expanded: bool,
     film_height: f32,
-    inspector_width: f32,
+    agent_left: f32,
     track_header_width: f32,
     pub zoom: TimelineViewport,
     timeline_cache: Option<TimelineCache>,
@@ -1885,7 +1900,7 @@ impl StudioLayout {
                 overview_strings: Default::default(),
                 live_overview_tile: None,
                 live_overview_hits: Default::default(),
-                inspector_width: 0.,
+                agent_left: width,
                 track_header_width: 138.,
                 zoom: TimelineViewport::default(),
             });
@@ -1911,7 +1926,7 @@ impl StudioLayout {
             overview_strings: Default::default(),
             live_overview_tile: None,
             live_overview_hits: Default::default(),
-            inspector_width: 0.,
+            agent_left: width,
             track_header_width: 138.,
             zoom: TimelineViewport::default(),
         })
@@ -1966,27 +1981,31 @@ impl StudioLayout {
             return;
         }
         self.native_arrange_menus = state.native_arrange_menus;
-        // Reserve both full-height columns before sizing the central workspace.
+        // Reserve the side columns before laying out the picture, transport and editors.
         let width = self.window_width;
-        let sidebar = (width * 0.34).clamp(176., 420.).min(width * 0.4);
         let columns = u8::from(state.media_open) + u8::from(state.agent_open);
-        let sidebar = sidebar.min((width - 220.).max(0.) / f32::from(columns.max(1)));
-        self.timeline.right = width - if state.agent_open { sidebar } else { 0. };
+        let reserve = if state.inspector_open && width >= 480. + 176. * f32::from(columns) {
+            480.
+        } else {
+            220.
+        };
+        let sidebar = (width * 0.34).clamp(176., 420.).min(width * 0.4);
+        let sidebar = sidebar.min((width - reserve).max(0.) / f32::from(columns.max(1)));
+        self.agent_left = width - if state.agent_open { sidebar } else { 0. };
         self.stage.left = if state.media_open {
             state
                 .library_width
                 .unwrap_or(sidebar)
-                .min((self.timeline.right - 220.).max(0.))
+                .min((self.agent_left - reserve).max(0.))
         } else {
             0.
         };
         self.timeline.left = self.stage.left;
+        self.timeline.right = self.agent_left;
+        if state.inspector_open && self.inspector_space() >= 480. {
+            self.timeline.right -= self.clamp_inspector_width(state.inspector_width);
+        }
         self.stage.right = self.timeline.right;
-        self.inspector_width = if state.inspector_open && self.timeline.width() >= 480. {
-            self.clamp_inspector_width(state.inspector_width)
-        } else {
-            0.
-        };
         self.set_track_header_width(state.track_header_width);
         if !state.track_headers_open {
             self.track_header_width = 0.;
@@ -2030,13 +2049,25 @@ impl StudioLayout {
         self.sample_editor_expanded =
             model.sample_stage.open && (model.sample_stage.expanded || !fits_split);
         if fits_split && !self.sample_editor_expanded {
-            self.harmonic_height =
-                (model.state.harmonic_height as f32).clamp(MIN_EDITOR_HEIGHT, available);
-            let preview_height = model
+            // Leave room for the toolbar and two lanes. The other panel can
+            // yield space down to its minimum without losing its preferred size.
+            let budget = height - chrome;
+            let preview = model
                 .state
                 .preview_height_fraction
-                .map_or(120., |fraction| height * fraction);
-            self.set_stage_height(preview_height.clamp(72., 120.), model.audio_rows());
+                .map_or(120., |fraction| height * fraction)
+                .clamp(40., budget - MIN_EDITOR_HEIGHT);
+            let editor_max = if model.state.preview_resize_priority {
+                budget - preview
+            } else {
+                budget - 40.
+            };
+            self.harmonic_height = (model.state.harmonic_height as f32)
+                .clamp(MIN_EDITOR_HEIGHT, editor_max.max(MIN_EDITOR_HEIGHT));
+            self.set_stage_height(
+                preview.min(budget - self.harmonic_height),
+                model.audio_rows(),
+            );
         }
     }
 
@@ -2095,7 +2126,7 @@ impl StudioLayout {
                 + TRANSPORT
                 + toolbar_height(self.timeline.width(), self.native_arrange_menus)
                 + 2.,
-            self.timeline.right - self.inspector_width - MARGIN,
+            self.timeline.right - MARGIN,
             self.harmony_top() - 5.,
         )
     }
@@ -2543,7 +2574,7 @@ impl StudioLayout {
     }
 
     pub(crate) fn clamp_header_width(&self, width: f32) -> f32 {
-        let max = (self.timeline.width() - self.inspector_width - 160.).max(48.);
+        let max = (self.timeline.width() - 160.).max(48.);
         width.clamp(112_f32.min(max), max)
     }
     fn header_label_width(&self, has_dice: bool) -> f32 {
@@ -2561,26 +2592,19 @@ impl StudioLayout {
     pub fn arrange_width(&self) -> f32 {
         self.timeline.width()
     }
+    fn inspector_space(&self) -> f32 {
+        self.agent_left - self.timeline.left
+    }
     pub fn clamp_inspector_width(&self, width: f32) -> f32 {
-        width.clamp(156., (self.arrange_width() - 220.).max(156.))
+        width.clamp(156., (self.inspector_space() - 320.).max(156.))
     }
     pub fn dragged_inspector_width(&self, x: f32) -> f32 {
-        self.clamp_inspector_width(self.timeline.right - x)
+        self.clamp_inspector_width(self.agent_left - x)
     }
 
     pub fn inspector(&self) -> Option<Rect> {
-        (self.inspector_width > 0. && !self.sample_editor_expanded).then(|| {
-            Rect::from_ltrb(
-                self.timeline.right - self.inspector_width,
-                self.tracks().top,
-                self.timeline.right,
-                if self.harmonic_height > 0. {
-                    self.harmony_top()
-                } else {
-                    self.timeline.bottom
-                },
-            )
-        })
+        (!self.portrait && self.timeline.right < self.agent_left && !self.sample_editor_expanded)
+            .then(|| Rect::from_ltrb(self.timeline.right, 0., self.agent_left, self.timeline.bottom))
     }
 
     const PROPERTY_TOP: f32 = 140.;
@@ -3004,7 +3028,7 @@ impl StudioLayout {
                     && model.arrangement.tracks.is_empty()
                     && model.selected_packed_lane().is_none()
                     && !model.state.inspector_open)
-                    || self.timeline.width() < 480. =>
+                    || self.inspector_space() < 480. =>
             {
                 Disabled
             }
@@ -3133,9 +3157,9 @@ impl StudioLayout {
     }
 
     pub(crate) fn agent_panel(&self) -> Option<Rect> {
-        (!self.portrait && self.timeline.right < self.window_width).then(|| {
+        (!self.portrait && self.agent_left < self.window_width).then(|| {
             Rect::from_ltrb(
-                self.timeline.right,
+                self.agent_left,
                 0.,
                 self.window_width,
                 self.timeline.bottom,
@@ -3546,41 +3570,6 @@ impl StudioLayout {
         if let Some(control) = self.media_hit(point, model) {
             return Some(control);
         }
-        if !self.portrait && (point.x < self.timeline.left || point.x >= self.timeline.right) {
-            return None;
-        }
-        if let Some(control) = self.header_at(point, model, model.state.scroll.audio) {
-            return Some(control);
-        }
-        if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
-            return Some(self.text_button_state(control, model).hit(control));
-        }
-        if model.editable_arrangement {
-            let (tempo, meter, _) = self.grid_fields(model);
-            for (field, rect) in [(GridField::Tempo, tempo), (GridField::Meter, meter)] {
-                if rect.contains(point) {
-                    return Some(Control::GridField(field));
-                }
-            }
-        }
-        if let Some((control, _, _)) = self
-            .panel_buttons(model)
-            .find(|(_, _, r)| r.contains(point))
-        {
-            return Some(self.text_button_state(control, model).hit(control));
-        }
-        if let Some((kind, _, _)) = self
-            .lane_buttons(model)
-            .find(|(_, _, rect)| rect.contains(point))
-        {
-            return Some(Control::LaneView(kind));
-        }
-        if !self.portrait && (point.y - self.stage.bottom).abs() <= 6. {
-            return Some(Control::PreviewTimelineDivider);
-        }
-        if let Some((control, _)) = self.buttons().into_iter().find(|(_, r)| r.contains(point)) {
-            return Some(control);
-        }
         if self.agent_panel().is_some_and(|r| r.contains(point)) {
             return Some(Control::Bar);
         }
@@ -3655,6 +3644,41 @@ impl StudioLayout {
                         .map_or(Control::Bar, |(c, _)| c),
                 );
             }
+        }
+        if !self.portrait && (point.x < self.timeline.left || point.x >= self.timeline.right) {
+            return None;
+        }
+        if let Some(control) = self.header_at(point, model, model.state.scroll.audio) {
+            return Some(control);
+        }
+        if let Some((control, _, _)) = self.toolbar().find(|(_, _, r)| r.contains(point)) {
+            return Some(self.text_button_state(control, model).hit(control));
+        }
+        if model.editable_arrangement {
+            let (tempo, meter, _) = self.grid_fields(model);
+            for (field, rect) in [(GridField::Tempo, tempo), (GridField::Meter, meter)] {
+                if rect.contains(point) {
+                    return Some(Control::GridField(field));
+                }
+            }
+        }
+        if let Some((control, _, _)) = self
+            .panel_buttons(model)
+            .find(|(_, _, r)| r.contains(point))
+        {
+            return Some(self.text_button_state(control, model).hit(control));
+        }
+        if let Some((kind, _, _)) = self
+            .lane_buttons(model)
+            .find(|(_, _, rect)| rect.contains(point))
+        {
+            return Some(Control::LaneView(kind));
+        }
+        if !self.portrait && (point.y - self.stage.bottom).abs() <= 6. {
+            return Some(Control::PreviewTimelineDivider);
+        }
+        if let Some((control, _)) = self.buttons().into_iter().find(|(_, r)| r.contains(point)) {
+            return Some(control);
         }
         let tracks = self.tracks();
         if self.harmonic_height > 0. && point.y >= self.harmony_top() - 4. {
@@ -3933,6 +3957,17 @@ impl StudioLayout {
             }
         }
         self.draw_project_media(&ui, model);
+        if let Some(panel) = self.inspector() {
+            canvas.save();
+            canvas.clip_rect(panel, None, false);
+            if model.inspector_web_geometry.is_some() {
+                ui.fill(panel, SURFACE);
+                ui.fill(Rect::from_xywh(panel.left, 0., 1., panel.height()), LINE);
+            } else {
+                self.draw_inspector(&ui, model, panel);
+            }
+            canvas.restore();
+        }
         self.draw_transport(&ui, controls, state, model);
         self.draw_playhead(&ui, state);
         let region_panel = self
@@ -5176,14 +5211,6 @@ impl StudioLayout {
             }
             canvas.restore();
         }
-        if let Some(panel) = self.inspector() {
-            canvas.save();
-            canvas.clip_rect(panel, None, false);
-            if model.inspector_web_geometry.is_none() {
-                self.draw_inspector(ui, model, panel);
-            }
-            canvas.restore();
-        }
     }
 
     fn draw_playhead(&self, ui: &Ink<'_>, state: &ControlsState) {
@@ -6212,6 +6239,43 @@ mod tests {
     }
 
     #[test]
+    fn both_split_editors_allow_resizing_the_preview_and_lower_pane() {
+        let mut m = studio();
+        m.state.harmonic_visible = true;
+        for sample in [false, true] {
+            if sample {
+                m.sample_stage.show(None);
+            }
+            let layout = |m: &Studio| {
+                let mut ui = StudioLayout::new(1400., 1000., m.audio_rows(), 1.6).unwrap();
+                ui.apply_view_state(&m.state, 1000., m.audio_rows());
+                ui.apply_sample_editor_layout(m);
+                ui
+            };
+            m.state.resize_lower_editor(260);
+            for y in [60., 300., 180.] {
+                m.state.resize_preview(y / 1000.);
+                let ui = layout(&m);
+                assert_eq!(ui.stage.bottom, y);
+                assert_eq!(ui.harmonic_height, 260.);
+                assert_eq!(
+                    ui.hit(Point::new(700., y), &m),
+                    Some(Control::PreviewTimelineDivider)
+                );
+            }
+            m.state.resize_lower_editor(640);
+            let tall = layout(&m);
+            m.state.resize_preview(0.45);
+            let wide = layout(&m);
+            assert!(wide.stage.bottom > tall.stage.bottom);
+            assert!(wide.harmonic_height >= 208.);
+            assert!(wide.harmonic_height < tall.harmonic_height);
+            m.state.resize_lower_editor(640);
+            assert_eq!(layout(&m).stage.bottom, tall.stage.bottom);
+        }
+    }
+
+    #[test]
     fn divider_gives_the_timeline_more_lanes_without_moving_time() {
         let mut layout = StudioLayout::new(1100., 720., 24, 16. / 9.).unwrap();
         let time_x = layout.frame_position(50, 100);
@@ -6530,7 +6594,7 @@ mod tests {
 
     #[test]
     fn agent_pane_reserves_a_full_height_column() {
-        for width in [320., 800., 1200.] {
+        for width in [320., 800., 1200., 1600.] {
             let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
             let mut state = TimelineViewState {
                 media_open: true,
@@ -6551,17 +6615,21 @@ mod tests {
                 assert!((panel.width() - layout.media_panel().unwrap().width()).abs() < 0.001);
                 assert_eq!(
                     layout.inspector().is_some(),
-                    layout.timeline.width() >= 480.
+                    panel.left - layout.timeline.left >= 480.
                 );
                 if let Some(i) = layout.inspector() {
                     assert_eq!(i.right, panel.left);
+                    assert_eq!((i.top, i.bottom), (0., 720.));
+                    assert_eq!(i.left, layout.timeline.right);
+                    assert_eq!(layout.tracks().right, i.left - MARGIN);
                 }
             }
             assert_eq!(panel.top, 0.);
             assert_eq!(panel.right, width);
-            assert_eq!(panel.left, layout.stage.right);
-            assert_eq!(panel.left, layout.timeline.right);
-            assert_eq!(panel.left, layout.transport.right);
+            let edge = layout.inspector().map_or(panel.left, |i| i.left);
+            assert_eq!(edge, layout.stage.right);
+            assert_eq!(edge, layout.timeline.right);
+            assert_eq!(edge, layout.transport.right);
             assert_eq!(panel.bottom, 720.);
             assert!(layout.stage.width() > 0.);
             assert!(layout.tracks().width() > 0.);
@@ -6668,7 +6736,11 @@ mod tests {
             );
             state.inspector_width = layout.dragged_inspector_width(panel.left - 130.);
             layout.apply_view_state(&state, 720., 8);
-            assert_eq!(layout.inspector().unwrap().width(), 286.);
+            let resized = layout.inspector().unwrap();
+            assert_eq!(resized.width(), 286.);
+            for y in [1., 719.] {
+                assert_eq!(layout.hit(Point::new(resized.left, y), &studio()), Some(Control::InspectorDivider));
+            }
         }
     }
 
@@ -6880,7 +6952,7 @@ mod tests {
         let mut model = studio();
         model.arrangement.music = Some(Default::default());
         model.state.agent_open = true;
-        for width in [320., 800., 1200.] {
+        for width in [320., 800., 1200., 1600.] {
             let mut layout = StudioLayout::new(width, 720., 8, 16. / 9.).unwrap();
             layout.apply_view_state(&model.state, 720., 8);
             let inline_height = toolbar_height(layout.timeline.width(), false);

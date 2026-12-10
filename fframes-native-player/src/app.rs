@@ -2035,8 +2035,10 @@ impl<'s, 'media> App<'s, 'media> {
         {
             let h = w.inner_size().to_logical::<f32>(w.scale_factor()).height;
             if self.config.studio.sample_stage.open {
-                self.config.studio.state.harmonic_height =
-                    ((h - self.pointer().y) as u16).clamp(96, 640);
+                self.config
+                    .studio
+                    .state
+                    .resize_lower_editor((h - self.pointer().y) as u16);
                 self.refresh_lane_view();
             } else {
                 self.set_harmonic_view(true, Some((h - self.pointer().y) as u16));
@@ -2050,7 +2052,7 @@ impl<'s, 'media> App<'s, 'media> {
                     .to_logical::<f32>(window.scale_factor())
                     .height
                     .max(1.);
-                self.config.studio.state.preview_height_fraction = Some((y / height).clamp(0., 1.));
+                self.config.studio.state.resize_preview(y / height);
                 self.refresh_lane_view();
                 self.needs_redraw = true;
             }
@@ -4264,7 +4266,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         s.state.harmonic_visible = visible;
         if let Some(h) = height {
-            s.state.harmonic_height = h.clamp(96, 640)
+            s.state.resize_lower_editor(h)
         }
         self.refresh_lane_view()
     }
