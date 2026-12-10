@@ -608,7 +608,7 @@ note = "Already available on clickable result rows. A direct provider action wou
 name = "get-visible-arrangement"
 domain = "workspace"
 disposition = "Available"
-note = "Timestamped window rows, visible interval and inspector."
+note = "Timestamped window rows, visible interval and inspector. Web inspector bounds exclude hidden fields."
 both = { tool = "get_visible_arrangement", args = {} }
 
 [[command]]

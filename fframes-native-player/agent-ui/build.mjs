@@ -96,5 +96,5 @@ const inspectorJs = (
 ).outputFiles[0].text.replaceAll("</script", "<\\/script");
 writeFileSync(
   "inspector.html",
-  `<!doctype html><html lang="en" class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><title>Inspector</title><style>${execFileSync(process.execPath, ["node_modules/@tailwindcss/cli/dist/index.mjs", "-i", "src/libraries-theme.css", "--minify"], { encoding: "utf8" })}${readFileSync("src/inspector.css", "utf8")}</style><div id="root"></div><script>${inspectorJs}</script></html>`
+  `<!doctype html><html lang="en" class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><title>Inspector</title><style>${execFileSync(process.execPath, ["node_modules/@tailwindcss/cli/dist/index.mjs", "-i", "src/inspector-theme.css", "--minify"], { encoding: "utf8" })}${readFileSync("src/inspector.css", "utf8")}</style><div id="root"></div><script>${inspectorJs}</script></html>`
 );

@@ -201,7 +201,7 @@ impl StudioLayout {
             }
         }
         if let Some(g) = geometry {
-            for row in &mut rows {
+            rows.retain_mut(|row| {
                 let key = row["index"]
                     .as_u64()
                     .map(|i| format!("p{i}"))
@@ -224,8 +224,11 @@ impl StudioLayout {
                         x + r[2].as_f64().unwrap() as f32,
                         y + r[3].as_f64().unwrap() as f32
                     ]);
+                    return true;
                 }
-            }
+                // Never expose fallback hit boxes behind a collapsed or scrolled card.
+                false
+            });
         }
         json!({"panel":{"left":outer.left,"top":outer.top,"right":outer.right,"bottom":outer.bottom},"scroll":model.inspector_scroll.min(self.inspector_scroll_limit(model)),"rows":rows})
     }

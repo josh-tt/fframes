@@ -87,3 +87,155 @@ test("track drag previews and releases once, and a double click resets", async (
     )
   ).toBe("0");
 });
+
+test("disclosures preserve exact edits, property indices and selection preferences", async ({
+  page,
+}) => {
+  const state = {
+    ...fixture,
+    region: {
+      ...fixture.region,
+      count: 1,
+      source: "Loop 135 Bpm Eliot.wav",
+      rows: [
+        ...fixture.region.rows,
+        { label: "Duration s", value: "1.3953488372093021", action: "input" },
+        { label: "Playback", value: "Repitch", action: "button" },
+        { label: "Follow Tempo", value: "On", action: "button" },
+        { label: "Add effect", value: "", action: null },
+        { label: "Stereo width", value: "+", action: "button" },
+      ],
+    },
+  };
+  await page.evaluate(s => window.inspectorUpdate(s), state);
+  const button = name => page.getByRole("button", { name, exact: true });
+  await expect(button("Region")).toContainText(state.region.source);
+  await expect(button("Duration s")).toBeHidden();
+  await button("Placement").press("Enter");
+  await expect(button("Duration s")).toHaveText("1.395");
+  await button("Duration s").click();
+  const input = page.getByRole("textbox", { name: "Duration s" });
+  await expect(input).toHaveValue("1.3953488372093021");
+  await input.fill("2.375");
+  await input.press("Enter");
+  await button("Playback").click();
+  await page.getByRole("switch", { name: "Follow Tempo" }).click();
+  await button("Add effect").click();
+  await button("Stereo width").click();
+  expect(
+    await page.evaluate(() =>
+      window.events
+        .filter(e => e.op === "property")
+        .map(e => [e.index, e.label, e.value])
+    )
+  ).toEqual([
+    [3, "Duration s", "2.375"],
+    [5, "Follow Tempo", ""],
+    [7, "Stereo width", ""],
+  ]);
+  await button("Region").click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.events.filter(e => e.op === "geometry").at(-1)?.bounds
+      )
+    )
+    .not.toHaveProperty("p3");
+  await page.evaluate(
+    s => window.inspectorUpdate({ ...s, target: "other" }),
+    state
+  );
+  await expect(button("Region")).toHaveAttribute("aria-expanded", "false");
+  await button("Region").click();
+  await expect(button("Duration s")).toBeVisible();
+});
+
+test("long names and both gain buttons fit the inspector at every width", async ({
+  page,
+}) => {
+  const long = "Loop".repeat(150);
+  await page.evaluate(s => window.inspectorUpdate(s), {
+    ...fixture,
+    track: { ...fixture.track, name: long, pool: long },
+    region: { ...fixture.region, source: long, count: 1 },
+  });
+  for (const width of [152, 220, 392]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const name of ["Increase region gain", "Decrease region gain"]) {
+      const button = page.getByRole("button", { name });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await button.click();
+    }
+    expect(
+      await page
+        .locator(".regions")
+        .evaluate(el => el.scrollWidth <= el.clientWidth)
+    ).toBe(true);
+  }
+  expect(
+    await page.evaluate(() =>
+      window.events.filter(e => e.op === "nudge").map(e => e.value)
+    )
+  ).toEqual(["1", "-1", "1", "-1", "1", "-1"]);
+});
+
+test("Region Effects stays independent and adding an effect keeps the picker in place", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 260, height: 320 });
+  const state = {
+    ...fixture,
+    scroll: 0,
+    region: {
+      ...fixture.region,
+      count: 1,
+      source: "Kick.wav",
+      rows: [
+        ...fixture.region.rows,
+        { label: "Duration s", action: "input", value: "1" },
+        { label: "Add effect", action: null, value: "" },
+        ...[
+          "Stereo width",
+          "High-pass",
+          "Low-pass",
+          "Compressor",
+          "Normalize",
+        ].map(label => ({ label, value: "+", action: "button" })),
+      ],
+    },
+  };
+  await page.evaluate(s => window.inspectorUpdate(s), state);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const region = page
+    .locator('[data-slot="card"]')
+    .filter({ has: button("Region") });
+  await expect(region.getByRole("button").last()).toHaveText("Sample Editor");
+  await button("Region").click();
+  await expect(button("Add effect")).toBeVisible();
+  await button("Region Effects").click();
+  await expect(button("Add effect")).toBeHidden();
+  await button("Region").click();
+  await button("Region Effects").click();
+  await button("Add effect").click();
+  const picker = button("Compressor");
+  await picker.click();
+  state.scroll = await page.locator(".regions").evaluate(el => el.scrollTop);
+  expect(state.scroll).toBeGreaterThan(0);
+  const before = await picker.boundingBox();
+  state.region.rows.splice(
+    4,
+    0,
+    { label: "1. Compressor", action: null, value: "" },
+    { label: "Ratio", action: "input", value: "3" }
+  );
+  await page.evaluate(s => window.inspectorUpdate(s), state);
+  await expect(button("1. Compressor")).toBeVisible();
+  await expect(picker).toBeFocused();
+  expect((await picker.boundingBox()).y).toBeCloseTo(before.y, 0);
+  await picker.click();
+  expect(
+    await page.evaluate(() =>
+      window.events.filter(e => e.op === "property").map(e => e.index)
+    )
+  ).toEqual([8, 10]);
+});
