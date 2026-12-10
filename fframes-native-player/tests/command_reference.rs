@@ -89,13 +89,19 @@ fn older_roll_settings_migrate_only_in_saved_projects() {
     ] {
         let cli = session_cli::build::<SessionCommand>();
         assert_eq!(
-            cli.try_get_matches_from(["session", "set-track-roll-source", "kick", value])
-                .is_ok(),
+            cli.try_get_matches_from([
+                "session",
+                "set-track-roll-state",
+                "--track",
+                "kick",
+                &serde_json::json!({"action":"source","source":value}).to_string()
+            ])
+            .is_ok(),
             valid
         );
         assert_eq!(
             serde_json::from_value::<SessionCommand>(
-                serde_json::json!({"command":"set_track_roll_source","track":"kick","source":value})
+                serde_json::json!({"command":"set_track_roll_state","tracks":["kick"],"change":{"action":"source","source":value}})
             )
             .is_ok(),
             valid

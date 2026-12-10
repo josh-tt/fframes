@@ -32,8 +32,7 @@ pub(crate) struct PreparedRoll {
     session: String,
     original: Vec<u8>,
     pub(super) doc: document::Document,
-    scopes: Vec<Source>,
-    roll_source: TrackRollSource,
+    checks: Vec<(String, Vec<Source>)>,
     pub(super) chosen: Vec<Source>,
     pub(super) staged: Vec<(
         tempfile::NamedTempFile,
@@ -76,7 +75,95 @@ impl Workspace {
         self.finish_roll(job)
     }
 }
+pub(crate) fn populated_roll_tracks(
+    song: &fframes::SampleArrangement,
+    tracks: Vec<String>,
+) -> document::Result<Vec<String>> {
+    let mut seen = BTreeSet::new();
+    let mut result = vec![];
+    for id in tracks {
+        if !seen.insert(id.clone()) {
+            return Err(format!("Duplicate track {id}"));
+        }
+        let t = song
+            .tracks
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or_else(|| format!("Unknown track {id}"))?;
+        if t.regions.is_empty() {
+            continue;
+        }
+        if t.state.locked {
+            return Err(format!("Track {} is locked", t.name));
+        }
+        result.push(id);
+    }
+    if result.is_empty() {
+        return Err("No regions to roll".into());
+    }
+    Ok(result)
+}
+
 impl RollInput {
+    // Carry the staged document forward. No files are published until all tracks succeed.
+    pub(crate) fn prepare_tracks(self, remaining: &[String]) -> document::Result<PreparedRoll> {
+        if remaining.is_empty() {
+            return self.prepare();
+        }
+        let (root, catalog, names, media, prefs, mut pending) = (
+            self.root.clone(),
+            self.catalog.clone(),
+            self.names.clone(),
+            self.media.clone(),
+            self.prefs.clone(),
+            self.pending.clone(),
+        );
+        let mut out = self.prepare()?;
+        let mut results = vec![out.result];
+        let mut processed = 0;
+        for id in remaining {
+            for (tmp, _, name, _) in &out.staged[processed..] {
+                let asset = out
+                    .doc
+                    .assets
+                    .iter()
+                    .find(|a| a.name == *name)
+                    .ok_or("Missing staged Roll asset")?;
+                pending.insert(asset.id.clone(), tmp.path().to_owned());
+            }
+            processed = out.staged.len();
+            let next = Self::from_document(
+                out.session.clone(),
+                vec![],
+                out.doc,
+                root.clone(),
+                id,
+                true,
+                &[],
+                catalog.clone(),
+                names.clone(),
+                media.clone(),
+                prefs.clone(),
+                pending.clone(),
+            )?
+            .prepare()?;
+            out.doc = next.doc;
+            out.checks.extend(next.checks);
+            out.chosen.extend(next.chosen);
+            out.staged.extend(next.staged);
+            results.push(next.result);
+        }
+        let mut changes = vec![];
+        for r in &mut results {
+            if let Some(rows) = r["changes"].as_array_mut() {
+                changes.append(rows);
+            }
+            r.as_object_mut().unwrap().remove("changes");
+        }
+        out.result = json!({"tracks":results,"changes":changes});
+        Ok(out)
+    }
+
     pub(super) fn from_document(
         session: String,
         original: Vec<u8>,
@@ -580,8 +667,11 @@ impl RollInput {
             session,
             original: original_bytes,
             doc,
-            scopes,
-            roll_source,
+            checks: if roll_source == TrackRollSource::AssignedPool {
+                vec![(track.clone(), scopes)]
+            } else {
+                vec![]
+            },
             chosen,
             staged,
             result: json!({"track_id":track,"roll_source":roll_source,"pool_origin":pool_origin,"changes":changes,"derived_tag_counts":tag_counts}),
@@ -597,14 +687,13 @@ impl Workspace {
             chosen,
             staged,
             result,
-            scopes,
-            roll_source,
+            checks,
         } = prepared;
         if self.session != session || self.song()?.bytes != original {
             return Err("Project changed while preparing Roll. Try again.".into());
         }
-        if roll_source == TrackRollSource::AssignedPool {
-            let (_, current, approved) = self.resolved(result["track_id"].as_str(), None)?;
+        for (id, scopes) in checks {
+            let (_, current, approved) = self.resolved(Some(&id), None)?;
             if !approved || current != scopes {
                 return Err("Library assignment changed during Roll".into());
             }

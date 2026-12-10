@@ -124,6 +124,11 @@ function Libraries({ s }) {
     send("index-detail", {i, source:r.source});
   };
   const same = (a,b) => a?.library === b?.library && a?.path === b?.path;
+  // Discovery runs before the catalog can publish a browsable folder.
+  const registering = Object.entries(s.scans ?? {}).filter(([id, scan]) =>
+    !Object.hasOwn(s.libraryNames ?? {}, id) && ["scanning", "paused", "failed"].includes(scan.state)
+  );
+  const entryCount = s.total + (!s.location && !s.query ? registering.length : 0);
   const visibleFolders = s.rows.filter(r => r.membership != null);
   const initialFolder = visibleFolders.find(r => same(r.source,s.selected)) ?? visibleFolders[0];
   const pinnedRow = pinned?.scope === scope
@@ -408,10 +413,21 @@ function Libraries({ s }) {
         ) : (
           <span>{s.query ? "Search results" : "Library folders"}</span>
         )}
-        <span className="count" aria-label={s.total + " entries"}>
-          {s.total.toLocaleString()}
+        <span className="count" aria-label={entryCount + " entries"}>
+          {entryCount.toLocaleString()}
         </span>
       </div>
+      {registering.length > 0 && (
+        <div className="registrations" role="status">
+          {registering.map(([id, scan]) => (
+            <div key={id} title={scan.error || scan.root}>
+              <Folder size={16} />
+              <strong>{scan.root?.split(/[\\/]/).filter(Boolean).at(-1) || id}</strong>
+              <span>{scan.state === "failed" ? "Scan failed" : scan.state === "paused" ? "Scan paused" : "Discovering files…"}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div
         className="scroll"
         role="list"
@@ -419,7 +435,7 @@ function Libraries({ s }) {
         ref={scroller}
         onScroll={e => send("scroll", { y: e.currentTarget.scrollTop, seq: scrollSeq.current = Math.max(scrollSeq.current, s.scrollAck ?? 0) + 1 })}
       >
-        {(s.pending || s.error || !s.total) && (
+        {(s.pending || s.error || (!s.total && !registering.length)) && (
           <p>{s.pending ? "Searching…" : s.error || "No matches"}</p>
         )}
         <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
@@ -447,7 +463,7 @@ function Libraries({ s }) {
         </header>
         {pinnedRow ? <FolderDetails stages={folderStages(pinnedRow,s)} library={libraryName} root={!pinnedRow.source.path} local={local} control={control}
           onRetry={group=>send("retry-index-stage",{library:libraryId,group})} onEnableHarmony={()=>send("enable-folder-harmony",{library:libraryId})}/>
-          : <div className="index-card"><small>No folder in this view.</small></div>}
+          : <div className="index-card"><small>{registering.length ? (registering[0][1].error || "Waiting for file discovery.") : "No folder in this view."}</small></div>}
       </footer>
     </>
   );

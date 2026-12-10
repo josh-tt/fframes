@@ -37,6 +37,7 @@ pub struct Draft {
     pub audio_previews: Vec<String>,
     pub duration: f64,
     pub failed: bool,
+    rejected_placements: Vec<(Value, &'static str, String)>,
     rejected_applies: std::collections::BTreeMap<(String, String), String>,
     rejected_pools: std::collections::BTreeMap<Option<String>, String>,
     rejected_batches: std::collections::BTreeMap<String, String>,
@@ -83,6 +84,7 @@ impl Draft {
             region_search: None,
             audio_previews: Vec::new(),
             failed: false,
+            rejected_placements: Vec::new(),
             rejected_applies: Default::default(),
             rejected_pools: Default::default(),
             rejected_batches: Default::default(),
@@ -230,7 +232,7 @@ impl Draft {
             v.extend(super::arrangement::schemas());
             v.push(tool("import_library_sample","Stage or reuse a project asset from a search result. Supply the same track_id used in the search, if any. Does not assign a pool or place a region.",json!({"source":source,"track_id":string}),json!(["source"])));
             v.push(super::batch::schema());
-            v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Both units inherit the project anchor unless overridden. Whole recognized loops use the song’s Match loops preference. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"anchor":{"enum":["beats","time"]},"source_bpm":{"type":"number"},"playback":{"enum":["stretch","repitch"]},"follow_tempo":{"type":"boolean"},"fit_bars":{"type":"number"},"transpose":{"type":"integer"},"fine_tune":{"type":"number"},"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
+            v.push(tool("place_sample_regions","Place one project asset as editable audio hits on a track. Use the returned asset_id, never a filename. Retry an unknown ID with the same placement and the corrected ID. Supply an array of exact start_seconds OR zero-based quarter-note offsets from song start in start_quarters. Both units inherit the project anchor unless overridden. Whole recognized loops use the song’s Match loops preference. Optional duration_seconds trims each hit. Never changes the track pool.",json!({"anchor":{"enum":["beats","time"]},"source_bpm":{"type":"number"},"playback":{"enum":["stretch","repitch"]},"follow_tempo":{"type":"boolean"},"fit_bars":{"type":"number"},"transpose":{"type":"integer"},"fine_tune":{"type":"number"},"track_id":string,"asset_id":string,"start_seconds":{"type":"array","items":{"type":"number","minimum":0}},"start_quarters":{"type":"array","items":{"type":"number","minimum":0}},"duration_seconds":{"type":"number","exclusiveMinimum":0}}),json!(["track_id","asset_id"])));
             let bar = json!({"type":"integer","minimum":1});
             let sec = json!({"type":"number","minimum":0});
             v.push(tool("select_all_regions","Select every region on every track, including locked tracks, regardless of Cycle or viewport.",json!({}),json!([])));
@@ -647,6 +649,40 @@ impl Draft {
             return result;
         }
         let result = self.edit(name, a, &ids);
+        // Placements are validated on a private song copy. A corrected ID
+        // resolves one rejection, never another placement or an unrelated edit.
+        if name == "place_sample_regions" {
+            if let Err(reason) = result {
+                let field = if self.media.as_ref().is_some_and(|m| {
+                    !m.asset_names()
+                        .contains_key(a["asset_id"].as_str().unwrap_or_default())
+                }) {
+                    "asset_id"
+                } else if !self.song.tracks.iter().any(|t| t.id == a["track_id"]) {
+                    "track_id"
+                } else {
+                    self.failed = true;
+                    return Err(reason);
+                };
+                let message = format!(
+                    "{reason} ({field} = {}). Retry the same placement with the correct {field}.",
+                    a[field]
+                );
+                if !self.rejected_placements.iter().any(|(q, _, _)| q == a) {
+                    self.rejected_placements
+                        .push((a.clone(), field, message.clone()));
+                }
+                return Err(message);
+            }
+            if let Some(i) = self.rejected_placements.iter().position(|(q, field, _)| {
+                let mut corrected = q.clone();
+                corrected[*field] = a[*field].clone();
+                corrected == *a
+            }) {
+                self.rejected_placements.remove(i);
+            }
+            return result;
+        }
         // Section validation is atomic. A successful retry of the same named
         // section resolves its rejection without clearing unrelated errors.
         if name == "create_arrangement_section" {
@@ -1101,6 +1137,11 @@ impl Draft {
         if let Some(reason) = self.rejected_applies.values().next() {
             return Err(format!(
                 "An audio Apply was not completed: {reason}. Draft discarded."
+            ));
+        }
+        if let Some((_, _, reason)) = self.rejected_placements.first() {
+            return Err(format!(
+                "Unresolved sample placement. {reason} Draft discarded."
             ));
         }
         if self.failed {

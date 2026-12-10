@@ -21,7 +21,7 @@ history = "Global undo and redo."
 name = "get-agent-chat"
 domain = "agent"
 disposition = "Keep out"
-note = "The host supplies conversation context. Model choices and requested settings are for user inspection. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user."
+note = "The host supplies conversation context. Model choices and requested settings are for user inspection. Codex and Claude token totals and optional provider API duration are included when reported and logging is enabled. Keep full history and queue management with the user."
 
 [[command]]
 name = "search-regions-by-sample-name"
@@ -34,7 +34,7 @@ both = { tool = "search_regions_by_sample_name", args = { query = "kick" } }
 name = "get-agent-activity"
 domain = "agent"
 disposition = "Available"
-note = "Bounded, read-only tool evidence for earlier turns in this project. No transcript or queue access."
+note = "Bounded, read-only tool evidence for earlier turns in this project, including call offsets, execution time and gaps when recorded. No transcript or queue access."
 both = { tool = "get_agent_activity", args = { category = "search", offset = 0 } }
 
 [[command]]
@@ -130,6 +130,13 @@ domain = "library"
 disposition = "Partial"
 note = "Edit requests the native picker, review or confirmation. Only the user can complete the dialog."
 edit = { tool = "request_library_action", args = { action = "register" } }
+
+[[command]]
+name = "roll-tracks"
+domain = "regions"
+disposition = "Available"
+note = "Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit."
+edit = { tool = "roll_tracks", args = { track_ids = ["track", "dest"] } }
 
 [[command]]
 name = "roll-regions"
@@ -419,18 +426,11 @@ note = "Reads the effective Roll source independently of the pool assignment."
 both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 
 [[command]]
-name = "set-track-roll-filter"
+name = "set-track-roll-state"
 domain = "library"
 disposition = "Available"
-note = "Toggle Semantic, Rhythm, Character, Filename, Family, Folder Name or Tags independently within the effective Roll source."
-edit = { tool = "set_track_roll_filter", args = { track_id = "track", filter = "folder-name", enabled = true } }
-
-[[command]]
-name = "set-track-roll-source"
-domain = "library"
-disposition = "Available"
-note = "Set the track’s Roll source independently of folder assignment."
-edit = { tool = "set_track_roll_source", args = { track_id = "track", source = "original-library-folder" } }
+note = "Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. Existing regions stay in place."
+edit = { tool = "set_track_roll_state", args = { track_ids = ["kick", "snare"], change = { action = "only", folder = { library = "pack", path = "Drums" } } } }
 
 [[command]]
 name = "get-library-pool"
@@ -526,7 +526,7 @@ edit = { tool = "add_audio_tracks", args = { count = 1 } }
 name = "place-region"
 domain = "regions"
 disposition = "Available"
-note = "Place by seconds or quarters with optional anchor override. Match recognized loops using the project default or explicit playback and tempo settings."
+note = "Place by seconds or quarters with optional anchor override. Retry an unknown project asset or track ID with only that ID corrected before publishing the turn. Match recognized loops using the project default or explicit playback and tempo settings."
 edit = { tool = "place_sample_regions", args = { track_id = "track", asset_id = "asset", start_seconds = [0.0] } }
 
 [[command]]

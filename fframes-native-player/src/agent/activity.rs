@@ -30,6 +30,10 @@ struct Call {
     result: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gap_ms: Option<u64>,
     failed: bool,
 }
 fn safe_text(s: &str) -> String {
@@ -128,12 +132,23 @@ pub(super) fn failure(message: &str) -> String {
     safe_text(message)
 }
 impl Record {
+    #[cfg(test)]
     pub(super) fn push(
         &mut self,
         tool: &str,
         args: &Value,
         result: &Result<Value, String>,
         ms: impl Into<Option<u64>>,
+    ) {
+        self.push_timed(tool, args, result, ms.into(), None)
+    }
+    pub(super) fn push_timed(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        result: &Result<Value, String>,
+        ms: Option<u64>,
+        start_ms: Option<u64>,
     ) {
         if self.truncated {
             return;
@@ -207,7 +222,15 @@ impl Record {
             tool: safe_text(tool),
             args,
             result: index,
-            ms: ms.into(),
+            ms,
+            start_ms,
+            gap_ms: start_ms.and_then(|start| {
+                let end = match self.calls.last() {
+                    Some(last) => last.start_ms?.saturating_add(last.ms?),
+                    None => 0,
+                };
+                Some(start.saturating_sub(end))
+            }),
             failed: result.is_err(),
         };
         self.bytes += serde_json::to_vec(&call).unwrap_or_default().len() + 2;
@@ -467,7 +490,7 @@ impl Chat {
                     if !(details || group.is_some()) || total <= offset || rows.len() >= 10 {
                         continue;
                     }
-                    let mut row = json!({"call":i,"tool":c.tool,"ms":c.ms,"failed":c.failed,"args":c.args,"result":item});
+                    let mut row = json!({"call":i,"tool":c.tool,"ms":c.ms,"start_ms":c.start_ms,"gap_ms":c.gap_ms,"failed":c.failed,"args":c.args,"result":item});
                     if c.tool == "search_library_samples" && j == 0 {
                         row["pool"] = result["pool"].clone();
                         row["matches"] = result["total"].clone();
@@ -509,9 +532,13 @@ impl Chat {
                     continue;
                 }
                 if groups.last().is_none_or(|g| g["group"] != first) {
-                    groups.push(json!({"group":first,"tool":c.tool,"calls":0,"items":0,"ms":0,"failed":c.failed,"query":c.args["query"],"error":result["error"],"matches":result["total"]}));
+                    groups.push(json!({"group":first,"tool":c.tool,"calls":0,"items":0,"ms":0,"start_ms":c.start_ms,"gap_ms":0,"failed":c.failed,"query":c.args["query"],"error":result["error"],"matches":result["total"]}));
                 }
                 let g = groups.last_mut().unwrap();
+                g["gap_ms"] = json!(
+                    c.gap_ms
+                        .map(|n| g["gap_ms"].as_u64().unwrap_or(0).saturating_add(n))
+                );
                 g["ms"] = json!(c.ms.map(|n| g["ms"].as_u64().unwrap_or(0).saturating_add(n)));
                 for (key, n) in [("calls", 1), ("items", if empty { 0 } else { count })] {
                     g[key] = json!(g[key].as_u64().unwrap().saturating_add(n))
@@ -522,9 +549,25 @@ impl Chat {
             }
             let detail = details || group.is_some();
             let group_count = groups.len();
+            let tools_ms = (!r.truncated)
+                .then(|| {
+                    r.calls
+                        .iter()
+                        .map(|c| c.ms)
+                        .try_fold(0u64, |n, v| n.checked_add(v?))
+                })
+                .flatten();
+            let after_last_ms = if r.truncated {
+                None
+            } else {
+                r.calls
+                    .last()
+                    .and_then(|c| t.elapsed_ms?.checked_sub(c.start_ms?.checked_add(c.ms?)?))
+            };
             let outcome = outcome(t);
             return Ok(
                 json!({"turn_id":t.id,"status":t.status,"outcome":outcome,"truncated":r.truncated,
+                "elapsed_ms":t.elapsed_ms,"tools_ms":tools_ms,"after_last_ms":after_last_ms,"provider_api_ms":t.provider_api_ms,
                 "groups":if detail{vec![]}else{groups.into_iter().skip(offset).take(10).collect()},
                 "rows":rows,"offset":offset,"total":if detail{total}else{group_count}}),
             );
@@ -728,4 +771,25 @@ mod tests {
         assert!(r.truncated);
         assert!(serde_json::to_vec(&r).unwrap().len() < TURN_LIMIT);
     }
+}
+
+#[test]
+fn gaps_exclude_the_previous_tool_and_preserve_old_records() {
+    let mut r = Record::default();
+    for start in [110, 290] {
+        r.push_timed(
+            "get_song",
+            &json!({}),
+            &Ok(json!({})),
+            Some(30),
+            Some(start),
+        );
+    }
+    assert_eq!(r.calls[0].gap_ms, Some(110));
+    assert_eq!(r.calls[1].gap_ms, Some(150));
+    let old: Call = serde_json::from_value(
+        json!({"tool":"get_song","args":{},"result":0,"ms":17,"failed":false}),
+    )
+    .unwrap();
+    assert_eq!(old.gap_ms, None);
 }

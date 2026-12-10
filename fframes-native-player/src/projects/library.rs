@@ -52,6 +52,23 @@ pub(super) fn included(scopes: &[Source], exclusions: &[Source], lib: &str, path
     };
     longest(scopes) > longest(exclusions)
 }
+/// One atomic change to the Roll settings of explicit track IDs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RollChange {
+    Only { folder: Source },
+    Folder { folder: Source, included: bool },
+    Inherit,
+    Source { source: TrackRollSource },
+    Filter { filter: RollFilter, enabled: bool },
+}
+impl std::str::FromStr for RollChange {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self> {
+        serde_json::from_str(s).map_err(|e| e.to_string())
+    }
+}
+
 pub(super) enum PoolEdit {
     Replace(Option<Vec<Source>>),
     Folder(Source, bool),
@@ -176,6 +193,20 @@ impl Pools {
         self.family_roll_tracks.remove(id);
         self.folder_name_roll_tracks.remove(id);
         self.tag_roll_tracks.remove(id);
+    }
+    pub(crate) fn shared_folder_state(&self, tracks: &[String], folder: &Source) -> &'static str {
+        let mut states = tracks.iter().map(|id| {
+            self.tracks
+                .get(id)
+                .unwrap_or(&self.song)
+                .folder_state(folder)
+        });
+        let first = states.next().unwrap_or("none");
+        if states.all(|s| s == first) {
+            first
+        } else {
+            "partial"
+        }
     }
     pub(crate) fn roll_filters(&self, track: &str) -> Value {
         json!({
@@ -908,53 +939,93 @@ impl Workspace {
         next.pools.semantic_roll.insert(track.into(), settings);
         self.edit(next)
     }
-    pub fn set_track_roll_filter(
-        &mut self,
-        track: &str,
-        filter: RollFilter,
-        enabled: bool,
-    ) -> Result<()> {
-        self.track_exists(Some(track))?;
-        let song = self.song()?;
-        if song
-            .doc
-            .arrangement
+    pub(super) fn prepare_track_roll_state(
+        song: &fframes::SampleArrangement,
+        cat: &mut Arc<Catalog>,
+        pools: &mut Pools,
+        tracks: &[String],
+        change: &RollChange,
+    ) -> Result<bool> {
+        let ids = tracks.iter().cloned().collect::<BTreeSet<_>>();
+        crate::edit_history::ArrangementEdit::validate_tracks(song, &ids)?;
+        if let Some(t) = song
             .tracks
             .iter()
-            .any(|t| t.id == track && t.state.locked)
+            .find(|t| ids.contains(&t.id) && t.state.locked)
         {
-            return Err("Track is locked".into());
+            return Err(format!(
+                "Track {} is locked. No Roll settings changed.",
+                t.id
+            ));
         }
-        let mut next = self.revision()?;
-        next.kind = super::RevisionKind::LibrarySettings;
-        if !next.pools.set_filter(track, filter, enabled) {
-            return Ok(());
+        let mut changed = false;
+        for id in &ids {
+            let source = match change {
+                RollChange::Filter { filter, enabled } => {
+                    changed |= pools.set_filter(id, *filter, *enabled);
+                    continue;
+                }
+                RollChange::Source { source } => *source,
+                other => {
+                    let edit = match other {
+                        RollChange::Only { folder } => {
+                            PoolEdit::Replace(Some(vec![folder.clone()]))
+                        }
+                        RollChange::Inherit => PoolEdit::Replace(None),
+                        RollChange::Folder { folder, included } => {
+                            PoolEdit::Folder(folder.clone(), *included)
+                        }
+                        _ => unreachable!(),
+                    };
+                    changed |= Self::prepare_pool(Arc::make_mut(cat), pools, Some(id), edit)?;
+                    TrackRollSource::AssignedPool
+                }
+            };
+            if pools
+                .track_roll_sources
+                .get(id)
+                .copied()
+                .unwrap_or_default()
+                != source
+            {
+                changed = true;
+                if source == TrackRollSource::AssignedPool {
+                    pools.track_roll_sources.remove(id);
+                } else {
+                    pools.track_roll_sources.insert(id.clone(), source);
+                }
+            }
         }
-        self.edit(next)
+        Ok(changed)
     }
-    pub fn set_track_roll_source(&mut self, track: &str, source: TrackRollSource) -> Result<()> {
-        let current = self.track_roll_source(track)?;
-        if self
-            .song()?
-            .doc
-            .arrangement
-            .tracks
-            .iter()
-            .any(|t| t.id == track && t.state.locked)
+    pub fn set_track_roll_state(
+        &mut self,
+        tracks: &[String],
+        change: &RollChange,
+    ) -> Result<bool> {
+        if let RollChange::Folder { folder, .. } = change
+            && !self.tree().contains(folder)
         {
-            return Err("Track is locked".into());
-        }
-        if current == source {
-            return Ok(());
+            return Err("Unknown registered folder".into());
         }
         let mut next = self.revision()?;
-        next.kind = super::RevisionKind::LibrarySettings;
-        if source == TrackRollSource::AssignedPool {
-            next.pools.track_roll_sources.remove(track);
-        } else {
-            next.pools.track_roll_sources.insert(track.into(), source);
+        let mut cat = self.catalog.clone();
+        if !Self::prepare_track_roll_state(
+            &self.song()?.doc.arrangement,
+            &mut cat,
+            &mut next.pools,
+            tracks,
+            change,
+        )? {
+            return Ok(false);
         }
-        self.edit(next)
+        next.kind = super::RevisionKind::LibrarySettings;
+        if !Arc::ptr_eq(&cat, &self.catalog) {
+            cat.persist(&self.prefs)?;
+        }
+        self.edit(next)?;
+        self.catalog = cat;
+        Ok(true)
     }
     pub fn set_pool(&mut self, track: Option<&str>, scopes: Option<Vec<Source>>) -> Result<()> {
         self.write_pool(track, PoolEdit::Replace(scopes))

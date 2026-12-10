@@ -65,6 +65,13 @@ impl Chooser {
 }
 
 impl Studio {
+    pub(crate) fn roll_targets(&self, track: &str) -> Vec<String> {
+        if self.header_selected(track) {
+            self.selected_track_ids().into_iter().collect()
+        } else {
+            vec![track.to_owned()]
+        }
+    }
     pub(crate) fn track_header_actions(
         &self,
         i: usize,
@@ -80,6 +87,13 @@ impl Studio {
             .filter(|r| self.selection.contains(&r.id))
             .count();
         let one = selected == 1 && self.selection.len() == 1;
+        let targets = self.roll_targets(&t.id);
+        let unlocked = !self
+            .arrangement
+            .tracks
+            .iter()
+            .any(|v| v.state.locked && targets.contains(&v.id));
+        let mut same_source = true;
         let mut items = vec![
             (
                 RollSelected(i),
@@ -109,13 +123,36 @@ impl Studio {
                 one,
             ),
         ];
+        if targets.len() > 1 {
+            items.insert(
+                0,
+                (
+                    HeaderDice(i),
+                    format!("Roll {} selected tracks", targets.len()),
+                    crate::projects::populated_roll_tracks(&self.arrangement, targets.clone())
+                        .is_ok(),
+                ),
+            );
+        }
         if let Some(host) = &self.workspace {
             let w = host.lock().unwrap();
             if let Ok(song) = w.song() {
-                let filters = song.doc.pools.roll_filters(&t.id);
+                let pools = &song.doc.pools;
+                same_source = targets.iter().all(|id| {
+                    pools
+                        .track_roll_sources
+                        .get(id)
+                        .copied()
+                        .unwrap_or_default()
+                        == source
+                });
+                let filters = targets
+                    .iter()
+                    .map(|id| pools.roll_filters(id))
+                    .collect::<Vec<_>>();
                 for filter in crate::projects::library::RollFilter::ALL {
-                    let checked =
-                        filters[filter.label().to_ascii_lowercase().replace(' ', "-")] == true;
+                    let key = filter.label().to_ascii_lowercase().replace(' ', "-");
+                    let checked = filters.iter().all(|f| f[&key] == true);
                     items.push((
                         TrackRollFilter(i, filter, !checked),
                         format!(
@@ -123,7 +160,7 @@ impl Studio {
                             if checked { "✓ " } else { "" },
                             filter.label()
                         ),
-                        !t.state.locked,
+                        unlocked,
                     ));
                 }
                 let tag_settings = song
@@ -216,18 +253,18 @@ impl Studio {
                         !t.state.locked,
                     ));
                 }
-                let own = song.doc.pools.tracks.get(&t.id);
-                let effective = own.unwrap_or(&song.doc.pools.song);
+                let inherited = targets.iter().all(|id| !pools.tracks.contains_key(id));
                 items.push((
                     HeaderInheritPool(i),
-                    format!("{}Use song pool", if own.is_none() { "✓ " } else { "" }),
-                    !t.state.locked,
+                    format!("{}Use song pool", if inherited { "✓ " } else { "" }),
+                    unlocked,
                 ));
                 for (index, lib) in w.catalog.libraries.iter().enumerate() {
-                    let state = effective.folder_state(&crate::projects::library::Source {
+                    let folder = crate::projects::library::Source {
                         library: lib.id.clone(),
                         path: String::new(),
-                    });
+                    };
+                    let state = pools.shared_folder_state(&targets, &folder);
                     let mark = match state {
                         "full" => "✓ ",
                         "partial" => "◐ ",
@@ -236,7 +273,7 @@ impl Studio {
                     items.push((
                         HeaderLibraryIncluded(i, index, state != "full"),
                         format!("{mark}{}", lib.name),
-                        !t.state.locked,
+                        unlocked,
                     ));
                 }
             }
@@ -245,11 +282,20 @@ impl Studio {
             items.push((
                 TrackRollSource(i, v),
                 format!(
-                    "{}Roll source · {}",
-                    if v == source { "✓ " } else { "" },
-                    v.label()
+                    "{}Roll source · {}{}",
+                    if same_source && v == source {
+                        "✓ "
+                    } else {
+                        ""
+                    },
+                    v.label(),
+                    if targets.len() > 1 {
+                        format!(" · {} tracks", targets.len())
+                    } else {
+                        String::new()
+                    }
                 ),
-                !t.state.locked,
+                unlocked,
             ));
         }
         items.push((
@@ -693,20 +739,40 @@ impl StudioLayout {
             }
         }
         let mut tip = None;
+        let mut selected = 0;
+        let mut populated = 0;
+        let mut locked = false;
+        for t in m
+            .arrangement
+            .tracks
+            .iter()
+            .filter(|t| m.header_selected(&t.id))
+        {
+            selected += 1;
+            if !t.regions.is_empty() {
+                populated += 1;
+                locked |= t.state.locked;
+            }
+        }
         for (a, label, r) in widgets {
             use MenuAction::*;
             if matches!(a, Recent(_)) {
                 continue;
             }
-            if let HeaderDice(i) = a {
+            if let HeaderDice(i) = a
+                && label.is_empty()
+            {
                 let track = &m.arrangement.tracks[i];
                 ui.round(r, AUDIO, 4.);
                 let busy = m.roll_in_progress.as_ref();
-                let active = busy.filter(|(id, _)| id == &track.id);
-                let color = if busy.is_some() && active.is_none()
-                    || track.state.locked
-                    || track.regions.is_empty()
-                {
+                let active = busy.filter(|(ids, _)| ids.contains(&track.id));
+                let group = selected > 1 && m.header_selected(&track.id);
+                let unavailable = if group {
+                    locked || populated == 0
+                } else {
+                    track.state.locked || track.regions.is_empty()
+                };
+                let color = if busy.is_some() && active.is_none() || unavailable {
                     LINE
                 } else {
                     QUIET
@@ -760,6 +826,12 @@ impl StudioLayout {
                         format!("Rolling {}…", track.name)
                     } else if busy.is_some() {
                         "Another track is rolling…".into()
+                    } else if group && locked {
+                        "Unlock selected tracks before rolling".into()
+                    } else if group && populated == 0 {
+                        "Selected tracks have no regions".into()
+                    } else if group {
+                        format!("Roll all regions on {selected} selected tracks")
                     } else if track.state.locked {
                         "Track is locked".into()
                     } else if track.regions.is_empty() {

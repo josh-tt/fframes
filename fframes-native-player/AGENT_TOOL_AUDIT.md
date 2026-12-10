@@ -31,8 +31,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Model choices and requested settings are for user inspection. Per-turn Codex token counts are included when reported. Keep full history and queue management with the user. |
-| `get-agent-activity` | `get_agent_activity` | `get_agent_activity` | Available | Bounded, read-only tool evidence for earlier turns in this project. No transcript or queue access. |
+| `get-agent-chat` | — | — | Keep out | The host supplies conversation context. Model choices and requested settings are for user inspection. Codex and Claude token totals and optional provider API duration are included when reported and logging is enabled. Keep full history and queue management with the user. |
+| `get-agent-activity` | `get_agent_activity` | `get_agent_activity` | Available | Bounded, read-only tool evidence for earlier turns in this project, including call offsets, execution time and gaps when recorded. No transcript or queue access. |
 | `list-agent-turn-regions` | `list_agent_turn_regions` | `list_agent_turn_regions` | Available | Reads the same completed-edit rows as the sidebar, with live availability, change groups and stable region IDs. |
 | `agent-media-citation` | — | — | Keep out | The host resolves issued citation tokens. Keep reveal and audition gestures in the citation UI. |
 | `get-agent-settings` | — | — | Keep out | Agent presets and advanced settings belong to the user and external test harness. The composing Agent cannot inspect or change them. |
@@ -83,8 +83,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
-| `set-track-roll-filter` | — | `set_track_roll_filter` | Available | Toggle Semantic, Rhythm, Character, Filename, Family, Folder Name or Tags independently within the effective Roll source. |
-| `set-track-roll-source` | — | `set_track_roll_source` | Available | Set the track’s Roll source independently of folder assignment. |
+| `set-track-roll-state` | — | `set_track_roll_state` | Available | Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. Existing regions stay in place. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
 | `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
 | `search-library` | `search_library_samples` | `search_library_samples` | Partial | Search the approved song/track pool or explicitly mentioned source. An optional library_id narrows that scope by ID or exact display name. Results separate metadata, measurements and derived features including family, folder and available loop accents up to 16 bars, with frequency bands for the first five eligible complete loops per page. Scope is narrower than arbitrary native browsing. Batch independent queries with separate pagination and scope. BPM falls back to Apple beat count and duration if explicit tempo is absent. |
@@ -156,8 +155,9 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `search-regions-by-sample-name` | `search_regions_by_sample_name` | `search_regions_by_sample_name` | Available | Search draft placements by sample name. Chat renders live results on demand. |
+| `roll-tracks` | — | `roll_tracks` | Available | Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit. |
 | `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. |
-| `place-region` | — | `place_sample_regions` | Available | Place by seconds or quarters with optional anchor override. Match recognized loops using the project default or explicit playback and tempo settings. |
+| `place-region` | — | `place_sample_regions` | Available | Place by seconds or quarters with optional anchor override. Retry an unknown project asset or track ID with only that ID corrected before publishing the turn. Match recognized loops using the project default or explicit playback and tempo settings. |
 | `reveal-region` | — | — | Explicit live | Already available on clickable result rows. A direct provider action would change selection and optionally transport. |
 | `adjust-region-gain` | — | `adjust_region_gain` | Available | Relative dB on stable IDs, preserving differences. |
 | `set-region-mute` | — | `set_region_property` (`muted`) | Available | Plan reads the mute flag with list_regions. Edit sets it on explicit IDs in the draft. Committing the turn creates one undo step. Track mute is independent. |

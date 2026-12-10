@@ -57,6 +57,28 @@ nav[aria-label="Sample pool"] button:nth-child(2) {
   padding: 4px 2px 8px;
   border-bottom: 1px solid var(--border);
 }
+.registrations {
+  flex: none;
+  max-height: 25%;
+  overflow: auto;
+}
+.registrations > div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 8px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.registrations strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+  font-weight: 500;
+}
+.registrations span { font-size: 11px; }
 .scroll {
   flex: 1;
   min-height: 0;

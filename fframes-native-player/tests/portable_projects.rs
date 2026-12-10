@@ -332,7 +332,13 @@ fn original_library_folder_roll_uses_direct_siblings_per_asset_without_a_pool() 
     }
     assert_eq!(w.track_roll_source(&t).unwrap(), AssignedPool);
     let pool = w.pool_info(Some(&t), None).unwrap();
-    w.set_track_roll_source(&t, OriginalLibraryFolder).unwrap();
+    w.set_track_roll_state(
+        std::slice::from_ref(&t),
+        &fframes_native_player::projects::library::RollChange::Source {
+            source: OriginalLibraryFolder,
+        },
+    )
+    .unwrap();
     w.replay(false).unwrap();
     assert_eq!(w.track_roll_source(&t).unwrap(), AssignedPool);
     w.replay(true).unwrap();

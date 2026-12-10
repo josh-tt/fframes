@@ -184,6 +184,11 @@ pub enum SessionCommand {
     RegisterLibrary {
         path: std::path::PathBuf,
     },
+    /// Roll all regions across the supplied tracks in one undo step.
+    RollTracks {
+        #[arg(required = true)]
+        tracks: Vec<String>,
+    },
     /// Roll one whole track or only the supplied region IDs.
     RollRegions {
         track: String,
@@ -478,16 +483,11 @@ pub enum SessionCommand {
         track: String,
         settings: String,
     },
-    SetTrackRollFilter {
-        track: String,
-        filter: crate::projects::library::RollFilter,
-        #[arg(action=clap::ArgAction::Set)]
-        enabled: bool,
-    },
-    /// Choose candidates for future Rolls without replacing samples or changing pool assignments.
-    SetTrackRollSource {
-        track: String,
-        source: crate::projects::library::TrackRollSource,
+    /// Configure future Roll on one or more tracks. Repeat --track and supply a JSON change (only, folder, inherit, source or filter).
+    SetTrackRollState {
+        #[arg(long = "track", required = true)]
+        tracks: Vec<String>,
+        change: crate::projects::library::RollChange,
     },
     GetLibraryPool {
         #[arg(long)]
@@ -1071,7 +1071,10 @@ struct Request {
 
 pub(crate) type Reply = Result<Value, String>;
 fn response_timeout(command: &SessionCommand) -> Duration {
-    if matches!(command, SessionCommand::RollRegions { .. }) {
+    if matches!(
+        command,
+        SessionCommand::RollRegions { .. } | SessionCommand::RollTracks { .. }
+    ) {
         Duration::from_secs(120)
     } else {
         TIMEOUT

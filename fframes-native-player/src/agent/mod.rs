@@ -90,7 +90,7 @@ impl References {
         Ok(r)
     }
 }
-/// Codex turn totals. Cached input is already included in input_tokens.
+/// Provider turn totals. Cached input is already included in input_tokens.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenUsage {
     pub input_tokens: u64,
@@ -98,6 +98,8 @@ pub struct TokenUsage {
     pub uncached_input_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_input_tokens: Option<u64>,
     pub output_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_output_tokens: Option<u64>,
@@ -118,6 +120,8 @@ pub struct Turn {
     pub started_at_ms: Option<u64>,
     #[serde(default)]
     pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_api_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_usage: Option<TokenUsage>,
     #[serde(default)]
@@ -247,6 +251,7 @@ pub enum Event {
     ProviderInfo(Option<String>, Option<String>, Option<String>),
     Answer(String),
     Usage(TokenUsage),
+    ProviderApiMs(u64),
     Done(Result<(), String>),
 }
 pub struct Run {
@@ -353,6 +358,7 @@ impl Chat {
             region_changes: Default::default(),
             started_at_ms: None,
             elapsed_ms: None,
+            provider_api_ms: None,
             token_usage: None,
             settings: Some(
                 source
@@ -509,9 +515,10 @@ impl Chat {
         self.history.turns[i].recorded = true;
         self.history.turns[i].status = "running".into();
         self.save()?;
+        let origin = run.started;
         self.run = Some(run);
         std::thread::spawn(move || {
-            let result = provider::run(&composer, input, draft.clone(), cancel, tx.clone());
+            let result = provider::run(&composer, input, draft.clone(), cancel, tx.clone(), origin);
             let record = std::mem::take(&mut draft.lock().unwrap().record);
             if let Err(e) = record.save(&activity_dir, &turn_id) {
                 eprintln!("Agent activity unavailable: {e}");

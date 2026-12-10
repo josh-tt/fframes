@@ -157,9 +157,7 @@ pub(crate) struct Resume {
 impl App<'_, '_> {
     pub(super) fn start_roll(
         &mut self,
-        track: String,
-        entire: bool,
-        regions: Vec<String>,
+        command: crate::session::SessionCommand,
         reply: Option<std::sync::mpsc::Sender<Reply>>,
     ) -> Result<(), String> {
         if self.pending_roll.is_some() {
@@ -171,10 +169,26 @@ impl App<'_, '_> {
             .workspace
             .as_ref()
             .ok_or("Open a song first")?;
-        let job = ws.lock().unwrap().roll_input(&track, entire, &regions)?;
-        self.config.studio.roll_in_progress = Some((track, std::time::Instant::now()));
+        let (tracks, entire, regions) = match command {
+            crate::session::SessionCommand::RollTracks { tracks } => (
+                crate::projects::populated_roll_tracks(&self.config.studio.arrangement, tracks)?,
+                true,
+                vec![],
+            ),
+            crate::session::SessionCommand::RollRegions {
+                track,
+                entire_track,
+                region,
+            } => (vec![track], entire_track, region),
+            _ => unreachable!(),
+        };
+        let job = ws
+            .lock()
+            .unwrap()
+            .roll_input(&tracks[0], entire, &regions)?;
+        self.config.studio.roll_in_progress = Some((tracks.clone(), std::time::Instant::now()));
         self.pending_roll = Some(PendingRoll {
-            worker: std::thread::spawn(move || job.prepare()),
+            worker: std::thread::spawn(move || job.prepare_tracks(&tracks[1..])),
             reply,
         });
         Ok(())
@@ -556,13 +570,9 @@ impl App<'_, '_> {
                 )?;
                 return s.report.start(kind, move |stop| input.run(&snap, stop));
             }
-            RollRegions {
-                track,
-                entire_track,
-                region,
-            } => {
+            cmd @ (RollRegions { .. } | RollTracks { .. }) => {
                 drop(w);
-                self.start_roll(track, entire_track, region, None)?;
+                self.start_roll(cmd, None)?;
                 return Ok(json!({"preparing":true}));
             }
             FindLibraryMatches { query } => {
@@ -1290,29 +1300,14 @@ impl App<'_, '_> {
                     json!({"track_id":track,"auto_tag_types":crate::projects::derived_tags::track_types(&w,&track),"semantic":w.song()?.doc.pools.semantic_roll.get(&track)}),
                 );
             }
-            SetTrackRollFilter {
-                track,
-                filter,
-                enabled,
-            } => {
-                w.set_track_roll_filter(&track, filter, enabled)?;
-                self.needs_redraw = true;
-                return Ok(
-                    json!({"track_id":track, "filters":w.song()?.doc.pools.roll_filters(&track)}),
-                );
-            }
-            SetTrackRollSource { track, source } => {
-                w.set_track_roll_source(&track, source)?;
-                if let Some(b) = &mut w.browser
-                    && b.track.as_ref() == Some(&track)
-                {
-                    b.track_roll_source = Some(source);
+            SetTrackRollState { tracks, change } => {
+                let changed = w.set_track_roll_state(&tracks, &change)?;
+                if changed {
+                    w.refresh_browser()?;
+                    self.config.studio.timeline_revision += 1;
+                    self.needs_redraw = true;
                 }
-                self.needs_redraw = true;
-                self.config.studio.timeline_revision += 1;
-                return Ok(
-                    json!({"track_id":track,"auto_tag_types":crate::projects::derived_tags::track_types(&w,&track),"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),
-                );
+                return Ok(json!({"changed":changed,"track_ids":tracks}));
             }
             GetLibraryPool { track } => return w.pool_info(track.as_deref(), None),
             SearchLibrary {
@@ -1587,9 +1582,14 @@ impl App<'_, '_> {
         let items = studio.track_header_actions(i, source);
         if let (Some(win), Some(menu)) = (&self.window, &mut self.native_menu) {
             let track = &studio.arrangement.tracks[i];
-            let folders =
-                menu.track_folder_menus(&host.lock().unwrap(), &track.id, !track.state.locked);
-            menu.actions_popup(win, items, folders, x, y);
+            let targets = studio.roll_targets(&track.id);
+            let unlocked = !studio
+                .arrangement
+                .tracks
+                .iter()
+                .any(|t| t.state.locked && targets.contains(&t.id));
+            let folders = menu.track_folder_menus(&host.lock().unwrap(), &targets, unlocked);
+            menu.actions_popup(win, items, folders, targets.len(), x, y);
         }
         self.needs_redraw = true;
     }
@@ -1633,6 +1633,52 @@ impl App<'_, '_> {
             menu.library_popup(win, items.0, items.1, x, y);
         }
         self.needs_redraw = true;
+    }
+    // Only header menu gestures expand to the selection. Explicit single-track
+    // session calls and the library browser retain their own target.
+    pub(super) fn header_roll_command(&self, cmd: SessionCommand) -> SessionCommand {
+        use crate::projects::library::{RollChange as R, Source};
+        use SessionCommand as C;
+        let (target, change) = match &cmd {
+            C::SetPoolFolderIncluded {
+                track: Some(t),
+                folder,
+                included,
+            } => {
+                let Ok(folder) = Source::parse(folder) else {
+                    return cmd;
+                };
+                (
+                    t,
+                    R::Folder {
+                        folder,
+                        included: *included,
+                    },
+                )
+            }
+            C::SetLibraryPool {
+                track: Some(t),
+                inherit: true,
+                ..
+            } => (t, R::Inherit),
+            C::SetLibraryPool {
+                track: Some(t),
+                scope,
+                ..
+            } if scope.len() == 1 => {
+                let Ok(folder) = Source::parse(&scope[0]) else {
+                    return cmd;
+                };
+                (t, R::Only { folder })
+            }
+            _ => return cmd,
+        };
+        let tracks = self.config.studio.roll_targets(target);
+        if tracks.len() > 1 {
+            C::SetTrackRollState { tracks, change }
+        } else {
+            cmd
+        }
     }
     pub(super) fn project_menu_action(&mut self, a: MenuAction) {
         use MenuAction::*;
@@ -2454,22 +2500,24 @@ impl App<'_, '_> {
                 .arrangement
                 .tracks
                 .get(i)
-                .map(|t| C::SetTrackRollFilter {
-                    filter,
-                    track: t.id.clone(),
-                    enabled,
+                .map(|t| C::SetTrackRollState {
+                    tracks: self.config.studio.roll_targets(&t.id),
+                    change: crate::projects::library::RollChange::Filter { filter, enabled },
                 }),
-            TrackRollSource(i, source) => {
-                self.config
-                    .studio
-                    .arrangement
-                    .tracks
-                    .get(i)
-                    .map(|t| C::SetTrackRollSource {
-                        track: t.id.clone(),
-                        source,
-                    })
-            }
+            LibraryRollSource(i, source) | TrackRollSource(i, source) => self
+                .config
+                .studio
+                .arrangement
+                .tracks
+                .get(i)
+                .map(|t| C::SetTrackRollState {
+                    tracks: if matches!(a, LibraryRollSource(..)) {
+                        vec![t.id.clone()]
+                    } else {
+                        self.config.studio.roll_targets(&t.id)
+                    },
+                    change: crate::projects::library::RollChange::Source { source },
+                }),
             HeaderDice(_) | RollAll(_) | RollSelected(_) if self.pending_roll.is_some() => return,
             HeaderDice(i) | RollAll(i) | RollSelected(i) | HeaderLibraries(i)
             | HeaderRollMenu(i) => {
@@ -2491,6 +2539,11 @@ impl App<'_, '_> {
                         query: String::new(),
                     }),
                     HeaderRollMenu(_) => Some(C::SetRollMenu { track: Some(id) }),
+                    HeaderDice(_) if s.header_selected(&id) && s.selected_track_ids().len() > 1 => {
+                        Some(C::RollTracks {
+                            tracks: s.roll_targets(&id),
+                        })
+                    }
                     _ => {
                         let entire = matches!(a, RollAll(_))
                             || (matches!(a, HeaderDice(_)) && selected.is_empty());
@@ -3149,6 +3202,14 @@ impl App<'_, '_> {
                     }
                 })
             }
+        };
+        let cmd = if matches!(
+            a,
+            HeaderLibraryIncluded(..) | HeaderInheritPool(..)
+        ) {
+            cmd.map(|c| self.header_roll_command(c))
+        } else {
+            cmd
         };
         // An imported pool may refer to libraries never approved on this computer.
         // A checkbox can authorize only the folder the user actually chose.

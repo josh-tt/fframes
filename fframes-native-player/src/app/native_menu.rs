@@ -298,10 +298,10 @@ impl NativeMenu {
     pub(super) fn track_folder_menus(
         &mut self,
         w: &crate::projects::Workspace,
-        track: &str,
+        targets: &[String],
         unlocked: bool,
     ) -> HashMap<usize, Submenu> {
-        use crate::projects::library::{Assignment, Source};
+        use crate::projects::library::{Pools, Source};
         use crate::session::SessionCommand;
         use std::collections::BTreeMap;
 
@@ -312,12 +312,12 @@ impl NativeMenu {
             title: &str,
             source: Source,
             node: &Folder,
-            track: &str,
-            assignment: &Assignment,
+            targets: &[String],
+            pools: &Pools,
             approved: bool,
             unlocked: bool,
         ) -> Submenu {
-            let state = assignment.folder_state(&source);
+            let state = pools.shared_folder_state(targets, &source);
             let mark = match state {
                 "full" => "  ✓",
                 "partial" => "  ◐",
@@ -338,7 +338,7 @@ impl NativeMenu {
             menu.folder_commands.insert(
                 toggle.id().clone(),
                 SessionCommand::SetPoolFolderIncluded {
-                    track: Some(track.into()),
+                    track: Some(targets[0].clone()),
                     folder: source.spec(),
                     included: state != "full",
                 },
@@ -356,7 +356,7 @@ impl NativeMenu {
             menu.folder_commands.insert(
                 only.id().clone(),
                 SessionCommand::SetLibraryPool {
-                    track: Some(track.into()),
+                    track: Some(targets[0].clone()),
                     scope: vec![source.spec()],
                     inherit: false,
                 },
@@ -379,8 +379,8 @@ impl NativeMenu {
                         path,
                     },
                     child,
-                    track,
-                    assignment,
+                    targets,
+                    pools,
                     approved,
                     unlocked,
                 );
@@ -393,8 +393,9 @@ impl NativeMenu {
             return Default::default();
         };
         let pools = &song.doc.pools;
-        let assignment = pools.tracks.get(track).unwrap_or(&pools.song);
-        let approved = w.resolved(Some(track), None).is_ok_and(|(_, _, ok)| ok);
+        let approved = targets
+            .iter()
+            .all(|id| w.resolved(Some(id), None).is_ok_and(|(_, _, ok)| ok));
         let mut roots = HashMap::<String, Folder>::new();
         for source in w.media_tree() {
             let mut node = roots.entry(source.library).or_default();
@@ -418,8 +419,8 @@ impl NativeMenu {
                             path: String::new(),
                         },
                         root,
-                        track,
-                        assignment,
+                        targets,
+                        pools,
                         approved,
                         unlocked,
                     ),
@@ -485,7 +486,7 @@ impl NativeMenu {
                             | "tags-hits"
                             | "tags-experimental"
                             | "tags-acoustic"
-                    ) | TrackRollSource(..)
+                    ) | LibraryRollSource(..)
                 ) {
                     let item = muda::CheckMenuItem::new(
                         label.trim_start_matches("✓ "),
@@ -522,12 +523,20 @@ impl NativeMenu {
         window: &Window,
         items: Vec<(MenuAction, String, bool)>,
         mut folders: HashMap<usize, Submenu>,
+        count: usize,
         x: f32,
         y: f32,
     ) {
         let menu = Menu::new();
         self.popup_actions.clear();
-        let filters = Submenu::new("Filter by Similar", true);
+        let filters = Submenu::new(
+            if count > 1 {
+                format!("Filter by Similar · {count} tracks")
+            } else {
+                "Filter by Similar".into()
+            },
+            true,
+        );
         let selected = items
             .iter()
             .find_map(|(a, l, _)| {
@@ -545,7 +554,14 @@ impl NativeMenu {
             true,
         );
         let mut groups = HashMap::new();
-        let libraries = Submenu::new("Track libraries", true);
+        let libraries = Submenu::new(
+            if count > 1 {
+                format!("Track libraries · {count} tracks")
+            } else {
+                "Track libraries".into()
+            },
+            true,
+        );
         for (action, label, enabled) in items {
             if let MenuAction::HeaderLibraryIncluded(_, index, _) = action
                 && let Some(sub) = folders.remove(&index)

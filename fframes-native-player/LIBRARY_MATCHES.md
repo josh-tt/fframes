@@ -82,7 +82,7 @@ The [model and license notes](embeddings/NOTICE.md) identify the pinned export a
 
 ## Derived tags
 
-Open a library and choose **…**. Options apply to that entire registered library, including its subfolders. Nested libraries have separate settings. All options start off.
+Open a library and choose **…**. Options apply to that entire registered library, including its subfolders. Nested libraries have separate settings. New libraries default to acoustic measurements. CLAP auto-labeling is opt-in even when whole-file embeddings are available for similarity search.
 
 * For CLAP, enable **Semantic · Index whole files** or **Index detected hits**, then turn on the matching **Auto** option and **Allow experimental predictions**. A detected hit needs existing default onset boundaries. No prediction has passed independent listening validation yet. Without experimental permission there are zero pilot predictions.
 * **Acoustic · measured properties** reads cached measurements. V1 uses centroid ≤1200 Hz for dark and ≥3500 Hz for bright, voiced pitch ≤150 Hz for low and ≥600 Hz for high, time to peak ≤10 ms for fast attack and ≥100 ms for slow attack, and peak to last −20 dB crossing ≤150 ms for short release and ≥1 s for long release. Missing and intermediate measurements abstain.

@@ -217,6 +217,7 @@ impl App<'_, '_> {
             | AuditionLibrarySample { .. }
             | SetRollMenu { .. }
             | RollRegions { .. }
+            | RollTracks { .. }
             | DetectMetadataSources { .. }
             | PreviewMetadataSource { .. }
             | AttachMetadataSource { .. }
@@ -226,8 +227,7 @@ impl App<'_, '_> {
             | RequestLibraryAction { .. }
             | RegisterLibrary { .. }
             | SetSemanticRoll { .. }
-            | SetTrackRollFilter { .. }
-            | SetTrackRollSource { .. }
+            | SetTrackRollState { .. }
             | SetLibraryPool { .. }
             | ImportLibrarySample { .. }
             | SetLibraryBrowser { .. }

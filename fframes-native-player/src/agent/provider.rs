@@ -14,6 +14,27 @@ use std::{
 };
 use tiny_http::{Header, Response, Server};
 fn completed_usage(event: &Value) -> Option<super::TokenUsage> {
+    // Claude's final result aggregates all requests, including tool rounds.
+    // Its input_tokens excludes both cache reads and cache writes.
+    if event["type"] == "result" {
+        let u = event.get("usage")?;
+        let fresh = u.get("input_tokens")?.as_u64()?;
+        let read = u
+            .get("cache_read_input_tokens")
+            .map_or(Some(0), Value::as_u64)?;
+        let written = u
+            .get("cache_creation_input_tokens")
+            .map_or(Some(0), Value::as_u64)?;
+        let uncached = fresh.checked_add(written)?;
+        return Some(super::TokenUsage {
+            input_tokens: uncached.checked_add(read)?,
+            cached_input_tokens: Some(read),
+            cache_creation_input_tokens: Some(written),
+            uncached_input_tokens: Some(uncached),
+            output_tokens: u.get("output_tokens")?.as_u64()?,
+            reasoning_output_tokens: None,
+        });
+    }
     if event["type"] != "turn.completed" {
         return None;
     }
@@ -57,6 +78,7 @@ fn serve(
     draft: Arc<Mutex<Draft>>,
     closed: Arc<AtomicBool>,
     tx: Sender<Event>,
+    origin: std::time::Instant,
 ) {
     while !closed.load(Ordering::Acquire) {
         let Ok(Some(mut req)) = server.recv_timeout(Duration::from_millis(50)) else {
@@ -101,11 +123,12 @@ fn serve(
                         draft.cite_result(n, &mut v);
                         v
                     });
-                draft.record.push(
+                draft.record.push_timed(
                     n,
                     &m["params"]["arguments"],
                     &r,
                     started.map(|s| s.elapsed().as_millis() as u64),
+                    started.map(|s| s.duration_since(origin).as_millis() as u64),
                 );
                 let error = r.is_err();
                 let text = match r {
@@ -160,6 +183,7 @@ pub fn run(
     draft: Arc<Mutex<Draft>>,
     cancel: Arc<AtomicBool>,
     tx: Sender<Event>,
+    origin: std::time::Instant,
 ) -> Result<(), String> {
     let p = composer.provider.as_str();
     if !matches!(p, "codex" | "claude") {
@@ -241,7 +265,6 @@ pub fn run(
         String::from_utf8_lossy(&tail).into_owned()
     });
     let updates = tx.clone();
-    let codex = p == "codex";
     let out = std::thread::spawn(move || {
         let mut answer = String::new();
         let mut failure = None;
@@ -257,7 +280,12 @@ pub fn run(
             if model.is_some() || effort.is_some() || speed.is_some() {
                 let _ = updates.send(Event::ProviderInfo(model, effort, speed));
             }
-            if codex && let Some(usage) = completed_usage(&v) {
+            if v["type"] == "result"
+                && let Some(ms) = v["duration_api_ms"].as_u64()
+            {
+                let _ = updates.send(Event::ProviderApiMs(ms));
+            }
+            if let Some(usage) = completed_usage(&v) {
                 let _ = updates.send(Event::Usage(usage));
             }
             let text = match v["type"].as_str() {
@@ -296,7 +324,7 @@ pub fn run(
     });
     let stop = Arc::new(AtomicBool::new(false));
     let done = stop.clone();
-    std::thread::spawn(move || serve(server, path, draft, done, tx));
+    std::thread::spawn(move || serve(server, path, draft, done, tx, origin));
     let mut stdin = child.stdin.take().unwrap();
     std::thread::spawn(move || {
         let _ = stdin.write_all(input.to_string().as_bytes());
@@ -407,4 +435,24 @@ mod model_tests {
             .unwrap();
         assert_eq!(args(&c), ["--model", "opus", "--effort", "high"]);
     }
+}
+
+#[test]
+fn claude_uses_final_totals_without_double_counting_cache_writes() {
+    let mut e = json!({"type":"assistant","usage":{"input_tokens":10,"cache_read_input_tokens":40,"cache_creation_input_tokens":20,"output_tokens":8}});
+    assert!(completed_usage(&e).is_none());
+    e["type"] = json!("result");
+    let u = completed_usage(&e).unwrap();
+    assert_eq!(
+        (
+            u.input_tokens,
+            u.cached_input_tokens,
+            u.uncached_input_tokens,
+            u.cache_creation_input_tokens,
+            u.output_tokens
+        ),
+        (70, Some(40), Some(30), Some(20), 8)
+    );
+    e["usage"]["input_tokens"] = json!(u64::MAX);
+    assert!(completed_usage(&e).is_none());
 }

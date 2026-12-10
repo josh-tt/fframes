@@ -63,7 +63,7 @@ Defer queue redesign, automatic folder reprioritization, database write changes 
 | Save timing corrections | Yes | Yes | No | Yes |
 | Change filters and Roll | Yes | Yes | No | Yes |
 
-Extend `find_library_matches`, result readback and the corresponding live commands. Let Edit audition only on explicit request. Preserve stable source references for follow-ups like “play the second one”. Extend `set_track_roll_filter` and its readback with `rhythm`.
+Extend `find_library_matches`, result readback and the corresponding live commands. Let Edit audition only on explicit request. Preserve stable source references for follow-ups like “play the second one”. Use the `filter` action of `set_track_roll_state` for rhythm and read it back with `get_track_roll_source`.
 
 ## Delivery checks for every phase
 

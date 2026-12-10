@@ -420,3 +420,29 @@ test("global, library and stage buttons send distinct scopes", async ({page})=>{
     expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"index-control",...payload});
   }
 });
+
+test("new folders appear during discovery and hand off to the catalog once", async ({page}) => {
+  await page.setViewportSize({width: 245, height: 530});
+  await page.addInitScript(() => {window.ipc = {postMessage() {}}});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  const root = "/Volumes/Packs/Very long sample collection that should truncate";
+  const state = {query:"",ack:0,location:null,selected:null,pending:false,error:null,scroll:0,grid:false,cols:1,total:0,crumbs:["Libraries"],first:0,rows:[],libraryNames:{}};
+  const show = (phase, changes={}) => page.evaluate(data => window.libraryUpdate(data),
+    {...state,scans:{newpack:{root,state:phase,error:phase==="failed"?"Drive offline":null}},...changes});
+  await show("scanning");
+  const row=page.locator(".registrations");
+  await expect(row).toContainText("Discovering files…");
+  await expect(page.locator(".section .count")).toHaveText("1");
+  await expect(page.getByText("No folder in this view.")).toHaveCount(0);
+  await expect(page.getByText("No matches")).toHaveCount(0);
+  expect(await row.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBeTruthy();
+  await page.screenshot({path:"/tmp/ff-registration.png"});
+  await show("paused");
+  await expect(row).toContainText("Scan paused");
+  await show("failed");
+  await expect(row.locator("[title='Drive offline']")).toContainText("Scan failed");
+  const name=root.split("/").at(-1);
+  await show("scanning",{libraryNames:{newpack:name},total:1,rows:[{name,source:{library:"newpack",path:""},membership:"all",metadata_summary:""}]});
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText(name,{exact:true}).first()).toBeVisible();
+});

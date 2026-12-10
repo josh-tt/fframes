@@ -470,6 +470,12 @@ impl App<'_, '_> {
                         }
                     }
                     Event::Answer(a) => chat.history.turns[i].answer = a,
+                    Event::ProviderApiMs(ms) => {
+                        let t = &mut chat.history.turns[i];
+                        if t.settings.unwrap_or_default().tool_timing {
+                            t.provider_api_ms = Some(ms);
+                        }
+                    }
                     Event::Usage(usage) => {
                         let t = &mut chat.history.turns[i];
                         if t.settings.unwrap_or_default().token_logging {

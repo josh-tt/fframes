@@ -202,8 +202,8 @@ Click the audio icon to audition the original sample once, or click it again to 
 Agents can use `inspect-project-media [KEY]`, `list-regions --sample-key KEY`, `set-media-track-expanded TRACK_ID BOOL`, `reveal-region ID [--selection MODE] [--audition] [--locate]`, `set-media-locate-region BOOL`, `audition-project-media [KEY]`, and `set-media-auto-preview BOOL`. Omit KEY from inspect to go back, or from audition to stop. Read browser state and visible placement IDs from `list-project-media`.
 
 The track menu and Libraries → Selected track pool share **Roll source**. Read it with
-`get-track-roll-source TRACK` and set it with `set-track-roll-source TRACK assigned-pool`
-or `set-track-roll-source TRACK original-library-folder`. Setting the source is undoable and leaves
+`get-track-roll-source TRACK` and set it with `set-track-roll-state --track TRACK '{"action":"source","source":"assigned-pool"}'`
+or `set-track-roll-state --track TRACK '{"action":"source","source":"original-library-folder"}'`. Setting the source is undoable and leaves
 the sounds and pool assignment unchanged. The dice and `roll-regions` use the same setting.
 
 In the track header menu, **Filter by Similar → Character** limits Roll to acoustically close
@@ -215,8 +215,10 @@ Library search and Agent project asset rows separate `metadata` (authored tags),
 
 All eligible project loops and the first five eligible library loops of up to 16 bars with cached profiles on each search results page also include `band_accents` and the dominant band. Low covers frequencies below 160 Hz, mid covers 160 Hz to below 4 kHz and high covers 4 kHz and up. These strings follow the same beat origin and share a peak across all three bands without subtracting the floor. Zero can mean very quiet. For precise levels or other candidates, use `analyze_rhythm_grid` with bands enabled. It weights partial frames at grid boundaries and measures energy relative to the peak without subtracting the floor.
 
-**Filter by Similar → Rhythm** is off by default. It ranks indexed whole loops by sixteenth-note accents. With Character enabled too, each contributes half the score. Each Roll compares against the current sample and stays inside the selected source. A missing loop tempo or empty candidate set stops the operation. Use `set-track-roll-filter TRACK character|rhythm|filename|tags true|false`
+**Filter by Similar → Rhythm** is off by default. It ranks indexed whole loops by sixteenth-note accents. With Character enabled too, each contributes half the score. Each Roll compares against the current sample and stays inside the selected source. A missing loop tempo or empty candidate set stops the operation. Use `set-track-roll-state --track TRACK '{"action":"filter","filter":"rhythm","enabled":true}'`
 to toggle the filter and `get-track-roll-source TRACK` to read its state.
+
+Click M, S or Lock on any selected header to switch the whole selection on, or off if all are on. Click the dice or choose **Roll N selected tracks** to roll all their regions in a single undo step. Each track keeps its own filters and pool. Empty tracks are skipped. A locked populated track or missing replacement blocks the whole operation. Outside the selection the buttons still act on that row alone. Use `set-track-state --selected --muted true` or `roll-tracks A B` in a live session. Check `get-visible-arrangement` for the dice target IDs and busy states.
 
 While a Roll is being prepared, further clicks on the track dice are ignored. After 150 ms the active track shows a spinner in place of its dice. In live session readback, its visible row reports `roll.busy`. Concurrent `roll-regions` commands still return the existing busy warning.
 
@@ -286,7 +288,7 @@ On macOS and Windows, Add plug-in, Change plug-in and Add effect open a native m
 
 The Libraries pool ellipsis opens a native dropdown on macOS and Windows. Dismissing it preserves the folder, selection and scroll position. Roll source choices appear for a track target, with the current choice checked.
 
-In Regions and Tracks, the track-header ellipsis opens a native menu on macOS and Windows. It applies to that track and checks its current Roll source. The dice remains a separate one-click Roll action. Packed Lanes has no track menu.
+In Regions and Tracks, the track-header ellipsis opens a native menu on macOS and Windows. Shift-select headers and open **… → Track libraries → Use only this folder** on a selected track to assign the same Roll folder to the group. The submenu shows the target count. Partial coverage is marked ◐. Folder changes and Use song pool activate Assigned pool. Roll source and similarity filter toggles also apply across the selection. One locked track blocks the group edit. Undo restores all assignments together. The Libraries browser keeps its own target. Use `set-track-roll-state --track A --track B '{"action":"only","folder":{"library":"pack","path":"Drums"}}'` and inspect each track with `get-library-pool --track A` and `get-track-roll-source A`. The dice remains a separate one-click Roll action. Packed Lanes has no track menu.
 
 Click the track name in Regions or Tracks to select that track and replace the region selection. With Cycle off this selects every region on the track. With Cycle on this selects any region sharing time with the marked range, including a region spanning the entire range. Touching only an endpoint does not count. Packed lane headers retain lane selection. The live equivalent is `select-track-regions TRACK`.
 

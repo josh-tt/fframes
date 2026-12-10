@@ -182,7 +182,7 @@ impl Studio {
             actions.push((InheritSongPool, "Inherit song pool".into()));
             for source in RollSource::CHOICES {
                 actions.push((
-                    TrackRollSource(i, source),
+                    LibraryRollSource(i, source),
                     format!(
                         "{}Roll source · {}",
                         if Some(source) == b.track_roll_source {

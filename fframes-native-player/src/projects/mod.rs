@@ -26,7 +26,7 @@ mod roll_filters;
 pub(crate) mod semantic;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
-pub(crate) use roll::PreparedRoll;
+pub(crate) use roll::{PreparedRoll, populated_roll_tracks};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -720,6 +720,7 @@ pub(crate) enum MenuAction {
     AutoTagChoice(usize, derived_tags::Choice),
     SemanticRollField(usize, &'static str),
     TrackRollFilter(usize, library::RollFilter, bool),
+    LibraryRollSource(usize, library::TrackRollSource),
     TrackRollSource(usize, library::TrackRollSource),
     RollAll(usize),
     HeaderLibraries(usize),

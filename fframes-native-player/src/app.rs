@@ -2720,14 +2720,20 @@ impl<'s, 'media> App<'s, 'media> {
             Some(Control::TrackButton(index, button)) => {
                 let track = &self.config.studio.arrangement.tracks[index];
                 let id = track.id.clone();
-                let enabled = !button.enabled(track.state);
+                let targets = self.config.studio.roll_targets(&id);
+                let enabled = if targets.len() > 1 {
+                    !self.config.studio.all_flagged(button)
+                } else {
+                    !button.enabled(track.state)
+                };
                 if matches!(hit, Some(Control::TrackString(_))) {
-                    let _ = self.set_track_state(&id, button.patch(enabled));
+                    let _ = self
+                        .set_track_states(&targets.into_iter().collect(), button.patch(enabled));
                 } else {
                     self.config.studio.header_sweep = Some(crate::studio::HeaderSweep {
                         button,
                         enabled,
-                        ids: [id].into(),
+                        ids: targets.into_iter().collect(),
                         last_y: self.pointer().y,
                     });
                     self.set_drag(control);
@@ -4560,6 +4566,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     .as_mut()
                     .and_then(|m| m.take_folder_command(&id))
                 {
+                    let cmd = self.header_roll_command(cmd);
                     self.region_save_error = self.session_command(cmd).err();
                     self.needs_redraw = true;
                 } else if let Some(cmd) =
@@ -4587,13 +4594,12 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 } else if let Err(e) = self.check_project_request(session.as_deref(), &command) {
                     Err(e)
                 } else {
-                    if let crate::session::SessionCommand::RollRegions {
-                        track,
-                        entire_track,
-                        region,
-                    } = command
-                    {
-                        match self.start_roll(track, entire_track, region, Some(reply.clone())) {
+                    if matches!(
+                        command,
+                        crate::session::SessionCommand::RollRegions { .. }
+                            | crate::session::SessionCommand::RollTracks { .. }
+                    ) {
+                        match self.start_roll(command, Some(reply.clone())) {
                             Ok(()) => return,
                             Err(e) => Err(e),
                         }

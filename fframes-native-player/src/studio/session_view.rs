@@ -112,7 +112,9 @@ impl StudioLayout {
                     if model.workspace.is_some() && matches!(model.view_mode(),TimelineViewMode::Regions|TimelineViewMode::Tracks) && let Some(track)=model.arrangement.tracks.iter().find(|t|entry["track_id"].as_str()==Some(&t.id)) {
                         let (menu,dice)=self.roll_buttons(top,height);
                         let count=track.regions.iter().filter(|r|model.selection.contains(&r.id)).count();
-                        entry["roll"]=json!({"busy":model.roll_in_progress.as_ref().is_some_and(|(id,_)|id==&track.id),"target":if count>0 {"selected_regions"} else {"entire_track"},"region_count":if count>0 {count} else {track.regions.len()},"locked":track.state.locked,"dice_center":[dice.center_x(),dice.center_y()],"menu_center":[menu.center_x(),menu.center_y()]});
+                        let targets=model.roll_targets(&track.id);
+                        let group=targets.len()>1;
+                        entry["roll"]=json!({"busy":model.roll_in_progress.as_ref().is_some_and(|(ids,_)|ids.contains(&track.id)),"track_ids":targets,"target":if group {"selected_tracks"} else if count>0 {"selected_regions"} else {"entire_track"},"region_count":if !group && count>0 {count} else {track.regions.len()},"locked":track.state.locked,"dice_center":[dice.center_x(),dice.center_y()],"menu_center":[menu.center_x(),menu.center_y()]});
                     }
                     entry
                 })

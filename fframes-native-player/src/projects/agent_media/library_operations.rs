@@ -1,7 +1,7 @@
 use super::*;
 use crate::projects::{
     inspection::detail,
-    library::{PoolEdit, TrackRollSource, included},
+    library::{PoolEdit, included},
     matching,
     roll::RollInput,
 };
@@ -49,6 +49,26 @@ impl MediaDraft {
             return Err("Track is locked".into());
         }
         Ok(())
+    }
+    pub fn set_track_roll_state(
+        &mut self,
+        song: &SampleArrangement,
+        tracks: &[String],
+        change: &crate::projects::library::RollChange,
+    ) -> Result<bool> {
+        if let crate::projects::library::RollChange::Folder { folder, .. } = change
+            && !self.bound_workspace()?.tree().contains(folder)
+        {
+            return Err("Unknown registered folder".into());
+        }
+        let mut cat = self.catalog.clone();
+        let mut pools = self.doc.pools.clone();
+        let changed = Workspace::prepare_track_roll_state(song, &mut cat, &mut pools, tracks, change)?;
+        if changed {
+            self.catalog = cat;
+            self.doc.pools = pools;
+        }
+        Ok(changed)
     }
     pub fn replace_pool(
         &mut self,
@@ -198,48 +218,14 @@ impl MediaDraft {
             json!({"library_id":library,"harmonic":{"installed":w.harmonic.installed,"library":library.map(|l|w.harmonic.status()["libraries"][l].clone())},"global_paused":w.catalog.holds.read().unwrap().global,"local_holds":library.and_then(|id|w.catalog.holds.read().unwrap().libraries.get(id).cloned()),"visible_stages":library.and_then(|id|w.browser.as_ref().and_then(|b|b.entries.iter().find(|r|r.source.library==id && r.source.path.is_empty()).map(|r|w.stage_report(b,r)))),"status":state["status"],"installed":state["installed"],"revision":state["revision"],"library_status":state["library_status"],"tags":state["tags"]}),
         )
     }
-    pub fn set_roll_filter(
-        &mut self,
-        song: &SampleArrangement,
-        track: &str,
-        filter: crate::projects::library::RollFilter,
-        enabled: bool,
-    ) -> Result<bool> {
-        Self::unlocked(song, Some(track))?;
-        Ok(self.doc.pools.set_filter(track, filter, enabled))
-    }
-    pub fn set_roll_source(
-        &mut self,
-        song: &SampleArrangement,
-        t: &str,
-        source: TrackRollSource,
-    ) -> Result<bool> {
-        Self::unlocked(song, Some(t))?;
-        if self
-            .doc
-            .pools
-            .track_roll_sources
-            .get(t)
-            .copied()
-            .unwrap_or_default()
-            == source
-        {
-            return Ok(false);
-        }
-        if source == TrackRollSource::AssignedPool {
-            self.doc.pools.track_roll_sources.remove(t);
-        } else {
-            self.doc.pools.track_roll_sources.insert(t.into(), source);
-        }
-        Ok(true)
-    }
     pub fn roll(
         &mut self,
         song: &mut SampleArrangement,
-        t: &str,
+        tracks: &[String],
         entire: bool,
         ids: &[String],
     ) -> Result<Value> {
+        let t = tracks.first().ok_or("Missing track")?;
         let mut doc = self.doc.clone();
         doc.arrangement = doc.translate(song, true)?;
         let prefs = self.bound_workspace()?.prefs.clone();
@@ -261,7 +247,7 @@ impl MediaDraft {
                 .map(|(tmp, a, _)| (a.id.clone(), tmp.path().into()))
                 .collect(),
         )?;
-        let out = input.prepare()?;
+        let out = input.prepare_tracks(&tracks[1..])?;
         *song = out.doc.translate(&out.doc.arrangement, false)?;
         for (tmp, _, name, data) in out.staged {
             let a = out

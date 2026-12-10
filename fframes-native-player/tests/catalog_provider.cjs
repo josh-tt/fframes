@@ -176,10 +176,28 @@ async function main() {
     await get("set_library_pool",{folders:[{library:pack,path:""}]});
     assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");say("Assigned.");return;
   }
+  if(input.request==="Assign both tracks to Approved"){
+    const track_ids=["track","dest"];
+    await get("set_track_roll_state",{track_ids,change:{action:"only",folder:approved}});
+    for(const track_id of track_ids){
+      const pool=await get("get_library_pool",{track_id});
+      assert.equal(pool.mode,"track");
+      assert.equal((await get("get_track_roll_source",{track_id})).roll_source,"assigned-pool");
+    }
+    say("Shared folder assigned.");return;
+  }
+  if(input.request==="Roll both tracks"){
+    const result=await get("roll_tracks",{track_ids:["track","dest"]});
+    assert.equal(result.tracks.length,2);
+    assert(result.changes.length>=2);
+    say("Rolled both.");return;
+  }
   if(input.request==="Find two matches"){
-    assert((await call("set_track_roll_source",{track_id:"dest",source:"assigned-pool"})).isError);
+    assert((await call("roll_tracks",{track_ids:["track","dest"]})).isError);
+    assert((await call("set_track_roll_state",{track_ids:["track","dest"],change:{action:"only",folder:approved}})).isError);
+    assert((await call("set_track_roll_state",{track_ids:["dest"],change:{action:"source",source:"assigned-pool"}})).isError);
     assert.equal((await get("get_track_roll_source",{track_id:"dest"})).character,false);
-    assert((await call("set_track_roll_filter",{track_id:"dest",filter:"character",enabled:true})).isError);
+    assert((await call("set_track_roll_state",{track_ids:["dest"],change:{action:"filter",filter:"character",enabled:true}})).isError);
     const q={source:pack+"/"+source.path,preset:"similar",criteria:[{field:"duration_seconds",direction:"match"}],k:2};
     const job=await get("find_library_matches",q);
     assert((await call("get_library_matches",{id:"not-my-job"})).isError);
@@ -210,7 +228,13 @@ async function main() {
     const token=Array.from(previous.assistant.matchAll(/\{\{ref:([^}]+)\}\}/g))[1][1];
     const selected=previous.citations[token].source;
     const imported=await get("import_library_sample",{source:selected});
-    await get("place_sample_regions",{track_id:"dest",asset_id:imported.asset_id,start_seconds:[0.2,0.4]});say("Placed two hits.");return;
+    for (const [time, wrong] of [[0.2,{asset_id:"Bass F# Ose MNRK.wav"}],[0.4,{track_id:"desx"}]]) {
+      const hit={track_id:"dest",asset_id:imported.asset_id,start_seconds:[time]};
+      const rejected=await call("place_sample_regions",{...hit,...wrong});
+      assert(rejected.isError && rejected.content[0].text.includes(Object.keys(wrong)[0]));
+      await get("place_sample_regions",hit);
+    }
+    say("Placed two hits.");return;
   }
   if(input.request==="Exclude Private on the destination and roll the repeated hits"){
     assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");
@@ -222,11 +246,11 @@ async function main() {
     const eligible=await get("search_library_samples",{track_id:"dest"});assert.equal(eligible.total,2);
     const rows=await get("list_regions",{track:"dest"});
     const ids=rows.filter(r=>r.region.start<1).map(r=>r.region.id);assert.equal(ids.length,2);
-    for(const filter of ["filename","tags","character"]) await get("set_track_roll_filter",{track_id:"dest",filter,enabled:true});
+    for(const filter of ["filename","tags","character"]) await get("set_track_roll_state",{track_ids:["dest"],change:{action:"filter",filter,enabled:true}});
     assert.deepEqual((await get("get_track_roll_source",{track_id:"dest"})).filters,{filename:true,tags:true,character:true,rhythm:false,semantic:false,family:false,"folder-name":false});
-    await get("set_track_roll_filter",{track_id:"dest",filter:"rhythm",enabled:true});
+    await get("set_track_roll_state",{track_ids:["dest"],change:{action:"filter",filter:"rhythm",enabled:true}});
     assert.equal((await get("get_track_roll_source",{track_id:"dest"})).filters.rhythm,true);
-    await get("set_track_roll_filter",{track_id:"dest",filter:"rhythm",enabled:false});
+    await get("set_track_roll_state",{track_ids:["dest"],change:{action:"filter",filter:"rhythm",enabled:false}});
     assert.equal((await get("get_track_roll_source",{track_id:"dest"})).character,true);
     const out=await get("roll_regions",{track_id:"dest",regions:ids});
     assert.equal(out.changes.length,2);assert.equal(out.changes[0].new_asset_id,out.changes[1].new_asset_id);
@@ -234,15 +258,15 @@ async function main() {
     say("Rolled both.");return;
   }
   if(input.request==="Restore track inheritance"){
-    await get("set_track_roll_source",{track_id:"dest",source:"original-library-folder"});
+    await get("set_track_roll_state",{track_ids:["dest"],change:{action:"source",source:"original-library-folder"}});
     await get("set_library_pool",{track_id:"dest",inherit_song:true});
     assert.equal((await get("get_track_roll_source",{track_id:"dest"})).roll_source,"original-library-folder");
     assert.equal((await get("get_library_pool",{track_id:"dest"})).mode,"song");say("Restored.");return;
   }
   if(input.request==="Try a roll without alternatives"){
-    for(const filter of ["filename","tags","character"]) await get("set_track_roll_filter",{track_id:"dest",filter,enabled:false});
+    for(const filter of ["filename","tags","character"]) await get("set_track_roll_state",{track_ids:["dest"],change:{action:"filter",filter,enabled:false}});
     await get("set_library_pool",{track_id:"dest",folders:[{library:pack,path:"Private"}]});
-    await get("set_track_roll_source",{track_id:"dest",source:"assigned-pool"});
+    await get("set_track_roll_state",{track_ids:["dest"],change:{action:"source",source:"assigned-pool"}});
     const asset=await get("import_library_sample",{source,track_id:"dest"});
     const placed=await get("place_sample_regions",{track_id:"dest",asset_id:asset.asset_id,start_seconds:[0.1]});
     const rejected=await call("roll_regions",{track_id:"dest",regions:placed.region_ids});

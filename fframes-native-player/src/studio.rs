@@ -65,7 +65,7 @@ pub(crate) struct Studio {
     pub roll_menu: Option<usize>,
     pub harmony: harmony::View,
     pub report: crate::projects::measurements::Job,
-    pub roll_in_progress: Option<(String, Instant)>,
+    pub roll_in_progress: Option<(Vec<String>, Instant)>,
     pub dice_hover: Option<usize>,
     pub history: EditHistory,
     pub arrangement: fframes::SampleArrangement,
@@ -5405,7 +5405,7 @@ mod tests {
         );
         assert!(!actions.iter().any(|(a, _)| matches!(
             a,
-            MenuAction::TrackRollSource(..) | MenuAction::InheritSongPool
+            MenuAction::LibraryRollSource(..) | MenuAction::InheritSongPool
         )));
         b.show_pool_menu(true);
         if cfg!(any(target_os = "macos", windows)) {
@@ -5729,6 +5729,36 @@ mod tests {
             TrackRollSource(0, Source::OriginalLibraryFolder)
         ));
         assert!(enabled(&m, HeaderLibraries(0)));
+        let mut other = m.arrangement.tracks[0].clone();
+        other.id = "snare".into();
+        other.regions.clear();
+        other.state.locked = false;
+        m.arrangement.tracks.push(other);
+        m.set_headers(&["kick".into(), "snare".into()]).unwrap();
+        assert_eq!(m.roll_targets("snare"), ["kick", "snare"]);
+        assert_eq!(m.roll_targets("outside"), ["outside"]);
+        assert!(!enabled(&m, HeaderDice(0)));
+        assert!(
+            crate::projects::populated_roll_tracks(&m.arrangement, m.roll_targets("kick")).is_err()
+        );
+        assert!(
+            !m.track_header_actions(1, Source::AssignedPool)
+                .iter()
+                .any(|(a, _, on)| matches!(a, TrackRollSource(..)) && *on)
+        );
+        m.arrangement.tracks[0].state.locked = false;
+        assert!(enabled(&m, HeaderDice(0)));
+        assert_eq!(
+            crate::projects::populated_roll_tracks(&m.arrangement, m.roll_targets("kick")).unwrap(),
+            ["kick"]
+        );
+        assert!(
+            m.track_header_actions(1, Source::AssignedPool)
+                .iter()
+                .any(|(a, l, on)| matches!(a, TrackRollSource(..))
+                    && l.contains("2 tracks")
+                    && *on)
+        );
     }
     #[test]
     fn selected_regions_bound_one_cycle_across_tracks() {

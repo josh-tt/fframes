@@ -141,6 +141,13 @@ def run(exe, root):
         call("set-inspector", str(initial_view["inspector"]).lower())
         assert view() == initial_view
         print("Plan read both Arrange panels and rejected visibility edits. Edit toggled both without changing the song or undo history.", flush=True)
+        # Panel toggles rebuild the inspector. Compare against its restored
+        # layout, after the initial placeholder has been replaced.
+        def inspector_ready():
+            visible=call("get-visible-arrangement")
+            return visible if any(r.get("label")=="Track" for r in visible["inspector"]["rows"]) else None
+        expected["visible"]=until(inspector_ready)
+        (root/"expected.json").write_text(json.dumps(expected))
         call("send-agent-message","Read the project @library:Pack/Approved")
         readonly = until(completed)
         assert not readonly["affected"] and view()==initial_view and project.read_bytes()==baseline
@@ -162,6 +169,8 @@ def run(exe, root):
         (root/"finish").touch()
         edit = until(completed)
         log = call("get-agent-activity","--turn-id",edit["id"],"--tool","set_region_property","--details")
+        assert log["tools_ms"] >= 0 and log["after_last_ms"] >= 0
+        assert 0 <= log["rows"][0]["gap_ms"] <= log["rows"][0]["start_ms"]
         assert log["outcome"]=="committed" and log["rows"][0]["args"]==mute["edit"]["args"]
         assert edit["affected"]==["hit"] and call("get-agent-chat")["undo"]==edit["id"]
         assert states()=={"hit":True,"untouched":False}
@@ -325,6 +334,58 @@ def run(exe, root):
         assert failure["outcome"]=="discarded" and any(row["failed"] for row in failure["rows"])
         assert doc()==before_failure
         print("Ranked follow-up used the exact second cited source. A track exclusion and repeated-hit Roll shared one undo. Redo restored identical IDs and PCM.")
+
+        group_before=doc()
+        turn("Assign both tracks to Approved")
+        grouped_pool=doc()
+        assert grouped_pool["arrangement"]==group_before["arrangement"]
+        assert grouped_pool!=group_before
+        for track in ("track","dest"):
+            assert call("get-library-pool","--track",track)["mode"]=="track"
+            assert call("get-track-roll-source",track)["roll_source"]=="assigned-pool"
+        call("undo")
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==group_before
+        change=json.dumps({"action":"only","folder":{"library":lib["id"],"path":"Approved"}})
+        call("set-track-roll-state","--track","track","--track","dest",change)
+        for track in ("track","dest"):
+            assert call("get-library-pool","--track",track)["mode"]=="track"
+        assert not call("set-track-roll-state","--track","track","--track","dest",change)["changed"]
+        # Destination now mixes imported tagged sounds with untagged project hits.
+        # Its strict tag filter must prevent even the first track from changing.
+        before_rejection=doc()
+        try:
+            call("roll-tracks","track","dest")
+            raise AssertionError("Rolled a track without matching tags")
+        except subprocess.CalledProcessError as e:
+            assert b"tag" in e.stderr.lower() or b"alternative" in e.stderr.lower(),e.stderr
+        assert doc()==before_rejection
+        for key in ("tags","character","filename"):
+            call("set-track-roll-state","--track","track","--track","dest",json.dumps({"action":"filter","filter":key,"enabled":False}))
+        for agent in [False,True]:
+            before_roll=doc()
+            if agent:
+                turn("Roll both tracks")
+            else:
+                assert len(call("roll-tracks","track","dest")["tracks"])==2
+            for old,new in zip(before_roll["arrangement"]["tracks"],doc()["arrangement"]["tracks"]):
+                if old["id"] in ("track","dest"):
+                    assert old["regions"]!=new["regions"]
+            call("undo")
+            session_id=None
+            session_id=until(restored_session)
+            assert doc()==before_roll
+        for _ in range(3):
+            call("undo")
+            session_id=None
+            session_id=until(restored_session)
+        assert doc()==before_rejection
+        call("undo")
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==group_before
+        print("Group Roll settings verified through Agent and live session, including one-step undo.")
 
         # Work on a separate, reopened copy. Delay the corpus worker with a SQLite
         # lock so the cancellation is deterministic even on very fast machines.

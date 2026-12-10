@@ -68,8 +68,8 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         tool("refresh_library","Refresh one registered library by ID when requested. Starts a live background rescan on this machine. Check list_libraries for completion. Does not approve or repair a saved pool. Finish the refresh before making project edits in a later turn.",json!({"library_id":s}),json!(["library_id"])),
         tool("set_library_pool","To repair a pool, diagnose with get_library_pool and identify registered folders with list_library_folders. If the user has not specified the replacement and target, explain the proposed change and ask first. For explicit pool assignment requests only. Replace the song pool or a specific track pool with folders (empty clears). Supply inherit_song=true instead of folders to restore track inheritance.",json!({"track_id":s,"folders":{"type":"array","items":src},"inherit_song":b}),json!([])),
         tool("set_pool_folder_included","Explicitly include or exclude a folder subtree on the song pool or a track. An effective change on an inherited track first copies the song rules.",json!({"track_id":s,"folder":src,"included":b}),json!(["folder","included"])),
-        tool("set_track_roll_filter","Toggle one track Roll filter. Family matches an inferred filename stem across instruments. Folder Name matches the immediate parent folder across packs. These, Filename and Tags narrow eligible samples, then Character and Rhythm rank acoustic and rhythmic similarity with equal weight when combined. Filters combine within the current folder or pool.",json!({"track_id":s,"filter":{"enum":["character","filename","family","folder-name","tags","rhythm","semantic"]},"enabled":b}),json!(["track_id","filter","enabled"])),
-        tool("set_track_roll_source","Choose the source for future Roll on a track. Does not roll its regions.",json!({"track_id":s,"source":{"enum":["assigned-pool","original-library-folder"]}}),json!(["track_id","source"])),
+        tool("set_track_roll_state","Configure future Roll for one or more track_ids in one undo step. Choose one change action. only sets folder as the sole pool, folder sets included for a subtree, inherit uses the song pool. These select assigned-pool. source switches between assigned-pool and original-library-folder without changing assignments. filter sets a similarity filter and enabled. Use get_track_roll_source and get_library_pool for readback. Use roll_tracks separately to replace samples.",json!({"track_ids":{"type":"array","items":s,"minItems":1,"uniqueItems":true},"change":{"type":"object","properties":{"action":{"enum":["only","folder","inherit","source","filter"]},"folder":src,"included":b,"source":{"enum":["assigned-pool","original-library-folder"]},"filter":{"enum":["character","filename","family","folder-name","tags","rhythm","semantic"]},"enabled":b},"additionalProperties":false,"required":["action"]}}),json!(["track_ids","change"])),
+        tool("roll_tracks","Roll all regions on explicit tracks together using each track’s own settings. Empty tracks are skipped. Locked populated tracks block the entire edit.",json!({"track_ids":{"type":"array","minItems":1,"uniqueItems":true,"items":s}}),json!(["track_ids"])),
         tool("roll_regions","Replace the samples on one track. Supply entire_track=true or specific region IDs. Repeated hits using one asset share its replacement.",json!({"track_id":s,"entire_track":b,"regions":{"type":"array","minItems":1,"items":s}}),json!(["track_id"]))
     ])
     }
@@ -233,14 +233,26 @@ impl Draft {
             let key = m.refresh_library(id)?;
             return Ok(Some(json!({"library_id":key,"state":"scanning"})));
         }
+        if name == "set_track_roll_state" {
+            let tracks = serde_json::from_value::<Vec<String>>(a["track_ids"].clone())
+                .map_err(|e| e.to_string())?;
+            let change = serde_json::from_value(a["change"].clone()).map_err(|e| e.to_string())?;
+            let changed = self
+                .media
+                .as_mut()
+                .ok_or("Open a project")?
+                .set_track_roll_state(&self.song, &tracks, &change)?;
+            self.media_edit |= changed;
+            self.structural_edit |= changed;
+            return Ok(Some(json!({"changed":changed,"track_ids":tracks})));
+        }
         if !matches!(
             name,
             "set_library_pool"
                 | "set_pool_folder_included"
                 | "set_semantic_roll"
-                | "set_track_roll_filter"
-                | "set_track_roll_source"
                 | "roll_regions"
+                | "roll_tracks"
         ) {
             return Ok(None);
         }
@@ -275,26 +287,24 @@ impl Draft {
                 t.ok_or("Missing track ID")?,
                 serde_json::from_value(a["settings"].clone()).map_err(|e| e.to_string())?,
             )?,
-            "set_track_roll_filter" => m.set_roll_filter(
-                &self.song,
-                t.ok_or("Missing track ID")?,
-                serde_json::from_value(a["filter"].clone()).map_err(|e| e.to_string())?,
-                a["enabled"].as_bool().ok_or("Expected enabled boolean")?,
-            )?,
-            "set_track_roll_source" => m.set_roll_source(
-                &self.song,
-                t.ok_or("Missing track ID")?,
-                serde_json::from_value(a["source"].clone()).map_err(|e| e.to_string())?,
-            )?,
             _ => {
                 let ids = serde_json::from_value::<Vec<String>>(
                     a.get("regions").cloned().unwrap_or(json!([])),
                 )
                 .map_err(|e| e.to_string())?;
+                let tracks = if name == "roll_tracks" {
+                    crate::projects::populated_roll_tracks(
+                        &self.song,
+                        serde_json::from_value(a["track_ids"].clone())
+                            .map_err(|e| e.to_string())?,
+                    )?
+                } else {
+                    vec![t.ok_or("Missing track ID")?.to_owned()]
+                };
                 let result = m.roll(
                     &mut self.song,
-                    t.ok_or("Missing track ID")?,
-                    a["entire_track"].as_bool().unwrap_or(false),
+                    &tracks,
+                    name == "roll_tracks" || a["entire_track"].as_bool().unwrap_or(false),
                     &ids,
                 )?;
                 self.affected.extend(

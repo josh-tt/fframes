@@ -1807,8 +1807,8 @@ fn verify_roll_combinations(semantic: bool) {
         {
             let enabled = mask & (1 << i) != 0;
             d.call(
-                "set_track_roll_filter",
-                &json!({"track_id":track,"filter":filter,"enabled":enabled}),
+                "set_track_roll_state",
+                &json!({"track_ids":[track],"change":{"action":"filter","filter":filter,"enabled":enabled}}),
             )
             .unwrap();
             assert_eq!(
@@ -1967,11 +1967,38 @@ fn harmonic_scopes_and_search() {
     assert_eq!(summary, find(&mut edit));
     let asset = edit.call("import_library_sample", &source).unwrap();
     let track = edit.song.tracks[0].id.clone();
-    edit.call(
-        "place_sample_regions",
-        &json!({"asset_id":asset["asset_id"],"track_id":track,"start_seconds":[0.,2.]}),
-    )
-    .unwrap();
+    let original = edit.base.clone();
+    for (i, (field, bad)) in [
+        ("asset_id", "Bass F# Ose MNRK.wav"),
+        ("track_id", "mistyped-track"),
+        ("asset_id", "Chord F#m Hayley 2.wav"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hit =
+            json!({"asset_id":asset["asset_id"],"track_id":track,"start_seconds":[2. * i as f64]});
+        let mut wrong = hit.clone();
+        wrong[field] = json!(bad);
+        let before = json!(edit.song);
+        for _ in 0..2 {
+            assert!(
+                edit.call("place_sample_regions", &wrong)
+                    .unwrap_err()
+                    .contains(field)
+            );
+        }
+        assert_eq!(json!(edit.song), before);
+        assert!(edit.changes(&original).unwrap_err().contains(bad));
+        if i == 0 {
+            let mut other = hit.clone();
+            other["start_seconds"] = json!([6.]);
+            edit.call("place_sample_regions", &other).unwrap();
+            assert!(edit.changes(&original).unwrap_err().contains(bad));
+        }
+        edit.call("place_sample_regions", &hit).unwrap();
+        assert_eq!(edit.changes(&original).unwrap().len(), i + 2);
+    }
     let rows = edit.call("list_regions", &json!({})).unwrap();
     assert_eq!(rows[0]["analysis"], summary);
     assert!(rows[1].get("analysis").is_none());
