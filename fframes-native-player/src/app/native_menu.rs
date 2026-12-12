@@ -587,7 +587,21 @@ impl NativeMenu {
                 true,
             )
         };
-        let filters = group("Similarity Filters");
+        let (active, mixed_tags) = items
+            .iter()
+            .find_map(|(a, _, _)| match a {
+                MenuAction::ResetRollFilters(_, n, mixed) => Some((*n, *mixed)),
+                _ => None,
+            })
+            .unwrap_or((Some(0), false));
+        let filters = Submenu::new(
+            match active {
+                Some(0) => "Similarity Filters".into(),
+                None => "Similarity Filters · Mixed".into(),
+                Some(n) => format!("Similarity Filters · {n} active"),
+            },
+            true,
+        );
         let sources = group("Roll Source");
         let libraries = group("Track Libraries");
         let selected = items
@@ -599,7 +613,9 @@ impl NativeMenu {
             })
             .unwrap_or("Custom");
         let auto = Submenu::new(
-            if selected == "Off" {
+            if mixed_tags {
+                "Tags (Auto) · Mixed".into()
+            } else if selected == "Off" {
                 "Tags (Auto)".into()
             } else {
                 format!("Tags (Auto) · {selected}")
@@ -649,6 +665,13 @@ impl NativeMenu {
                 }
                 continue;
             }
+            if let MenuAction::ResetRollFilters(..) = action {
+                let item = MenuItem::new(label, enabled, None);
+                filters.append(&item).unwrap();
+                filters.append(&Standard::separator()).unwrap();
+                self.popup_actions.insert(item.id().clone(), action);
+                continue;
+            }
             if let MenuAction::AutoTagChoice(_, choice) = action {
                 use crate::projects::derived_tags::Choice;
                 let parent = match choice {
@@ -677,17 +700,34 @@ impl NativeMenu {
                 continue;
             }
             if let MenuAction::SemanticRollField(_, "tags") = action {
-                let item = MenuItem::new("Advanced tag filters…", enabled, None);
+                let item = MenuItem::new(
+                    if count > 1 {
+                        "Advanced tag filters · Select one track"
+                    } else {
+                        "Advanced tag filters…"
+                    },
+                    enabled,
+                    None,
+                );
                 filters.append(&item).unwrap();
                 self.popup_actions.insert(item.id().clone(), action);
                 continue;
             }
             if let MenuAction::TrackRollFilter(_, filter, enable) = action {
+                use crate::projects::library::RollFilter;
+                if matches!(filter, RollFilter::TrackName | RollFilter::Tags) {
+                    filters.append(&Standard::separator()).unwrap();
+                }
+                let title = if filter == RollFilter::Tags {
+                    "Tags (Authored)"
+                } else {
+                    filter.label()
+                };
                 let item = muda::CheckMenuItem::new(
-                    if filter == crate::projects::library::RollFilter::Tags {
-                        "Tags (Authored)"
+                    if label.starts_with("− ") {
+                        format!("− {title}")
                     } else {
-                        filter.label()
+                        title.to_owned()
                     },
                     enabled,
                     !enable,

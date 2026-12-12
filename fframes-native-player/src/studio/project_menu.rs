@@ -155,107 +155,89 @@ impl Studio {
                     .iter()
                     .map(|id| pools.roll_filters(id))
                     .collect::<Vec<_>>();
+                use crate::projects::derived_tags::Choice;
+                let single = targets.len() == 1;
+                let summary = pools.filter_summary(&t.id);
+                let common = targets.iter().all(|id| pools.filter_summary(id) == summary);
+                let tag_settings = pools.semantic_roll.get(&t.id).cloned().unwrap_or_default();
+                let current = Choice::current(&tag_settings);
+                let mixed = targets.iter().any(|id| {
+                    let other = pools.semantic_roll.get(id).cloned().unwrap_or_default();
+                    Choice::current(&other) != current
+                        || current.is_none() && other.required_tags != tag_settings.required_tags
+                });
+                items.push((
+                    ResetRollFilters(i, common.then_some(summary.0), mixed),
+                    "Reset All Filters".into(),
+                    unlocked && (!common || summary.0 > 0),
+                ));
                 for filter in crate::projects::library::RollFilter::ALL {
                     let key = filter.label().to_ascii_lowercase().replace(' ', "-");
-                    let checked = filters.iter().all(|f| f[&key] == true);
+                    let n = filters.iter().filter(|f| f[&key] == true).count();
+                    let mark = if n == targets.len() {
+                        "✓ "
+                    } else if n > 0 {
+                        "− "
+                    } else {
+                        ""
+                    };
                     items.push((
-                        TrackRollFilter(i, filter, !checked),
-                        format!(
-                            "{}Similarity Filters › {}",
-                            if checked { "✓ " } else { "" },
-                            filter.label()
-                        ),
+                        TrackRollFilter(i, filter, n != targets.len()),
+                        format!("{mark}Similarity Filters › {}", filter.label()),
                         unlocked,
                     ));
                 }
-                let tag_settings = song
-                    .doc
-                    .pools
-                    .semantic_roll
-                    .get(&t.id)
-                    .cloned()
-                    .unwrap_or_default();
+                let (broad, specific) = if single {
+                    let [a, b] = crate::projects::derived_tags::track_types(&w, &t.id);
+                    (format!("Same type · {a}"), format!("Same subtype · {b}"))
+                } else {
+                    ("Same type".into(), "Same subtype".into())
+                };
+                let options = [
+                    (Choice::Off, "Off"),
+                    (Choice::Same, broad.as_str()),
+                    (Choice::Subtype, specific.as_str()),
+                ];
                 #[cfg(any(target_os = "macos", windows))]
-                {
-                    use crate::projects::derived_tags::{Choice, menu_terms};
-                    let current = Choice::current(&tag_settings);
-                    let [broad, specific] = crate::projects::derived_tags::track_types(&w, &t.id);
-                    let broad = format!("Same type · {broad}");
-                    let specific = format!("Same subtype · {specific}");
-                    let options = [
-                        (Choice::Off, "Off"),
-                        (Choice::Same, broad.as_str()),
-                        (Choice::Subtype, specific.as_str()),
-                    ]
-                    .into_iter()
-                    .chain(
-                        menu_terms()
-                            .iter()
-                            .map(|t| (Choice::Named(t.id.as_str()), t.display.as_str())),
-                    );
-                    for (choice, name) in options {
-                        let mark = if current == Some(choice) { "✓ " } else { "" };
-                        items.push((
-                            AutoTagChoice(i, choice),
-                            format!("{mark}{name}"),
-                            !t.state.locked,
-                        ));
-                    }
+                let options = options.into_iter().chain(
+                    crate::projects::derived_tags::menu_terms()
+                        .iter()
+                        .map(|t| (Choice::Named(t.id.as_str()), t.display.as_str())),
+                );
+                for (choice, name) in options {
+                    let mark = if !mixed && current == Some(choice) {
+                        "✓ "
+                    } else {
+                        ""
+                    };
+                    #[cfg(not(any(target_os = "macos", windows)))]
+                    let name = format!("Tags (Auto) · {name}");
+                    items.push((AutoTagChoice(i, choice), format!("{mark}{name}"), unlocked));
                 }
-                #[cfg(not(any(target_os = "macos", windows)))]
-                items.push((
-                    SemanticRollField(i, "same_type"),
-                    format!(
-                        "{}Tags (Auto) · Same type",
-                        if tag_settings.same_type { "✓ " } else { "" }
-                    ),
-                    !t.state.locked,
-                ));
-                #[cfg(not(any(target_os = "macos", windows)))]
-                items.push((
-                    AutoTagChoice(
-                        i,
-                        if tag_settings.same_subtype {
-                            crate::projects::derived_tags::Choice::Off
-                        } else {
-                            crate::projects::derived_tags::Choice::Subtype
-                        },
-                    ),
-                    format!(
-                        "{}Tags (Auto) · Same subtype",
-                        if tag_settings.same_subtype {
-                            "✓ "
-                        } else {
-                            ""
-                        }
-                    ),
-                    !t.state.locked,
-                ));
+                let detail = |name: &str, value: String| {
+                    if !single {
+                        format!("{name} · Select one track")
+                    } else if value.is_empty() {
+                        format!("{name}…")
+                    } else {
+                        format!("{name} · {value}…")
+                    }
+                };
                 items.push((
                     SemanticRollField(i, "tags"),
-                    if tag_settings.required_tags.is_empty() {
-                        "Advanced tag filters…".into()
-                    } else {
-                        format!("Advanced tag filters · {}…", tag_settings.required_tags)
-                    },
-                    !t.state.locked,
+                    detail("Advanced tag filters", tag_settings.required_tags.clone()),
+                    single && unlocked,
                 ));
-                if let Some(s) = song
-                    .doc
-                    .pools
-                    .semantic_roll
-                    .get(&t.id)
-                    .filter(|s| s.enabled)
-                {
+                if filters.iter().any(|f| f["semantic"] == true) {
                     items.push((
                         SemanticRollField(i, "strength"),
-                        format!("Semantic strength · {}%…", s.amount()),
-                        !t.state.locked,
+                        detail("Semantic strength", format!("{}%", tag_settings.amount())),
+                        single && unlocked,
                     ));
                     items.push((
                         SemanticRollField(i, "description"),
-                        format!("Semantic description · {}…", s.description),
-                        !t.state.locked,
+                        detail("Semantic description", tag_settings.description),
+                        single && unlocked,
                     ));
                 }
                 let use_pool = unlocked

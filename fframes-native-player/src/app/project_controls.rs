@@ -2496,22 +2496,19 @@ impl App<'_, '_> {
                         inherit: true,
                     })
             }
-            AutoTagChoice(i, choice) => {
+            ResetRollFilters(i, ..) | AutoTagChoice(i, _) => {
+                use crate::projects::library::RollChange;
                 let Some(t) = self.config.studio.arrangement.tracks.get(i) else {
                     return;
                 };
-                let track = t.id.clone();
-                let mut settings = host
-                    .lock()
-                    .unwrap()
-                    .song()
-                    .ok()
-                    .and_then(|s| s.doc.pools.semantic_roll.get(&track).cloned())
-                    .unwrap_or_default();
-                choice.apply(&mut settings);
-                Some(C::SetSemanticRoll {
-                    track,
-                    settings: serde_json::to_string(&settings).unwrap(),
+                Some(C::SetTrackRollState {
+                    tracks: self.config.studio.roll_targets(&t.id),
+                    change: match a {
+                        AutoTagChoice(_, choice) => RollChange::AutoTags {
+                            choice: choice.key().into(),
+                        },
+                        _ => RollChange::ResetFilters {},
+                    },
                 })
             }
             SemanticRollField(i, key) => {

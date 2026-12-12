@@ -1837,6 +1837,27 @@ fn verify_roll_combinations(semantic: bool) {
                 enabled
             );
         }
+        if mask == 0 {
+            let mut change = |action: Value| {
+                d.call(
+                    "set_track_roll_state",
+                    &json!({"track_ids":[track],"change":action}),
+                )
+                .unwrap()["changed"]
+                    .as_bool()
+                    .unwrap()
+            };
+            assert!(change(
+                json!({"action":"auto-tags","choice":"same-subtype"})
+            ));
+            assert!(change(json!({"action":"reset-filters"})));
+            assert!(!change(json!({"action":"reset-filters"})));
+            assert_eq!(
+                d.call("get_track_roll_source", &json!({"track_id":track}))
+                    .unwrap()["semantic"]["same_subtype"],
+                false
+            );
+        }
         if semantic {
             d.call("set_semantic_roll",&json!({"track_id":track,"settings":{"enabled":mask!=0,"same_type":mask%2==0,"required_tags":"auto:kick","strength":65,"description":if mask==63{"a short bass drum"}else{""}}})).unwrap();
         }

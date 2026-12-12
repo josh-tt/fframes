@@ -146,6 +146,27 @@ fn auto_key(token: &str) -> Option<&str> {
 }
 
 impl Choice {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Same => "same-type",
+            Self::Subtype => "same-subtype",
+            Self::Named(id) => id,
+        }
+    }
+    pub(crate) fn parse(key: &str) -> std::result::Result<Self, String> {
+        match key {
+            "off" => Ok(Self::Off),
+            "same-type" => Ok(Self::Same),
+            "same-subtype" => Ok(Self::Subtype),
+            _ => menu_terms()
+                .iter()
+                .find(|t| t.id == key)
+                .map(|t| Self::Named(&t.id))
+                .ok_or_else(|| "Unknown automatic tag choice".into()),
+        }
+    }
+
     pub(crate) fn current(s: &semantic::Settings) -> Option<Self> {
         let mut keys = s.required_tags.split_whitespace().filter_map(auto_key);
         let Some(key) = keys.next() else {

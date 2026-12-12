@@ -429,7 +429,7 @@ both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 name = "set-track-roll-state"
 domain = "library"
 disposition = "Available"
-note = "Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. The track-name filter uses each track’s current name at Roll time. Existing regions stay in place."
+note = "Configure one or more tracks in one undo step. reset-filters clears all active filters and tag rules. auto-tags takes choice off, same-type, same-subtype or a tag ID. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. The track-name filter uses each track’s current name at Roll time. Existing regions stay in place."
 edit = { tool = "set_track_roll_state", args = { track_ids = ["kick", "snare"], change = { action = "filter", filter = "track-name", enabled = true } } }
 
 [[command]]

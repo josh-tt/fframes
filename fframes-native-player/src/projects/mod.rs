@@ -724,6 +724,7 @@ pub(crate) enum MenuAction {
     HeaderRollMenu(usize),
     HeaderDice(usize),
     RollSelected(usize),
+    ResetRollFilters(usize, Option<usize>, bool),
     AutoTagChoice(usize, derived_tags::Choice),
     SemanticRollField(usize, &'static str),
     TrackRollFilter(usize, library::RollFilter, bool),

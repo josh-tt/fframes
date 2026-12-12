@@ -59,8 +59,19 @@ pub enum RollChange {
     Only { folder: Source },
     Folder { folder: Source, included: bool },
     Inherit,
-    Source { source: TrackRollSource },
-    Filter { filter: RollFilter, enabled: bool },
+    Source {
+        source: TrackRollSource,
+    },
+    Filter {
+        filter: RollFilter,
+        enabled: bool,
+    },
+    #[serde(rename = "reset-filters")]
+    ResetFilters {},
+    #[serde(rename = "auto-tags")]
+    AutoTags {
+        choice: String,
+    },
 }
 impl std::str::FromStr for RollChange {
     type Err = String;
@@ -141,11 +152,11 @@ pub enum RollFilter {
 }
 impl RollFilter {
     pub(crate) const ALL: [Self; 8] = [
-        Self::Character,
         Self::Semantic,
+        Self::Character,
         Self::Rhythm,
-        Self::Filename,
         Self::TrackName,
+        Self::Filename,
         Self::Family,
         Self::FolderName,
         Self::Tags,
@@ -226,6 +237,44 @@ impl Pools {
             "folder-name": self.folder_name_roll_tracks.contains(track),
             "tags": self.tag_roll_tracks.contains(track)
         })
+    }
+    pub(crate) fn filter_summary(&self, track: &str) -> (usize, Value) {
+        let filters = self.roll_filters(track);
+        let mut count = filters
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|v| **v == true)
+            .count();
+        let mut settings = self.semantic_roll.get(track).cloned().unwrap_or_default();
+        if !settings.enabled {
+            settings.strength = None;
+            settings.description.clear();
+        } else {
+            settings.strength = Some(settings.amount());
+        }
+        if settings.same_type || settings.same_subtype || !settings.required_tags.trim().is_empty()
+        {
+            count += 1;
+        }
+        (count, json!([filters, settings]))
+    }
+    fn reset_filters(&mut self, track: &str) -> bool {
+        if self.filter_summary(track).0 == 0 {
+            return false;
+        }
+        for filter in RollFilter::ALL {
+            if filter != RollFilter::Semantic {
+                self.set_filter(track, filter, false);
+            }
+        }
+        if let Some(s) = self.semantic_roll.get_mut(track) {
+            s.enabled = false;
+            s.same_type = false;
+            s.same_subtype = false;
+            s.required_tags.clear();
+        }
+        true
     }
     pub(super) fn set_filter(&mut self, track: &str, filter: RollFilter, enabled: bool) -> bool {
         let tracks = match filter {
@@ -1063,6 +1112,22 @@ impl Workspace {
             let source = match change {
                 RollChange::Filter { filter, enabled } => {
                     changed |= pools.set_filter(id, *filter, *enabled);
+                    continue;
+                }
+                RollChange::ResetFilters {} => {
+                    changed |= pools.reset_filters(id);
+                    continue;
+                }
+                RollChange::AutoTags { choice } => {
+                    let choice = super::derived_tags::Choice::parse(choice)?;
+                    let mut s = pools.semantic_roll.get(id).cloned().unwrap_or_default();
+                    let before = s.clone();
+                    choice.apply(&mut s);
+                    s.validate()?;
+                    if before != s {
+                        pools.semantic_roll.insert(id.clone(), s);
+                        changed = true;
+                    }
                     continue;
                 }
                 RollChange::Source { source } => *source,
