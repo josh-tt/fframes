@@ -1237,7 +1237,7 @@ both = { tool = "analyze_rhythm_grid", args = { requests = [ { asset_id = "asset
 [[provider_only]]
 name = "batch_edit_regions"
 domain = "regions"
-note = "Apply heterogeneous placements and Inspector edits atomically in one Edit draft."
+note = "Apply placements and Inspector edits atomically. Successful explicit updates can resolve rejected set_region_property edits for the same region and property."
 edit = { tool = "batch_edit_regions", args = { batch_id = "roll", edits = [{ track_id = "drums", asset_id = "snare", start_quarters = 0, gain_db = -12 }] } }
 
 [[provider_only]]

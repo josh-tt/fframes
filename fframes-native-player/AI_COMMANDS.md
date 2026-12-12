@@ -405,6 +405,8 @@ Plan and Edit can inspect timing with `get_song` and `list_regions`. Edit uses `
 
 Use `playback`, `source_bpm`, `follow_tempo`, `fit_bars`, `transpose` and `fine_tune` for explicit playback choices. Use `set_region_property` for existing regions and `batch_edit_regions` for individual edits in one transaction. Check resolved starts and durations in the draft before committing.
 
+Stretch and Follow Tempo derive rate from the timing settings. A rejected `set_region_property` rolls back the entire selection. Retry the same property for every affected region, either directly or with explicit fields in a successful `batch_edit_regions` update. Batch fields `start_seconds` and `start_quarters` correct `start`, and `duration_seconds` corrects `duration`. Changing another property or reading back the draft leaves the rejection unresolved. Unresolved errors prevent the draft from committing.
+
 ## Draft analysis and batch edits
 
 With an explicitly selected Codex model that advertises audio input, Plan and Edit can call `listen_to_mix` to hear up to 20 seconds of the current draft. It accepts the same single-range and track selection as `analyze_mix`. The local Codex CLI sends the rendered stereo WAV through the signed-in account. The activity history stores the range and track IDs.

@@ -40,6 +40,7 @@ pub struct Draft {
     rejected_placements: Vec<(Value, &'static str, String)>,
     rejected_applies: std::collections::BTreeMap<(String, String), String>,
     rejected_pools: std::collections::BTreeMap<Option<String>, String>,
+    pub(super) rejected_properties: std::collections::BTreeMap<(String, String), String>,
     rejected_batches: std::collections::BTreeMap<String, String>,
     rejected_sections: std::collections::BTreeMap<String, String>,
     pub structural_edit: bool,
@@ -87,6 +88,7 @@ impl Draft {
             rejected_placements: Vec::new(),
             rejected_applies: Default::default(),
             rejected_pools: Default::default(),
+            rejected_properties: Default::default(),
             rejected_batches: Default::default(),
             rejected_sections: Default::default(),
             structural_edit: false,
@@ -276,7 +278,7 @@ impl Draft {
                 json!({"regions":ids,"db":{"type":"number"}}),
                 json!(["regions", "db"]),
             ));
-            v.push(tool("set_region_property","Set an absolute region property by stable ID. Anchor is beats/time, playback is stretch/repitch. fit_bars enables Stretch and tempo following. Follow_tempo, voice and ducking accept booleans. Fade curves are linear, equal_power, s_curve or exponential.",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","anchor","playback","follow_tempo","source_bpm","fit_bars","transpose","fine_tune","start","duration","offset","fade_in","fade_out","muted","reverse","voice","ducking","fade_curve"]},"value":{"type":["number","boolean","string"]}}),json!(["regions","property","value"])));
+            v.push(tool("set_region_property","Set an absolute region property by stable ID. Rate is derived during Stretch or Follow Tempo. To recover a rejection, explicitly retry that property on every affected region here or in a valid batch. Anchor is beats/time, playback is stretch/repitch. fit_bars enables Stretch and tempo following. Follow_tempo, voice and ducking accept booleans. Fade curves are linear, equal_power, s_curve or exponential.",json!({"regions":ids,"property":{"enum":["gain_db","pan","rate","anchor","playback","follow_tempo","source_bpm","fit_bars","transpose","fine_tune","start","duration","offset","fade_in","fade_out","muted","reverse","voice","ducking","fade_curve"]},"value":{"type":["number","boolean","string"]}}),json!(["regions","property","value"])));
         }
         if settings.composition {
             composition::advertise(&mut v, read_only, settings);
@@ -738,6 +740,23 @@ impl Draft {
                     );
                 }
             }
+        } else if name == "set_region_property"
+            && !ids.is_empty()
+            && let Some(property) = a["property"].as_str()
+        {
+            // The whole selection rolls back on error, including targets
+            // visited before the rejected one. Each needs its own correction.
+            for id in ids {
+                let key = (id, property.to_owned());
+                match &result {
+                    Ok(_) => {
+                        self.rejected_properties.remove(&key);
+                    }
+                    Err(reason) => {
+                        self.rejected_properties.insert(key, reason.clone());
+                    }
+                }
+            }
         } else if result.is_err() {
             self.failed = true;
         }
@@ -1151,6 +1170,11 @@ impl Draft {
         if let Some((_, _, reason)) = self.rejected_placements.first() {
             return Err(format!(
                 "Unresolved sample placement. {reason} Draft discarded."
+            ));
+        }
+        if let Some(((region, property), reason)) = self.rejected_properties.first_key_value() {
+            return Err(format!(
+                "Unresolved {property} edit on region {region}. {reason}. Draft discarded."
             ));
         }
         if self.failed {

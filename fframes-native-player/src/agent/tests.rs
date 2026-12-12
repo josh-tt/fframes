@@ -1182,3 +1182,119 @@ fn sample_plugin_removal_is_bound_to_the_edit_session() {
     assert_eq!(result, json!({"removed_slot":1,"plugin_draft":null}));
     worker.join().unwrap();
 }
+
+#[test]
+fn corrected_rate_batch_can_restore_stretch_after_a_rejected_property() {
+    let mut base = song();
+    base.tracks[0].regions[0].duration = 15.;
+    let mut d = Draft::new(base.clone(), 32., false);
+    d.call("set_musical_grid", &json!({"bpm":120})).unwrap();
+    let batch = |d: &mut Draft, id: &str, edit: serde_json::Value| {
+        d.call("batch_edit_regions", &json!({"batch_id":id,"edits":[edit]}))
+    };
+    batch(
+        &mut d,
+        "fit",
+        json!({"region_id":"s","source_bpm":120,"fit_bars":7.5}),
+    )
+    .unwrap();
+    batch(
+        &mut d,
+        "cut",
+        json!({"region_id":"s","duration_seconds":3,"fade_in":0.105}),
+    )
+    .unwrap();
+    assert_eq!(d.song.tracks[0].regions[0].mix.rate, 5.);
+    let err = d
+        .call(
+            "set_region_property",
+            &json!({"regions":["s"],"property":"rate","value":1}),
+        )
+        .unwrap_err();
+    assert!(err.contains("derived"));
+    assert!(d.changes(&base).is_err());
+    assert!(
+        batch(
+            &mut d,
+            "reset",
+            json!({"region_id":"s","asset_id":"bass","rate":1})
+        )
+        .is_err()
+    );
+    batch(&mut d, "reset", json!({"region_id":"s","duration_seconds":3,"playback":"repitch","follow_tempo":false,"rate":1})).unwrap();
+    batch(
+        &mut d,
+        "restore",
+        json!({"region_id":"s","source_bpm":120,"playback":"stretch","follow_tempo":true}),
+    )
+    .unwrap();
+    let r = &d.song.tracks[0].regions[0];
+    assert_eq!(r.mix.rate, 1.);
+    assert_eq!(r.mix.timing.source_seconds, Some(3.));
+    assert!(r.mix.timing.follow_tempo && r.mix.timing.pitch_cents.is_some());
+    assert_eq!(r.mix.fade_in, 0.105);
+    assert_eq!(d.changes(&base).unwrap().len(), 1);
+}
+
+#[test]
+fn property_retries_require_every_target_and_a_successful_explicit_write() {
+    let base = song();
+    let mut d = Draft::new(base.clone(), 5., false);
+    let pan = |d: &mut Draft, ids: serde_json::Value, value: i32| {
+        d.call(
+            "set_region_property",
+            &json!({"regions":ids,"property":"pan","value":value}),
+        )
+    };
+    assert!(pan(&mut d, json!(["s", "k1"]), 9).is_err());
+    pan(&mut d, json!(["s"]), 1).unwrap();
+    d.call(
+        "set_region_property",
+        &json!({"regions":["k1"],"property":"muted","value":true}),
+    )
+    .unwrap();
+    let err = d.changes(&base).unwrap_err();
+    assert!(err.contains("pan") && err.contains("k1"));
+    assert!(d.call("batch_edit_regions", &json!({"batch_id":"bad","edits":[{"region_id":"k1","pan":0},{"region_id":"bad","pan":0}]})).is_err());
+    d.call(
+        "batch_edit_regions",
+        &json!({"batch_id":"bad","edits":[{"region_id":"k1","fade_in":0.01}]}),
+    )
+    .unwrap();
+    assert!(d.changes(&base).unwrap_err().contains("pan"));
+    pan(&mut d, json!(["k1"]), -1).unwrap();
+    assert!(d.changes(&base).is_ok());
+    assert!(
+        d.call("adjust_region_gain", &json!({"regions":["missing"],"db":1}))
+            .is_err()
+    );
+    pan(&mut d, json!(["k1"]), 0).unwrap();
+    assert!(d.changes(&base).is_err());
+}
+
+#[test]
+fn batch_timing_aliases_resolve_only_the_corresponding_rejections() {
+    let base = song();
+    let mut d = Draft::new(base.clone(), 5., false);
+    for property in ["duration", "start"] {
+        assert!(
+            d.call(
+                "set_region_property",
+                &json!({"regions":["s"],"property":property,"value":-1})
+            )
+            .is_err()
+        );
+    }
+    d.call(
+        "batch_edit_regions",
+        &json!({"batch_id":"move","edits":[{"region_id":"s","start_seconds":2}]}),
+    )
+    .unwrap();
+    assert!(d.changes(&base).unwrap_err().contains("duration"));
+    d.call(
+        "batch_edit_regions",
+        &json!({"batch_id":"resize","edits":[{"region_id":"s","duration_seconds":1}]}),
+    )
+    .unwrap();
+    assert!(d.changes(&base).is_ok());
+}

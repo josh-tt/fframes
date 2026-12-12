@@ -11,7 +11,7 @@ pub(super) fn schema() -> Value {
     let b = json!({"type":"boolean"});
     let item = json!({"type":"object","additionalProperties":false,"properties":{
  "anchor":{"enum":["beats","time"]},"source_bpm":{"type":"number"},"playback":{"enum":["stretch","repitch"]},"follow_tempo":{"type":"boolean"},"fit_bars":{"type":"number"},"transpose":{"type":"integer"},"fine_tune":{"type":"number"},"region_id":s,"track_id":s,"asset_id":s,"start_seconds":n,"start_quarters":n,"duration_seconds":n,"offset":n,"gain_db":n,"rate":n,"pan":n,"reverse":b,"muted":b,"fade_in":n,"fade_out":n,"fade_curve":{"type":"string","enum":["linear","equal_power","s_curve","exponential"]},"effects":{"type":"array","items":{"type":"object","description":"One native effect per object, e.g. highpass or lowpass with hz,q; peak with hz,q,db; low_shelf/high_shelf with hz,db; width with width; normalize_lufs with lufs; compress with threshold_db,ratio,attack,release,knee_db,makeup_db."}}}});
-    json!({"name":"batch_edit_regions","description":"Place or edit different regions atomically. For a new hit give track_id, asset_id and start_seconds or zero-based start_quarters. For an update give region_id. Timing other than start_quarters is in seconds. Omitted fields stay unchanged. effects replaces the ordered chain, e.g. [{\"highpass\":{\"hz\":80,\"q\":0.707}}]. Correct rejected entries and retry the complete batch with the same batch_id.","inputSchema":{"type":"object","properties":{"batch_id":s,"edits":{"type":"array","minItems":1,"maxItems":4096,"items":item}},"required":["batch_id","edits"],"additionalProperties":false}})
+    json!({"name":"batch_edit_regions","description":"Place or edit different regions atomically. For a new hit give track_id, asset_id and start_seconds or zero-based start_quarters. For an update give region_id without track_id or asset_id. Rate requires Repitch with Follow Tempo off on existing regions. Timing other than start_quarters is in seconds. Omitted fields stay unchanged. effects replaces the ordered chain, e.g. [{\"highpass\":{\"hz\":80,\"q\":0.707}}]. Correct rejected entries and retry the complete batch with the same batch_id.","inputSchema":{"type":"object","properties":{"batch_id":s,"edits":{"type":"array","minItems":1,"maxItems":4096,"items":item}},"required":["batch_id","edits"],"additionalProperties":false}})
 }
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -221,6 +221,25 @@ impl Draft {
         }
         next.sync_positions();
         next.validate()?;
+        // A rolled-back batch resolves nothing. Only explicit writes to
+        // existing regions count, never incidental changes to derived fields.
+        for edit in edits {
+            if self.rejected_properties.is_empty() {
+                break;
+            }
+            let Some(region) = edit["region_id"].as_str() else {
+                continue;
+            };
+            for field in edit.as_object().expect("validated edit").keys() {
+                let property = match field.as_str() {
+                    "region_id" | "effects" => continue,
+                    "start_seconds" | "start_quarters" => "start",
+                    "duration_seconds" => "duration",
+                    key => key,
+                };
+                self.rejected_properties.remove(&(region.into(), property.into()));
+            }
+        }
         self.song = next;
         self.duration = duration;
         self.affected.extend(ids.iter().cloned());
