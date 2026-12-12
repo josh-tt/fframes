@@ -114,6 +114,12 @@ impl Draft {
                 json!([]),
             ),
             tool(
+                "analyze_energy_map",
+                "Measure the current draft per bar (one-second intervals without musical timing). Returns RMS, five bands and shares, onsets, density and LUFS curves. Choose a combined track group or master and one optional range, cycle or section. Follow next_offset for more.",
+                json!({"track_ids":ids,"cycle":{"type":"boolean"},"section_id":string,"start_seconds":{"type":"number"},"end_seconds":{"type":"number"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":128}}),
+                json!([]),
+            ),
+            tool(
                 "listen_to_mix",
                 "Hear the current draft as stereo audio through the master. Returns up to the first 20 seconds of the requested second range, cycle, section or song. Optionally restrict to track IDs. Use start_seconds to hear later passages.",
                 json!({"track_ids":ids,"cycle":{"type":"boolean"},"section_id":string,"start_seconds":{"type":"number"},"end_seconds":{"type":"number"}}),
@@ -443,7 +449,7 @@ impl Draft {
         }
         if matches!(
             name,
-            "analyze_mix" | "listen_to_mix" | "analyze_rhythm_grid"
+            "analyze_mix" | "analyze_energy_map" | "listen_to_mix" | "analyze_rhythm_grid"
         ) {
             return self.media.as_ref().ok_or("Open a project")?.measure(
                 &self.song,

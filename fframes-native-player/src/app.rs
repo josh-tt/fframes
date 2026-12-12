@@ -715,6 +715,7 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
+        self.needs_redraw |= self.config.studio.poll_energy();
         self.needs_redraw |= self.config.studio.poll_harmony();
         self.needs_redraw |= self.config.studio.report.poll();
         self.finish_ready_roll();
@@ -1878,6 +1879,19 @@ impl<'s, 'media> App<'s, 'media> {
             self.needs_redraw = true;
             return;
         }
+        if self.config.studio.state.energy_visible {
+            let p = self.pointer();
+            let prev = self.config.studio.energy.pointer.take();
+            if self
+                .studio_layout()
+                .is_some_and(|l| l.energy_rect().contains(p))
+            {
+                self.config.studio.energy.pointer = Some(p);
+                self.needs_redraw = true
+            } else if prev.is_some() {
+                self.needs_redraw = true
+            }
+        }
         if self.config.studio.state.harmonic_visible {
             let p = self.pointer();
             let prev = self.config.studio.harmony.pointer.take();
@@ -2036,6 +2050,13 @@ impl<'s, 'media> App<'s, 'media> {
                 self.needs_redraw = true;
             }
         }
+        if self.drag == Some(Control::EnergyDivider)
+            && let Some(l) = self.studio_layout()
+        {
+            self.config.studio.state.energy_height =
+                (self.pointer().y - l.energy_rect().top).clamp(80., 300.) as u16;
+            self.refresh_lane_view();
+        }
         if self.drag == Some(Control::HarmonyDivider)
             && let Some(w) = &self.window
         {
@@ -2102,7 +2123,8 @@ impl<'s, 'media> App<'s, 'media> {
                         | Control::InspectorDivider,
                     ) => CursorIcon::EwResize,
                     Some(
-                        Control::HarmonyDivider
+                        Control::EnergyDivider
+                        | Control::HarmonyDivider
                         | Control::PreviewTimelineDivider
                         | Control::GridField(_),
                     ) => CursorIcon::NsResize,
@@ -2807,12 +2829,17 @@ impl<'s, 'media> App<'s, 'media> {
                 }
             }
             Some(
-                c @ (Control::ToggleHarmony
+                c @ (Control::ToggleEnergy
+                | Control::EnergyScope
+                | Control::EnergyMode
+                | Control::EnergyRefresh
+                | Control::ToggleHarmony
                 | Control::ToggleArrangeOverview
                 | Control::ArrangeOverviewStyle(_)),
             ) => self.toolbar_action(c),
             Some(
-                control @ (Control::HarmonyDivider
+                control @ (Control::EnergyDivider
+                | Control::HarmonyDivider
                 | Control::PreviewTimelineDivider
                 | Control::LibraryDivider
                 | Control::TrackHeaderDivider
@@ -3567,9 +3594,11 @@ impl<'s, 'media> App<'s, 'media> {
                     match kind {
                         "plugin_param" => q["parameters"][id] = n,
                         "plugin_tempo" => {
-                            if !n.as_f64().is_some_and(|v|(1.0..=999.0).contains(&v)){return Err("Processing tempo must be between 1 and 999 BPM".into())}
+                            if !n.as_f64().is_some_and(|v| (1.0..=999.0).contains(&v)) {
+                                return Err("Processing tempo must be between 1 and 999 BPM".into());
+                            }
                             q["tempo"] = n
-                        },
+                        }
                         _ => q["tail_seconds"] = n,
                     }
                 }
@@ -3952,6 +3981,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
     }
     fn publish_mixer(&mut self) {
+        self.config.studio.invalidate_energy();
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio {
             let a = &self.config.studio.arrangement;
@@ -4003,6 +4033,7 @@ impl<'s, 'media> App<'s, 'media> {
         }
         let studio = &mut self.config.studio;
         if moves.is_empty() {
+            studio.invalidate_energy();
             studio.arrangement = project;
             studio.refresh_metadata();
             studio.timeline_revision += 1;
@@ -4298,6 +4329,33 @@ impl<'s, 'media> App<'s, 'media> {
                 #[cfg(not(any(target_os = "macos", windows)))]
                 let _ = group;
                 self.pressed = None;
+            }
+            Control::ToggleEnergy
+            | Control::EnergyScope
+            | Control::EnergyMode
+            | Control::EnergyRefresh => {
+                let s = &mut self.config.studio;
+                match c {
+                    Control::ToggleEnergy => {
+                        s.state.energy_visible = !s.state.energy_visible;
+                        s.energy_refresh();
+                    }
+                    Control::EnergyScope => {
+                        s.state.energy_selected = !s.state.energy_selected;
+                        s.energy_refresh();
+                    }
+                    Control::EnergyMode => {
+                        s.state.energy_mode = match s.state.energy_mode.as_str() {
+                            "loudness" => "bands",
+                            "bands" => "activity",
+                            _ => "loudness",
+                        }
+                        .into()
+                    }
+                    _ if s.energy.job.busy() => s.invalidate_energy(),
+                    _ => s.energy_refresh(),
+                }
+                self.refresh_lane_view()
             }
             Control::ToggleHarmony => {
                 self.set_harmonic_view(!self.config.studio.state.harmonic_visible, None)
@@ -4906,6 +4964,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         let now = Instant::now();
         let next_motion_frame = if self.is_animating(now)
             || self.pending_roll.is_some()
+            || self.config.studio.energy.job.busy()
             || self.config.studio.harmony.busy()
             || self.config.studio.report.busy()
             || self.config.studio.sample_stage.pending()

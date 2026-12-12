@@ -116,6 +116,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `semantic-library` | — | `configure_semantic_library` | Partial | Edit can configure file, hit, harmonic and derived tag indexing and retry failed analysis for an entirely approved library. Edit may pause or resume an approved library or one stage. Only the user or live session controls the independent global hold. Agent configuration respects these holds. |
 | `get-semantic-library` | `get_semantic_library` | `get_semantic_library` | Available | Read model readiness and approved whole-library coverage by ID or exact pool display name. |
 | `analyze-harmony` | `analyze_harmony` | `analyze_harmony` | Available | Read estimated pitched notes and chord spans from a project asset, scoped library sample or draft regions. Live requests return immediately and can be polled or cancelled. |
+| `analyze-energy-map` | `analyze_energy_map` | `analyze_energy_map` | Available | Read per-bar energy and timestamped loudness from the current draft or live session. Page by next_offset. Session jobs support status, show and cancel. |
 
 ## Audio_Processing
 
@@ -279,6 +280,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-plugin-automation` | — | — | Keep out | Edits an open local Sample Editor draft. Chat reads plugin_draft with get_library_browser and authors preview automation through render_audio_plugin. |
 | `set-plugin-interpolation` | — | — | Keep out | The Sample Editor selector changes a local preview draft. Chat reads plugin_automation_lanes with get_session_state and revises automation via render_audio_plugin. |
 | `set-harmonic-view` | — | — | Keep out | User and direct session control the read-only harmonic roll and divider. Agent reads the underlying evidence via analyze_harmony. |
+| `set-energy-map-view` | — | — | Keep out | Lane visibility, height and display mode are user and direct session controls. The Agent reads energy_map_view through get_session_state and measures any scope with analyze_energy_map. |
 
 ## History
 

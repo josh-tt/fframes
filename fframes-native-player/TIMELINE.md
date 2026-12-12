@@ -578,3 +578,11 @@ Time Stretch (`builtin/Time Stretch`) sets a fixed duration of 50–200% without
 The Shapes menu names the range it will fill. Shape repetitions and depth apply on the next insertion. The direct equivalents are `sample-automation cycles 4` and `sample-automation depth 0.5`.
 
 Dragging an automation point horizontally erases points it crosses or lands on in the same parameter lane. The grabbed point keeps its outgoing curve. Crossed points stay erased if you reverse direction during the drag. Release commits the gesture, or press Escape before release to restore the original points. Other parameters and effect slots are unchanged.
+
+### Energy Map
+
+Choose **View → Energy Map** to measure the master. Click **Master** to switch to the combined selected tracks. Click the mode to cycle through Loudness, Bands and Activity. Drag the lower divider to resize, hover for values and click the graph to seek. After an edit or selection change, use Refresh to replace the outdated graph. Cancel stops a running job. Measurements are kept in memory only.
+
+The lane uses the project grid and includes partial bars. Without a grid it uses one-second intervals. Loudness shows momentary (400 ms) and short-term (3 s) LUFS at 100 ms hops. Bands shows proportions of stereo power below 60 Hz, 60–160 Hz, 160–500 Hz, 500–4,000 Hz and above 4,000 Hz. The report also returns absolute levels in dBFS. Activity compares detected attacks with the fraction of sixteenths within 20 dB of the measured range's strongest cell (125 ms cells without a grid). Sustained notes can have high density and few attacks.
+
+Use `session set-energy-map-view true --scope selected --mode bands --height 120` or `false` to hide. Scope accepts master or selected, mode accepts loudness, bands or activity, and height accepts 80–300 logical pixels. Use --refresh after edits. Read energy_map_view with get-session-state. The independent `analyze-energy-map` command and Agent tool `analyze_energy_map` are documented in AI_COMMANDS.md.

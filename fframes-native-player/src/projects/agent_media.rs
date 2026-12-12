@@ -276,6 +276,10 @@ impl MediaDraft {
         for (_, asset, data) in &self.staged {
             snap.staged.insert(asset.name.clone(), data.clone())
         }
+        if name == "analyze_energy_map" {
+            drop(w);
+            return snap.energy(a.clone(), stop, false);
+        }
         if name == "listen_to_mix" {
             drop(w);
             return snap.listen(a.clone(), stop);
@@ -1426,6 +1430,14 @@ fn draft_analysis_and_atomic_roll() {
     let ids = d.call("batch_edit_regions", &batch).unwrap()["region_ids"].clone();
     assert_eq!(ids.as_array().unwrap().len(), 16);
     let a = d.call("analyze_mix", &json!({"end_seconds":2})).unwrap();
+    for plan in [true, false] {
+        d.plan = plan;
+        let map = d
+            .call("analyze_energy_map", &json!({"end_seconds":2}))
+            .unwrap();
+        assert!(map["bars"][0]["rms_dbfs"].is_number());
+        assert_eq!(map["scope"], a["scope"]);
+    }
     // Staged audio must be audible to every worker. A bad scope cannot
     // discard other reports or change their order.
     let scoped = json!({"track_ids":[track],"start_seconds":0.25,"end_seconds":1.5});

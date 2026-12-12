@@ -368,6 +368,23 @@ pub enum SessionCommand {
     AnalyzeMix {
         request: Option<String>,
     },
+    /// Analyze a paged Energy Map with optional JSON scope, status, show or cancel.
+    AnalyzeEnergyMap {
+        request: Option<String>,
+    },
+    /// Show or hide the Arrange Energy Map and configure the lane.
+    SetEnergyMapView {
+        #[arg(action=clap::ArgAction::Set)]
+        visible: bool,
+        #[arg(long,value_parser=["master","selected"])]
+        scope: Option<String>,
+        #[arg(long,value_parser=["loudness","bands","activity"])]
+        mode: Option<String>,
+        #[arg(long,value_parser=clap::value_parser!(u16).range(80..=300))]
+        height: Option<u16>,
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Analyze selected regions or JSON regions, asset_id or source. Poll with status, cancel, or JSON op status and paging.
     AnalyzeHarmony {
         request: String,

@@ -1,5 +1,6 @@
 //! Immutable analysis snapshots shared by Arrange, the session and the Agent.
 mod cache;
+mod energy;
 use super::{document::Result, rhythm::Profile};
 use fframes::{
     AudioMixOptions, AudioMixer, AudioTimelineSamples, CombinedMediaProvider, MediaProvider,
@@ -90,14 +91,22 @@ impl Snapshot {
     }
 
     pub fn mix(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
-        self.cached(args, "mix", stop, |a| self.render_mix(a, stop, false))
+        self.cached(args, "mix", stop, |a| {
+            self.render_mix(a, stop, false, false)
+        })
     }
 
     pub fn listen(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
-        self.render_mix(args, stop, true)
+        self.render_mix(args, stop, true, false)
     }
 
-    fn render_mix(&self, args: Value, stop: &AtomicBool, listen: bool) -> Result<Value> {
+    fn render_mix(
+        &self,
+        args: Value,
+        stop: &AtomicBool,
+        listen: bool,
+        energy: bool,
+    ) -> Result<Value> {
         let profile_mix = std::env::var_os("FFRAMES_PROFILE_MIX").is_some();
         let mut clock = std::time::Instant::now();
         let mut lap = || {
@@ -221,7 +230,7 @@ impl Snapshot {
             })
             .collect::<Vec<_>>();
         check(stop)?;
-        let mut report = fframes::analyze_audio(&l, &r, SR, &labels);
+        let (mut report, curves) = fframes::analyze_audio_with_curves(&l, &r, SR, &labels);
         for s in &mut report.sections {
             s.start_seconds += range.start;
             s.end_seconds += range.start;
@@ -234,6 +243,7 @@ impl Snapshot {
         let mut v = json!(report);
         let mut sum = [0.; 5];
         let mut stereo = [0.; 3];
+        let mut profiles = Vec::new();
         for ch in [&l, &r] {
             let profile = Profile::compute(ch, stop)?;
             for row in &profile.frames {
@@ -241,6 +251,21 @@ impl Snapshot {
                     *total += *p as f64
                 }
             }
+            if energy {
+                profiles.push(profile);
+            }
+        }
+        if energy {
+            let mut series = energy::series(
+                self.song.music,
+                range.start,
+                &profiles,
+                [&l, &r],
+                curves,
+                stop,
+            )?;
+            series["scope"] = scope;
+            return Ok(series);
         }
         let spectrum = lap();
         for (&x, &y) in l.iter().zip(&r) {

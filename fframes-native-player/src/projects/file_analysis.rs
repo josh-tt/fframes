@@ -32,15 +32,7 @@ fn measure_inner(
     if samples.is_empty() || samples.iter().any(|s| !s.is_finite()) {
         return Err("No finite audio buffer".into());
     }
-    let mut onset = OnsetSlice::new(N, N, 5)?;
-    let mut starts = Vec::new();
-    let mut frame = [0.; N];
-    for start in (0..samples.len()).step_by(H) {
-        fill(&mut frame, &samples[start..]);
-        if onset.process_frame(&frame, OnsetFunction::PowerSpectrum, 5, 0.15, 2, 0) > 0. {
-            starts.push(start);
-        }
-    }
+    let starts = onsets(&samples, None)?;
     let mut dsp = Descriptors::new(sr)?;
     let mut profile = collect.then(|| super::rhythm::Profile::new(&samples));
     let mut families = dsp.describe(&samples, profile.as_mut())?;
@@ -285,4 +277,23 @@ mod tests {
             assert!(file["families"][family][key].is_null())
         }
     }
+}
+
+pub(super) fn onsets(
+    samples: &[f32],
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<usize>, String> {
+    let mut onset = OnsetSlice::new(N, N, 5)?;
+    let mut starts = Vec::new();
+    let mut frame = [0.; N];
+    for start in (0..samples.len()).step_by(H) {
+        if let Some(stop) = stop {
+            super::measurements::check(stop)?;
+        }
+        fill(&mut frame, &samples[start..]);
+        if onset.process_frame(&frame, OnsetFunction::PowerSpectrum, 5, 0.15, 2, 0) > 0. {
+            starts.push(start);
+        }
+    }
+    Ok(starts)
 }

@@ -197,6 +197,7 @@ const VIEW: &[Entry] = &[
             ),
         ],
     ),
+    Check("Energy Map", Cmd(ToggleEnergy)),
     Check("Show Harmonic Analysis", Cmd(ToggleHarmony)),
     Entry::Submenu("Zoom and Scroll", NAVIGATION),
 ];

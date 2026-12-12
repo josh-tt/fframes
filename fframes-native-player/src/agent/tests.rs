@@ -61,6 +61,7 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             .collect::<Vec<_>>(),
         [
             "analyze_mix",
+            "analyze_energy_map",
             "listen_to_mix",
             "analyze_rhythm_grid",
             "get_song",
@@ -938,6 +939,7 @@ fn iterative_catalog_and_execution_match_in_both_modes() {
         let has = |name: &str| catalog.iter().any(|t| t["name"] == name);
         for name in [
             "analyze_mix",
+            "analyze_energy_map",
             "analyze_rhythm_grid",
             "get_project_asset_analysis",
             "search_library_samples",

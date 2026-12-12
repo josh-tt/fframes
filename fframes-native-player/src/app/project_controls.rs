@@ -666,6 +666,9 @@ impl App<'_, '_> {
             )
         });
         s.workspace = w;
+        if s.state.energy_visible {
+            s.invalidate_energy();
+        }
         // A structural edit can request new copies to be selected after the old view resumes.
         if let Some((track, regions)) = requested {
             if let Some(ids) = track {
@@ -710,6 +713,7 @@ impl App<'_, '_> {
                     | InspectAudioPlugin { .. }
                     | GetPluginClip { .. }
                     | GetLibraryAnalysisCapabilities
+                    | AnalyzeEnergyMap { .. }
                     | AnalyzeMix { .. }
                     | AnalyzeRhythmGrid { .. }
                     | AnalyzeHarmony { .. }
@@ -834,10 +838,11 @@ impl App<'_, '_> {
                 self.needs_redraw = true;
                 return s.harmony.page(&a);
             }
-            AnalyzeMix { .. } | AnalyzeRhythmGrid { .. } => {
+            AnalyzeEnergyMap { .. } | AnalyzeMix { .. } | AnalyzeRhythmGrid { .. } => {
                 use crate::projects::{measurements::Snapshot, rhythm::Input};
                 let s = &mut self.config.studio;
                 let (kind, request) = match cmd {
+                    AnalyzeEnergyMap { request } => ("energy", request.unwrap_or("{}".into())),
                     AnalyzeMix { request } => ("mix", request.unwrap_or("{}".into())),
                     AnalyzeRhythmGrid { request } => ("rhythm", request),
                     _ => unreachable!(),
@@ -848,7 +853,10 @@ impl App<'_, '_> {
                     }
                     if request == "cancel" {
                         s.report.cancel()
-                    } else if request == "show" && s.report.state["status"] != "cancelled" {
+                    } else if kind != "energy"
+                        && request == "show"
+                        && s.report.state["status"] != "cancelled"
+                    {
                         s.report.show = true
                     }
                     self.needs_redraw = true;
@@ -864,6 +872,11 @@ impl App<'_, '_> {
                     cycle: s.cycle_range.clone(),
                     staged: Default::default(),
                 };
+                if kind == "energy" {
+                    return s
+                        .report
+                        .start(kind, move |stop| snap.energy(args, stop, false));
+                }
                 if kind == "mix" {
                     return s.report.start(kind, move |stop| snap.mix(args, stop));
                 }
@@ -3538,10 +3551,7 @@ impl App<'_, '_> {
                 })
             }
         };
-        let cmd = if matches!(
-            a,
-            HeaderLibraryIncluded(..) | HeaderInheritPool(..)
-        ) {
+        let cmd = if matches!(a, HeaderLibraryIncluded(..) | HeaderInheritPool(..)) {
             cmd.map(|c| self.header_roll_command(c))
         } else {
             cmd
@@ -3598,6 +3608,7 @@ impl App<'_, '_> {
                 C::AuditionProjectMedia { .. }
                     | C::SetMixVisualizer { .. }
                     | C::SetSampleEditorView { .. }
+                    | C::SetEnergyMapView { .. }
                     | C::SetHarmonicView { .. }
             ) {
                 self.session_command(cmd)

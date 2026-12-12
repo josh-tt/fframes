@@ -277,10 +277,18 @@ impl LoudnessAnalysis {
     /// Ranges (seconds) of at least `min_seconds` where the momentary loudness is below
     /// `threshold_lufs`.
     pub fn quiet_ranges(&self, threshold_lufs: f64, min_seconds: f64) -> Vec<Range<f64>> {
+        self.quiet_windows(threshold_lufs, min_seconds, &self.momentary())
+    }
+    fn quiet_windows(
+        &self,
+        threshold_lufs: f64,
+        min_seconds: f64,
+        momentary: &[f64],
+    ) -> Vec<Range<f64>> {
         let hop_seconds = self.hop as f64 / self.sample_rate as f64;
         let mut ranges = Vec::new();
         let mut start = None;
-        let momentary = self.momentary();
+
         for (i, loudness) in momentary.iter().chain([&f64::INFINITY]).enumerate() {
             match (start, *loudness < threshold_lufs) {
                 (None, true) => start = Some(i),
@@ -336,6 +344,22 @@ pub fn analyze_audio(
     sample_rate: usize,
     sections: &[(String, Range<usize>)],
 ) -> AudioReport {
+    analyze_audio_with_curves(left, right, sample_rate, sections).0
+}
+
+/// LUFS values for full windows starting at each 100 ms hop.
+pub struct LoudnessCurves {
+    pub momentary: Vec<f64>,
+    pub short_term: Vec<f64>,
+}
+
+/// Return the same report plus its windows without re-filtering the signal.
+pub fn analyze_audio_with_curves(
+    left: &[f32],
+    right: &[f32],
+    sample_rate: usize,
+    sections: &[(String, Range<usize>)],
+) -> (AudioReport, LoudnessCurves) {
     let profile = std::env::var_os("FFRAMES_PROFILE_MIX").is_some();
     let start = std::time::Instant::now();
     let loudness = LoudnessAnalysis::new(left, right, sample_rate);
@@ -349,20 +373,24 @@ pub fn analyze_audio(
         peak_time.set(peak_time.get() + t.elapsed());
         result
     };
-    let max = |values: Vec<f64>| values.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    let curves = LoudnessCurves {
+        momentary: loudness.momentary(),
+        short_term: loudness.short_term(),
+    };
+    let max = |values: &[f64]| values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
 
     let report = AudioReport {
         duration_seconds: left.len() as f64 / sample_rate as f64,
         sample_rate,
         integrated_lufs: finite(loudness.integrated(0..left.len())),
         loudness_range_lu: loudness.loudness_range().and_then(finite),
-        max_momentary_lufs: finite(max(loudness.momentary())),
-        max_short_term_lufs: finite(max(loudness.short_term())),
+        max_momentary_lufs: finite(max(&curves.momentary)),
+        max_short_term_lufs: finite(max(&curves.short_term)),
         sample_peak_dbfs: finite(to_db(sample_peak)),
         true_peak_dbtp: finite(to_db(peak_of(0..left.len()))),
         clipped_samples: left.iter().chain(right).filter(|s| s.abs() > 1.).count(),
         silent_ranges: loudness
-            .quiet_ranges(-60., 1.)
+            .quiet_windows(-60., 1., &curves.momentary)
             .into_iter()
             .map(|r| {
                 [
@@ -389,7 +417,7 @@ pub fn analyze_audio(
             start.elapsed() - weighted - peak_time.get()
         );
     }
-    report
+    (report, curves)
 }
 
 /// Encodes stereo samples as a WAV file: 16-bit PCM with TPDF dither (plays everywhere) or

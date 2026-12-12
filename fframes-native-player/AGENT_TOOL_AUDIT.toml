@@ -1335,3 +1335,16 @@ name = "configure_harmonic_library"
 domain = "analysis"
 note = "Enable or disable harmonic analysis for a whole approved library. Model installation and machine-wide holds stay with the user."
 edit = { tool = "configure_harmonic_library", args = { library_id="pack", enabled=true } }
+
+[[command]]
+name = "analyze-energy-map"
+domain = "analysis"
+disposition = "Available"
+note = "Read per-bar energy and timestamped loudness from the current draft or live session. Page by next_offset. Session jobs support status, show and cancel."
+both = { tool = "analyze_energy_map", args = { limit = 16 } }
+
+[[command]]
+name = "set-energy-map-view"
+domain = "workspace"
+disposition = "Keep out"
+note = "Lane visibility, height and display mode are user and direct session controls. The Agent reads energy_map_view through get_session_state and measures any scope with analyze_energy_map."

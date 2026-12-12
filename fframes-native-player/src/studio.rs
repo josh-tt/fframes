@@ -19,12 +19,13 @@ use crate::controls::{
 };
 use crate::musical_controls::{GridEdit, GridField};
 pub(crate) use crate::session::ViewportAction;
+mod energy;
 mod harmony;
 mod library_browser;
 mod region_display;
 mod sample_stage;
-pub(crate) use sample_stage::curve as automation_curve;
 pub(crate) use sample_stage::LaneDrag;
+pub(crate) use sample_stage::curve as automation_curve;
 mod strings_overview;
 use region_display::{RegionDisplay, RegionPalette};
 mod project_media;
@@ -64,6 +65,7 @@ pub(crate) struct Studio {
     pub file_menu: bool,
     pub roll_menu: Option<usize>,
     pub harmony: harmony::View,
+    pub energy: energy::Energy,
     pub report: crate::projects::measurements::Job,
     pub roll_notice: Option<(String, Instant)>,
     pub roll_success: std::collections::BTreeMap<String, Instant>,
@@ -141,6 +143,10 @@ pub(crate) struct TimelineViewState {
     pub(crate) selected_track_id: Option<fframes::PreviewTrackId>,
     selected_headers: std::collections::BTreeSet<String>,
     header_anchor: Option<String>,
+    pub energy_visible: bool,
+    pub energy_height: u16,
+    pub energy_selected: bool,
+    pub energy_mode: String,
     pub harmonic_visible: bool,
     pub harmonic_height: u16,
     // When the two requested heights conflict, honor the last divider moved.
@@ -196,6 +202,10 @@ impl Default for TimelineViewState {
             track_headers_open: true,
             inspector_open: false,
             inspector_width: 232.,
+            energy_visible: false,
+            energy_height: 106,
+            energy_selected: false,
+            energy_mode: "loudness".into(),
             harmonic_visible: false,
             harmonic_height: 172,
             preview_resize_priority: false,
@@ -394,6 +404,7 @@ impl Studio {
             file_menu: false,
             roll_menu: None,
             harmony: Default::default(),
+            energy: Default::default(),
             report: Default::default(),
             roll_notice: None,
             roll_success: Default::default(),
@@ -996,6 +1007,7 @@ impl Studio {
         self.project_media.invalidate();
         self.string_owners.take();
         self.harmony.reset();
+        self.invalidate_energy();
         self.arrangement = project;
         self.preview_move(0.);
     }
@@ -1534,13 +1546,27 @@ fn toolbar_buttons(
         (Control::Zoom(PanLater), "Pan ›", 54.),
         (Control::Zoom(Reset), "Reset", 54.),
         #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
-        (Control::ProjectAction(Preview(PreviewMode::Picture)), "Picture", 65.),
+        (
+            Control::ProjectAction(Preview(PreviewMode::Picture)),
+            "Picture",
+            65.,
+        ),
         #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
-        (Control::ProjectAction(Preview(PreviewMode::Strings)), "Strings", 65.),
+        (
+            Control::ProjectAction(Preview(PreviewMode::Strings)),
+            "Strings",
+            65.,
+        ),
         #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
-        (Control::ProjectAction(Preview(PreviewMode::Rings)), "Rings", 55.),
+        (
+            Control::ProjectAction(Preview(PreviewMode::Rings)),
+            "Rings",
+            55.,
+        ),
         #[cfg(not(any(target_os = "macos", windows)))]
         (Control::ToggleArrangeOverview, "Show Overview", 108.),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        (Control::ToggleEnergy, "Energy Map", 110.),
         #[cfg(not(any(target_os = "macos", windows)))]
         (Control::ToggleHarmony, "Show Harmonic Analysis", 168.),
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -1846,6 +1872,7 @@ pub(crate) struct StudioLayout {
     pub portrait: bool,
     audio_slots: usize,
     overview_visible: bool,
+    energy_height: f32,
     harmonic_height: f32,
     pub(crate) sample_editor_mode: Option<bool>,
     pub(crate) sample_editor_expanded: bool,
@@ -1902,6 +1929,7 @@ impl StudioLayout {
                 portrait: true,
                 audio_slots: audio_rows.min(if panel >= 260. { 3 } else { 1 }),
                 overview_visible: true,
+                energy_height: 0.,
                 harmonic_height: 0.,
                 sample_editor_mode: None,
                 sample_editor_expanded: false,
@@ -1928,6 +1956,7 @@ impl StudioLayout {
             portrait: false,
             audio_slots,
             overview_visible: true,
+            energy_height: 0.,
             harmonic_height: 0.,
             sample_editor_mode: None,
             sample_editor_expanded: false,
@@ -1975,6 +2004,11 @@ impl StudioLayout {
         self.live_overview_tile = None;
         self.harmonic_height = if !self.portrait && state.harmonic_visible {
             (state.harmonic_height as f32).min(height * 0.45)
+        } else {
+            0.
+        };
+        self.energy_height = if state.energy_visible && !self.portrait {
+            (state.energy_height as f32).min((height * 0.35).max(80.))
         } else {
             0.
         };
@@ -2051,6 +2085,7 @@ impl StudioLayout {
             + RULER
             + SCENE_HEIGHT
             + self.film_height
+            + self.energy_height
             + 16.
             + self.zoom.lane * 2.;
         let available = height - chrome - 72.;
@@ -2092,6 +2127,7 @@ impl StudioLayout {
             + RULER
             + SCENE_HEIGHT
             + self.film_height
+            + self.energy_height
             + self.harmonic_height
             + 16.;
         let max_top = height - chrome - if rows > 0 { self.zoom.lane } else { 0. };
@@ -2462,7 +2498,8 @@ impl StudioLayout {
         model: &'a Studio,
         scroll: usize,
     ) -> impl Iterator<Item = (usize, f32, f32)> + 'a {
-        let mut top = self.tracks().top + RULER + SCENE_HEIGHT + self.film_height + 6.;
+        let mut top =
+            self.tracks().top + RULER + SCENE_HEIGHT + self.film_height + self.energy_height + 6.;
         let mut slots = self.audio_slots;
         (scroll.min(self.max_scroll(model))..model.audio_rows()).map_while(move |row| {
             if slots == 0 {
@@ -2608,7 +2645,14 @@ impl StudioLayout {
 
     pub fn inspector(&self) -> Option<Rect> {
         (!self.portrait && self.timeline.right < self.agent_left && !self.sample_editor_expanded)
-            .then(|| Rect::from_ltrb(self.timeline.right, 0., self.agent_left, self.timeline.bottom))
+            .then(|| {
+                Rect::from_ltrb(
+                    self.timeline.right,
+                    0.,
+                    self.agent_left,
+                    self.timeline.bottom,
+                )
+            })
     }
 
     const PROPERTY_TOP: f32 = 140.;
@@ -3159,6 +3203,7 @@ impl StudioLayout {
                     Normal
                 }
             }
+            Control::ToggleEnergy if model.state.energy_visible => Active,
             Control::ToggleHarmony if model.state.harmonic_visible => Active,
             Control::ToggleArrangeOverview if model.state.overview_visible => Active,
             Control::ArrangeOverviewStyle(s) if model.state.overview_style == s => Active,
@@ -3178,14 +3223,8 @@ impl StudioLayout {
     }
 
     pub(crate) fn agent_panel(&self) -> Option<Rect> {
-        (!self.portrait && self.agent_left < self.window_width).then(|| {
-            Rect::from_ltrb(
-                self.agent_left,
-                0.,
-                self.window_width,
-                self.timeline.bottom,
-            )
-        })
+        (!self.portrait && self.agent_left < self.window_width)
+            .then(|| Rect::from_ltrb(self.agent_left, 0., self.window_width, self.timeline.bottom))
     }
     fn panel_buttons(&self, model: &Studio) -> impl Iterator<Item = (Control, &'static str, Rect)> {
         let (left, y) = self.view_button_geometry(model);
@@ -3509,7 +3548,7 @@ impl StudioLayout {
 
     fn marquee_rect(&self, gesture: &RegionMarquee) -> Rect {
         let tracks = self.tracks();
-        let top = tracks.top + RULER + SCENE_HEIGHT + self.film_height + 6.;
+        let top = tracks.top + RULER + SCENE_HEIGHT + self.film_height + self.energy_height + 6.;
         let x = gesture.end.x.clamp(tracks.left, tracks.right);
         let y = gesture.end.y.clamp(top.min(tracks.bottom), tracks.bottom);
         Rect::from_ltrb(
@@ -3702,6 +3741,9 @@ impl StudioLayout {
             return Some(control);
         }
         let tracks = self.tracks();
+        if let Some(c) = self.energy_hit(point) {
+            return Some(c);
+        }
         if self.harmonic_height > 0. && point.y >= self.harmony_top() - 4. {
             return Some(Control::Bar);
         }
@@ -3782,7 +3824,13 @@ impl StudioLayout {
                     }
                 }
                 if !model.arrangement.tracks.is_empty()
-                    && point.y >= tracks.top + RULER + SCENE_HEIGHT + self.film_height + 6.
+                    && point.y
+                        >= tracks.top
+                            + RULER
+                            + SCENE_HEIGHT
+                            + self.film_height
+                            + self.energy_height
+                            + 6.
                 {
                     return Some(Control::RegionMarquee);
                 }
@@ -3802,7 +3850,13 @@ impl StudioLayout {
                 }
             }
             if !self.portrait
-                && point.y >= tracks.top + RULER + SCENE_HEIGHT + self.film_height + 6.
+                && point.y
+                    >= tracks.top
+                        + RULER
+                        + SCENE_HEIGHT
+                        + self.film_height
+                        + self.energy_height
+                        + 6.
             {
                 return Some(Control::ArrangeSeek);
             }
@@ -3891,6 +3945,7 @@ impl StudioLayout {
             return;
         }
         self.draw_cached_timeline(&ui, state, model, scroll);
+        self.energy_tooltip(&ui, model);
         if model.sample_stage.open {
             self.draw_sample_stage(&ui, &model.sample_stage, model.sample_settings_open());
         } else {
@@ -5016,6 +5071,7 @@ impl StudioLayout {
             }
             canvas.restore();
         }
+        self.draw_energy(ui, model);
         for (row, top, height) in self.visible_rows(model, scroll.audio) {
             let lane = &model.lanes()[row];
             if model.selected_row() == Some(row)
@@ -5421,6 +5477,7 @@ mod tests {
             file_menu: false,
             roll_menu: None,
             harmony: Default::default(),
+            energy: Default::default(),
             report: Default::default(),
             roll_notice: None,
             roll_success: Default::default(),
@@ -5474,7 +5531,10 @@ mod tests {
             m.state.string_style = mode == Strings;
             for option in [Picture, Strings, Rings] {
                 let control = Control::ProjectAction(Preview(option));
-                assert_eq!(ui.text_button_state(control, &m) == TextButtonState::Active, mode == option);
+                assert_eq!(
+                    ui.text_button_state(control, &m) == TextButtonState::Active,
+                    mode == option
+                );
             }
         }
     }
@@ -6858,7 +6918,10 @@ mod tests {
             let resized = layout.inspector().unwrap();
             assert_eq!(resized.width(), 286.);
             for y in [1., 719.] {
-                assert_eq!(layout.hit(Point::new(resized.left, y), &studio()), Some(Control::InspectorDivider));
+                assert_eq!(
+                    layout.hit(Point::new(resized.left, y), &studio()),
+                    Some(Control::InspectorDivider)
+                );
             }
         }
     }
@@ -6978,6 +7041,7 @@ mod tests {
                     | Control::SnapPlayhead
                     | Control::FollowPlayhead
                     | Control::ProjectMedia
+                    | Control::ToggleEnergy
                     | Control::ToggleHarmony
                     | Control::ToggleArrangeOverview
                     | Control::ArrangeOverviewStyle(_)

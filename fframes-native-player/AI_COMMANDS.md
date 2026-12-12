@@ -252,6 +252,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `set-library-inspection [SOURCE] [--region ID] [--slice N] [--slice-set JSON]` | Open the source, region or named detector hit. No arguments closes it. Read through get-library-browser. |
 | `set-library-inspection-detail [REQUEST_JSON]` | Request a curve page, range measurement or alternate slice set for the inspected file. No argument cancels. |
 | `audition-library-inspection BOOL` | Play the exact inspected interval or stop independent audition. |
+| `analyze-energy-map [REQUEST]` | Start a paged energy job, or read status, show or cancel. |
+| `set-energy-map-view BOOL [--scope SCOPE] [--mode MODE] [--height PIXELS] [--refresh]` | Configure the Arrange lane. Read energy_map_view in session state. |
 | `analyze-mix [REQUEST]` | Measure the live mix. Optional JSON scope, or status, show and cancel. |
 | `analyze-harmony REQUEST` | Analyze a JSON source, asset_id, regions or current selection. Poll with status or a JSON op status including notes, offset and limit. Cancel with cancel. |
 | `analyze-roll-source ASSET_ID FILTER` | Explicitly analyze one project reference locally for `character` or `semantic`. Pass the session ID and poll get-roll-analysis. Edit tool `analyze_roll_source` waits for completion. |
@@ -511,3 +513,7 @@ Both Agent modes can call `analyze_harmony` directly with the same targets and p
 `sample-automation ACTION [VALUE]` controls the current Sample Editor lane. Use `tempo 120.5` to set processing BPM directly, `song-tempo` to copy the song BPM to the current draft, `arrange-region` to audition the open placement, and `stop` to end audition. For `shape`, use `sine`, `triangle`, `square`, `saw` (up), `saw-down`, `pulse`, `staircase`, `pump`, or `envelope`. See the native timeline guide for grid, point, segment, shape and live audition actions. Point interpolation applies to the following segment. Optional `bend` ranges from −1 through 1. Use `builtin/Pitch` for duration-preserving Signalsmith transposition.
 
 New library registrations enable whole-file CLAP, Harmony and acoustic tags alongside metadata and audio analysis. Existing library configurations and profile-wide holds are preserved.
+
+### Energy Map
+
+Plan and Edit can call `analyze_energy_map` on the current draft, including staged audio. The live equivalent is `session analyze-energy-map '{"limit":16}'`, followed by `session analyze-energy-map status`. Use `cancel` to stop or `show` to retrieve the current job. The measurement scope matches a single `analyze_mix` request. Supply optional `track_ids` to combine tracks and one of `cycle`, `section_id` or a seconds range. Results page by interval with `offset` and `limit` (64 by default, maximum 128). Repeat the original scope with `next_offset`. LUFS arrays start at `window_start_seconds` with 100 ms hops. Null denotes no measurable level. See TIMELINE.md for units. Reading a map does not change the view.
