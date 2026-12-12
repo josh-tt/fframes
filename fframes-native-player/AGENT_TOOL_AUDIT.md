@@ -78,7 +78,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `relocate-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `remove-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `refresh-library` | — | `refresh_library` | Available | Explicit Edit request queues the same registered-library rescan as the UI. Reports scanning, queued or paused. Read progress with list_libraries. No pool or project edits. |
-| `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details. |
+| `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, query, result kind, layout and pool target. Browsing grants no access to out-of-pool file details. |
 | `navigate-library-folder` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
@@ -235,11 +235,11 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-library-viewport` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-library-layout` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-library-pool-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
-| `set-library-browser` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
+| `set-library-browser` | — | — | Keep out | Keep browser search type, layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-file-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
 | `get-session-state` | `get_session_state` | `get_session_state` | Partial | Timestamped live transport, selection and view. Omits unrelated host state. Draft song values come from get_song. |
 | `get-track-string-info` | `get_track_string_info` | `get_track_string_info` | Available | Timestamped live visualizer track, active hit and held display label. |
-| `set-project-media` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
+| `set-project-media` | — | — | Keep out | Project Media search, layout and scrolling belong to the user. Session queries filter the view only. |
 | `browse-project-media` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `inspect-project-media` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |
 | `set-media-auto-preview` | — | — | Keep out | Presentation and browsing preferences belong to the user. Add placement/usage reads independently. |

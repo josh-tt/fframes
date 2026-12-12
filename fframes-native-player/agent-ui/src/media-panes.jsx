@@ -2,7 +2,7 @@ import { AutomationEditor } from "./automation-editor";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  AudioLines, Play, Square, X, SlidersHorizontal,
+  Search, AudioLines, Play, Square, X, SlidersHorizontal,
   ChevronLeft,
   ChevronDown,
   ChevronRight,
@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Input } from "@/components/ui/input";
 const post = (op, data) =>
   window.ipc?.postMessage(JSON.stringify({ op, ...data }));
@@ -43,19 +44,21 @@ export function ProjectPane({ s }) {
     count: detail ? 0 : Math.ceil(s.total / cols),
     estimateSize: () => h,
     getScrollElement: () => vp.current,
-    overscan: 3,
+    overscan: 7,
   });
-  const rows = list.getVirtualItems(),
-    first = (rows[0]?.index || 0) * cols,
-    last = ((rows.at(-1)?.index ?? 0) + 1) * cols;
+  const rows = list.getVirtualItems();
+  const scrollSeq = useRef(s.scrollAck ?? 0);
+  const edit = useRef(s.ack ?? 0);
+  const [query, setQuery] = useState(s.query ?? "");
   useLayoutEffect(() => {
-    if (!detail) post("range", { first, last });
-  }, [first, last, detail?.key, cols, s.total]);
+    if ((s.ack ?? 0) >= edit.current) setQuery(s.query ?? "");
+  }, [s.query, s.ack]);
+  useLayoutEffect(() => list.measure(), [cols, h]);
   useLayoutEffect(() => {
-    if (vp.current && Math.abs(vp.current.scrollTop - s.scroll) > 1)
+    if (vp.current && (s.scrollAck ?? 0) >= scrollSeq.current &&
+        Math.abs(vp.current.scrollTop - s.scroll) > 1)
       vp.current.scrollTop = s.scroll;
-  }, [s.scroll, detail?.key]);
-  useEffect(() => list.measure(), [cols, h]);
+  }, [s.scroll, s.scrollAck, detail?.key, s.query, cols, h]);
   return (
     <>
       <header>
@@ -64,8 +67,30 @@ export function ProjectPane({ s }) {
             <ChevronLeft />
           </Cmd>
         )}
-        <strong>{detail ? "Used in" : "Project media"}</strong>
-        <i />
+        {detail ? <><strong>Used in</strong><i /></> : (
+          <InputGroup className="media-search">
+            <InputGroupInput
+              autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
+              aria-label="Search project media"
+              placeholder="Search…"
+              value={query}
+              onFocus={() => project("focus", "", { active: true })}
+              onBlur={() => project("focus", "", { active: false })}
+              onKeyDown={e => {
+                if (e.key === "ArrowDown" && s.total) {
+                  e.preventDefault();
+                  vp.current.focus({ preventScroll: true });
+                  project("browse", "", { next: true });
+                }
+              }}
+              onChange={e => {
+                setQuery(e.target.value);
+                project("query", "", { q: e.target.value, seq: ++edit.current });
+              }}
+            />
+            <InputGroupAddon><Search className="search-icon" /></InputGroupAddon>
+          </InputGroup>
+        )}
         {!detail && (
           <Cmd label="Import audio" onClick={() => project("import")}>
             <Plus />
@@ -164,7 +189,7 @@ export function ProjectPane({ s }) {
             aria-label="Project audio files"
             ref={vp}
             onScroll={e =>
-              project("scroll", "", { y: e.currentTarget.scrollTop })
+              project("scroll", "", { y: e.currentTarget.scrollTop, seq: ++scrollSeq.current })
             }
             onKeyDown={e => {
               if (["ArrowDown", "ArrowUp"].includes(e.key)) {
@@ -176,7 +201,7 @@ export function ProjectPane({ s }) {
                 project("inspect", s.highlight);
             }}
           >
-            {!s.total && <p>Import audio to add the first sample.</p>}
+            {!s.total && <p>{s.query?.trim() ? "No matches" : "Import audio to add the first sample."}</p>}
             <div style={{ height: list.getTotalSize(), position: "relative" }}>
               {rows.map(row => (
                 <div

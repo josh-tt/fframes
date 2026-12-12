@@ -2495,11 +2495,11 @@ impl<'s, 'media> App<'s, 'media> {
                     let s = &mut self.config.studio;
                     if s.media_detail.is_none() {
                         s.media_highlight =
-                            Some(s.project_media.entries(&s.arrangement)[i].key.clone());
+                            Some(s.project_media.visible(&s.arrangement)[i].key.clone());
                     }
                 }
                 let s = &self.config.studio;
-                let entries = s.project_media.entries(&s.arrangement);
+                let entries = s.project_media.visible(&s.arrangement);
                 let detail = entries
                     .iter()
                     .find(|e| Some(&e.key) == s.media_detail.as_ref());

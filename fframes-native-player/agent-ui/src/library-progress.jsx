@@ -51,7 +51,7 @@ export function folderLabel(stages) {
   // A file name is transient between worker batches. Summarize coverage in
   // pipeline order and leave current-file activity and errors in the footer.
   const inProgress = s => s.status === "Running" ||
-    (["Pending","Remaining","Queued"].includes(s.status) && s.ready > 0 && s.waiting > 0);
+    (s.status==="Queued" && s.ready > 0 && s.waiting > 0);
   const stage = stages.find(s=>s.status==="Running") ?? stages.find(inProgress)
     ?? stages.find(s=>!completed.has(s.status) && s.error && !s.failed) ?? stages.find(s=>["Pending","Queued","Remaining","Checking saved results"].includes(s.status))
     ?? stages.find(s=>["Pausing","Paused","Library paused","Waiting for global resume","Stopped","Offline"].includes(s.status));
@@ -61,7 +61,7 @@ export function folderLabel(stages) {
   if (stage.status==="Checking saved results") return "Checking";
   if (stage.status==="Offline") return "Offline";
   return stage.name+" · "+(inProgress(stage) && stage.total ? Math.floor(100*stage.ready/stage.total)+"%" :
-    stage.status==="Pending" ? "queued" : stage.status.toLowerCase());
+    ["Remaining","Pending"].includes(stage.status) ? "incomplete" : stage.status.toLowerCase());
 }
 const descriptions = {
   catalog: "Reads duration, sample rate and embedded file tags.",
@@ -79,16 +79,17 @@ export function FolderDetails({stages,onEnable,control,local=[],library,root=tru
     const enable = s.status==="Off for library" && enableActions[s.mode];
     const paused=local.includes(s.mode), verb=paused?"Resume":"Pause";
     const stageLabel=s.mode==="catalog"?"Discovery and metadata":s.name;
+    const unavailable = (s.unavailable ?? 0) + (s.data?.without_evidence ?? 0);
     const counts = s.total==null ? "" : [
       count(s.ready)+" / "+count(s.total)+" ready",
-      s.waiting>0 && !s.data?.cached_only && s.enabled!==false && count(s.waiting)+(s.status==="Finished without evidence" ? " without tag evidence" : s.mode==="tags" ? " awaiting tags" : " pending"),
-      s.data?.without_evidence>0 && count(s.data.without_evidence)+" without tag evidence"
+      s.waiting>0 && !["Remaining","Pending"].includes(status) && !s.data?.cached_only && s.enabled!==false && count(s.waiting)+(s.status==="Finished without evidence" ? " without tag evidence" : s.mode==="tags" ? " awaiting tags" : " pending"),
+      unavailable>0 && count(unavailable)+" unavailable"
     ].filter(Boolean).join(" · ");
     const progress = counts + (s.failed>0 ? " · "+count(s.failed)+" failed" : "");
     const details = [s.error, typeof s.data?.active_source==="string" && s.data.active_source,
       s.data?.hits_total>0 && count(s.data.hits_done)+" / "+count(s.data.hits_total)+" hits in current file",
       s.data?.awaiting_hits>0 && count(s.data.awaiting_hits)+" awaiting hit detection",
-      s.note,
+      unavailable>0 && "No usable tag evidence for these files.", s.note,
       s.mode==="semantic" && s.total==null && s.status!=="Offline" && "No folder-level count available."
     ].filter(Boolean);
     const detail = details[0] ?? "";
@@ -98,17 +99,17 @@ export function FolderDetails({stages,onEnable,control,local=[],library,root=tru
       "Off for library":"Off", "Checking saved results":"Checking", "No report yet":"Unknown",
       "No eligible files":"Empty", "Model unavailable":"Unavailable", "Waiting for global resume":"Paused",
       "Library paused":"Paused", "Waiting for audio analysis":"Waiting", "Waiting for embeddings":"Waiting",
-      "Waiting for hit detection":"Waiting", "Worker error":"Error", "Remaining":"Queued"
+      "Waiting for hit detection":"Waiting", "Worker error":"Error", "Remaining":"Incomplete", "Pending":"Incomplete"
     }[status] ?? status;
     const percent = status==="Running" && s.total ? Math.floor(100*(s.ready+(s.failed??0))/s.total)+"%" : null;
     const failures = done && s.failed>0;
     const canControl = !enable && s.mode && control && s.enabled!==false && !done &&
-      !["No eligible files","Offline","Model unavailable"].includes(status);
+      (paused || status==="Running" || status==="Queued");
     return <section key={s.name}>
       <details>
         <summary className="index-heading" title={s.name+" · "+status}>
           <ChevronRight size={13}/><b>{s.name}</b>
-          {done && !failures ? <Check className="index-check" size={15} aria-label="Ready"/> : <span className={failures ? "index-failed" : ""}>{failures ? count(s.failed)+" failed" : percent ?? brief}</span>}
+          {unavailable>0 && done && !failures ? <span className="index-unavailable">{count(unavailable)} unavailable</span> : done && !failures ? <Check className="index-check" size={15} aria-label="Ready"/> : <span className={failures ? "index-failed" : ""}>{failures ? count(s.failed)+" failed" : percent ?? brief}</span>}
         </summary>
         <div className="index-expanded">
           <p>{descriptions[s.mode] ?? "Finds audio files in this library and tracks changes."}</p>

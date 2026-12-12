@@ -2,7 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "../../../ui-lab/src/preset.css";
-@source "../../../ui-lab/src/components/ui/{tabs,toggle,toggle-group,checkbox,native-select,breadcrumb,item,button,dropdown-menu,input,separator}.tsx";
+@source "../../../ui-lab/src/components/ui/{tabs,toggle,toggle-group,checkbox,native-select,breadcrumb,item,button,dropdown-menu,input,input-group,spinner,separator}.tsx";
 @source "./libraries.jsx";
 @source "./media-panes.jsx";
 @source "./automation-editor.jsx";

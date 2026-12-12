@@ -237,7 +237,7 @@ test("folder indexing explains running, disabled and failed stages without leavi
   await page.addInitScript(()=>{window.ipc={postMessage:raw=>{window.lastIndexRequest=JSON.parse(raw)}}});
   await page.goto(pathToFileURL(resolve("libraries.html")).href);
   await page.evaluate(()=>window.libraryUpdate(window.folderView={tab:"libraries",location:null,query:"",ack:0,
-    cols:1,first:0,total:1,scroll:0,crumbs:["Libraries"],indexActive:{harmonic:true},indexing:{tags:"paused"},
+    cols:1,first:0,total:1,scroll:0,crumbs:["Libraries"],scopes:{libraries:{drive:["tags"]}},indexing:{tags:"paused"},
     clapLibraries:{},harmonyLibraries:{drive:{enabled:true}},tagLibraries:{drive:{acoustic:true}},
     rows:[{name:"Drums",membership:"none",source:{library:"drive",path:"Drums"},
       folder_progress:{state:"working",total:100,metadata:100,analyzed:99,analysis_failed:1,
@@ -265,8 +265,8 @@ test("folder indexing explains running, disabled and failed stages without leavi
   await expect(card).toContainText("45 / 100 ready");
   await expect(card.locator("section").filter({hasText:"CLAP embeddings"})).toContainText("Enable for library");
   await card.locator("summary").filter({hasText:"Derived tags"}).click();
-  await footer.getByRole("button",{name:"Pause Derived tags · drive"}).click();
-  expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",library:"drive",group:"tags",operation:"pause"});
+  await footer.getByRole("button",{name:"Resume Derived tags · drive"}).click();
+  expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",library:"drive",group:"tags",operation:"resume"});
   await expect(footer.getByRole("button",{name:"Pause Discovery and metadata · drive"})).toHaveCount(0);
 
   await page.getByRole("button",{name:"Pause all indexing"}).click();
@@ -629,4 +629,126 @@ test("footer refresh stays beside pause and resume and deduplicates pending disc
   await expect(page.getByRole("button",{name:"Resume library · Pack"})).toBeVisible();
   await page.evaluate(()=>window.updateScan("ready",true));
   await expect(refresh).toBeEnabled();
+});
+
+test("idle coverage gaps never imply queued work or enable Pause",async({page})=>{
+  await page.setViewportSize({width:332,height:780});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    window.updateJobs=(ids,status,global=false)=>window.libraryUpdate({
+      tab:"libraries",cols:1,first:0,total:1,query:"",scroll:0,crumbs:["Libraries"],
+      rows:[{name:"Logic",membership:"full",source:{library:"logic",path:""}}],
+      libraryNames:{logic:"Logic"},scopes:{global},pausableLibraries:ids,
+      stageReports:{logic:[
+        {name:"Metadata",mode:"catalog",status:"Up to date"},
+        {name:"CLAP embeddings",mode:"semantic",status:"Finished with errors",failed:2},
+        {name:"Derived tags",mode:"tags",status,total:38806,ready:38804,
+          waiting:status==="Remaining"?2:0,unavailable:status==="Finished without evidence"?2:0}
+      ]}
+    });
+    window.updateJobs([],"Finished without evidence");
+  });
+  const tags=page.locator("summary").filter({hasText:"Derived tags"});
+  await expect(tags).toContainText("2 unavailable");
+  await tags.click();
+  await expect(page.locator(".index-card")).toContainText("38,804 / 38,806 ready");
+  await expect(page.getByRole("button",{name:/^Pause/})).toHaveCount(0);
+  const refresh=page.getByRole("button",{name:"Refresh library · Logic"});
+  await expect(refresh).toBeEnabled();
+  const search=page.getByLabel("Search libraries",{exact:true});
+  const before=await search.boundingBox();
+  await page.evaluate(()=>window.updateJobs(["offscreen"],"Remaining"));
+  await expect(tags).toContainText("Incomplete");
+  await expect(page.locator(".index-footer")).not.toContainText("Queued");
+  await expect(page.getByRole("button",{name:"Pause all indexing"})).toBeVisible();
+  await expect(page.locator(".index-footer").getByRole("button",{name:/^Pause/})).toHaveCount(0);
+  expect(await search.boundingBox()).toEqual(before);
+  await page.evaluate(()=>window.updateJobs(["logic"],"Queued"));
+  await expect(page.getByRole("button",{name:"Pause library · Logic"})).toBeVisible();
+  await page.evaluate(()=>window.updateJobs([],"Waiting for global resume",true));
+  await expect(page.getByRole("button",{name:"Resume all indexing"})).toBeVisible();
+  await expect(refresh).toBeEnabled();
+});
+
+test("project media scrolls locally and ignores late scroll and search replies", async ({ page }) => {
+  await page.setViewportSize({width:330,height:640});
+  await page.addInitScript(() => {
+    window.requests = [];
+    window.ipc = { postMessage: m => window.requests.push(JSON.parse(m)) };
+  });
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(() => {
+    window.state = {tab:"project", first:0, scroll:0, scrollAck:0, ack:0, total:10000, cols:1};
+    window.libraryUpdate(window.state, Array.from({length:10000}, (_,i)=>({key:"File "+i,missing:true})));
+  });
+  const list = page.getByLabel("Project audio files");
+  for (const index of [200, 9700]) {
+    await list.evaluate((el,i)=>el.scrollTop=44*i,index);
+    await expect(page.getByText("File "+index,{exact:true})).toBeVisible();
+  }
+  await page.evaluate(()=>window.libraryUpdate({...window.state, scroll:8800, scrollAck:1}));
+  await expect(list).toHaveJSProperty("scrollTop",44*9700);
+  expect(await page.locator(".project-file").count()).toBeLessThan(30);
+  expect(await page.evaluate(()=>window.requests.some(m=>m.op==="range"))).toBe(false);
+  const search = page.getByLabel("Search project media");
+  await search.fill("Fi");
+  await search.fill("File 5");
+  await page.evaluate(()=>window.libraryUpdate({...window.state,query:"Fi",ack:1}));
+  await expect(search).toHaveValue("File 5");
+  await page.evaluate(()=>window.libraryUpdate({...window.state,query:"File 5",ack:2,scrollAck:2,total:1},[{key:"File 5",missing:true}]));
+  await expect(page.getByText("File 5",{exact:true})).toBeVisible();
+  await expect(list).toHaveJSProperty("scrollTop",0);
+});
+
+test("library type filter preserves search text and reports pending results", async ({page}) => {
+  await page.setViewportSize({width:330,height:640});
+  await page.addInitScript(()=>{
+    window.requests=[];
+    window.ipc={postMessage:m=>window.requests.push(JSON.parse(m))};
+  });
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>window.libraryUpdate({tab:"libraries",kind:"any",query:"Kick",pending:true,total:0,first:0,rows:[],crumbs:["Libraries"],scroll:0,ack:0}));
+  await expect(page.getByLabel("Searching",{exact:true})).toBeVisible();
+  for (const label of ["Folders","Files","Any Type"]) {
+    await page.getByRole("button",{name:/Search type/}).click();
+    await page.getByRole("menuitemradio",{name:label}).click();
+    await expect(page.getByLabel("Search libraries")).toHaveValue("Kick");
+    expect(await page.evaluate(()=>window.requests.filter(m=>m.op==="query").at(-1))).toMatchObject({q:"Kick",kind:label.split(" ")[0].toLowerCase()});
+  }
+});
+
+test("leaving search to audition the first result keeps the query and rows intact", async ({page}) => {
+  await page.setViewportSize({width:330,height:680});
+  await page.addInitScript(() => {
+    window.requests = [];
+    const s = {tab:"libraries",scroll:0,first:0,cols:1,ack:0,focus:false,query:"",kind:"files",rows:[],total:0,crumbs:["Libraries"]};
+    window.ipc = {postMessage(raw) {
+      const m = JSON.parse(raw);
+      window.requests.push(m);
+      if (m.op === "focus") s.focus = m.active;
+      if (m.op === "query") {
+        Object.assign(s,{query:m.q,ack:m.seq,pending:true});
+        setTimeout(()=>{
+          const range = window.requests.filter(r=>r.op==="range").at(-1);
+          const rows = Array.from({length:range.last}, (_,i)=>({
+            name:"kick"+i+".wav",source:{library:"drums",path:"kick"+i+".wav"},metadata_summary:"Audio"
+          }));
+          window.libraryUpdate({...Object.assign(s,{rows,total:4000,pending:false})});
+        },50);
+      }
+      if (["focus","query","ready"].includes(m.op)) queueMicrotask(()=>window.libraryUpdate({...s}));
+    }};
+  });
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  const search = page.getByLabel("Search libraries");
+  await expect(search).toHaveAttribute("autocorrect","off");
+  await expect(search).toHaveAttribute("autocapitalize","none");
+  await search.fill("kick");
+  const first = page.getByText("kick0.wav",{exact:true});
+  await expect(page.getByText("kick2.wav",{exact:true})).toBeVisible();
+  const original = await first.elementHandle();
+  await first.click();
+  await expect(search).toHaveValue("kick");
+  expect(await original.evaluate(el=>el.isConnected)).toBe(true);
+  expect(await page.evaluate(()=>window.requests.filter(m=>["query","listen"].includes(m.op)).map(m=>m.op))).toEqual(["query","listen"]);
 });

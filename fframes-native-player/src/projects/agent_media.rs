@@ -375,7 +375,7 @@ impl MediaDraft {
     pub fn browser_context(&self) -> Result<Value> {
         let w = self.bound_workspace()?;
         Ok(
-            json!({"tab":w.media_tab(),"browser":w.browser.as_ref().map(|b|json!({"location":b.location,"breadcrumbs":b.breadcrumbs,"layout":b.layout,"assignment_target":if b.track.is_some(){"track"}else{"song"},"track_id":b.track,"query":b.query}))}),
+            json!({"tab":w.media_tab(),"browser":w.browser.as_ref().map(|b|json!({"location":b.location,"breadcrumbs":b.breadcrumbs,"layout":b.layout,"assignment_target":if b.track.is_some(){"track"}else{"song"},"track_id":b.track,"query":b.query,"kind":b.kind}))}),
         )
     }
     pub fn detect_metadata_sources(&self, id: &str) -> Result<Value> {

@@ -252,7 +252,9 @@ impl App<'_, '_> {
                     .cloned(),
             );
         }
+        let query = std::mem::take(&mut studio.project_media.query);
         studio.project_media = crate::studio::ProjectMedia::from_provider(self.config.media);
+        studio.project_media.query = query;
         for a in &song.doc.assets {
             studio.project_media.declare(&a.name, &a.id);
         }
@@ -1405,8 +1407,13 @@ impl App<'_, '_> {
                     self.media_focused = focus;
                 }
             }
-            SetLibraryBrowser { open, track, query } => {
-                w.library_browser(open, track, query)?;
+            SetLibraryBrowser {
+                open,
+                track,
+                query,
+                kind,
+            } => {
+                w.library_browser_kind(open, track, query, kind)?;
                 if !self.config.studio.state.media_open {
                     self.config.studio.state.media_open = true;
                     self.refresh_lane_view();
@@ -1551,6 +1558,7 @@ impl App<'_, '_> {
                 value["visible_editor_actions"] =
                     json!(layout.visible_editor_actions(&self.config.studio, b));
             }
+            value["pausable_libraries"] = json!(w.pausable_libraries());
             value["scopes"] = json!(w.catalog.holds.read().unwrap().clone());
             for (entry, row) in value["entries"]
                 .as_array_mut()
@@ -2531,6 +2539,7 @@ impl App<'_, '_> {
                     .collect();
                 match a {
                     HeaderLibraries(_) => Some(C::SetLibraryBrowser {
+                        kind: None,
                         open: true,
                         track: Some(id),
                         query: String::new(),
@@ -2912,6 +2921,7 @@ impl App<'_, '_> {
                     _ => None,
                 };
                 Some(C::SetLibraryBrowser {
+                    kind: None,
                     open: true,
                     track,
                     query: host

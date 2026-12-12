@@ -11,7 +11,7 @@ import {
   List,
   Grid2x2,
   Settings2,
-  Search,
+  Search, ChevronDown, ListFilter,
   Plus,
   MoreHorizontal, Pause, Play, RefreshCw, CircleAlert, Check, LoaderCircle, Clock3,
 } from "lucide-react";
@@ -21,7 +21,8 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Item,
   ItemActions,
@@ -43,7 +44,7 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
 const send = (op, data = {}) =>
   window.ipc?.postMessage(JSON.stringify({ op, ...data }));
@@ -123,7 +124,7 @@ function FooterDivider() {
 function FolderStatus({stages,name,tab,inspected,onClick}) {
   const running = stages.find(stage=>stage.status==="Running");
   const checking = stages.some(stage=>stage.status==="Checking saved results");
-  const issue = stages.find(stage=>stage.failed || stage.error || stage.data?.without_evidence ||
+  const issue = stages.find(stage=>stage.failed || stage.error || stage.unavailable || stage.data?.without_evidence ||
     ["Failed","Offline","Worker error","Model unavailable","Incomplete"].includes(stage.status));
   const paused = stages.some(stage=>["Paused","Pausing","Library paused","Waiting for global resume","Stopped"].includes(stage.status));
   const complete = scanComplete(stages);
@@ -139,16 +140,26 @@ function FolderStatus({stages,name,tab,inspected,onClick}) {
   </button>;
 }
 
+const kinds = { any: "Any Type", folders: "Folders", files: "Files" };
 function Libraries({ s }) {
-  const [query, setQuery] = useState(""),
+  const [kind, setKind] = useState(s.kind || "any");
+  const [query, setQuery] = useState(s.query || ""),
     scroller = useRef(null),
     scrollSeq = useRef(0),
     drag = useRef(null),
     search = useRef(null),
-    edit = useRef(0);
+    edit = useRef(s.ack ?? 0);
   useEffect(() => {
-    if (s.ack >= edit.current) setQuery(s.query);
-  }, [s.query, s.ack]);
+    if ((s.ack ?? 0) >= edit.current) {
+      setQuery(s.query || "");
+      setKind(s.kind || "any");
+    }
+  }, [s.query, s.ack, s.kind]);
+  function updateSearch(q, type) {
+    setQuery(q);
+    setKind(type);
+    send("query", { q, kind: type, seq: ++edit.current });
+  }
   const cols = s?.cols || 1,
     h = s?.grid ? 94 : 42;
   const virtual = useVirtualizer({
@@ -161,9 +172,10 @@ function Libraries({ s }) {
     first = (items[0]?.index || 0) * cols,
     last = ((items.at(-1)?.index ?? 0) + 1) * cols;
   useLayoutEffect(() => {
-    if (s) send("range", { first, last });
+    // Keep a full viewport requested while the search worker has no rows.
+    if (s) send("range", items.length ? { first, last } : { first: 0, last: 32 });
   }, [first, last, s?.total, cols]);
-  const scope = JSON.stringify([s?.location,s?.query]);
+  const scope = JSON.stringify([s?.location,s?.query,s?.kind]);
   const [pinned, pin] = useState(null);
   const showDetails = (r, i) => {
     pin({row:r, scope});
@@ -395,7 +407,10 @@ function Libraries({ s }) {
   const scanState=s.scans?.[libraryId]?.state;
   const requested=["scanning","queued","paused"].includes(scanState);
   const refreshLabel="Refresh library · "+libraryName;
-  const canPause = scanState==="scanning" || scanState==="queued" || pinnedStages.some(stage=>["Running","Queued","Pending","Remaining"].includes(stage.status));
+  const canPause = s.pausableLibraries?.includes(libraryId) ??
+    (scanState==="scanning" || scanState==="queued" || pinnedStages.some(stage=>["Running","Queued"].includes(stage.status)));
+  const showGlobal = s.scopes?.global || (s.pausableLibraries?.length ?? canPause) ||
+    Object.values(s.scans ?? {}).some(scan=>scan.state==="scanning" || scan.state==="queued");
   const libraryAction=libraryHeld ? "Resume library" : "Pause library";
   const LibraryIcon=libraryHeld ? Play : Pause;
   const control=(group,paused)=>send("index-control",{library:libraryId,group,operation:paused?"resume":"pause"});
@@ -403,9 +418,9 @@ function Libraries({ s }) {
   return (
     <>
       <header>
-        <div className="search">
-          <Search aria-hidden="true" />
-          <Input
+        <InputGroup className="media-search">
+          <InputGroupInput
+            autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off"
             onKeyDown={e => {
               if (e.key === "ArrowDown" && s.total) {
                 e.preventDefault();
@@ -416,16 +431,35 @@ function Libraries({ s }) {
             onBlur={() => send("focus", { active: false })}
             ref={search}
             aria-label="Search libraries"
-            placeholder="Search libraries…"
+            placeholder="Search…"
             aria-description="Search by name, note:A4 or bpm:170..174"
             value={query}
-            onChange={e => {
-              setQuery(e.target.value);
-              send("query", { q: e.target.value, seq: ++edit.current });
-            }}
+            onChange={e => updateSearch(e.target.value, kind)}
           />
-        </div>
-        <Button size="icon-xs" variant="ghost" aria-label={globalAction} title={globalAction} onClick={()=>send("index-control",{group:"all",operation:s.scopes?.global?"resume":"pause"})}>{s.scopes?.global?<Play/>:<Pause/>}</Button>
+          <InputGroupAddon>
+            {s.pending ? <Spinner aria-label="Searching" /> : <Search className="search-icon" />}
+          </InputGroupAddon>
+          <InputGroupAddon align="inline-end">
+            <DropdownMenu>
+              <DropdownMenuTrigger render={
+                <InputGroupButton variant="ghost" className="pr-1.5! text-xs"
+                  aria-label={"Search type: " + kinds[kind]} title={kinds[kind]}>
+                  <span className="type-name">{kinds[kind]}</span>
+                  <ChevronDown className="size-3 type-name" />
+                  <ListFilter className="type-icon size-3.5" />
+                </InputGroupButton>
+              } />
+              <DropdownMenuContent align="end" sideOffset={8} alignOffset={-4}>
+                <DropdownMenuRadioGroup value={kind} onValueChange={value => updateSearch(query, value)}>
+                  {Object.entries(kinds).map(([value, label]) => (
+                    <DropdownMenuRadioItem closeOnClick key={value} value={value}>{label}</DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </InputGroupAddon>
+        </InputGroup>
+        {showGlobal ? <Button size="icon-xs" variant="ghost" aria-label={globalAction} title={globalAction} onClick={()=>send("index-control",{group:"all",operation:s.scopes?.global?"resume":"pause"})}>{s.scopes?.global?<Play/>:<Pause/>}</Button> : <span aria-hidden="true" className="size-6 shrink-0"/>}
         {button("add", "Add library", <Plus />)}
         {button("pool", "Library options", <MoreHorizontal />)}
       </header>
@@ -492,8 +526,8 @@ function Libraries({ s }) {
         ref={scroller}
         onScroll={e => {send("scroll", { y: e.currentTarget.scrollTop, seq: scrollSeq.current = Math.max(scrollSeq.current, s.scrollAck ?? 0) + 1 });}}
       >
-        {(s.pending || s.error || (!s.total && !registering.length)) && (
-          <p>{s.pending ? "Searching…" : s.error || "No matches"}</p>
+        {!s.pending && (s.error || (!s.total && !registering.length)) && (
+          <p>{s.error || "No matches"}</p>
         )}
         <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {items.map(v => (
@@ -538,7 +572,9 @@ function Libraries({ s }) {
 function MediaSidebar() {
   const [s, set] = useState(null);
   useEffect(() => {
-    window.libraryUpdate = set;
+    window.libraryUpdate = (next, rows) => set(old => next.tab === "project"
+      ? { ...next, rows: rows ?? next.rows ?? old?.rows ?? [] }
+      : next);
     send("ready");
     return () => delete window.libraryUpdate;
   }, []);

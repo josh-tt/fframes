@@ -523,6 +523,8 @@ pub enum SessionCommand {
         scope: Vec<String>,
     },
     SetLibraryBrowser {
+        #[arg(long)]
+        kind: Option<crate::projects::library::LibraryKind>,
         #[arg(action=clap::ArgAction::Set)]
         open: bool,
         #[arg(long)]
@@ -586,6 +588,8 @@ pub enum SessionCommand {
     ListProjectMedia,
     /// Set the native project media browser view.
     SetProjectMedia {
+        #[arg(long)]
+        query: Option<String>,
         #[arg(long, action=clap::ArgAction::Set)]
         open: Option<bool>,
         #[arg(long,value_parser=["list","grid"])]

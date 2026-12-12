@@ -372,7 +372,7 @@ edit = { tool = "refresh_library", args = { library_id = "pack" } }
 name = "get-library-browser"
 domain = "library"
 disposition = "Partial"
-note = "Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details."
+note = "Current tab, location, query, result kind, layout and pool target. Browsing grants no access to out-of-pool file details."
 both = { tool = "get_library_browser", args = {} }
 
 [[command]]
@@ -464,7 +464,7 @@ edit = { tool = "import_library_sample", args = { requests = [ { source = { libr
 name = "set-library-browser"
 domain = "workspace"
 disposition = "Keep out"
-note = "Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI."
+note = "Keep browser search type, layout, focus and navigation in the host. Folder discovery is available without moving the UI."
 
 [[command]]
 name = "new-project"
@@ -560,7 +560,7 @@ both = { tool = "list_project_assets", args = {} }
 name = "set-project-media"
 domain = "workspace"
 disposition = "Keep out"
-note = "Presentation and browsing preferences belong to the user. Add placement/usage reads independently."
+note = "Project Media search, layout and scrolling belong to the user. Session queries filter the view only."
 
 [[command]]
 name = "browse-project-media"

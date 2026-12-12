@@ -1761,8 +1761,17 @@ pub enum LibraryLayout {
     List,
     Grid,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryKind {
+    #[default]
+    Any,
+    Folders,
+    Files,
+}
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Browser {
+    pub kind: LibraryKind,
     #[serde(skip)]
     interactive_search: bool,
     pub search_pending: bool,
@@ -1900,13 +1909,24 @@ impl Workspace {
         track: Option<String>,
         query: String,
     ) -> Result<()> {
+        self.library_browser_kind(open, track, query, None)
+    }
+    pub fn library_browser_kind(
+        &mut self,
+        open: bool,
+        track: Option<String>,
+        query: String,
+        kind: Option<LibraryKind>,
+    ) -> Result<()> {
         if !open {
             return self.select_media_tab(false);
         }
         self.track_exists(track.as_deref())?;
         self.select_media_tab(true)?;
         let b = self.browser.as_mut().unwrap();
-        if b.query != query {
+        let kind = kind.unwrap_or(b.kind);
+        if b.query != query || b.kind != kind {
+            b.kind = kind;
             b.scroll = 0.;
             b.selected = None;
         }
@@ -1998,7 +2018,7 @@ impl Workspace {
             metadata: &self.metadata,
             enrichment: &self.enrichment,
         };
-        let result = data.entries(&self.prefs, folder, &b.query, a, None);
+        let result = data.entries(&self.prefs, folder, &b.query, b.kind, a, None);
         let entries = match result {
             Ok(v) => v,
             Err(e) => {
@@ -2175,6 +2195,7 @@ impl SearchData<'_> {
         prefs: &Path,
         folder: Option<&Source>,
         text: &str,
+        kind: LibraryKind,
         a: &Assignment,
         cancel: Option<&AtomicBool>,
     ) -> Result<Vec<BrowserEntry>> {
@@ -2279,6 +2300,9 @@ impl SearchData<'_> {
             });
         };
         for s in self.catalog.media_tree() {
+            if !text.trim().is_empty() && kind == LibraryKind::Files {
+                break;
+            }
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return Ok(vec![]);
             }
@@ -2286,6 +2310,9 @@ impl SearchData<'_> {
             add(s, true, &l.name);
         }
         for l in &self.catalog.libraries {
+            if !text.trim().is_empty() && kind == LibraryKind::Folders {
+                break;
+            }
             if folder.is_none() && query.is_empty() || folder.is_some_and(|s| s.library != l.id) {
                 continue;
             }
@@ -2324,7 +2351,7 @@ impl SearchData<'_> {
         Ok(entries)
     }
 }
-type SearchKey = (String, Option<String>, Option<Source>, String);
+type SearchKey = (String, Option<String>, Option<Source>, String, LibraryKind);
 #[derive(Debug, Default)]
 pub(super) struct SearchWorker {
     active: Option<(
@@ -2350,6 +2377,7 @@ impl Workspace {
                 b.track.clone(),
                 b.location.clone(),
                 b.query.clone(),
+                b.kind,
             )
         })
     }
@@ -2382,6 +2410,7 @@ impl Workspace {
         let enrichment = self.enrichment.clone();
         let folder = key.2.clone();
         let query = key.3.clone();
+        let kind = key.4;
         let a = self.effective_assignment(key.1.as_deref())?.clone();
         if !progress_only {
             let pool = self.pool_info(key.1.as_deref(), None)?;
@@ -2407,14 +2436,10 @@ impl Workspace {
                         analysis: &analysis,
                         enrichment: &enrichment,
                     };
-                    let rows = data.entries(
-                        &prefs,
-                        folder.as_ref(),
-                        &query,
-                        &a,
-                        Some(&cancel),
-                    )?;
-                    let current = folder.filter(|_| query.is_empty() && !cancel.load(Ordering::Relaxed))
+                    let rows =
+                        data.entries(&prefs, folder.as_ref(), &query, kind, &a, Some(&cancel))?;
+                    let current = folder
+                        .filter(|_| query.is_empty() && !cancel.load(Ordering::Relaxed))
                         .and_then(|source| {
                             let lib = cat.get(&source.library).ok()?;
                             let library_offline = !lib.root.is_dir();

@@ -33,21 +33,6 @@ header strong {
 header i {
   flex: 1;
 }
-.search {
-  position: relative;
-}
-.search > svg {
-  position: absolute;
-  top: 50%;
-  left: 10px;
-  transform: translateY(-50%);
-  width: 15px;
-  color: var(--muted-foreground);
-  pointer-events: none;
-}
-.search input {
-  padding-left: 32px;
-}
 nav[aria-label="Sample pool"] button:nth-child(2) {
   flex: 1;
   min-width: 0;
@@ -170,14 +155,20 @@ nav[aria-label="Sample pool"] button:nth-child(2) {
 header {
   gap: 4px;
 }
-.search {
-  flex: 1;
-  min-width: 0;
+header:has(.media-search) {
+  container-type: inline-size;
 }
-.search input {
-  border-radius: 7px;
-  font-size: 13px;
-  height: 30px;
+.media-search {
+  flex: 1;
+}
+@container (width > 285px) {
+  .media-search .type-icon { display: none; }
+}
+@container (max-width: 285px) {
+  .media-search .type-name { display: none; }
+}
+@container (max-width: 236px) {
+  .media-search .search-icon { display: none; }
 }
 .pool-bar,
 .section {
@@ -546,6 +537,7 @@ header {
 .index-heading svg,.index-heading span,.index-card small {color:var(--muted-foreground);}
 .index-heading span,.index-card small {font-size:11px;font-variant-numeric:tabular-nums;}
 .index-heading .index-failed {color:#ef9995;}
+.index-heading .index-unavailable {color:#d9b186;}
 details[open] > .index-heading svg:first-child {transform:rotate(90deg);}
 .index-expanded {padding:0 4px 8px 23px;}
 .index-card small {display:block;line-height:17px;}

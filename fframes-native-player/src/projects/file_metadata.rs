@@ -354,6 +354,9 @@ impl FileCache {
                                     super::semantic::progress::ancestors(&mut tree,&path,|f|if failed{f.failed+=1}else{f.ready+=1});
                                 }
                             }
+                            // Count eligible files on the worker, never in the sidebar.
+                            tree.entry(String::new()).or_default().total =
+                                lib.files.iter().filter(|path| catalog.owns(lib,path)).count();
                             Ok(tree)
                         })();
                         if let Ok(tree)=saved {let _=tx.send(Update::Baseline(key.clone(),tree));}
@@ -618,6 +621,15 @@ impl FileCache {
             .iter()
             .find(|(id, path)| id == key && super::library::under(path, dir))
             .map(|(_, p)| p.clone())
+    }
+    /// Startup also queues cache reads. Only count a scan when it has work
+    /// beyond reading saved results, or when it has dispatched measurements.
+    pub(super) fn pausable_for(&self, id: &str) -> bool {
+        self.rhythm_pending.get(id).is_some_and(|n| *n > 0)
+            || self.in_flight.lock().unwrap().iter().any(|(key, _)| key == id)
+            || (self.queued_for(id)
+                && self.baseline.get(id).and_then(|tree| tree.get(""))
+                    .is_some_and(|f| f.ready + f.failed < f.total))
     }
     pub(super) fn queued_for(&self, id: &str) -> bool {
         self.queued.get(id).copied().unwrap_or_default() > 0

@@ -25,6 +25,40 @@ fn line(name: &str, mode: Mode, on: bool, ready: u64, total: u64, failed: u64) -
 }
 
 impl Workspace {
+    /// Include offscreen libraries. Missing results alone do not imply a job.
+    pub(crate) fn pausable_libraries(&self) -> Vec<&str> {
+        use super::index_control::Group::*;
+        let active = |progress: &std::sync::Mutex<super::semantic::progress::Progress>,
+                      id: &str| {
+            progress
+                .lock()
+                .unwrap()
+                .libraries
+                .get(id)
+                .and_then(|tree| tree.get(""))
+                .is_some_and(|root| root.active_source.is_some())
+        };
+        self.catalog
+            .libraries
+            .iter()
+            .map(|l| l.id.as_str())
+            .filter(|&id| {
+                self.pending.get(id).is_some_and(|job| job.running())
+                    || (self.metadata.pausable_for(id) && !self.catalog.held(id, Catalog))
+                    || (self.analysis.pausable_for(id) && !self.catalog.held(id, Analysis))
+                    || (self.semantic.indexing()
+                        && active(&self.semantic.folders, id)
+                        && !self.catalog.held(id, Semantic))
+                    || (self.harmonic.running()
+                        && active(&self.harmonic.progress, id)
+                        && !self.catalog.held(id, Harmonic))
+                    || (self.derived.busy.load(std::sync::atomic::Ordering::Acquire)
+                        && active(&self.derived.progress, id)
+                        && !self.catalog.held(id, Tags))
+            })
+            .collect()
+    }
+
     /// Coverage and worker activity for exactly one displayed folder. No filesystem access.
     pub(crate) fn stage_report(
         &self,
@@ -197,8 +231,6 @@ impl Workspace {
                 "Worker error"
             } else if data["awaiting_hits"].as_u64().unwrap_or(0) > 0 {
                 "Waiting for hit detection"
-            } else if total.is_none() {
-                "Checking saved results"
             } else if group == Tags
                 && t["acoustic"] == true
                 && p.analyzed + p.analysis_failed < p.total
@@ -209,15 +241,24 @@ impl Workspace {
                 && sem["pending"].as_u64().unwrap_or(0) > 0
             {
                 "Waiting for embeddings"
+            } else if group == Tags && t["pass_complete"] == true && b.tag_state["status"] == "idle"
+            {
+                "Finished without evidence"
+            } else if group == Catalog && self.metadata.queued_for(id)
+                || group == Analysis && self.analysis.queued_for(id)
+            {
+                "Queued"
             } else {
-                if group == Catalog && self.metadata.queued_for(id)
-                    || group == Analysis && self.analysis.queued_for(id)
-                {
-                    "Queued"
-                } else {
-                    "Remaining"
-                }
+                "Remaining"
             };
+            // A completed pass may lack usable inputs, e.g. a failed embedding.
+            // Preserve the saved evidence count separately from unavailable inputs.
+            let unavailable = if status == "Finished without evidence" {
+                waiting
+            } else {
+                0
+            };
+            let waiting = waiting - unavailable;
             let note = if group == Semantic && !root && total.is_none() {
                 sem["indexed"]
                     .as_u64()
@@ -225,7 +266,7 @@ impl Workspace {
             } else {
                 None
             };
-            stages.push(json!({"name":name,"mode":mode,"enabled":enabled,"status":status,"ready":ready,"total":total,"failed":failed,"waiting":waiting,"data":data,"error":error,"note":note,"held":held,"localPause":local}));
+            stages.push(json!({"name":name,"mode":mode,"enabled":enabled,"status":status,"ready":ready,"total":total,"failed":failed,"waiting":waiting,"unavailable":unavailable,"data":data,"error":error,"note":note,"held":held,"localPause":local}));
         }
         json!(stages)
     }

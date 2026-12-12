@@ -8,8 +8,11 @@ pub(crate) struct ProjectMedia {
     declared: BTreeMap<String, String>,
     loaded: BTreeMap<String, (f32, u32)>,
     entries: std::cell::OnceCell<Vec<MediaEntry>>,
+    pub query: String,
+    filtered: std::cell::OnceCell<Vec<MediaEntry>>,
+    web_rows: std::cell::OnceCell<std::sync::Arc<String>>,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct MediaEntry {
     pub key: String,
     pub(crate) asset_id: Option<String>,
@@ -20,7 +23,7 @@ pub(crate) struct MediaEntry {
     #[serde(skip)]
     detail: String,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Usage {
     #[serde(skip)]
     pub placements: Vec<(String, f64, f64)>,
@@ -56,7 +59,7 @@ impl ProjectMedia {
                     ))
                 })
                 .collect(),
-            entries: Default::default(),
+            ..Default::default()
         }
     }
     pub fn declare(&mut self, key: &str, id: &str) {
@@ -68,6 +71,33 @@ impl ProjectMedia {
     }
     pub fn invalidate(&mut self) {
         self.entries.take();
+        self.filtered.take();
+        self.web_rows.take();
+    }
+    pub fn visible(&self, project: &fframes::SampleArrangement) -> &[MediaEntry] {
+        let all = self.entries(project);
+        if self.query.trim().is_empty() {
+            return all;
+        }
+        self.filtered.get_or_init(|| {
+            let q = self.query.trim().to_lowercase();
+            all.iter()
+                .filter(|e| {
+                    e.key.to_lowercase().contains(&q)
+                        || e.tracks.iter().any(|t| t.name.to_lowercase().contains(&q))
+                })
+                .cloned()
+                .collect()
+        })
+    }
+    // Keep the virtualizer independent of round trips. Placement trees stay native.
+    pub fn web_rows(&self, project: &fframes::SampleArrangement) -> &std::sync::Arc<String> {
+        self.web_rows.get_or_init(|| {
+            let rows: Vec<_> = self.visible(project).iter().map(|e|
+                serde_json::json!({"key":e.key,"missing":e.missing,"duration_seconds":e.duration_seconds,"sample_rate":e.sample_rate})
+            ).collect();
+            std::sync::Arc::new(serde_json::to_string(&rows).unwrap())
+        })
     }
     pub fn entries(&self, project: &fframes::SampleArrangement) -> &[MediaEntry] {
         self.entries.get_or_init(|| {
@@ -122,6 +152,19 @@ impl ProjectMedia {
 }
 
 impl Studio {
+    pub fn set_media_query(&mut self, query: String) {
+        if self.project_media.query == query {
+            return;
+        }
+        self.project_media.query = query;
+        self.project_media.filtered.take();
+        self.project_media.web_rows.take();
+        self.media_highlight = None;
+        self.media_detail = None;
+        self.media_scroll = 0.;
+        self.media_list_scroll = 0.;
+    }
+
     pub fn reveal_selection(
         &self,
         id: &str,
@@ -499,8 +542,11 @@ impl StudioLayout {
         visit: &mut impl FnMut(usize, &MediaEntry, Rect),
     ) -> f32 {
         let grid = model.media_grid;
+        // ProjectPane uses fixed-height rows without the native track usage lines.
+        let web = cfg!(any(target_os = "macos", windows)) && model.workspace.is_some();
+        let inset = if web { 16. } else { 12. };
         let cols = if grid {
-            ((panel.width() - 12.) / 135.).floor().max(1.) as usize
+            ((panel.width() - inset) / 135.).floor().max(1.) as usize
         } else {
             1
         };
@@ -508,12 +554,16 @@ impl StudioLayout {
         let mut top = 44.;
         for (group, row) in model
             .project_media
-            .entries(&model.arrangement)
+            .visible(&model.arrangement)
             .chunks(cols)
             .enumerate()
         {
-            let height = (if grid { 97. } else { 42. })
-                + 15. * row.iter().map(|e| e.tracks.len().max(1)).max().unwrap_or(1) as f32;
+            let height = if web {
+                if grid { 80. } else { 44. }
+            } else {
+                (if grid { 97. } else { 42. })
+                    + 15. * row.iter().map(|e| e.tracks.len().max(1)).max().unwrap_or(1) as f32
+            };
             for (i, e) in row.iter().enumerate() {
                 let rect =
                     Rect::from_xywh(8. + i as f32 * w, top - model.media_scroll, w - 4., height);
@@ -730,7 +780,7 @@ impl StudioLayout {
             None,
             false,
         );
-        if model.project_media.entries(&model.arrangement).is_empty() {
+        if model.project_media.visible(&model.arrangement).is_empty() {
             ui.text("No project samples", 14., 65., 12., QUIET, false);
         }
         self.media_rows(model, panel, |_, entry, r| {

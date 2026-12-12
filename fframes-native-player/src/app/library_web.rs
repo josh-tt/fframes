@@ -18,6 +18,9 @@ pub(super) struct LibraryWeb {
     last: usize,
     ack: u64,
     scroll_ack: u64,
+    project_rows: Option<std::sync::Arc<String>>,
+    project_scroll_ack: u64,
+    project_ack: u64,
     index_detail: Option<(usize, Source)>,
     previous: String,
     sampled: Option<Instant>,
@@ -291,6 +294,7 @@ impl App<'_, '_> {
             if op == "ready" {
                 let panel = self.agent.media_web(pane);
                 panel.ready = true;
+                panel.project_rows = None;
                 panel.last = 32;
                 continue;
             }
@@ -686,8 +690,13 @@ impl App<'_, '_> {
                 "query" => {
                     self.agent.libraries.ack = v["seq"].as_u64().unwrap_or(0);
                     if let Some(q) = v["q"].as_str() {
-                        self.region_save_error =
-                            host.lock().unwrap().type_library_query(q.into()).err();
+                        let mut w = host.lock().unwrap();
+                        if let Some(b) = &mut w.browser
+                            && let Ok(kind) = serde_json::from_value(v["kind"].clone())
+                        {
+                            b.kind = kind;
+                        }
+                        self.region_save_error = w.type_library_query(q.into()).err();
                     }
                     None
                 }
@@ -764,16 +773,29 @@ impl App<'_, '_> {
         #[cfg(not(feature = "audio"))]
         let editor_audition_active = false;
         let song_tempo = self.config.studio.arrangement.music.map(|g| g.bpm);
-        let snapshot = if !editor && w.left_browser().is_none() {
+        let project = !editor && w.left_browser().is_none();
+        if !project {
+            p.project_rows = None;
+        }
+        let mut changed_rows = None;
+        let snapshot = if project {
             let s = &self.config.studio;
-            let entries = s.project_media.entries(&s.arrangement);
-            let start = p.first.min(entries.len());
-            let end = p.last.clamp(start, entries.len());
-            let detail = entries
-                .iter()
-                .find(|e| Some(&e.key) == s.media_detail.as_ref());
+            let entries = s.project_media.visible(&s.arrangement);
+            let rows = s.project_media.web_rows(&s.arrangement);
+            if p.project_rows
+                .as_ref()
+                .is_none_or(|old| !std::sync::Arc::ptr_eq(old, rows))
+            {
+                changed_rows = Some(rows.clone());
+            }
+            let detail = s.media_detail.as_ref().and_then(|key| {
+                s.project_media
+                    .entries(&s.arrangement)
+                    .iter()
+                    .find(|e| &e.key == key)
+            });
             let groups:Vec<_>=detail.into_iter().flat_map(|e|&e.tracks).map(|t|json!({"id":t.track_id,"info":t,"expanded":s.media_expanded.contains(&t.track_id),"placements":s.media_expanded.contains(&t.track_id).then(|| t.placements.iter().map(|(id,start,len)|(id,crate::studio::ProjectMedia::placement_label(s.arrangement.music,s.beat_ruler,*start,*len))).collect::<Vec<_>>())})).collect();
-            json!({"tab":"project","total":entries.len(),"first":start,"rows":&entries[start..end],"detail":detail,"groups":groups,"highlight":s.media_highlight,"playing":s.media_playing,"auto":s.media_auto_preview,"locate":s.media_locate_region,"grid":s.media_grid,"cols":if s.media_grid{((coords[2]-16)/135).max(1)}else{1},"scroll":s.media_scroll}).to_string()
+            json!({"tab":"project","total":entries.len(),"first":0,"query":s.project_media.query,"ack":p.project_ack,"scrollAck":p.project_scroll_ack,"detail":detail,"groups":groups,"highlight":s.media_highlight,"playing":s.media_playing,"auto":s.media_auto_preview,"locate":s.media_locate_region,"grid":s.media_grid,"cols":if s.media_grid{((coords[2]-16)/135).max(1)}else{1},"scroll":s.media_scroll}).to_string()
         } else if editor {
             let b = w.sample_editor();
             if b.is_none()
@@ -845,16 +867,22 @@ impl App<'_, '_> {
             let start = p.first.min(b.entries.len());
             let end = p.last.min(b.entries.len()).max(start);
             let grid = b.layout == LibraryLayout::Grid;
-            json!({"tab":"libraries","currentFolder":b.current_folder,"indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"stageReports":b.entries[start..end].iter().chain(b.current_folder.iter()).chain(p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src))).filter(|r|r.folder_progress.is_some()).map(|r|(r.source.spec(),w.stage_report(b,r))).collect::<std::collections::BTreeMap<_,_>>(),"scopes":w.catalog.holds.read().unwrap().clone(),"libraryNames":w.catalog.libraries.iter().map(|l|(&l.id,&l.name)).collect::<std::collections::BTreeMap<_,_>>(),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagStatus":b.tag_state["status"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{crate::studio::StudioLayout::library_grid_columns(r.width())}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
+            json!({"tab":"libraries","pausableLibraries":w.pausable_libraries(),"currentFolder":b.current_folder,"indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"stageReports":b.entries[start..end].iter().chain(b.current_folder.iter()).chain(p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src))).filter(|r|r.folder_progress.is_some()).map(|r|(r.source.spec(),w.stage_report(b,r))).collect::<std::collections::BTreeMap<_,_>>(),"scopes":w.catalog.holds.read().unwrap().clone(),"libraryNames":w.catalog.libraries.iter().map(|l|(&l.id,&l.name)).collect::<std::collections::BTreeMap<_,_>>(),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagStatus":b.tag_state["status"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"kind":b.kind,"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{crate::studio::StudioLayout::library_grid_columns(r.width())}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
         };
         drop(w);
-        if p.previous != snapshot {
-            let _ = p
-                .web
+        if p.previous != snapshot || changed_rows.is_some() {
+            let rows = changed_rows.as_deref().map_or("", String::as_str);
+            if p.web
                 .as_ref()
                 .unwrap()
-                .evaluate_script(&format!("window.libraryUpdate?.({snapshot})"));
-            p.previous = snapshot;
+                .evaluate_script(&format!("window.libraryUpdate?.({snapshot},{rows})"))
+                .is_ok()
+            {
+                if changed_rows.is_some() {
+                    p.project_rows = changed_rows;
+                }
+                p.previous = snapshot;
+            }
         }
     }
     fn stage_processing_input(&self) -> Option<Value> {
@@ -882,12 +910,26 @@ impl App<'_, '_> {
             "locate" => C::SetMediaLocateRegion {
                 enabled: !s.media_locate_region,
             },
+            "query" => {
+                self.agent.libraries.project_ack = v["seq"].as_u64().unwrap_or(0);
+                if let Some(q) = v["q"].as_str() {
+                    self.config.studio.set_media_query(q.into());
+                }
+                return;
+            }
+            "focus" => {
+                self.config.studio.library_search_focused = v["active"] == true;
+                self.media_focused = self.config.studio.library_search_focused;
+                return;
+            }
             "layout" => C::SetProjectMedia {
+                query: None,
                 open: None,
                 layout: Some(if s.media_grid { "list" } else { "grid" }.into()),
                 scroll: None,
             },
             "scroll" => {
+                self.agent.libraries.project_scroll_ack = v["seq"].as_u64().unwrap_or(0);
                 if let Some(y) = v["y"].as_f64() {
                     self.config.studio.media_scroll = y.max(0.) as f32;
                 }
