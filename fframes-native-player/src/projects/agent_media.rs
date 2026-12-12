@@ -1439,9 +1439,11 @@ fn draft_analysis_and_atomic_roll() {
         .unwrap();
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(wav.len(), 44 + 55_125 * 4);
-    assert!(wav[44..].chunks_exact(2).any(|frame| {
-        i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs() > 2
-    }));
+    assert!(
+        wav[44..]
+            .chunks_exact(2)
+            .any(|frame| { i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs() > 2 })
+    );
     let reports = d
         .call(
             "analyze_mix",
@@ -1846,7 +1848,11 @@ fn verify_roll_combinations(semantic: bool) {
                 assert!(batch["results"][1]["error"].is_string());
             }
         }
-        d.call("rename_track",&json!({"track_id":track,"name":"Foundation Kick"})).unwrap();
+        d.call(
+            "rename_track",
+            &json!({"track_id":track,"name":"Foundation Kick"}),
+        )
+        .unwrap();
         d.call("batch_edit_regions",&json!({"batch_id":"loops","edits":[{"asset_id":asset,"track_id":track,"start_quarters":0},{"asset_id":asset,"track_id":track,"start_quarters":4}]})).unwrap();
         for (i, filter) in [
             "rhythm",
@@ -1918,6 +1924,7 @@ fn benchmark_track_mix_reports() {
     let root = tempfile::tempdir().unwrap();
     let mut w = Workspace::new(root.path().join("prefs")).unwrap();
     let path = PathBuf::from(std::env::var_os("FFRAMES_MIX_BENCH_PROJECT").unwrap());
+    let open = std::time::Instant::now();
     let loaded = document::Loaded::open(&path).unwrap();
     let song = loaded
         .doc
@@ -1936,6 +1943,50 @@ fn benchmark_track_mix_reports() {
         Some(MediaDraft::new(std::sync::Arc::new(std::sync::Mutex::new(w)), vec![]).unwrap());
     draft.media.as_mut().unwrap().settings.workers =
         crate::agent::settings::worker_override().unwrap_or_default();
+    if std::env::var_os("FFRAMES_PROFILE_MIX").is_some() {
+        eprintln!(
+            "load={:?} workers={}",
+            open.elapsed(),
+            draft.media.as_ref().unwrap().settings.workers.limit()
+        );
+        let group: Vec<_> = draft
+            .song
+            .tracks
+            .iter()
+            .take(4)
+            .map(|t| t.id.clone())
+            .collect();
+        let mut reference = None;
+        for (label, args) in [
+            ("master", json!({})),
+            ("repeat", json!({})),
+            ("group", json!({"track_ids":group})),
+            ("edit", json!({})),
+        ] {
+            if label == "edit" {
+                draft
+                    .song
+                    .tracks
+                    .iter_mut()
+                    .flat_map(|t| &mut t.regions)
+                    .next()
+                    .unwrap()
+                    .mix
+                    .gain_db -= 3.;
+            }
+            let t = std::time::Instant::now();
+            let r = draft.call("analyze_mix", &args).unwrap();
+            eprintln!("{label}={:?}", t.elapsed());
+            if label == "master" {
+                reference = Some(r)
+            } else if label == "repeat" {
+                assert_eq!(reference.as_ref().unwrap(), &r)
+            }
+            if label == "edit" {
+                draft.song = draft.base.clone();
+            }
+        }
+    }
     let args = json!({"requests":rows});
     let start = std::time::Instant::now();
     let result = draft.call("analyze_mix", &args).unwrap();

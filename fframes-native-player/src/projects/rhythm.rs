@@ -91,6 +91,11 @@ impl Profile {
         let mut fft = Stft::new(N, N, H, WindowType::Hann)?;
         for i in (0..x.len()).step_by(H) {
             check(stop)?;
+            // Stft receives complete independent Hann windows. Zero power adds
+            // nothing, even when the neighboring windows overlap this one.
+            if x[i..(i + N).min(x.len())].iter().all(|v| *v == 0.) {
+                continue;
+            }
             let mut buf = [0.; N];
             for (y, v) in buf.iter_mut().zip(&x[i..]) {
                 *y = *v as f64

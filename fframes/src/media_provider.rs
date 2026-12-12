@@ -354,6 +354,7 @@ impl<'a, const N: usize> MediaProvider<'a> for CombinedMediaProvider<'a, N> {
 /// so the audio feeder can finish an old voice while the UI publishes its replacement.
 #[derive(Default)]
 pub struct ProjectAudioBank {
+    revision: std::sync::atomic::AtomicU64,
     samples: elsa::sync::FrozenVec<Box<(String, AudioData<'static>)>>,
     index: std::sync::RwLock<HashMap<String, usize>>,
 }
@@ -365,10 +366,18 @@ impl Debug for ProjectAudioBank {
     }
 }
 impl ProjectAudioBank {
+    /// Process-wide publication token. Zero denotes an empty bank.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Acquire)
+    }
     pub fn insert(&self, key: String, data: AudioData<'static>) {
         let mut index = self.index.write().unwrap();
         let n = self.samples.push_get_index(Box::new((key.clone(), data)));
         index.insert(key, n);
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.revision
+            .store(NEXT.fetch_add(1, Ordering::Relaxed), Ordering::Release);
     }
     pub fn get(&self, key: &str) -> Option<&AudioData<'static>> {
         let n = *self.index.read().unwrap().get(key)?;

@@ -1,4 +1,5 @@
 //! Immutable analysis snapshots shared by Arrange, the session and the Agent.
+mod cache;
 use super::{document::Result, rhythm::Profile};
 use fframes::{
     AudioMixOptions, AudioMixer, AudioTimelineSamples, CombinedMediaProvider, MediaProvider,
@@ -89,7 +90,7 @@ impl Snapshot {
     }
 
     pub fn mix(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
-        self.render_mix(args, stop, false)
+        self.cached(args, "mix", stop, |a| self.render_mix(a, stop, false))
     }
 
     pub fn listen(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
@@ -97,6 +98,13 @@ impl Snapshot {
     }
 
     fn render_mix(&self, args: Value, stop: &AtomicBool, listen: bool) -> Result<Value> {
+        let profile_mix = std::env::var_os("FFRAMES_PROFILE_MIX").is_some();
+        let mut clock = std::time::Instant::now();
+        let mut lap = || {
+            let elapsed = clock.elapsed().as_secs_f64() * 1000.;
+            clock = std::time::Instant::now();
+            elapsed
+        };
         let mut song = std::borrow::Cow::Borrowed(&self.song);
         let q: MixRequest = serde_json::from_value(args).map_err(|e| e.to_string())?;
         let seconds = q.start_seconds.is_some() || q.end_seconds.is_some();
@@ -161,6 +169,7 @@ impl Snapshot {
             master_gain_db: self.song.master_gain_db.unwrap_or_default(),
             ..Default::default()
         };
+        let resolve = lap();
         let mut mixer = AudioMixer::new(
             resolved.as_ref(),
             Some(&bank),
@@ -175,6 +184,7 @@ impl Snapshot {
                 mixer.missing_files().join(", ")
             ));
         }
+        let prepare = lap();
         let (mut l, mut r) = (
             Vec::with_capacity(span.len()),
             Vec::with_capacity(span.len()),
@@ -191,6 +201,7 @@ impl Snapshot {
             r.extend_from_slice(&b[from..to]);
         }
         check(stop)?;
+        let render = lap();
         let scope = json!({"start_seconds":range.start,"end_seconds":range.end,"track_ids":q.track_ids,"master_gain_db":opts.master_gain_db,"limiter_enabled":opts.limiter.is_some()});
         if listen {
             use base64::{Engine, engine::general_purpose::STANDARD};
@@ -219,6 +230,7 @@ impl Snapshot {
             s[0] += range.start;
             s[1] += range.start
         }
+        let report_ms = lap();
         let mut v = json!(report);
         let mut sum = [0.; 5];
         let mut stereo = [0.; 3];
@@ -230,6 +242,7 @@ impl Snapshot {
                 }
             }
         }
+        let spectrum = lap();
         for (&x, &y) in l.iter().zip(&r) {
             let (x, y) = (x as f64, y as f64);
             stereo[0] += x * y;
@@ -243,6 +256,12 @@ impl Snapshot {
         v["band_fraction"] = json!((total > 0.).then(|| sum.map(|x| x / total)));
         v["band_edges_hz"] = json!(super::rhythm::EDGES);
         v["scope"] = scope;
+        if profile_mix {
+            eprintln!(
+                "MIX ms resolve={resolve:.3} prepare={prepare:.3} render={render:.3} report={report_ms:.3} bands={spectrum:.3} finish={:.3}",
+                lap()
+            );
+        }
         Ok(v)
     }
 }
@@ -460,5 +479,43 @@ mod tests {
             snapshot.run_mixes(&rows, &stop, 4).unwrap_err(),
             "Analysis cancelled"
         );
+    }
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::*;
+    #[test]
+    fn coalesces_only_identical_successful_reports() {
+        let mut snap = Snapshot {
+            song: Default::default(),
+            bank: Default::default(),
+            staged: Default::default(),
+            duration: 1.,
+            cycle: None,
+        };
+        let stop = AtomicBool::new(false);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let f = |_| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(json!(12))
+        };
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| assert_eq!(snap.cached(json!({}), "test", &stop, f).unwrap(), 12));
+            }
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        snap.song.master_gain_db = Some(-2.);
+        snap.cached(json!({}), "test", &stop, f).unwrap();
+        snap.bank.insert("new".into(), fframes::AudioData::Lazy);
+        snap.cached(json!({}), "test", &stop, f).unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert!(
+            snap.cached(json!(1), "test", &stop, |_| Err("bad".into()))
+                .is_err()
+        );
+        snap.cached(json!(1), "test", &stop, f).unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
     }
 }

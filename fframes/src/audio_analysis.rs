@@ -129,15 +129,29 @@ const TRUE_PEAK_PHASES: [[f64; 12]; 4] = [
 
 fn true_peak(channel: &[f32]) -> f64 {
     let mut peak: f64 = channel.iter().fold(0., |m, s| m.max(f64::from(s.abs())));
-    for n in 0..channel.len() {
-        for phase in &TRUE_PEAK_PHASES {
-            let mut acc = 0.;
-            for (k, coefficient) in phase.iter().enumerate() {
+    // Include the FIR tail across chunk boundaries. Keep each phase's original
+    // accumulation order while letting the compiler vectorize adjacent phases.
+    for start in (0..channel.len()).step_by(1024) {
+        let end = (start + 1024).min(channel.len());
+        if channel[start.saturating_sub(11)..end]
+            .iter()
+            .all(|v| *v == 0.)
+        {
+            continue;
+        }
+        for n in start..end {
+            let mut acc = [0f64; 4];
+            for k in 0..12 {
                 if n >= k {
-                    acc += coefficient * f64::from(channel[n - k]);
+                    let x = f64::from(channel[n - k]);
+                    for i in 0..4 {
+                        acc[i] += TRUE_PEAK_PHASES[i][k] * x;
+                    }
                 }
             }
-            peak = peak.max(acc.abs());
+            for a in acc {
+                peak = peak.max(a.abs());
+            }
         }
     }
     peak
@@ -322,15 +336,22 @@ pub fn analyze_audio(
     sample_rate: usize,
     sections: &[(String, Range<usize>)],
 ) -> AudioReport {
+    let profile = std::env::var_os("FFRAMES_PROFILE_MIX").is_some();
+    let start = std::time::Instant::now();
     let loudness = LoudnessAnalysis::new(left, right, sample_rate);
+    let weighted = start.elapsed();
+    let peak_time = std::cell::Cell::new(std::time::Duration::ZERO);
     let sample_peak = f64::from(left.iter().chain(right).fold(0f32, |m, s| m.max(s.abs())));
     let peak_of = |range: Range<usize>| {
         let range = range.start.min(left.len())..range.end.min(left.len());
-        true_peak(&left[range.clone()]).max(true_peak(&right[range]))
+        let t = std::time::Instant::now();
+        let result = true_peak(&left[range.clone()]).max(true_peak(&right[range]));
+        peak_time.set(peak_time.get() + t.elapsed());
+        result
     };
     let max = |values: Vec<f64>| values.into_iter().fold(f64::NEG_INFINITY, f64::max);
 
-    AudioReport {
+    let report = AudioReport {
         duration_seconds: left.len() as f64 / sample_rate as f64,
         sample_rate,
         integrated_lufs: finite(loudness.integrated(0..left.len())),
@@ -360,7 +381,15 @@ pub fn analyze_audio(
                 true_peak_dbtp: finite(to_db(peak_of(range.clone()))),
             })
             .collect(),
+    };
+    if profile {
+        eprintln!(
+            "AUDIO weighted={weighted:?} peak={:?} other={:?}",
+            peak_time.get(),
+            start.elapsed() - weighted - peak_time.get()
+        );
     }
+    report
 }
 
 /// Encodes stereo samples as a WAV file: 16-bit PCM with TPDF dither (plays everywhere) or
@@ -504,4 +533,26 @@ mod tests {
         assert_eq!(u16::from_le_bytes(float[20..22].try_into().unwrap()), 3);
         assert_eq!(&float[58..62], &0.5f32.to_le_bytes());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn vector_peak_preserves_phase_order_and_tails() {
+    let mut data = vec![0.; 8192];
+    for i in 0..1024 {
+        data[i] = ((i as f32) * 1.71).sin();
+    }
+    data[4095] = 1.;
+    let mut want = data.iter().fold(0f64, |m, x| m.max(f64::from(x.abs())));
+    for n in 0..data.len() {
+        for phase in TRUE_PEAK_PHASES {
+            let sum = phase
+                .iter()
+                .take(n + 1)
+                .enumerate()
+                .fold(0., |a, (k, c)| a + c * f64::from(data[n - k]));
+            want = want.max(sum.abs());
+        }
+    }
+    assert_eq!(true_peak(&data), want);
 }
