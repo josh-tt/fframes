@@ -161,6 +161,7 @@ pub(super) struct PendingRoll {
     reply: Option<std::sync::mpsc::Sender<Reply>>,
 }
 pub(crate) struct Resume {
+    energy: Option<std::sync::Arc<serde_json::Value>>,
     session: String,
     state: crate::studio::TimelineViewState,
     sample_view: Option<Option<serde_json::Value>>,
@@ -560,6 +561,7 @@ impl App<'_, '_> {
     pub(crate) fn capture_workspace(&self, session: String) -> Resume {
         let s = &self.config.studio;
         Resume {
+            energy: s.energy_snapshot(),
             session,
             state: s.state.clone(),
             sample_view: s.sample_stage.open.then(|| s.sample_stage.input.clone()),
@@ -597,6 +599,9 @@ impl App<'_, '_> {
                 s.project_media.retain_declared();
                 if let Some(r) = resume.filter(|r| r.session == ws.session) {
                     s.state = r.state;
+                    if let Some(report) = r.energy {
+                        s.restore_energy_snapshot(report);
+                    }
                     s.select_lane_view(r.view);
                     if s.selected_row().is_none() {
                         s.select_track(0);

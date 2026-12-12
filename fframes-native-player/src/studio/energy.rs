@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 pub(crate) struct Energy {
     pub job: Job,
     pub pointer: Option<Point>,
-    report: Value,
+    report: std::sync::Arc<Value>,
     selected: Vec<String>,
     revision: u64,
     stale: bool,
@@ -16,6 +16,22 @@ pub(crate) struct Energy {
 }
 
 impl Studio {
+    // A structural edit rebuilds Studio. Carry just the last immutable drawing
+    // data across that same-session reload, never the old worker or audio bank.
+    pub(crate) fn energy_snapshot(&self) -> Option<std::sync::Arc<Value>> {
+        (self.state.energy_visible && !self.energy.report.is_null())
+            .then(|| self.energy.report.clone())
+    }
+    pub(crate) fn restore_energy_snapshot(&mut self, report: std::sync::Arc<Value>) {
+        self.energy.selected = report["scope"]["track_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect();
+        self.energy.report = report;
+        self.energy.stale = true;
+    }
     pub fn energy_info(&self) -> Value {
         let e = &self.energy;
         json!({"visible":self.state.energy_visible,"height":self.state.energy_height,"mode":self.state.energy_mode,"scope":if self.state.energy_selected{"selected"}else{"master"},"track_ids":e.selected,"outdated":e.stale,"status":e.job.state["status"],"error":e.job.state["error"],"total":e.report["total"]})
@@ -103,7 +119,7 @@ impl Studio {
         }
         if self.energy.job.poll() {
             if self.energy.job.state["status"] == "complete" {
-                self.energy.report = self.energy.job.state["report"].take();
+                self.energy.report = std::sync::Arc::new(self.energy.job.state["report"].take());
             } else {
                 self.energy.stale = true
             }
