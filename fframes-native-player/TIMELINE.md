@@ -240,11 +240,9 @@ While a Roll is being prepared, further clicks on the track dice are ignored. Af
 
 If the saved pool has no matching local approval, checking a folder in Libraries offers to replace the selected song or track pool with just that folder. Cancel keeps the saved assignment. An ordinary checkbox edit preserves other folders in an approved pool.
 
-### Potential Roll optimization
+### How repeat Rolls choose a reference
 
-Consider caching candidate IDs, filename terms, tags and acoustic features for the chosen folder or pool. Populate the cache on demand when Roll is requested. Selecting a track, region or filter should do no preparation. Before reuse, check the resolved source, folder membership, local library approvals and metadata or analysis revisions. Discard stale entries and bound memory use.
-
-Each Roll must still use the sample currently in the region as its reference, apply the enabled filters inside the current source, and pick from the newly ranked matches. After rolling kick A to kick B, for example, the next Character comparison is against kick B. Only the candidate data would be reused. This is a proposal.
+After a Roll replaces kick A with kick B, the next Character comparison uses kick B. Selecting a track or changing a filter does not start analysis. Roll can reuse measurements while the indexed file and database revisions match. A prepared replacement still has to pass the current project, pool, approval and file checks before it can be used.
 
 ## Internal model
 
@@ -493,7 +491,7 @@ The matching pane has independent **Semantic matching**, **Semantic strength**, 
 
 Open the track header Roll menu and enable **Semantic**, then set strength or a description. The preference follows the track through save, undo and redo. Roll still uses Assigned Pool or Original Library Folder. Family, Folder Name, Filename and Tags narrow the eligible replacements first. Character and Rhythm can contribute to the blended rank. A single replacement serves every selected placement of an original asset. Semantic Roll skips candidates that cannot play the selected source ranges. If any original has no eligible replacement, the arrangement is unchanged.
 
-Each semantic Roll reads whole-file embeddings in batches from one local index snapshot. When several originals share candidates, Roll reuses their vectors for that operation only. Each original keeps its own filters, required playback range, ranking and random draw. Roll retains at most 128 MiB of vector data for reuse and processes the rest in batches without cutting the pool short. File paths, scores and decoded audio use additional memory.
+Semantic Roll reuses whole-file embeddings across requests and reads missing vectors from the local index in batches. Each original keeps its own filters, required playback range, ranking and random draw. The shared 128 MiB measurement cache limits reuse across requests without cutting the pool short. File paths, scores and decoded audio use additional memory.
 
 Use `get-semantic-library` for installation and coverage, and `semantic-library` with the actions listed in the [command reference](AI_COMMANDS.md). Set `same_subtype` true and `same_type` false to preserve the subtype. Use `set-semantic-roll TRACK '{"enabled":true,"strength":75,"description":"dry brushed percussion"}'` and read it back with `get-track-roll-source TRACK`. Model weights and vectors are never saved in a song.
 
