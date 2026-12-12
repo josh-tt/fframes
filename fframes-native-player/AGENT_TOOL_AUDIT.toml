@@ -493,6 +493,12 @@ disposition = "Keep out"
 note = "These manage documents, paths or recent history outside the current song draft."
 
 [[command]]
+name = "clean-up-project"
+domain = "media"
+disposition = "Keep out"
+note = "User-reviewed project storage maintenance. Reviewing and retiring physical files is outside the Agent draft. Use list_project_media to inspect usage."
+
+[[command]]
 name = "save-project-as"
 domain = "project"
 disposition = "Keep out"

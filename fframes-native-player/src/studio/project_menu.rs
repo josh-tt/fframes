@@ -506,6 +506,11 @@ impl StudioLayout {
                 Rect::from_xywh(g.left + 186., g.top + 32., 74., 28.),
             ));
             out.push((
+                CleanUp,
+                "Clean Up Project…".into(),
+                Rect::from_xywh(g.left + 332., g.top + 32., 130., 28.),
+            ));
+            out.push((
                 PromptAudioTrackCount,
                 "+ Tracks…".into(),
                 Rect::from_xywh(g.left + 264., g.top + 32., 64., 28.),

@@ -62,6 +62,12 @@ impl ProjectMedia {
             ..Default::default()
         }
     }
+    // The audio bank also retains samples needed by Undo and Redo.
+    pub(crate) fn retain_declared(&mut self) {
+        self.loaded
+            .retain(|name, _| self.declared.contains_key(name));
+        self.invalidate();
+    }
     pub fn declare(&mut self, key: &str, id: &str) {
         self.declared.insert(key.into(), id.into());
         self.invalidate();

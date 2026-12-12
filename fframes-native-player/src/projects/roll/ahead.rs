@@ -302,6 +302,13 @@ impl Watch {
         }
         for (path, dest, name, data) in self.decoded.drain(..) {
             let tmp = stage_file(&path, &samples)?;
+            let a = ready
+                .doc
+                .assets
+                .iter_mut()
+                .find(|a| a.name == name)
+                .ok_or("Missing Roll asset")?;
+            a.roll_sha256 = Some(crate::projects::cleanup::digest(tmp.path())?);
             let audio = match data {
                 Some(data) => data,
                 None => document::decode(tmp.path())?,

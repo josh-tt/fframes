@@ -194,6 +194,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `get-project` | Current document, asset IDs, session identity, File menu and recent projects. |
 | `new-project FOLDER` | Create a song in a new folder and open it. |
 | `open-project PATH` | Switch to a document or its containing folder. |
+| `clean-up-project [--confirm REVIEW]` | Live session only. Review eligible unused Roll copies and bytes, then supply the returned review token with the session ID to remove exactly that set from Project Media in one undo step. Files still removed on normal close go to system Trash where supported. Agent drafts have no file cleanup permission. |
 | `save-project-as FOLDER` | Copy the active song and its assets into a new independent project. |
 | `remove-recent-project ID` | Forget a recent entry without deleting the project. |
 | `locate-recent-project ID PATH` | Open a moved document after verifying its identity. |

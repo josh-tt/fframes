@@ -87,6 +87,7 @@ fn validate_before_switching_and_preserve_external_changes() {
     assert!(d.validate().is_err());
     let mut d = a.doc.clone();
     d.assets.push(document::Asset {
+        roll_sha256: None,
         loop_bpm: None,
         origin: None,
         processing: None,

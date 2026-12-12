@@ -236,6 +236,7 @@ impl App<'_, '_> {
             | SetLibraryBrowser { .. }
             | NewProject { .. }
             | OpenProject { .. }
+            | CleanUpProject { .. }
             | SaveProjectAs { .. }
             | RemoveRecentProject { .. }
             | LocateRecentProject { .. }

@@ -549,6 +549,11 @@ pub enum SessionCommand {
     OpenProject {
         path: std::path::PathBuf,
     },
+    /// Review unused Roll copies. Repeat with --confirm REVIEW to remove them in one undo step.
+    CleanUpProject {
+        #[arg(long)]
+        confirm: Option<String>,
+    },
     SaveProjectAs {
         folder: std::path::PathBuf,
     },

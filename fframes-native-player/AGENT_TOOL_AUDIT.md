@@ -63,6 +63,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `import-library-sample` | — | `import_library_sample` | Available | Stage or reuse the exact approved source. Edit can stage up to 64 sources atomically in request order. |
+| `clean-up-project` | — | — | Keep out | User-reviewed project storage maintenance. Reviewing and retiring physical files is outside the Agent draft. Use list_project_media to inspect usage. |
 | `import-audio` | — | — | Keep out | Import a file in its original format or convert to WAV with --as-wav. Keep arbitrary paths user-mediated. Approved library imports have a separate action. |
 | `relink-asset` | — | — | Keep out | Keep arbitrary filesystem paths and relinking user-mediated. Approved library imports have a separate action. |
 | `list-project-media` | `list_project_assets` | `list_project_assets` | Available | Draft-aware asset list with IDs, usage, availability and staged imports. Includes available musical metadata, file properties, scalar measurements and derived features with bands for every eligible complete loop. |

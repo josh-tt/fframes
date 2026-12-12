@@ -1633,9 +1633,21 @@ impl Workspace {
             .iter()
             .find(|a| a.origin.as_ref() == Some(&s) && song.media.get(&a.name).is_some())
         {
-            return Ok(a.id.clone());
+            let id = a.id.clone();
+            if a.roll_sha256.is_some() {
+                let mut doc = song.doc.clone();
+                doc.assets
+                    .iter_mut()
+                    .find(|x| x.id == id)
+                    .unwrap()
+                    .roll_sha256 = None;
+                song.save(doc)?;
+                self.keep_import(&id);
+            }
+            return Ok(id);
         }
         let id = song.asset_copy_origin(&p, None, Some(s))?;
+        self.keep_import(&id);
         self.reload = true;
         Ok(id)
     }

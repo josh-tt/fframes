@@ -108,6 +108,7 @@ impl NativeMenu {
         add(&file, "Project Chooser…", true, Menu);
         file.append(&Standard::separator()).unwrap();
         add(&file, "Save As…", open, SaveAs);
+        add(&file, "Clean Up Project…", open, CleanUp);
         add(&file, "Import Audio…", open, Import);
         add(&file, "Import Audio as WAV…", open, ImportWav);
         let libraries = Submenu::new("Libraries", true);

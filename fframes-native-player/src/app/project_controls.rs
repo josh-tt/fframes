@@ -552,6 +552,7 @@ impl App<'_, '_> {
         for a in &song.doc.assets {
             studio.project_media.declare(&a.name, &a.id);
         }
+        studio.project_media.retain_declared();
         studio.install_edit(project, self.config.media);
         self.needs_redraw = true;
         Ok(())
@@ -593,6 +594,7 @@ impl App<'_, '_> {
                 for a in &song.doc.assets {
                     s.project_media.declare(&a.name, &a.id);
                 }
+                s.project_media.retain_declared();
                 if let Some(r) = resume.filter(|r| r.session == ws.session) {
                     s.state = r.state;
                     s.select_lane_view(r.view);
@@ -697,6 +699,7 @@ impl App<'_, '_> {
                     | ListAgentTurnRegions { .. }
                     | SearchAgentLibraryFolders { .. }
                     | GetProject
+                    | CleanUpProject { confirm: None }
                     | GetLibrarySampleMetadata { .. }
                     | FindLibraryMatches { .. }
                     | GetLibraryMatches { .. }
@@ -1766,6 +1769,18 @@ impl App<'_, '_> {
             OpenProject { path } => {
                 let song = document::Loaded::open(&path)?;
                 w.open(song)?;
+            }
+            CleanUpProject { confirm } => {
+                if self.pending_roll.is_some() {
+                    return Err("Wait for Roll to finish.".into());
+                }
+                let report = w.clean_up_project(confirm.as_deref())?;
+                if confirm.is_some() {
+                    self.next_roll = None;
+                    self.install_source_swap(&w)?;
+                    self.config.studio.file_menu = false;
+                }
+                return Ok(report);
             }
             SaveProjectAs { folder } => {
                 let song = document::save_as(w.song()?, &folder)?;
@@ -3422,6 +3437,19 @@ impl App<'_, '_> {
             Menu | Dismiss => Some(C::SetFileMenu { open: a == Menu }),
             New => dest().map(|folder| C::NewProject { folder }),
             Open => chooser().pick_file().map(|path| C::OpenProject { path }),
+            CleanUp => match self.project_command(C::CleanUpProject { confirm: None }) {
+                Ok(report) => self
+                    .window
+                    .as_deref()
+                    .filter(|win| roll_review::cleanup(win, &report))
+                    .map(|_| C::CleanUpProject {
+                        confirm: Some(report["review"].as_str().unwrap().to_owned()),
+                    }),
+                Err(e) => {
+                    self.region_save_error = Some(e);
+                    None
+                }
+            },
             SaveAs => dest().map(|folder| C::SaveProjectAs { folder }),
             PromptAudioTrackCount => {
                 self.config.studio.library_search_focused = false;

@@ -15,6 +15,12 @@ pub(crate) struct TimeRangeCopy {
     tracks: Vec<(String, Vec<SampleRegion>)>,
 }
 impl TimeRangeCopy {
+    pub(crate) fn uses_sample(&self, key: &str) -> bool {
+        self.tracks
+            .iter()
+            .any(|(_, regions)| regions.iter().any(|r| r.sample == key))
+    }
+
     pub fn capture(
         song: &SampleArrangement,
         range: Range<f64>,

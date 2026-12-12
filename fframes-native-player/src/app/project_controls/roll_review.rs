@@ -70,6 +70,76 @@ fn groups(skipped: &[Value]) -> Vec<Group> {
     groups
 }
 
+pub(super) fn cleanup(window: &winit::window::Window, report: &Value) -> bool {
+    let files = report["files"].as_array().unwrap();
+    let size = |bytes: &Value| {
+        format!(
+            "{:.2} MB",
+            bytes.as_u64().unwrap_or_default() as f64 / 1_000_000.
+        )
+    };
+    let title = "Clean Up Project";
+    let mut summary = if files.is_empty() {
+        "No unused Roll copies are eligible for cleanup.".to_owned()
+    } else {
+        format!(
+            "Remove {} from Project Media? You can undo until you close the project. Files still removed at close go to the Trash.",
+            size(&report["bytes"])
+        )
+    };
+    if let Some(n @ 1..) = report["protected_unused"].as_u64() {
+        summary.push_str(&format!("\nUnused samples kept for safety  ·  {n}"));
+    }
+    let base = rfd::MessageDialog::new()
+        .set_parent(window)
+        .set_title(title);
+    if files.is_empty() {
+        base.set_description(summary).show();
+        return false;
+    }
+    let action = if files.len() == 1 {
+        "Remove 1 Copy".into()
+    } else {
+        format!("Remove {} Copies", files.len())
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let group = Group {
+            heading: "Unused Roll copies",
+            rows: files
+                .iter()
+                .map(|f| Row {
+                    number: 0,
+                    name: f["name"].as_str().unwrap().into(),
+                    detail: size(&f["bytes"]),
+                })
+                .collect(),
+        };
+        if let Some(choice) = sheet(window, title, &summary, &[group], Some(&action), false) {
+            return matches!(choice, Choice::Roll);
+        }
+    }
+    for f in files.iter().take(10) {
+        summary.push_str(&format!(
+            "\n{}   {}",
+            f["name"].as_str().unwrap(),
+            size(&f["bytes"])
+        ));
+    }
+    if files.len() > 10 {
+        summary.push_str(&format!("\n… and {} more", files.len() - 10));
+    }
+    use rfd::MessageDialogResult as R;
+    let result = base
+        .set_description(summary)
+        .set_buttons(rfd::MessageButtons::OkCancelCustom(
+            action.clone(),
+            "Cancel".into(),
+        ))
+        .show();
+    matches!(result, R::Ok | R::Yes) || result == R::Custom(action)
+}
+
 pub(super) fn show(
     window: &winit::window::Window,
     count: usize,
@@ -166,9 +236,10 @@ fn sheet(
     let view = unsafe { &*handle.ns_view.cast::<NSView>().as_ptr() };
     let parent = view.window()?;
     let alert = NSAlert::new(mtm);
+    let cleanup = title == "Clean Up Project";
     if let Some(icon) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str("die.face.5"),
-        Some(&NSString::from_str("Roll")),
+        &NSString::from_str(if cleanup { "trash" } else { "die.face.5" }),
+        Some(&NSString::from_str(title)),
     ) {
         // SAFETY: AppKit requires a non-null image.
         unsafe { alert.setIcon(Some(&icon)) };
@@ -215,6 +286,11 @@ fn sheet(
         label(group.heading, 0., y + 4., WIDTH - 20., true, false);
         for row in &group.rows {
             y -= ROW;
+            if cleanup {
+                label(&row.name, 0., y + 2., 332., false, false);
+                label(&row.detail, 342., y + 2., 96., false, true);
+                continue;
+            }
             label(&format!("A{:02}", row.number), 0., y + 2., 46., false, true);
             label(
                 &row.name,
@@ -234,7 +310,10 @@ fn sheet(
     alert.setAccessoryView(Some(&scroll));
     let mut choices = Vec::new();
     if let Some(label) = action {
-        alert.addButtonWithTitle(&NSString::from_str(label));
+        let primary = alert.addButtonWithTitle(&NSString::from_str(label));
+        if cleanup {
+            primary.setKeyEquivalent(&NSString::from_str(""));
+        }
         choices.push(Choice::Roll);
     }
     if analyze {

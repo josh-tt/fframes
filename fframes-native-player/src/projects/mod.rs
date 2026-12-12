@@ -1,5 +1,6 @@
 //! The native song workspace and document lifecycle.
 pub(crate) mod agent_media;
+mod cleanup;
 pub(crate) mod corpus;
 mod derived_features;
 pub(crate) mod derived_tags;
@@ -456,6 +457,7 @@ impl Workspace {
             }
         }
         self.agent_queue_handoff = None;
+        self.close_roll_files();
         self.current = Some(song);
         self.browser = None;
         self.last_library_view = None;
@@ -707,6 +709,7 @@ impl Workspace {
             .as_mut()
             .ok_or("Open a project first")?
             .asset_copy_format(path, relink, origin, as_wav)?;
+        self.keep_import(&id);
         self.reload = true;
         Ok(id)
     }
@@ -810,6 +813,7 @@ pub(crate) enum MenuAction {
     New,
     Open,
     SaveAs,
+    CleanUp,
     Import,
     ImportWav,
     #[cfg(any(target_os = "macos", windows))]

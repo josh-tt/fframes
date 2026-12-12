@@ -814,17 +814,19 @@ impl RollInput {
                 }
                 a.id.clone()
             } else {
-                let mut a = doc.asset(
+                let mut a = doc.asset_avoiding(
                     path.file_name()
                         .unwrap()
                         .to_str()
                         .ok_or("Invalid sample name")?,
+                    |key| media.get(key).is_some(),
                 );
                 a.origin = Some(source);
                 if let Some(w) = watch.as_deref_mut() {
                     w.decode(path, root.join(&a.path), a.name.clone())?;
                 } else {
                     let temp = stage_file(&path, &samples)?;
+                    a.roll_sha256 = Some(super::cleanup::digest(temp.path())?);
                     let data = document::decode(temp.path())?;
                     staged.push((temp, root.join(&a.path), a.name.clone(), data));
                 }
@@ -931,6 +933,7 @@ impl Workspace {
             }
             return Err(e);
         }
+        song.remember_roll_files(&published);
         for (name, data) in audio {
             song.media.insert(name, data);
         }

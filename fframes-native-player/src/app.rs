@@ -4845,7 +4845,9 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
         // AppKit can terminate the process after this notification (e.g. Dock Quit)
         // without returning control to the Rust main function.
         if let Some(host) = &self.config.studio.workspace {
-            host.lock().unwrap().shutdown_analysis();
+            let mut workspace = host.lock().unwrap();
+            workspace.shutdown_analysis();
+            workspace.close_roll_files();
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

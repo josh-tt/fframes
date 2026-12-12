@@ -549,15 +549,17 @@ impl MediaDraft {
         }) {
             return Ok(json!({"asset_id":a.id,"name":a.name,"origin":a.origin}));
         }
+        let bank = w.song()?.media.clone();
         drop(w);
         let dir = self.root.join("Samples");
         if dir.canonicalize().ok().as_ref() != Some(&dir) {
             return Err("Invalid project Samples directory".into());
         }
-        let mut asset = self.doc.asset(
+        let mut asset = self.doc.asset_avoiding(
             path.file_name()
                 .and_then(|v| v.to_str())
                 .ok_or("Invalid filename")?,
+            |key| bank.get(key).is_some(),
         );
         asset.loop_bpm = document::import_tempo(&path, &asset.name);
         asset.origin = Some(source);
@@ -665,6 +667,19 @@ impl MediaDraft {
             w.catalog.indexed_path(s)?;
         }
         let mut next = self.doc.clone();
+        // A draft can explicitly import a library source that already has
+        // a Roll copy. Treat that reuse like a regular project import.
+        let imported: std::collections::HashSet<_> =
+            self.used.iter().map(|(source, _)| source).collect();
+        let mut promoted = false;
+        for asset in &mut next.assets {
+            if asset.roll_sha256.is_some()
+                && asset.origin.as_ref().is_some_and(|s| imported.contains(s))
+            {
+                asset.roll_sha256 = None;
+                promoted = true;
+            }
+        }
         next.master_gain_db = song.master_gain_db.unwrap_or(next.master_gain_db);
         next.arrangement = next.translate(song, true)?;
         for t in &self.doc.arrangement.tracks {
@@ -680,7 +695,7 @@ impl MediaDraft {
             return Ok(false);
         }
         let mut before = w.revision()?;
-        if !self.staged.is_empty() {
+        if promoted || !self.staged.is_empty() {
             before.assets = Some(w.song()?.doc.assets.clone());
         }
         let mut renders = vec![];
@@ -711,6 +726,7 @@ impl MediaDraft {
             }
             return Err(e);
         }
+        w.current.as_mut().unwrap().remember_roll_files(&published);
         if let Some(cache) = &w.render_analysis {
             for path in renders {
                 cache.schedule(path);

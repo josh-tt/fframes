@@ -28,6 +28,8 @@ pub struct Asset {
     pub loop_bpm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processing: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_sha256: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
@@ -47,6 +49,7 @@ pub struct Loaded {
     pub doc: Document,
     pub bytes: Vec<u8>,
     pub media: Arc<ProjectAudioBank>,
+    pub(super) roll_files: super::cleanup::RollFiles,
 }
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp =
@@ -213,6 +216,9 @@ impl Document {
         Ok(next)
     }
     pub(super) fn asset(&self, name: &str) -> Asset {
+        self.asset_avoiding(name, |_| false)
+    }
+    pub(super) fn asset_avoiding(&self, name: &str, reserved: impl Fn(&str) -> bool) -> Asset {
         let aid = id();
         let file = Path::new(name);
         let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("wav");
@@ -222,6 +228,7 @@ impl Document {
             .assets
             .iter()
             .any(|a| a.name.eq_ignore_ascii_case(&label))
+            || reserved(&label)
         {
             label = format!(
                 "{} ({i}).{ext}",
@@ -234,6 +241,7 @@ impl Document {
             origin: None,
             loop_bpm: None,
             processing: None,
+            roll_sha256: None,
             name: label,
             path: format!("Samples/{aid}.{ext}"),
         }
@@ -289,6 +297,7 @@ impl Loaded {
             path,
             bytes,
             media: Arc::new(media),
+            roll_files: Default::default(),
         })
     }
     pub fn save(&mut self, mut next: Document) -> Result<()> {
@@ -307,6 +316,7 @@ impl Loaded {
         let bytes = serde_json::to_vec_pretty(&next).map_err(err)?;
         atomic(&self.path, &bytes)?;
         self.doc = next;
+        self.roll_files.saved(&self.path, &bytes);
         self.bytes = bytes;
         Ok(())
     }
@@ -343,11 +353,12 @@ impl Loaded {
                 .ok_or("Unknown asset")?
                 .clone()
         } else {
-            d.asset(name)
+            d.asset_avoiding(name, |key| self.media.get(key).is_some())
         };
         a.origin = origin;
         a.loop_bpm = import_tempo(source, name);
         a.processing = None;
+        a.roll_sha256 = None;
         // Copy to a fresh filename first so a failed document write never replaces the old audio.
         if relink.is_some() {
             a.path = format!(

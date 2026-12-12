@@ -234,6 +234,12 @@ Click M, S or Lock on any selected header to switch the whole selection on, or o
 
 Roll shares up to 512 MiB of measurements across requests, including semantic descriptions. The first deliberate Roll with a new description can encode its text. Background preparation never runs model inference or measures missing audio. Each track result includes `measurement_cache` hits, misses and estimated resident bytes. Rankings always use the current reference and eligible candidates.
 
+**File → Clean Up Project…** lists unused copies created by Roll with a recorded SHA-256 digest. Review the names and sizes before removing them from Project Media. Imports, older files without proof of ownership, rendered takes, unlisted files and changed files are protected. Matching content alone never authorizes removal.
+
+Cleanup supports Undo and Redo while the project stays open. At normal close or project switch, fframes checks the saved document and file identities again. Only verified copies still outside the project go to system Trash. This includes newly created Roll copies left behind by Undo. If verification or recycling fails, the files stay on disk. Emptying system Trash is separate. Crashes can leave unlisted files, which are never swept automatically.
+
+Run `session clean-up-project` to review the files, total bytes, protected unused count and review token. Use `session --session-id ID clean-up-project --confirm REVIEW` after review, then inspect `list-project-media`. Changes to the document or eligible files invalidate the review.
+
 After a successful single-track or multi-track Roll, the player can prepare one repeat in memory for up to 30 seconds. Only a matching explicit Roll can apply it. Changing the target, project, pool or relevant index can discard that work. Groups of up to 128 tracks share one worker and one audio budget. Larger groups roll on demand. A repeat must match the track order and skip policy. Previously skipped tracks are checked again and the same review applies. File publication, undo and playback changes still happen on demand.
 
 While a Roll is being prepared, further clicks on the track dice are ignored. After 150 ms the active track shows a spinner in place of its dice. In live session readback, its visible row reports `roll.busy`. After a successful Roll each changed track shows a checkmark for 550 ms and reports `roll.succeeded` during that interval. The button remains clickable. Concurrent `roll-regions` commands still return the existing busy warning.
