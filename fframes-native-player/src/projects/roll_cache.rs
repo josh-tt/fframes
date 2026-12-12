@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-const LIMIT: usize = 128 << 20;
+const LIMIT: usize = 512 << 20;
 type Key = [u8; 32];
 
 #[derive(Clone, Debug)]

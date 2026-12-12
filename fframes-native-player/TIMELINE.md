@@ -232,7 +232,7 @@ Click M, S or Lock on any selected header to switch the whole selection on, or o
 
 **Analyze Sample** computes missing Character or Semantic measurements only for the indicated reference and retries the original Roll. **Disable Filter** changes the indicated track without rolling. Cancel leaves the project alone. In a live session, run `analyze-roll-source ASSET_ID character` or `analyze-roll-source ASSET_ID semantic`, check `get-roll-analysis`, then retry. These local results follow the audio content and analysis version. Library indexing is separate.
 
-Roll shares up to 128 MiB of measurements across requests, including semantic descriptions. The first deliberate Roll with a new description can encode its text. Background preparation never runs model inference or measures missing audio. Each track result includes `measurement_cache` hits, misses and estimated resident bytes. Rankings always use the current reference and eligible candidates.
+Roll shares up to 512 MiB of measurements across requests, including semantic descriptions. The first deliberate Roll with a new description can encode its text. Background preparation never runs model inference or measures missing audio. Each track result includes `measurement_cache` hits, misses and estimated resident bytes. Rankings always use the current reference and eligible candidates.
 
 After a successful single-track Roll, the player can prepare one repeat in memory for up to 30 seconds. Only a matching explicit Roll can apply it. Changing the target, project, pool or relevant index can discard that work. Group Rolls use the regular path. File publication, undo and playback changes still happen on demand.
 
@@ -491,7 +491,7 @@ The matching pane has independent **Semantic matching**, **Semantic strength**, 
 
 Open the track header Roll menu and enable **Semantic**, then set strength or a description. The preference follows the track through save, undo and redo. Roll still uses Assigned Pool or Original Library Folder. Family, Folder Name, Filename and Tags narrow the eligible replacements first. Character and Rhythm can contribute to the blended rank. A single replacement serves every selected placement of an original asset. Semantic Roll skips candidates that cannot play the selected source ranges. If any original has no eligible replacement, the arrangement is unchanged.
 
-Semantic Roll reuses whole-file embeddings across requests and reads missing vectors from the local index in batches. Each original keeps its own filters, required playback range, ranking and random draw. The shared 128 MiB measurement cache limits reuse across requests without cutting the pool short. File paths, scores and decoded audio use additional memory.
+Semantic Roll reuses whole-file embeddings across requests and reads missing vectors from the local index in batches. Each original keeps its own filters, required playback range, ranking and random draw. The shared 512 MiB measurement cache limits reuse across requests without cutting the pool short. File paths, scores and decoded audio use additional memory.
 
 Use `get-semantic-library` for installation and coverage, and `semantic-library` with the actions listed in the [command reference](AI_COMMANDS.md). Set `same_subtype` true and `same_type` false to preserve the subtype. Use `set-semantic-roll TRACK '{"enabled":true,"strength":75,"description":"dry brushed percussion"}'` and read it back with `get-track-roll-source TRACK`. Model weights and vectors are never saved in a song.
 
