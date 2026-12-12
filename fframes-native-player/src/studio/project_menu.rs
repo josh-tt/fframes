@@ -748,17 +748,13 @@ impl StudioLayout {
                 } else {
                     track.state.locked || track.regions.is_empty()
                 };
-                let color = if busy.is_some() && active.is_none() || unavailable {
-                    LINE
-                } else {
-                    QUIET
-                };
+                // A pending Roll only changes the targeted dice, after the spinner delay.
+                let color = if unavailable { LINE } else { QUIET };
+                let spinning = active.filter(|(_, start)| start.elapsed() >= ROLL_SPINNER_DELAY);
                 let size = (r.width().min(r.height()) - 4.).clamp(4., 14.);
                 let x = r.center_x();
                 let y = r.center_y();
-                if let Some((_, start)) =
-                    active.filter(|(_, start)| start.elapsed() >= ROLL_SPINNER_DELAY)
-                {
+                if let Some((_, start)) = spinning {
                     let mut pen = Paint::default();
                     pen.set_anti_alias(true)
                         .set_color(TEXT)
@@ -798,9 +794,11 @@ impl StudioLayout {
                         .iter()
                         .filter(|r| m.selection.contains(&r.id))
                         .count();
-                    let msg = if active.is_some() {
+                    let msg = if spinning.is_some() {
                         format!("Rolling {}…", track.name)
-                    } else if busy.is_some() {
+                    } else if busy.is_some_and(|(_, start)| start.elapsed() >= ROLL_SPINNER_DELAY)
+                        && active.is_none()
+                    {
                         "Another track is rolling…".into()
                     } else if group && locked {
                         "Unlock selected tracks before rolling".into()

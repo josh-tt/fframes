@@ -5775,6 +5775,56 @@ mod tests {
     }
 
     #[test]
+    fn only_target_dice_change_during_roll() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = studio();
+        let ws = crate::projects::Workspace::new(dir.path().to_owned()).unwrap();
+        m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(ws)));
+        m.views[0].kind = TimelineViewMode::Regions;
+        for id in ["kick", "snare"] {
+            m.views[0].lanes.push(TimelineLane {
+                track_id: Some(fframes::PreviewTrackId(id.into())),
+                label: id.into(),
+                clips: vec![],
+            });
+            m.arrangement.tracks.push(fframes::SampleLane {
+                id: id.into(),
+                name: id.into(),
+                state: Default::default(),
+                regions: vec![fframes::SampleRegion {
+                    id: id.into(),
+                    start: 0.,
+                    duration: 0.1,
+                    sample: "hit.wav".into(),
+                    mix: Default::default(),
+                }],
+            });
+        }
+        let layout = StudioLayout::new(1200., 900., 2, 1.6).unwrap();
+        let controls = Controls::new();
+        let render = |m: &Studio| {
+            let info = ImageInfo::new_n32_premul((1200, 900), None);
+            let mut surface = surfaces::raster(&info, None, None).unwrap();
+            layout.draw_project_menu(&Ink::new(surface.canvas(), &controls), m, None);
+            let mut pixels = vec![0; 1200 * 900 * 4];
+            assert!(surface.read_pixels(&info, &mut pixels, 1200 * 4, (0, 0)));
+            pixels
+        };
+        let idle = render(&m);
+        let (_, top, height) = layout.visible_rows(&m, 0).next().unwrap();
+        let dice = layout.roll_buttons(top, height).1;
+        assert!(layout.visible_rows(&m, 0).count() >= 2);
+        m.roll_in_progress = Some((vec!["kick".into()], Instant::now() - ROLL_SPINNER_DELAY));
+        let rolling = render(&m);
+        assert!(idle != rolling);
+        for (i, (before, after)) in idle.chunks_exact(4).zip(rolling.chunks_exact(4)).enumerate() {
+            if before != after {
+                assert!(dice.contains(Point::new((i % 1200) as f32, (i / 1200) as f32)));
+            }
+        }
+    }
+
+    #[test]
     fn track_header_actions_respect_selection_and_track_lock() {
         use crate::projects::{MenuAction::*, library::TrackRollSource as Source};
         let mut m = studio();
