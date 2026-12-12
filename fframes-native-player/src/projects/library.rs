@@ -132,17 +132,20 @@ pub enum RollFilter {
     Character,
     Rhythm,
     Filename,
+    #[serde(rename = "track-name")]
+    TrackName,
     Family,
     #[serde(rename = "folder-name")]
     FolderName,
     Tags,
 }
 impl RollFilter {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Character,
         Self::Semantic,
         Self::Rhythm,
         Self::Filename,
+        Self::TrackName,
         Self::Family,
         Self::FolderName,
         Self::Tags,
@@ -153,6 +156,7 @@ impl RollFilter {
             Self::Semantic => "Semantic",
             Self::Rhythm => "Rhythm",
             Self::Filename => "Filename",
+            Self::TrackName => "Track Name",
             Self::Family => "Family",
             Self::FolderName => "Folder Name",
             Self::Tags => "Tags",
@@ -176,6 +180,8 @@ pub struct Pools {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub filename_roll_tracks: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub track_name_roll_tracks: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub family_roll_tracks: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub folder_name_roll_tracks: BTreeSet<String>,
@@ -190,6 +196,7 @@ impl Pools {
         self.character_roll_tracks.remove(id);
         self.rhythm_roll_tracks.remove(id);
         self.filename_roll_tracks.remove(id);
+        self.track_name_roll_tracks.remove(id);
         self.family_roll_tracks.remove(id);
         self.folder_name_roll_tracks.remove(id);
         self.tag_roll_tracks.remove(id);
@@ -214,6 +221,7 @@ impl Pools {
             "rhythm": self.rhythm_roll_tracks.contains(track),
             "character": self.character_roll_tracks.contains(track),
             "filename": self.filename_roll_tracks.contains(track),
+            "track-name": self.track_name_roll_tracks.contains(track),
             "family": self.family_roll_tracks.contains(track),
             "folder-name": self.folder_name_roll_tracks.contains(track),
             "tags": self.tag_roll_tracks.contains(track)
@@ -228,6 +236,7 @@ impl Pools {
             RollFilter::Rhythm => &mut self.rhythm_roll_tracks,
             RollFilter::Character => &mut self.character_roll_tracks,
             RollFilter::Filename => &mut self.filename_roll_tracks,
+            RollFilter::TrackName => &mut self.track_name_roll_tracks,
             RollFilter::Family => &mut self.family_roll_tracks,
             RollFilter::FolderName => &mut self.folder_name_roll_tracks,
             RollFilter::Tags => &mut self.tag_roll_tracks,

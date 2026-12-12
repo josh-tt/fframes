@@ -4,9 +4,52 @@ mod arrange;
 use super::*;
 use crate::controls::ArrangeGroup;
 use crate::projects::MenuAction;
+use crate::projects::library::{Assignment, Source};
 use muda::{ContextMenu, Menu, MenuItem, PredefinedMenuItem as Standard, Submenu};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+#[derive(Default)]
+struct TrackFolder {
+    assignable: bool,
+    children: BTreeMap<String, TrackFolder>,
+}
+
+impl TrackFolder {
+    fn insert(&mut self, source: &Source) {
+        let mut node = self.children.entry(source.library.clone()).or_default();
+        for part in source.path.split('/').filter(|s| !s.is_empty()) {
+            node = node.children.entry(part.into()).or_default();
+        }
+        node.assignable = true;
+    }
+
+    // Only fully included subtrees are safe to assign directly. Ancestors
+    // created on the way to a matching folder are navigation only.
+    fn choices(sources: Vec<Source>, song: &Assignment) -> (Self, Option<Self>) {
+        let mut all = Self::default();
+        let mut primary = Self::default();
+        let filtered =
+            !song.scopes.is_empty() && sources.iter().any(|s| song.folder_state(s) != "full");
+        for source in sources {
+            all.insert(&source);
+            if filtered && song.folder_state(&source) == "full" {
+                primary.insert(&source);
+            }
+        }
+        if primary.children.is_empty() {
+            (all, None)
+        } else {
+            (primary, Some(all))
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct TrackFolderMenus {
+    primary: Vec<Submenu>,
+    all: Option<Submenu>,
+}
 
 pub(crate) struct NativeMenu {
     agent: AgentMenu,
@@ -301,18 +344,15 @@ impl NativeMenu {
         w: &crate::projects::Workspace,
         targets: &[String],
         unlocked: bool,
-    ) -> HashMap<usize, Submenu> {
-        use crate::projects::library::{Pools, Source};
+    ) -> TrackFolderMenus {
+        use crate::projects::library::Pools;
         use crate::session::SessionCommand;
-        use std::collections::BTreeMap;
 
-        #[derive(Default)]
-        struct Folder(BTreeMap<String, Folder>);
         fn branch(
             menu: &mut NativeMenu,
             title: &str,
             source: Source,
-            node: &Folder,
+            node: &TrackFolder,
             targets: &[String],
             pools: &Pools,
             approved: bool,
@@ -326,47 +366,49 @@ impl NativeMenu {
             };
             let sub = Submenu::new(format!("{title}{mark}"), true);
             let root = source.path.is_empty();
-            let toggle = muda::CheckMenuItem::new(
-                if root {
-                    "Entire library"
-                } else {
-                    "Use this folder"
-                },
-                unlocked && approved,
-                state == "full",
-                None,
-            );
-            menu.folder_commands.insert(
-                toggle.id().clone(),
-                SessionCommand::SetPoolFolderIncluded {
-                    track: Some(targets[0].clone()),
-                    folder: source.spec(),
-                    included: state != "full",
-                },
-            );
-            sub.append(&toggle).unwrap();
-            let only = MenuItem::new(
-                if root {
-                    "Use only this library"
-                } else {
-                    "Use only this folder"
-                },
-                unlocked,
-                None,
-            );
-            menu.folder_commands.insert(
-                only.id().clone(),
-                SessionCommand::SetLibraryPool {
-                    track: Some(targets[0].clone()),
-                    scope: vec![source.spec()],
-                    inherit: false,
-                },
-            );
-            sub.append(&only).unwrap();
-            if !node.0.is_empty() {
-                sub.append(&Standard::separator()).unwrap();
+            if node.assignable {
+                let toggle = muda::CheckMenuItem::new(
+                    if root {
+                        "Entire library"
+                    } else {
+                        "Use this folder"
+                    },
+                    unlocked && approved,
+                    state == "full",
+                    None,
+                );
+                menu.folder_commands.insert(
+                    toggle.id().clone(),
+                    SessionCommand::SetPoolFolderIncluded {
+                        track: Some(targets[0].clone()),
+                        folder: source.spec(),
+                        included: state != "full",
+                    },
+                );
+                sub.append(&toggle).unwrap();
+                let only = MenuItem::new(
+                    if root {
+                        "Use only this library"
+                    } else {
+                        "Use only this folder"
+                    },
+                    unlocked,
+                    None,
+                );
+                menu.folder_commands.insert(
+                    only.id().clone(),
+                    SessionCommand::SetLibraryPool {
+                        track: Some(targets[0].clone()),
+                        scope: vec![source.spec()],
+                        inherit: false,
+                    },
+                );
+                sub.append(&only).unwrap();
+                if !node.children.is_empty() {
+                    sub.append(&Standard::separator()).unwrap();
+                }
             }
-            for (name, child) in &node.0 {
+            for (name, child) in &node.children {
                 let path = if root {
                     name.clone()
                 } else {
@@ -390,6 +432,9 @@ impl NativeMenu {
             sub
         }
         self.folder_commands.clear();
+        if !unlocked {
+            return Default::default();
+        }
         let Ok(song) = w.song() else {
             return Default::default();
         };
@@ -397,37 +442,39 @@ impl NativeMenu {
         let approved = targets
             .iter()
             .all(|id| w.resolved(Some(id), None).is_ok_and(|(_, _, ok)| ok));
-        let mut roots = HashMap::<String, Folder>::new();
-        for source in w.media_tree() {
-            let mut node = roots.entry(source.library).or_default();
-            for part in source.path.split('/').filter(|s| !s.is_empty()) {
-                node = node.0.entry(part.into()).or_default();
-            }
-        }
-        w.catalog
-            .libraries
-            .iter()
-            .enumerate()
-            .filter_map(|(i, lib)| {
-                let root = roots.get(&lib.id)?;
-                Some((
-                    i,
-                    branch(
+        let (primary, all) = TrackFolder::choices(w.media_tree(), &pools.song);
+        let mut build = |root: &TrackFolder| {
+            w.catalog
+                .libraries
+                .iter()
+                .filter_map(|lib| {
+                    let node = root.children.get(&lib.id)?;
+                    Some(branch(
                         self,
                         &lib.name,
                         Source {
                             library: lib.id.clone(),
                             path: String::new(),
                         },
-                        root,
+                        node,
                         targets,
                         pools,
                         approved,
                         unlocked,
-                    ),
-                ))
-            })
-            .collect()
+                    ))
+                })
+                .collect::<Vec<_>>()
+        };
+        TrackFolderMenus {
+            primary: build(&primary),
+            all: all.map(|root| {
+                let sub = Submenu::new("Browse All", true);
+                for item in build(&root) {
+                    sub.append(&item).unwrap();
+                }
+                sub
+            }),
+        }
     }
     pub(super) fn library_popup(
         &mut self,
@@ -523,21 +570,26 @@ impl NativeMenu {
         &mut self,
         window: &Window,
         items: Vec<(MenuAction, String, bool)>,
-        mut folders: HashMap<usize, Submenu>,
+        folders: TrackFolderMenus,
         count: usize,
         x: f32,
         y: f32,
     ) {
         let menu = Menu::new();
         self.popup_actions.clear();
-        let filters = Submenu::new(
-            if count > 1 {
-                format!("Filter by Similar · {count} tracks")
-            } else {
-                "Filter by Similar".into()
-            },
-            true,
-        );
+        let group = |name: &str| {
+            Submenu::new(
+                if count > 1 {
+                    format!("{name} · {count} tracks")
+                } else {
+                    name.to_owned()
+                },
+                true,
+            )
+        };
+        let filters = group("Similarity Filters");
+        let sources = group("Roll Source");
+        let libraries = group("Track Libraries");
         let selected = items
             .iter()
             .find_map(|(a, l, _)| {
@@ -555,28 +607,17 @@ impl NativeMenu {
             true,
         );
         let mut groups = HashMap::new();
-        let libraries = Submenu::new(
-            if count > 1 {
-                format!("Track libraries · {count} tracks")
-            } else {
-                "Track libraries".into()
-            },
-            true,
-        );
         for (action, label, enabled) in items {
-            if let MenuAction::HeaderLibraryIncluded(_, index, _) = action
-                && let Some(sub) = folders.remove(&index)
-            {
-                libraries.append(&sub).unwrap();
+            // The native trees replace the flat root toggles used by the fallback menu.
+            if matches!(action, MenuAction::HeaderLibraryIncluded(..)) {
                 continue;
             }
-            if matches!(
-                action,
-                MenuAction::HeaderInheritPool(_) | MenuAction::HeaderLibraryIncluded(..)
-            ) {
-                if matches!(action, MenuAction::HeaderInheritPool(_)) {
-                    menu.append(&libraries).unwrap();
-                }
+            if matches!(action, MenuAction::HeaderInheritPool(_)) {
+                menu.append(&Standard::separator()).unwrap();
+                menu.append(&sources).unwrap();
+                libraries.set_enabled(enabled);
+                menu.append(&libraries).unwrap();
+                menu.append(&filters).unwrap();
                 let item = muda::CheckMenuItem::new(
                     label.trim_start_matches("✓ "),
                     enabled,
@@ -585,6 +626,27 @@ impl NativeMenu {
                 );
                 libraries.append(&item).unwrap();
                 self.popup_actions.insert(item.id().clone(), action);
+                if !folders.primary.is_empty() {
+                    libraries.append(&Standard::separator()).unwrap();
+                    let heading = if folders.all.is_some() {
+                        "Song Pool"
+                    } else {
+                        "Installed Libraries"
+                    };
+                    libraries
+                        .append(&MenuItem::new(heading, false, None))
+                        .unwrap();
+                    for root in &folders.primary {
+                        libraries.append(root).unwrap();
+                    }
+                }
+                if let Some(all) = &folders.all {
+                    libraries.append(&Standard::separator()).unwrap();
+                    libraries
+                        .append(&MenuItem::new("Installed Libraries", false, None))
+                        .unwrap();
+                    libraries.append(all).unwrap();
+                }
                 continue;
             }
             if let MenuAction::AutoTagChoice(_, choice) = action {
@@ -621,9 +683,6 @@ impl NativeMenu {
                 continue;
             }
             if let MenuAction::TrackRollFilter(_, filter, enable) = action {
-                if filter == crate::projects::library::RollFilter::Character {
-                    menu.append(&filters).unwrap();
-                }
                 let item = muda::CheckMenuItem::new(
                     if filter == crate::projects::library::RollFilter::Tags {
                         "Tags (Authored)"
@@ -638,15 +697,16 @@ impl NativeMenu {
                 self.popup_actions.insert(item.id().clone(), action);
                 continue;
             }
-            let id = if matches!(action, MenuAction::TrackRollSource(..)) {
+            if matches!(action, MenuAction::SemanticRollField(..)) {
+                let item = MenuItem::new(label, enabled, None);
+                filters.append(&item).unwrap();
+                self.popup_actions.insert(item.id().clone(), action);
+                continue;
+            }
+            let id = if let MenuAction::TrackRollSource(_, source) = action {
                 let checked = label.starts_with("✓ ");
-                let item = muda::CheckMenuItem::new(
-                    label.trim_start_matches("✓ "),
-                    enabled,
-                    checked,
-                    None,
-                );
-                menu.append(&item).unwrap();
+                let item = muda::CheckMenuItem::new(source.label(), enabled, checked, None);
+                sources.append(&item).unwrap();
                 item.id().clone()
             } else {
                 let item = MenuItem::new(label, enabled, None);
@@ -954,5 +1014,70 @@ impl AgentMenu {
             });
             item.set_enabled(enabled(key));
         }
+    }
+}
+
+#[cfg(test)]
+mod track_folder_tests {
+    use super::*;
+
+    fn source(library: &str, path: &str) -> Source {
+        Source {
+            library: library.into(),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn partial_parents_only_navigate_and_excluded_branches_stay_in_all_libraries() {
+        let song = Assignment {
+            scopes: vec![source("a", "Kit"), source("a", "Kit/Hits/Kicks")],
+            exclusions: vec![source("a", "Kit/Hits")],
+            ..Default::default()
+        };
+        let mut tree = [
+            "",
+            "Kit",
+            "Kit/Hits",
+            "Kit/Hits/Kicks",
+            "Kit/Hits/Snares",
+            "Kit/Loops",
+            "Other",
+        ]
+        .map(|path| source("a", path))
+        .to_vec();
+        tree.push(source("b", ""));
+        let (primary, all) = TrackFolder::choices(tree, &song);
+        assert_eq!(primary.children.len(), 1);
+        let root = &primary.children["a"];
+        let kit = &root.children["Kit"];
+        let hits = &kit.children["Hits"];
+        assert!(!root.assignable && !kit.assignable && !hits.assignable);
+        assert!(kit.children["Loops"].assignable && hits.children["Kicks"].assignable);
+        assert!(!hits.children.contains_key("Snares") && !root.children.contains_key("Other"));
+        let all = all.unwrap();
+        assert!(all.children["b"].assignable);
+        assert!(all.children["a"].children["Kit"].children["Hits"].children["Snares"].assignable);
+    }
+
+    #[test]
+    fn song_roots_come_first_without_redundant_or_empty_submenus() {
+        let tree = vec![source("a", ""), source("a", "Loops"), source("b", "")];
+        let mut song = Assignment::default();
+        for scopes in [
+            vec![],
+            vec![source("missing", "")],
+            vec![source("a", ""), source("b", "")],
+        ] {
+            song.scopes = scopes;
+            let (primary, all) = TrackFolder::choices(tree.clone(), &song);
+            assert!(all.is_none());
+            assert_eq!(primary.children.len(), 2);
+        }
+        song.scopes = vec![source("a", "")];
+        let (primary, all) = TrackFolder::choices(tree, &song);
+        assert!(primary.children["a"].children["Loops"].assignable);
+        assert!(!primary.children.contains_key("b"));
+        assert!(all.unwrap().children["b"].assignable);
     }
 }

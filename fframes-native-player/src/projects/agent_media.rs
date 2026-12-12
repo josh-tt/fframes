@@ -1756,7 +1756,7 @@ fn verify_roll_combinations(semantic: bool) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
-    for mask in 0..64 {
+    for mask in 0..128 {
         let mut d = crate::agent::Draft::new(song.clone(), 32., true);
         d.media = Some(MediaDraft::new(shared.clone(), vec![]).unwrap());
         assert_eq!(
@@ -1811,6 +1811,7 @@ fn verify_roll_combinations(semantic: bool) {
                 assert!(batch["results"][1]["error"].is_string());
             }
         }
+        d.call("rename_track",&json!({"track_id":track,"name":"Foundation Kick"})).unwrap();
         d.call("batch_edit_regions",&json!({"batch_id":"loops","edits":[{"asset_id":asset,"track_id":track,"start_quarters":0},{"asset_id":asset,"track_id":track,"start_quarters":4}]})).unwrap();
         for (i, filter) in [
             "rhythm",
@@ -1819,6 +1820,7 @@ fn verify_roll_combinations(semantic: bool) {
             "character",
             "family",
             "folder-name",
+            "track-name",
         ]
         .iter()
         .enumerate()

@@ -1,6 +1,6 @@
 # Find matching library files and hits
 
-In Libraries, choose **Match…** beside a file. For a selected region, use the track menu to choose its original source file or the detected hit containing its source offset. Region processing does not change the reference. Choose **Similar**, **Contrast**, **Layer**, **Similar Rhythm** or **Interlocking Rhythm**, select a result, then audition the reference, candidate, or both together. Together aligns the two interval starts and applies the same preview gain to both. Back returns to the browser. Searching and auditioning leave the arrangement, playhead, assignments and undo history unchanged.
+In Libraries, choose **Match…** beside a file. For a selected region, use **Region → Find Similar** on macOS and Windows to choose its original source file or the detected hit containing its source offset. Region processing does not change the reference. Choose **Similar**, **Contrast**, **Layer**, **Similar Rhythm** or **Interlocking Rhythm**, select a result, then audition the reference, candidate, or both together. Together aligns the two interval starts and applies the same preview gain to both. Back returns to the browser. Searching and auditioning leave the arrangement, playhead, assignments and undo history unchanged.
 
 ## Derived library features
 

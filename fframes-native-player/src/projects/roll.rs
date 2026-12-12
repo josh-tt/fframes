@@ -266,6 +266,20 @@ impl RollInput {
                 return Err("Assigned library folder is offline".into());
             }
         }
+        let track_name = doc
+            .arrangement
+            .tracks
+            .iter()
+            .find(|t| t.id == track)
+            .ok_or("Unknown track")?
+            .name
+            .clone();
+        let name_filter = doc
+            .pools
+            .track_name_roll_tracks
+            .contains(&track)
+            .then(|| super::roll_filters::TrackName::new(&track_name, &prefs, &catalog))
+            .transpose()?;
         let mut candidates = vec![];
         for l in catalog
             .libraries
@@ -280,6 +294,9 @@ impl RollInput {
                     })
                 }
             }
+        }
+        if let Some(filter) = &name_filter {
+            candidates.retain(|s| filter.matches(&catalog, s));
         }
         let samples = root.join("Samples");
         if samples.canonicalize().ok().as_ref() != Some(&samples) {
@@ -390,6 +407,11 @@ impl RollInput {
                         library: library.id.clone(),
                         path: f.clone(),
                     })
+                    .filter(|s| {
+                        name_filter
+                            .as_ref()
+                            .is_none_or(|filter| filter.matches(&catalog, s))
+                    })
                     .collect::<Vec<_>>();
                 &siblings
             } else {
@@ -399,6 +421,11 @@ impl RollInput {
                 .iter()
                 .filter(|c| a.origin.as_ref() != Some(*c))
                 .collect::<Vec<_>>();
+            if choices.is_empty() && name_filter.is_some() {
+                return Err(format!(
+                    "No other samples match track name “{track_name}” in the Roll source. Rename the track or disable Track Name."
+                ));
+            }
             if candidates.is_empty() {
                 return Err(
                     "No alternatives in this pool. Choose a folder with indexed samples.".into(),

@@ -5797,22 +5797,40 @@ mod tests {
                 .unwrap()
                 .2
         };
+        #[cfg(any(target_os = "macos", windows))]
+        assert!(
+            m.track_header_actions(0, Source::AssignedPool)
+                .iter()
+                .all(|(a, _, _)| !matches!(
+                    a,
+                    InspectRegion
+                        | ProcessView(_)
+                        | MatchRegion(_)
+                        | HeaderLibraries(_)
+                        | DeleteSelectedTracks
+                ))
+        );
         m.selection.insert("another track's hit".into());
         assert!(!enabled(&m, RollSelected(0)));
+        #[cfg(not(any(target_os = "macos", windows)))]
         assert!(!enabled(&m, InspectRegion));
         assert!(enabled(&m, RollAll(0)));
         m.selection.clear();
         m.selection.insert("hit".into());
+        #[cfg(not(any(target_os = "macos", windows)))]
         assert!(enabled(&m, InspectRegion));
         assert!(enabled(&m, RollSelected(0)));
+        #[cfg(not(any(target_os = "macos", windows)))]
         assert!(enabled(&m, DeleteSelectedTracks));
         m.arrangement.tracks[0].state.locked = true;
         assert!(!enabled(&m, RollAll(0)));
+        #[cfg(not(any(target_os = "macos", windows)))]
         assert!(!enabled(&m, DeleteSelectedTracks));
         assert!(!enabled(
             &m,
             TrackRollSource(0, Source::OriginalLibraryFolder)
         ));
+        #[cfg(not(any(target_os = "macos", windows)))]
         assert!(enabled(&m, HeaderLibraries(0)));
         let mut other = m.arrangement.tracks[0].clone();
         other.id = "snare".into();

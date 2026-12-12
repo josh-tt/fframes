@@ -1093,6 +1093,10 @@ impl Filter {
             super::harmonic::matches(p, c, &input.to_lowercase()).map_err(|e| e.to_string())?;
         Ok(f)
     }
+    // Optional whole-file evidence for Track Name. No index or encoder is created.
+    pub(super) fn for_role(p: &Path, c: &Catalog, id: &str) -> Option<Self> {
+        Self::build(p, c, &format!("auto:{id}")).ok()
+    }
     fn build(p: &Path, c: &Catalog, input: &str) -> Result<Self> {
         let terms = input
             .split_whitespace()
@@ -1488,6 +1492,10 @@ mod tests {
             ..Default::default()
         };
         assert!(roll(p, &c, &broad, Some(&src("a")))?.allows("L", "b", -1));
+        let by_name = super::super::roll_filters::TrackName::new("Closed Hats", p, &c)?;
+        assert!(by_name.matches(&c, &src("a")));
+        assert!(!by_name.matches(&c, &src("b")));
+        assert!(!by_name.matches(&c, &src("c")));
         let closed = roll(p, &c, &strict, Some(&src("a")))?;
         assert!(closed.allows("L", "a", -1));
         assert!(!closed.allows("L", "b", -1));

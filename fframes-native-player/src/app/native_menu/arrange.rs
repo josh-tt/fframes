@@ -10,6 +10,8 @@ use crate::{
 #[derive(Clone, Copy)]
 pub(in crate::app) enum Action {
     Control(Control),
+    RollTracks,
+    RollSelection,
     Timeline(&'static str, &'static str),
     Launch(SectionLaunchQuantization),
     SnapDivision(fframes::SnapDivision),
@@ -83,6 +85,7 @@ const TRACK: &[Entry] = &[
     ),
     Command("Delete Selected Tracks", Cmd(DeleteSelectedTracks)),
     Separator,
+    Command("Roll Selected Tracks", Action::RollTracks),
     Command(
         "Track Sample Libraries…",
         Cmd(ProjectAction(MenuAction::TrackLibraries)),
@@ -94,6 +97,29 @@ const REGION: &[Entry] = &[
     Command("Trim Region End…", Cmd(TrimEdge(false))),
     Command("Duplicate Selected Regions", Cmd(DuplicateSelectedRegions)),
     Command("Delete Selected Regions", Cmd(DeleteSelectedRegions)),
+    Separator,
+    Command("Roll Selected Regions", Action::RollSelection),
+    Command(
+        "Inspect Source…",
+        Cmd(ProjectAction(MenuAction::InspectRegion)),
+    ),
+    Command(
+        "Open in Sample Editor…",
+        Cmd(ProjectAction(MenuAction::ProcessView("region"))),
+    ),
+    Entry::Submenu(
+        "Find Similar",
+        &[
+            Command(
+                "Entire Source File…",
+                Cmd(ProjectAction(MenuAction::MatchRegion(false))),
+            ),
+            Command(
+                "Hit at Region Start…",
+                Cmd(ProjectAction(MenuAction::MatchRegion(true))),
+            ),
+        ],
+    ),
     Separator,
     Entry::Submenu(
         "Anchor New Regions By",
@@ -264,6 +290,36 @@ pub(super) fn entries(group: ArrangeGroup) -> &'static [Entry] {
     }
 }
 
+// RollRegions accepts one owner. Never roll a subset of a cross-track selection.
+fn roll_selection(model: &Studio) -> Option<usize> {
+    if model.selection.is_empty() {
+        return None;
+    }
+    model.arrangement.tracks.iter().position(|track| {
+        !track.state.locked
+            && track.regions.len() >= model.selection.len()
+            && track
+                .regions
+                .iter()
+                .filter(|r| model.selection.contains(&r.id))
+                .count()
+                == model.selection.len()
+    })
+}
+
+fn roll_tracks(model: &Studio) -> Option<usize> {
+    let mut first = None;
+    for (i, t) in model.arrangement.tracks.iter().enumerate() {
+        if model.header_selected(&t.id) && !t.regions.is_empty() {
+            if t.state.locked {
+                return None;
+            }
+            first.get_or_insert(i);
+        }
+    }
+    first
+}
+
 impl Action {
     fn status(self, layout: &StudioLayout, model: &Studio, cycle_enabled: bool) -> (bool, bool) {
         if let Self::SnapDivision(division) = self {
@@ -274,6 +330,8 @@ impl Action {
         }
         let (control, checked) = match self {
             Self::SnapDivision(_) => unreachable!(),
+            Self::RollTracks => return (false, roll_tracks(model).is_some()),
+            Self::RollSelection => return (false, roll_selection(model).is_some()),
             Self::Timeline(key, value) => (
                 TimingOption(key),
                 Some(model.timeline_setting(key).1 != value),
@@ -293,6 +351,11 @@ impl Action {
             ProjectAction(MenuAction::Measure("cycle")) => model.cycle_range.is_some(),
             ProjectAction(MenuAction::Measure("section")) => model.selected_section.is_some(),
             ProjectAction(MenuAction::Measure("cancel")) => model.report.show,
+            ProjectAction(
+                MenuAction::InspectRegion
+                | MenuAction::ProcessView("region")
+                | MenuAction::MatchRegion(_),
+            ) => model.selection.len() == 1,
             ProjectAction(MenuAction::TrackLibraries) => model.active_arrangement_track().is_some(),
             ProjectMedia | ToggleTrackHeaders | AgentPane => !layout.portrait,
             _ => state != TextButtonState::Disabled,
@@ -390,6 +453,13 @@ impl App<'_, '_> {
         else {
             return;
         };
+        self.show_arrange_popup(group, bounds.left, bounds.bottom);
+    }
+
+    pub(in crate::app) fn show_arrange_popup(&mut self, group: ArrangeGroup, x: f32, y: f32) {
+        let Some(layout) = self.studio_layout() else {
+            return;
+        };
         let menu = Menu::new();
         let mut items = Items::new();
         append(entries(group), |item| menu.append(item), &mut items);
@@ -404,7 +474,7 @@ impl App<'_, '_> {
             NativeMenu::popup_at(
                 window,
                 &menu,
-                Some(muda::dpi::LogicalPosition::new(bounds.left, bounds.bottom).into()),
+                Some(muda::dpi::LogicalPosition::new(x, y).into()),
             );
         }
     }
@@ -420,6 +490,21 @@ impl App<'_, '_> {
             return;
         }
         match action {
+            Action::RollSelection => {
+                if let Some(i) = roll_selection(&self.config.studio) {
+                    self.project_menu_action(MenuAction::RollSelected(i));
+                }
+            }
+            Action::RollTracks => {
+                let model = &self.config.studio;
+                if let Some(i) = roll_tracks(model) {
+                    self.project_menu_action(if model.selected_track_ids().len() > 1 {
+                        MenuAction::HeaderDice(i)
+                    } else {
+                        MenuAction::RollAll(i)
+                    });
+                }
+            }
             Action::SnapDivision(division) => {
                 self.region_save_error = self
                     .session_command(crate::session::SessionCommand::SetSnap {

@@ -730,6 +730,7 @@ pub(crate) enum MenuAction {
     LibraryRollSource(usize, library::TrackRollSource),
     TrackRollSource(usize, library::TrackRollSource),
     RollAll(usize),
+    #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))] // Flat fallback menu only.
     HeaderLibraries(usize),
     HeaderInheritPool(usize),
     HeaderLibraryIncluded(usize, usize, bool),
@@ -808,6 +809,7 @@ pub(crate) enum MenuAction {
     SampleActions,
     Relink,
     CreateArrangementSectionAtPlayhead,
+    #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))] // Flat fallback menu only.
     DeleteSelectedTracks,
     AddSingleAudioTrack,
     PromptAudioTrackCount,

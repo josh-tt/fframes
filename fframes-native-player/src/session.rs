@@ -483,7 +483,7 @@ pub enum SessionCommand {
         track: String,
         settings: String,
     },
-    /// Configure future Roll on one or more tracks. Repeat --track and supply a JSON change (only, folder, inherit, source or filter).
+    /// Configure future Roll on one or more tracks. Repeat --track and supply a JSON change (only, folder, inherit, source or filter). Use filter track-name to match the current track name.
     SetTrackRollState {
         #[arg(long = "track", required = true)]
         tracks: Vec<String>,

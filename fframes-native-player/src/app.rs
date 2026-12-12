@@ -4802,6 +4802,27 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                 }
                 self.follow_motion();
             }
+            #[cfg(any(target_os = "macos", windows))]
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.native_menu.is_some() && self.studio_open && self.drag.is_none() => {
+                if let Some(Control::Region(row, col)) = self.control_under_cursor() {
+                    let point = self.pointer();
+                    self.config.studio.select_region(row, col, false);
+                    (self.config.on_selection)(
+                        &self.config.studio.arrangement,
+                        &self.config.studio.selection,
+                    );
+                    self.needs_redraw = true;
+                    self.show_arrange_popup(
+                        crate::controls::ArrangeGroup::Region,
+                        point.x,
+                        point.y,
+                    );
+                }
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,

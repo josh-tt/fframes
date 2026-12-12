@@ -1596,12 +1596,10 @@ impl App<'_, '_> {
         if let (Some(win), Some(menu)) = (&self.window, &mut self.native_menu) {
             let track = &studio.arrangement.tracks[i];
             let targets = studio.roll_targets(&track.id);
-            let unlocked = !studio
-                .arrangement
-                .tracks
-                .iter()
-                .any(|t| t.state.locked && targets.contains(&t.id));
-            let folders = menu.track_folder_menus(&host.lock().unwrap(), &targets, unlocked);
+            let enabled = items.iter().any(|(a, _, enabled)| {
+                *enabled && matches!(a, crate::projects::MenuAction::HeaderInheritPool(_))
+            });
+            let folders = menu.track_folder_menus(&host.lock().unwrap(), &targets, enabled);
             menu.actions_popup(win, items, folders, targets.len(), x, y);
         }
         self.needs_redraw = true;

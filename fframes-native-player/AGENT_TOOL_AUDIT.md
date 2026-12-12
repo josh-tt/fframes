@@ -83,7 +83,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |
 | `audition-library-sample` | — | — | Explicit live | Audition produces sound immediately. Expose on explicit request with a stop action. |
 | `get-track-roll-source` | `get_track_roll_source` | `get_track_roll_source` | Available | Reads the effective Roll source independently of the pool assignment. |
-| `set-track-roll-state` | — | `set_track_roll_state` | Available | Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. Existing regions stay in place. |
+| `set-track-roll-state` | — | `set_track_roll_state` | Available | Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. The track-name filter uses each track’s current name at Roll time. Existing regions stay in place. |
 | `get-library-pool` | `get_library_pool` | `get_library_pool` | Available | Diagnose empty or inherited pools, local approval and unavailable or unknown sources. |
 | `set-library-pool` | — | `set_library_pool` | Available | Repair a specified song or track pool by explicit replacement, clear its rules or restore track inheritance. Preserve unrelated assignments. |
 | `search-library` | `search_library_samples` | `search_library_samples` | Partial | Search the approved song/track pool or explicitly mentioned source. An optional library_id narrows that scope by ID or exact display name. Results separate metadata, measurements and derived features including family, folder and available loop accents up to 16 bars, with frequency bands for the first five eligible complete loops per page. Scope is narrower than arbitrary native browsing. Batch independent queries with separate pagination and scope. BPM falls back to Apple beat count and duration if explicit tempo is absent. |
@@ -225,7 +225,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
-| `set-roll-menu` | — | — | Keep out | Opening a native menu is a presentation detail. |
+| `set-roll-menu` | — | — | Keep out | Opening the song-pool-first track menu is a presentation detail. Explicit track overrides remain available through set_track_roll_state. |
 | `show-audio-processing-result` | — | — | Keep out | User-initiated navigation to a particular temporary result. Chat renders leave the editor alone. |
 | `set-audio-processing-browser` | — | — | Keep out | Opening or closing a panel is host UI. Expose its underlying jobs separately. |
 | `set-corpus-browser` | — | — | Keep out | Opening or closing a panel is host UI. Expose its underlying jobs separately. |

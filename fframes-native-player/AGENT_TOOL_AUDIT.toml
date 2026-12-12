@@ -149,7 +149,7 @@ edit = { tool = "roll_regions", args = { track_id = "track", entire_track = true
 name = "set-roll-menu"
 domain = "workspace"
 disposition = "Keep out"
-note = "Opening a native menu is a presentation detail."
+note = "Opening the song-pool-first track menu is a presentation detail. Explicit track overrides remain available through set_track_roll_state."
 
 [[command]]
 name = "list-libraries"
@@ -429,8 +429,8 @@ both = { tool = "get_track_roll_source", args = { track_id = "track" } }
 name = "set-track-roll-state"
 domain = "library"
 disposition = "Available"
-note = "Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. Existing regions stay in place."
-edit = { tool = "set_track_roll_state", args = { track_ids = ["kick", "snare"], change = { action = "only", folder = { library = "pack", path = "Drums" } } } }
+note = "Configure one or more tracks in one undo step. Set a shared folder, include/exclude a subtree, inherit, choose the source or change a similarity filter. The track-name filter uses each track’s current name at Roll time. Existing regions stay in place."
+edit = { tool = "set_track_roll_state", args = { track_ids = ["kick", "snare"], change = { action = "filter", filter = "track-name", enabled = true } } }
 
 [[command]]
 name = "get-library-pool"

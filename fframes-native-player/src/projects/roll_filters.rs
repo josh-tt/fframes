@@ -95,21 +95,9 @@ pub(super) fn filename_words(name: &str) -> Words {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(name);
-    let mut split = String::new();
-    let mut lower = false;
-    for c in stem.chars() {
-        if lower && c.is_uppercase() {
-            split.push(' ');
-        }
-        split.push(c);
-        lower = c.is_lowercase();
-    }
     let mut words = Words::new();
     let mut instruments = Words::new();
-    for word in split
-        .split(|c: char| !c.is_alphabetic())
-        .map(str::to_lowercase)
-    {
+    for word in tokens(stem) {
         let instrument = match word.as_str() {
             "kicks" | "kick" | "bd" | "bassdrum" => "kick",
             "snares" | "snare" | "sd" => "snare",
@@ -135,6 +123,151 @@ pub(super) fn filename_words(name: &str) -> Words {
         words
     } else {
         instruments
+    }
+}
+
+// Track names are free text. Use the bundled tag vocabulary for instrument aliases,
+// and keep literal Unicode words for names outside that vocabulary.
+fn tokens(name: &str) -> Vec<String> {
+    let mut split = String::with_capacity(name.len());
+    let mut lower = false;
+    for c in name.chars() {
+        if lower && c.is_uppercase() {
+            split.push(' ');
+        }
+        split.push(c);
+        lower = c.is_lowercase();
+    }
+    split
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn role(words: &[String]) -> Option<&'static str> {
+    use std::{collections::HashMap, sync::OnceLock};
+    static ROLES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    let roles = ROLES.get_or_init(|| {
+        let mut map = HashMap::new();
+        for term in super::derived_tags::menu_terms() {
+            for label in std::iter::once(&term.display).chain(&term.aliases) {
+                let key = tokens(label).concat();
+                map.insert(format!("{key}s"), term.id.as_str());
+                map.insert(key, term.id.as_str());
+            }
+        }
+        for (word, id) in [
+            ("hat", "instrument.hat"),
+            ("hats", "instrument.hat"),
+            ("closedhat", "articulation.closed_hat"),
+            ("closedhats", "articulation.closed_hat"),
+            ("chh", "articulation.closed_hat"),
+            ("openhat", "articulation.open_hat"),
+            ("openhats", "articulation.open_hat"),
+            ("ohh", "articulation.open_hat"),
+            ("sub", "instrument.bass"),
+            ("subbass", "instrument.bass"),
+            ("perc", "instrument.percussion"),
+            ("drum", "instrument.drums"),
+        ] {
+            map.insert(word.into(), id);
+        }
+        map
+    });
+    // Prefer “closed hi-hat” over “hat”, and the last role in “Drums Kick”.
+    for n in (1..=3.min(words.len())).rev() {
+        for phrase in words.windows(n).rev() {
+            if let Some(&id) = roles.get(&phrase.concat()) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+pub(super) struct TrackName {
+    role: Option<&'static str>,
+    literal: Words,
+    tags: Option<super::derived_tags::Filter>,
+}
+
+impl TrackName {
+    pub(super) fn new(name: &str, prefs: &Path, catalog: &Catalog) -> Result<Self> {
+        let words = tokens(name);
+        let role = role(&words);
+        let literal: Words = words
+            .into_iter()
+            .filter(|s| {
+                if role.is_some() {
+                    return matches!(s.as_str(), "chop" | "chops");
+                }
+                !matches!(
+                    s.as_str(),
+                    "audio"
+                        | "track"
+                        | "layer"
+                        | "main"
+                        | "new"
+                        | "sample"
+                        | "untitled"
+                        | "loop"
+                        | "bpm"
+                        | "take"
+                )
+            })
+            .map(|s| if s == "chops" { "chop".into() } else { s })
+            .collect();
+        if role.is_none() && literal.is_empty() {
+            return Err(format!(
+                "Give “{name}” an instrument or sound name before rolling with Track Name"
+            ));
+        }
+        let tags = role.and_then(|id| super::derived_tags::Filter::for_role(prefs, catalog, id));
+        Ok(Self {
+            role,
+            literal,
+            tags,
+        })
+    }
+
+    pub(super) fn matches(&self, catalog: &Catalog, source: &Source) -> bool {
+        let stem = Path::new(&source.path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let file = tokens(stem);
+        let folder = || tokens(&folder_name(catalog, source).unwrap_or_default());
+        if !self.literal.is_empty() {
+            let mut available = file.clone();
+            available.extend(folder());
+            if !self.literal.iter().all(|word| {
+                available
+                    .iter()
+                    .any(|w| w == word || (word == "chop" && w == "chops"))
+            }) {
+                return false;
+            }
+        }
+        let Some(wanted) = self.role else { return true };
+        // A specific file label wins over a misleading folder or inferred tag.
+        let file_role = role(&file);
+        let mut found = file_role.or_else(|| role(&folder()));
+        while let Some(id) = found {
+            if id == wanted {
+                return true;
+            }
+            found = super::derived_tags::menu_terms()
+                .iter()
+                .find(|t| t.id == id)
+                .and_then(|t| t.parent.as_deref());
+        }
+        if file_role.is_some() {
+            return false;
+        }
+        self.tags
+            .as_ref()
+            .is_some_and(|f| f.file(&source.library, &source.path, false))
     }
 }
 
@@ -312,6 +445,34 @@ mod tests {
         assert_ne!(leaf("A/Kicks/one.wav"), leaf("B/Kicks/Sub/two.wav"));
     }
     use super::*;
+
+    #[test]
+    fn track_name_matches_roles_and_literal_unicode_in_scope() {
+        let catalog = Catalog::default();
+        let dir = tempfile::tempdir().unwrap();
+        let filter = |name| TrackName::new(name, dir.path(), &catalog);
+        let matches = |name, path: &str| {
+            filter(name).unwrap().matches(
+                &catalog,
+                &Source {
+                    library: "test".into(),
+                    path: path.into(),
+                },
+            )
+        };
+        assert!(matches("Foundation Kick 02", "BD_07.wav"));
+        assert!(matches("Foundation Kick", "Kicks/01.wav"));
+        assert!(!matches("Foundation Kick", "Kicks/Snare.wav"));
+        assert!(matches("Closed Hats", "CHH_01.wav"));
+        assert!(!matches("Closed Hats", "Open Hi-Hat.wav"));
+        assert!(matches("Rolling Sub Bass", "SynthBass_02.wav"));
+        assert!(matches("Atmospheric Pads", "Synth Pad.wav"));
+        assert!(matches("Vocal Chops", "Vocals/Chop 22.wav"));
+        assert!(!matches("Vocal Chops", "Vocal 01.wav"));
+        assert!(matches("太鼓 12", "太鼓/01.wav"));
+        assert!(!matches("太鼓 12", "Kick 12.wav"));
+        assert!(filter("Audio 01").is_err());
+    }
 
     #[test]
     fn pack_name_and_take_number_do_not_override_the_instrument() {

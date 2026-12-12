@@ -86,6 +86,7 @@ impl Studio {
             .iter()
             .filter(|r| self.selection.contains(&r.id))
             .count();
+        #[cfg(not(any(target_os = "macos", windows)))]
         let one = selected == 1 && self.selection.len() == 1;
         let targets = self.roll_targets(&t.id);
         let unlocked = !self
@@ -105,6 +106,10 @@ impl Studio {
                 "Roll Entire Track".into(),
                 !t.state.locked && !t.regions.is_empty(),
             ),
+        ];
+        // Platforms without native Arrange menus still need these shortcuts.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        items.extend([
             (HeaderLibraries(i), "Sample Libraries…".into(), true),
             (InspectRegion, "Inspect source…".into(), one),
             (
@@ -122,7 +127,7 @@ impl Studio {
                 "Match source hit at region start…".into(),
                 one,
             ),
-        ];
+        ]);
         if targets.len() > 1 {
             items.insert(
                 0,
@@ -156,7 +161,7 @@ impl Studio {
                     items.push((
                         TrackRollFilter(i, filter, !checked),
                         format!(
-                            "{}Filter by Similar › {}",
+                            "{}Similarity Filters › {}",
                             if checked { "✓ " } else { "" },
                             filter.label()
                         ),
@@ -253,11 +258,14 @@ impl Studio {
                         !t.state.locked,
                     ));
                 }
+                let use_pool = unlocked
+                    && same_source
+                    && source == crate::projects::library::TrackRollSource::AssignedPool;
                 let inherited = targets.iter().all(|id| !pools.tracks.contains_key(id));
                 items.push((
                     HeaderInheritPool(i),
-                    format!("{}Use song pool", if inherited { "✓ " } else { "" }),
-                    unlocked,
+                    format!("{}Use Song Pool", if inherited { "✓ " } else { "" }),
+                    use_pool,
                 ));
                 for (index, lib) in w.catalog.libraries.iter().enumerate() {
                     let folder = crate::projects::library::Source {
@@ -273,7 +281,7 @@ impl Studio {
                     items.push((
                         HeaderLibraryIncluded(i, index, state != "full"),
                         format!("{mark}{}", lib.name),
-                        unlocked,
+                        use_pool,
                     ));
                 }
             }
@@ -298,6 +306,7 @@ impl Studio {
                 unlocked,
             ));
         }
+        #[cfg(not(any(target_os = "macos", windows)))]
         items.push((
             DeleteSelectedTracks,
             "Delete Selected Tracks".into(),
