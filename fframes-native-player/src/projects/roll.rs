@@ -68,28 +68,29 @@ pub(crate) struct PreparedRoll {
     pub(super) result: Value,
 }
 impl Workspace {
+    pub(crate) fn roll_batch(&self) -> document::Result<RollBatch> {
+        let song = self.song()?;
+        Ok(RollBatch {
+            cache: self.roll_cache.clone(),
+            session: self.session.clone(),
+            original: song.bytes.clone(),
+            doc: song.doc.clone(),
+            root: song.path.parent().unwrap().into(),
+            catalog: self.catalog.clone(),
+            names: self.analysis.names.clone(),
+            media: song.media.clone(),
+            prefs: self.prefs.clone(),
+            pending: Default::default(),
+            missing: Default::default(),
+        })
+    }
     pub(crate) fn roll_input(
         &self,
         track: &str,
         entire: bool,
         regions: &[String],
     ) -> document::Result<RollInput> {
-        let song = self.song()?;
-        RollInput::from_document(
-            self.roll_cache.clone(),
-            self.session.clone(),
-            song.bytes.clone(),
-            song.doc.clone(),
-            song.path.parent().unwrap().into(),
-            track,
-            entire,
-            regions,
-            self.catalog.clone(),
-            self.analysis.names.clone(),
-            song.media.clone(),
-            self.prefs.clone(),
-            Default::default(),
-        )
+        self.roll_batch()?.input(track, entire, regions)
     }
     pub fn roll(
         &mut self,
@@ -104,6 +105,7 @@ impl Workspace {
 pub(crate) fn populated_roll_tracks(
     song: &fframes::SampleArrangement,
     tracks: Vec<String>,
+    include_blocked: bool,
 ) -> document::Result<Vec<String>> {
     let mut seen = BTreeSet::new();
     let mut result = vec![];
@@ -116,6 +118,10 @@ pub(crate) fn populated_roll_tracks(
             .iter()
             .find(|t| t.id == id)
             .ok_or_else(|| format!("Unknown track {id}"))?;
+        if include_blocked {
+            result.push(id);
+            continue;
+        }
         if t.regions.is_empty() {
             continue;
         }
@@ -130,85 +136,119 @@ pub(crate) fn populated_roll_tracks(
     Ok(result)
 }
 
-impl RollInput {
-    // Carry the staged document forward. No files are published until all tracks succeed.
-    pub(crate) fn prepare_tracks(self, remaining: &[String]) -> document::Result<PreparedRoll> {
-        if remaining.is_empty() {
-            return self.prepare();
-        }
-        let (root, catalog, names, media, prefs, mut pending) = (
-            self.root.clone(),
-            self.catalog.clone(),
-            self.names.clone(),
-            self.media.clone(),
-            self.prefs.clone(),
-            self.pending.clone(),
-        );
-        let cache = self.cache.clone();
-        let missing = self.missing.clone();
-        let mut out = self.prepare()?;
-        let mut results = vec![out.result];
-        let mut processed = 0;
-        for id in remaining {
-            for (tmp, _, name, _) in &out.staged[processed..] {
-                let asset = out
+// A failed track drops its temporary files and its private document copy.
+// Only successful tracks advance the staged document, which is published once.
+#[derive(Clone)]
+pub(crate) struct RollBatch {
+    pub(super) cache: super::roll_cache::Cache,
+    pub(crate) missing: Arc<std::sync::OnceLock<super::roll_analysis::Need>>,
+    pub(super) session: String,
+    pub(super) original: Vec<u8>,
+    pub(super) doc: document::Document,
+    pub(super) root: PathBuf,
+    pub(super) catalog: Arc<Catalog>,
+    pub(super) names: super::derived_features::Names,
+    pub(super) media: Arc<fframes::ProjectAudioBank>,
+    pub(super) prefs: PathBuf,
+    pub(super) pending: BTreeMap<String, PathBuf>,
+}
+impl RollBatch {
+    pub(crate) fn prepare_tracks(
+        mut self,
+        tracks: &[String],
+        skip: bool,
+    ) -> document::Result<PreparedRoll> {
+        let original = std::mem::take(&mut self.original);
+        let mut results = vec![];
+        let mut changes = vec![];
+        let mut skipped = vec![];
+        let mut staged = vec![];
+        let mut chosen = vec![];
+        let mut checks = vec![];
+        for id in tracks {
+            let (index, lane) = self
+                .doc
+                .arrangement
+                .tracks
+                .iter()
+                .enumerate()
+                .find(|(_, t)| t.id == *id)
+                .ok_or("Unknown track")?;
+            let need = Arc::new(std::sync::OnceLock::new());
+            let mut trial = self.clone();
+            trial.missing = need.clone();
+            let input = trial.input(id, true, &[]);
+            let mut next = match input.and_then(RollInput::prepare) {
+                Ok(v) => v,
+                Err(error) => {
+                    let mut reason = error.clone();
+                    if let Some(n) = need.get() {
+                        let sample = self
+                            .doc
+                            .assets
+                            .iter()
+                            .find(|a| a.id == n.asset)
+                            .map(|a| a.name.as_str())
+                            .unwrap_or(&n.asset);
+                        reason = format!("{} analysis missing for {}", n.filter.label(), sample);
+                        let _ = self.missing.set(n.clone());
+                    }
+                    if !skip {
+                        return Err(format!("{} — {error}", lane.name));
+                    }
+                    skipped.push(json!({"track_id":id,"track_number":index+1,"name":lane.name,"reason":reason}));
+                    continue;
+                }
+            };
+            for (tmp, _, name, _) in &next.staged {
+                let asset = next
                     .doc
                     .assets
                     .iter()
                     .find(|a| a.name == *name)
                     .ok_or("Missing staged Roll asset")?;
-                pending.insert(asset.id.clone(), tmp.path().to_owned());
+                self.pending.insert(asset.id.clone(), tmp.path().to_owned());
             }
-            processed = out.staged.len();
-            let mut next = Self::from_document(
-                cache.clone(),
-                out.session.clone(),
-                vec![],
-                out.doc,
-                root.clone(),
-                id,
-                true,
-                &[],
-                catalog.clone(),
-                names.clone(),
-                media.clone(),
-                prefs.clone(),
-                pending.clone(),
-            )?;
-            next.missing = missing.clone();
-            let next = next.prepare()?;
-            out.doc = next.doc;
-            out.checks.extend(next.checks);
-            out.chosen.extend(next.chosen);
-            out.staged.extend(next.staged);
-            results.push(next.result);
-        }
-        let mut changes = vec![];
-        for r in &mut results {
-            if let Some(rows) = r["changes"].as_array_mut() {
+            self.doc = next.doc;
+            staged.extend(next.staged);
+            chosen.extend(next.chosen);
+            checks.extend(next.checks);
+            if let Some(rows) = next.result["changes"].as_array_mut() {
                 changes.append(rows);
             }
-            r.as_object_mut().unwrap().remove("changes");
+            next.result.as_object_mut().unwrap().remove("changes");
+            results.push(next.result);
         }
-        out.result = json!({"tracks":results,"changes":changes});
-        Ok(out)
+        Ok(PreparedRoll {
+            prediction_catalog: None,
+            session: self.session,
+            original,
+            doc: self.doc,
+            checks,
+            chosen,
+            staged,
+            result: json!({"tracks":results,"changes":changes,"skipped":skipped}),
+        })
     }
-
-    pub(super) fn from_document(
-        cache: super::roll_cache::Cache,
-        session: String,
-        original: Vec<u8>,
-        doc: document::Document,
-        root: PathBuf,
+    pub(crate) fn input(
+        self,
         track: &str,
         entire: bool,
         regions: &[String],
-        catalog: Arc<Catalog>,
-        names: super::derived_features::Names,
-        media: Arc<fframes::ProjectAudioBank>,
-        prefs: PathBuf,
-        pending: BTreeMap<String, PathBuf>,
-    ) -> document::Result<Self> {
+    ) -> document::Result<RollInput> {
+        let Self {
+            cache,
+            session,
+            original,
+            doc,
+            root,
+            catalog,
+            names,
+            media,
+            prefs,
+            pending,
+            missing,
+        } = self;
         if entire && !regions.is_empty() {
             return Err("Specify either the entire track or explicit region IDs".into());
         }
@@ -255,9 +295,9 @@ impl RollInput {
             }
             TrackRollSource::OriginalLibraryFolder => (None, vec![], vec![]),
         };
-        Ok(Self {
+        Ok(RollInput {
             cache,
-            missing: Default::default(),
+            missing,
             session,
             original,
             doc,
@@ -275,6 +315,13 @@ impl RollInput {
             pending,
         })
     }
+}
+impl PreparedRoll {
+    pub(crate) fn report(&self) -> &Value {
+        &self.result
+    }
+}
+impl RollInput {
     pub(crate) fn prepare(self) -> document::Result<PreparedRoll> {
         self.prepare_inner(None)
     }
@@ -835,6 +882,9 @@ impl Workspace {
         if self.session != session || self.song()?.bytes != original {
             return Err("Project changed while preparing Roll. Try again.".into());
         }
+        if result["changes"].as_array().is_some_and(Vec::is_empty) {
+            return Ok(result);
+        }
         if prediction_catalog.is_some_and(|c| !c.ptr_eq(&Arc::downgrade(&self.catalog))) {
             return Err("Library changed while preparing Roll. Try again.".into());
         }
@@ -849,6 +899,9 @@ impl Workspace {
         }
         let mut before = self.revision()?;
         before.kind = super::RevisionKind::Sources;
+        if !staged.is_empty() {
+            before.assets = Some(self.song()?.doc.assets.clone());
+        }
         let song = self.current.as_mut().unwrap();
         let mut published: Vec<PathBuf> = vec![];
         let mut audio = vec![];

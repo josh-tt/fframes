@@ -1,3 +1,4 @@
+mod roll_review;
 use super::*;
 use crate::projects::{MenuAction, Shared, document};
 use crate::session::{Reply, SessionCommand};
@@ -207,9 +208,20 @@ impl App<'_, '_> {
             .as_ref()
             .ok_or("Open a song first")?;
         let single = matches!(&command, SessionCommand::RollRegions { .. });
+        let skip = matches!(
+            &command,
+            SessionCommand::RollTracks {
+                skip_affected: true,
+                ..
+            }
+        ) || (!single && reply.is_none());
         let (tracks, entire, regions) = match command {
-            crate::session::SessionCommand::RollTracks { tracks } => (
-                crate::projects::populated_roll_tracks(&self.config.studio.arrangement, tracks)?,
+            crate::session::SessionCommand::RollTracks { tracks, .. } => (
+                crate::projects::populated_roll_tracks(
+                    &self.config.studio.arrangement,
+                    tracks,
+                    skip,
+                )?,
                 true,
                 vec![],
             ),
@@ -229,7 +241,7 @@ impl App<'_, '_> {
         };
         let repeat = (single && target.headers.len() <= 1).then(|| target.clone());
         let w = ws.lock().unwrap();
-        let job = w.roll_input(&tracks[0], entire, &regions)?;
+        let job = w.roll_batch()?;
         let retry = reply.is_none().then(|| RollRetry {
             session: w.session.clone(),
             original: w.current.as_ref().unwrap().bytes.clone(),
@@ -243,6 +255,10 @@ impl App<'_, '_> {
             .filter(|p| Some(&p.target) == repeat.as_ref() && p.next.current(&w));
         drop(w);
         self.config.studio.roll_notice = None;
+        self.config
+            .studio
+            .roll_success
+            .retain(|id, _| !tracks.contains(id));
         self.config.studio.roll_in_progress = Some((tracks.clone(), std::time::Instant::now()));
         self.pending_roll = Some(PendingRoll {
             retry,
@@ -252,9 +268,13 @@ impl App<'_, '_> {
                 if let Some(task) = task {
                     task.run()?;
                 }
+                if !single {
+                    return job.prepare_tracks(&tracks, skip);
+                }
+                let job = job.input(&tracks[0], entire, &regions)?;
                 match prediction {
                     Some(p) => p.next.claim(job),
-                    None => job.prepare_tracks(&tracks[1..]),
+                    None => job.prepare(),
                 }
             }),
             reply,
@@ -301,15 +321,10 @@ impl App<'_, '_> {
             .set_buttons(MessageButtons::YesNoCancelCustom("Analyze Sample".into(),"Disable Filter".into(),"Cancel".into())).show();
         if choice == R::Yes || choice == R::Custom("Analyze Sample".into()) {
             let task = current()?.roll_task(&need.asset, need.filter)?;
-            let command = match &retry.group {
-                Some(tracks) => SessionCommand::RollTracks {
-                    tracks: tracks.clone(),
-                },
-                None => SessionCommand::RollRegions {
-                    track: retry.target.track.clone(),
-                    entire_track: retry.target.entire,
-                    region: retry.target.regions.clone(),
-                },
+            let command = SessionCommand::RollRegions {
+                track: retry.target.track.clone(),
+                entire_track: retry.target.entire,
+                region: retry.target.regions.clone(),
             };
             self.start_roll_with_analysis(command, None, Some(task))?;
         } else if choice == R::No || choice == R::Custom("Disable Filter".into()) {
@@ -323,6 +338,78 @@ impl App<'_, '_> {
             })?;
         }
         Ok(())
+    }
+    // Review the exact staged results. Accepting never makes a second random draw.
+    fn review_roll(
+        &mut self,
+        retry: &RollRetry,
+        report: &serde_json::Value,
+    ) -> Result<bool, String> {
+        let Some(skipped) = report["skipped"].as_array().filter(|a| !a.is_empty()) else {
+            return Ok(true);
+        };
+        if !retry.target.still_selected(&self.config.studio) {
+            return Err("Selection changed. Roll again.".into());
+        }
+        let count = report["tracks"].as_array().map_or(0, Vec::len);
+        let need = retry.missing.get();
+        let sample = if let Some(n) = need {
+            let w = self
+                .config
+                .studio
+                .workspace
+                .as_ref()
+                .ok_or("Project closed")?
+                .lock()
+                .unwrap();
+            Some(
+                w.song()?
+                    .doc
+                    .assets
+                    .iter()
+                    .find(|a| a.id == n.asset)
+                    .ok_or("Asset changed")?
+                    .name
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        match roll_review::show(
+            self.window.as_deref().ok_or("No project window")?,
+            count,
+            skipped,
+            sample.as_deref(),
+        ) {
+            roll_review::Choice::Roll => return Ok(true),
+            roll_review::Choice::Cancel => return Ok(false),
+            roll_review::Choice::Analyze => {}
+        }
+        if let Some(n) = need {
+            let task = {
+                let w = self
+                    .config
+                    .studio
+                    .workspace
+                    .as_ref()
+                    .ok_or("Project closed")?
+                    .lock()
+                    .unwrap();
+                if w.session != retry.session || w.song()?.bytes != retry.original {
+                    return Err("Project changed. Roll again.".into());
+                }
+                w.roll_task(&n.asset, n.filter)?
+            };
+            self.start_roll_with_analysis(
+                SessionCommand::RollTracks {
+                    tracks: retry.group.clone().ok_or("Missing Roll selection")?,
+                    skip_affected: false,
+                },
+                None,
+                Some(task),
+            )?;
+        }
+        Ok(false)
     }
     pub(super) fn finish_ready_roll(&mut self) {
         // Never redraw or wake the player just to service a speculative result.
@@ -359,6 +446,11 @@ impl App<'_, '_> {
             {
                 return Err("Selection changed during analysis. Roll again.".into());
             }
+            if let Some(retry) = pending.retry.as_ref().filter(|r| r.group.is_some())
+                && !self.review_roll(retry, prepared.report())?
+            {
+                return Ok(serde_json::Value::Null);
+            }
             let host = self
                 .config
                 .studio
@@ -367,6 +459,9 @@ impl App<'_, '_> {
                 .ok_or("Project closed")?;
             let mut ws = host.lock().unwrap();
             let result = ws.finish_roll(prepared)?;
+            if result["changes"].as_array().is_some_and(Vec::is_empty) {
+                return Ok(result);
+            }
             self.install_source_swap(&ws)?;
             // Snapshot the newly installed sources, never the pre-Roll reference.
             if let Some(target) = pending
@@ -385,6 +480,7 @@ impl App<'_, '_> {
         })();
         if result.is_err()
             && let Some(retry) = pending.retry
+            && retry.group.is_none()
             && let Some(need) = retry.missing.get()
         {
             self.region_save_error = self.missing_roll_dialog(&retry, need).err();
@@ -394,6 +490,19 @@ impl App<'_, '_> {
                 .map(|s| (s, std::time::Instant::now()));
             self.needs_redraw = true;
             return;
+        }
+        if let Ok(value) = &result {
+            let now = std::time::Instant::now();
+            for row in value["tracks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(std::iter::once(value))
+            {
+                if let Some(id) = row["track_id"].as_str() {
+                    self.config.studio.roll_success.insert(id.into(), now);
+                }
+            }
         }
         self.region_save_error = result.as_ref().err().cloned();
         self.config.studio.roll_notice = self
@@ -2725,6 +2834,7 @@ impl App<'_, '_> {
                     HeaderRollMenu(_) => Some(C::SetRollMenu { track: Some(id) }),
                     HeaderDice(_) if s.header_selected(&id) && s.selected_track_ids().len() > 1 => {
                         Some(C::RollTracks {
+                            skip_affected: false,
                             tracks: s.roll_targets(&id),
                         })
                     }

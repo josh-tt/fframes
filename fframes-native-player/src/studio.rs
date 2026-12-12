@@ -66,6 +66,7 @@ pub(crate) struct Studio {
     pub harmony: harmony::View,
     pub report: crate::projects::measurements::Job,
     pub roll_notice: Option<(String, Instant)>,
+    pub roll_success: std::collections::BTreeMap<String, Instant>,
     pub roll_in_progress: Option<(Vec<String>, Instant)>,
     pub dice_hover: Option<usize>,
     pub history: EditHistory,
@@ -395,6 +396,7 @@ impl Studio {
             harmony: Default::default(),
             report: Default::default(),
             roll_notice: None,
+            roll_success: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
             project_media,
@@ -5421,6 +5423,7 @@ mod tests {
             harmony: Default::default(),
             report: Default::default(),
             roll_notice: None,
+            roll_success: Default::default(),
             roll_in_progress: None,
             dice_hover: None,
             project_media: Default::default(),
@@ -5816,10 +5819,20 @@ mod tests {
         assert!(layout.visible_rows(&m, 0).count() >= 2);
         m.roll_in_progress = Some((vec!["kick".into()], Instant::now() - ROLL_SPINNER_DELAY));
         let rolling = render(&m);
-        assert!(idle != rolling);
-        for (i, (before, after)) in idle.chunks_exact(4).zip(rolling.chunks_exact(4)).enumerate() {
-            if before != after {
-                assert!(dice.contains(Point::new((i % 1200) as f32, (i / 1200) as f32)));
+        m.roll_in_progress = None;
+        m.roll_success.insert("kick".into(), Instant::now());
+        let success = render(&m);
+        assert!(success != rolling);
+        for feedback in [rolling, success] {
+            assert!(idle != feedback);
+            for (i, (before, after)) in idle
+                .chunks_exact(4)
+                .zip(feedback.chunks_exact(4))
+                .enumerate()
+            {
+                if before != after {
+                    assert!(dice.contains(Point::new((i % 1200) as f32, (i / 1200) as f32)));
+                }
             }
         }
     }
@@ -5892,7 +5905,8 @@ mod tests {
         assert_eq!(m.roll_targets("outside"), ["outside"]);
         assert!(!enabled(&m, HeaderDice(0)));
         assert!(
-            crate::projects::populated_roll_tracks(&m.arrangement, m.roll_targets("kick")).is_err()
+            crate::projects::populated_roll_tracks(&m.arrangement, m.roll_targets("kick"), false)
+                .is_err()
         );
         assert!(
             !m.track_header_actions(1, Source::AssignedPool)
@@ -5902,7 +5916,8 @@ mod tests {
         m.arrangement.tracks[0].state.locked = false;
         assert!(enabled(&m, HeaderDice(0)));
         assert_eq!(
-            crate::projects::populated_roll_tracks(&m.arrangement, m.roll_targets("kick")).unwrap(),
+            crate::projects::populated_roll_tracks(&m.arrangement, m.roll_targets("kick"), false)
+                .unwrap(),
             ["kick"]
         );
         assert!(

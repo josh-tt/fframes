@@ -289,7 +289,9 @@ fn roll_is_atomic_groups_repeated_hits_and_replays_exact_assets() {
     w.replay(false).unwrap();
     assert!(!w.needs_reload());
     check(&w, &old);
+    assert!(!w.song().unwrap().doc.assets.iter().any(|a| a.id == new));
     w.replay(true).unwrap();
+    assert!(w.song().unwrap().doc.assets.iter().any(|a| a.id == new));
     assert!(!w.needs_reload());
     check(&w, &new);
     assert_eq!(

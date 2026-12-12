@@ -134,8 +134,9 @@ impl Studio {
                 (
                     HeaderDice(i),
                     format!("Roll {} selected tracks", targets.len()),
-                    crate::projects::populated_roll_tracks(&self.arrangement, targets.clone())
-                        .is_ok(),
+                    self.arrangement.tracks.iter().any(|t| {
+                        targets.contains(&t.id) && !t.state.locked && !t.regions.is_empty()
+                    }),
                 ),
             );
         }
@@ -699,7 +700,7 @@ impl StudioLayout {
         let mut tip = None;
         let mut selected = 0;
         let mut populated = 0;
-        let mut locked = false;
+        let mut editable = 0;
         for t in m
             .arrangement
             .tracks
@@ -709,7 +710,7 @@ impl StudioLayout {
             selected += 1;
             if !t.regions.is_empty() {
                 populated += 1;
-                locked |= t.state.locked;
+                editable += usize::from(!t.state.locked);
             }
         }
         for (a, label, r) in widgets {
@@ -726,7 +727,7 @@ impl StudioLayout {
                 let active = busy.filter(|(ids, _)| ids.contains(&track.id));
                 let group = selected > 1 && m.header_selected(&track.id);
                 let unavailable = if group {
-                    locked || populated == 0
+                    editable == 0
                 } else {
                     track.state.locked || track.regions.is_empty()
                 };
@@ -736,7 +737,17 @@ impl StudioLayout {
                 let size = (r.width().min(r.height()) - 4.).clamp(4., 14.);
                 let x = r.center_x();
                 let y = r.center_y();
-                if let Some((_, start)) = spinning {
+                if m.roll_success.contains_key(&track.id) {
+                    let mut pen = Paint::default();
+                    pen.set_anti_alias(true)
+                        .set_color(Color::from_rgb(138, 194, 168))
+                        .set_stroke_width(2.)
+                        .set_stroke_cap(fframes_skia_renderer::skia_safe::paint::Cap::Round);
+                    let joint = (x - size * 0.12, y + size * 0.3);
+                    ui.canvas.draw_line((x - size * 0.42, y), joint, &pen);
+                    ui.canvas
+                        .draw_line(joint, (x + size * 0.42, y - size * 0.3), &pen);
+                } else if let Some((_, start)) = spinning {
                     let mut pen = Paint::default();
                     pen.set_anti_alias(true)
                         .set_color(TEXT)
@@ -782,7 +793,7 @@ impl StudioLayout {
                         && active.is_none()
                     {
                         "Another track is rolling…".into()
-                    } else if group && locked {
+                    } else if group && populated > 0 && editable == 0 {
                         "Unlock selected tracks before rolling".into()
                     } else if group && populated == 0 {
                         "Selected tracks have no regions".into()

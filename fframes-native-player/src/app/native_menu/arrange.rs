@@ -311,10 +311,9 @@ fn roll_tracks(model: &Studio) -> Option<usize> {
     let mut first = None;
     for (i, t) in model.arrangement.tracks.iter().enumerate() {
         if model.header_selected(&t.id) && !t.regions.is_empty() {
-            if t.state.locked {
-                return None;
+            if !t.state.locked {
+                first.get_or_insert(i);
             }
-            first.get_or_insert(i);
         }
     }
     first

@@ -718,6 +718,10 @@ impl<'s, 'media> App<'s, 'media> {
         self.needs_redraw |= self.config.studio.poll_harmony();
         self.needs_redraw |= self.config.studio.report.poll();
         self.finish_ready_roll();
+        let success = &mut self.config.studio.roll_success;
+        let previous = success.len();
+        success.retain(|_, start| start.elapsed() < std::time::Duration::from_millis(550));
+        self.needs_redraw |= previous != success.len();
         if self
             .config
             .studio

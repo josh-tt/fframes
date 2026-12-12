@@ -369,6 +369,21 @@ def run(exe, root):
         except subprocess.CalledProcessError as e:
             assert b"tag" in e.stderr.lower() or b"alternative" in e.stderr.lower(),e.stderr
         assert doc()==before_rejection
+        partial=call("roll-tracks","dest","track","--skip-affected")
+        assert [row["track_id"] for row in partial["tracks"]]==["track"],partial
+        assert [row["track_id"] for row in partial["skipped"]]==["dest"],partial
+        assert partial["skipped"][0]["reason"]
+        assert all(t==u for t,u in zip(before_rejection["arrangement"]["tracks"],doc()["arrangement"]["tracks"]) if t["id"]=="dest")
+        call("undo")
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==before_rejection
+        turn("Skip blocked tracks")
+        assert doc()!=before_rejection
+        call("undo")
+        session_id=None
+        session_id=until(restored_session)
+        assert doc()==before_rejection
         for key in ("tags","character","filename"):
             call("set-track-roll-state","--track","track","--track","dest",json.dumps({"action":"filter","filter":key,"enabled":False}))
         for agent in [False,True]:

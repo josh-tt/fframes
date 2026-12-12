@@ -76,7 +76,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
         tool("set_library_pool","To repair a pool, diagnose with get_library_pool and identify registered folders with list_library_folders. If the user has not specified the replacement and target, explain the proposed change and ask first. For explicit pool assignment requests only. Replace the song pool or a specific track pool with folders (empty clears). Supply inherit_song=true instead of folders to restore track inheritance.",json!({"track_id":s,"folders":{"type":"array","items":src},"inherit_song":b}),json!([])),
         tool("set_pool_folder_included","Explicitly include or exclude a folder subtree on the song pool or a track. An effective change on an inherited track first copies the song rules.",json!({"track_id":s,"folder":src,"included":b}),json!(["folder","included"])),
         tool("set_track_roll_state","Configure future Roll for one or more track_ids in one undo step. Choose one change action. only sets folder as the sole pool, folder sets included for a subtree, inherit uses the song pool. These select assigned-pool. source switches between assigned-pool and original-library-folder without changing assignments. filter sets a similarity filter and enabled. reset-filters clears all filters including advanced tags while preserving source, pools, strength and description. auto-tags sets choice to off, same-type, same-subtype or a named automatic tag ID. track-name matches each current track name against candidate filenames, folders and cached whole-file tags within the chosen source. Use get_track_roll_source and get_library_pool for readback. Use roll_tracks separately to replace samples.",json!({"track_ids":{"type":"array","items":s,"minItems":1,"uniqueItems":true},"change":{"type":"object","properties":{"action":{"enum":["only","folder","inherit","source","filter","auto-tags","reset-filters"]},"choice":s,"folder":src,"included":b,"source":{"enum":["assigned-pool","original-library-folder"]},"filter":{"enum":["character","filename","track-name","family","folder-name","tags","rhythm","semantic"]},"enabled":b},"additionalProperties":false,"required":["action"]}}),json!(["track_ids","change"])),
-        tool("roll_tracks","Roll all regions on explicit tracks together using each track’s own settings. Empty tracks are skipped. Locked populated tracks block the entire edit.",json!({"track_ids":{"type":"array","minItems":1,"uniqueItems":true,"items":s}}),json!(["track_ids"])),
+        tool("roll_tracks","Roll all regions on explicit tracks together using each track’s own settings. By default a blocked populated track cancels the edit. Only with user approval use skip_affected to roll eligible tracks and return skipped names and reasons.",json!({"skip_affected":b,"track_ids":{"type":"array","minItems":1,"uniqueItems":true,"items":s}}),json!(["track_ids"])),
         tool("roll_regions","Replace the samples on one track. Supply entire_track=true or specific region IDs. Repeated hits using one asset share its replacement.",json!({"track_id":s,"entire_track":b,"regions":{"type":"array","minItems":1,"items":s}}),json!(["track_id"]))
     ])
     }
@@ -317,11 +317,13 @@ impl Draft {
                     a.get("regions").cloned().unwrap_or(json!([])),
                 )
                 .map_err(|e| e.to_string())?;
+                let skip = name == "roll_tracks" && a["skip_affected"].as_bool().unwrap_or(false);
                 let tracks = if name == "roll_tracks" {
                     crate::projects::populated_roll_tracks(
                         &self.song,
                         serde_json::from_value(a["track_ids"].clone())
                             .map_err(|e| e.to_string())?,
+                        skip,
                     )?
                 } else {
                     vec![t.ok_or("Missing track ID")?.to_owned()]
@@ -331,7 +333,11 @@ impl Draft {
                     &tracks,
                     name == "roll_tracks" || a["entire_track"].as_bool().unwrap_or(false),
                     &ids,
+                    skip,
                 )?;
+                if result["changes"].as_array().is_some_and(Vec::is_empty) {
+                    return Ok(Some(result));
+                }
                 self.affected.extend(
                     result["changes"]
                         .as_array()

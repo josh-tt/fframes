@@ -149,8 +149,8 @@ both = { tool = "get_roll_analysis", args = {} }
 name = "roll-tracks"
 domain = "regions"
 disposition = "Available"
-note = "Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit. Missing Character or CLAP reference data requires explicit analysis."
-edit = { tool = "roll_tracks", args = { track_ids = ["track", "dest"] } }
+note = "Roll populated tracks together with independent pools and filters. By default a blocked populated track cancels the edit. With explicit permission set skip_affected to keep successful tracks together and return skipped names and reasons."
+edit = { tool = "roll_tracks", args = { track_ids = ["track", "dest"], skip_affected = true } }
 
 [[command]]
 name = "roll-regions"

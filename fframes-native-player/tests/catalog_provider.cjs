@@ -190,6 +190,15 @@ async function main() {
     }
     say("Shared folder assigned.");return;
   }
+  if(input.request==="Skip blocked tracks"){
+    const result=await get("roll_tracks",{track_ids:["dest","track"],skip_affected:true});
+    assert.equal(result.tracks.length,1);
+    assert.equal(result.tracks[0].track_id,"track");
+    assert.equal(result.skipped.length,1);
+    assert.equal(result.skipped[0].track_id,"dest");
+    assert(result.skipped[0].reason);
+    say("Skipped Destination.");return;
+  }
   if(input.request==="Roll both tracks"){
     const result=await get("roll_tracks",{track_ids:["track","dest"]});
     assert.equal(result.tracks.length,2);

@@ -3,7 +3,7 @@ use crate::projects::{
     inspection::detail,
     library::{PoolEdit, included},
     matching,
-    roll::RollInput,
+    roll::RollBatch,
 };
 use std::sync::Arc;
 
@@ -250,6 +250,7 @@ impl MediaDraft {
         tracks: &[String],
         entire: bool,
         ids: &[String],
+        skip: bool,
     ) -> Result<Value> {
         let t = tracks.first().ok_or("Missing track")?;
         let mut doc = self.doc.clone();
@@ -263,25 +264,31 @@ impl MediaDraft {
                 w.song()?.media.clone(),
             )
         };
-        let input = RollInput::from_document(
+        let batch = RollBatch {
             cache,
-            self.session.clone(),
-            vec![],
+            session: self.session.clone(),
+            original: vec![],
             doc,
-            self.root.clone(),
-            t,
-            entire,
-            ids,
-            self.catalog.clone(),
+            root: self.root.clone(),
+            catalog: self.catalog.clone(),
             names,
             media,
             prefs,
-            self.staged
+            missing: Default::default(),
+            pending: self
+                .staged
                 .iter()
                 .map(|(tmp, a, _)| (a.id.clone(), tmp.path().into()))
                 .collect(),
-        )?;
-        let out = input.prepare_tracks(&tracks[1..])?;
+        };
+        let out = if tracks.len() > 1 || skip {
+            batch.prepare_tracks(tracks, skip)?
+        } else {
+            batch.input(t, entire, ids)?.prepare()?
+        };
+        if out.result["changes"].as_array().is_some_and(Vec::is_empty) {
+            return Ok(out.result);
+        }
         *song = out.doc.translate(&out.doc.arrangement, false)?;
         for (tmp, _, name, data) in out.staged {
             let a = out

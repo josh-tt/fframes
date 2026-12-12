@@ -186,6 +186,9 @@ pub enum SessionCommand {
     },
     /// Roll all regions across the supplied tracks in one undo step.
     RollTracks {
+        /// Leave blocked tracks unchanged and report each skipped track and reason.
+        #[arg(long)]
+        skip_affected: bool,
         #[arg(required = true)]
         tracks: Vec<String>,
     },

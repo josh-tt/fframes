@@ -114,7 +114,7 @@ impl StudioLayout {
                         let count=track.regions.iter().filter(|r|model.selection.contains(&r.id)).count();
                         let targets=model.roll_targets(&track.id);
                         let group=targets.len()>1;
-                        entry["roll"]=json!({"busy":model.roll_in_progress.as_ref().is_some_and(|(ids,_)|ids.contains(&track.id)),"track_ids":targets,"target":if group {"selected_tracks"} else if count>0 {"selected_regions"} else {"entire_track"},"region_count":if !group && count>0 {count} else {track.regions.len()},"locked":track.state.locked,"dice_center":[dice.center_x(),dice.center_y()],"menu_center":[menu.center_x(),menu.center_y()]});
+                        entry["roll"]=json!({"succeeded":model.roll_success.contains_key(&track.id),"busy":model.roll_in_progress.as_ref().is_some_and(|(ids,_)|ids.contains(&track.id)),"track_ids":targets,"target":if group {"selected_tracks"} else if count>0 {"selected_regions"} else {"entire_track"},"region_count":if !group && count>0 {count} else {track.regions.len()},"locked":track.state.locked,"dice_center":[dice.center_x(),dice.center_y()],"menu_center":[menu.center_x(),menu.center_y()]});
                     }
                     entry
                 })
