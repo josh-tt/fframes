@@ -12,7 +12,7 @@ use std::{
 };
 
 mod ahead;
-pub(crate) use ahead::NextRoll;
+pub(crate) use ahead::{NextRoll, RollRequest};
 
 fn stage_file(
     path: &std::path::Path,
@@ -154,9 +154,18 @@ pub(crate) struct RollBatch {
 }
 impl RollBatch {
     pub(crate) fn prepare_tracks(
+        self,
+        tracks: &[String],
+        skip: bool,
+    ) -> document::Result<PreparedRoll> {
+        self.prepare_tracks_inner(tracks, skip, None)
+    }
+
+    fn prepare_tracks_inner(
         mut self,
         tracks: &[String],
         skip: bool,
+        mut watch: Option<&mut ahead::Watch>,
     ) -> document::Result<PreparedRoll> {
         let original = std::mem::take(&mut self.original);
         let mut results = vec![];
@@ -178,7 +187,7 @@ impl RollBatch {
             let mut trial = self.clone();
             trial.missing = need.clone();
             let input = trial.input(id, true, &[]);
-            let mut next = match input.and_then(RollInput::prepare) {
+            let mut next = match input.and_then(|job| job.prepare_inner(watch.as_deref_mut())) {
                 Ok(v) => v,
                 Err(error) => {
                     let mut reason = error.clone();
@@ -326,6 +335,9 @@ impl RollInput {
         self.prepare_inner(None)
     }
     fn prepare_inner(self, mut watch: Option<&mut ahead::Watch>) -> document::Result<PreparedRoll> {
+        if let Some(w) = watch.as_deref_mut() {
+            w.observe(&self).ok_or("Roll prediction unavailable")?;
+        }
         let cancel = watch.as_ref().map(|w| w.cancellation());
         let cancelled = || cancel.as_ref().is_some_and(|check| check());
         let check = || {

@@ -308,7 +308,7 @@ The test checks the command list and command-specific long option names. Argumen
 
 Roll uses indexed candidates and current reference measurements. When the reference is missing, explain the missing filter and request explicit approval before running `analyze_roll_source` or changing filters. Retry the Roll only after successful analysis. Project reference analysis is machine-local. It does not register the file as a library candidate.
 
-For portable songs, `get-project` includes `roll_preparing` and `preview_generation`. The generation stays unchanged across Roll and its undo/redo. `roll-regions` replies after the document and running arrangement accept the edit. Already sounding hits finish before using the replacement on their next trigger. A live single-track reply includes `prepared_ahead: true` when it reused background preparation. Preparation alone makes no edit and does not set `roll_preparing`.
+For portable songs, `get-project` includes `roll_preparing` and `preview_generation`. The generation stays unchanged across Roll and its undo/redo. `roll-regions` replies after the document and running arrangement accept the edit. Already sounding hits finish before using the replacement on their next trigger. A live `roll-regions` or `roll-tracks` reply includes `prepared_ahead: true` when it reused background preparation. Group repeats recheck previously skipped tracks. Agent draft edits prepare on demand. Preparation alone makes no edit and does not set `roll_preparing`.
 
 With audio enabled, `get-project.audio_unfilled_frames` counts output frames that the playing transport requested when no eligible mixed frame was queued. Compare two reads during steady playback. Startup, seeks and the end of a song can also advance the counter.
 

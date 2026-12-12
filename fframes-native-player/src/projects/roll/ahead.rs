@@ -12,10 +12,28 @@ const LIFETIME: Duration = Duration::from_secs(30);
 const MAX_SOURCES: usize = 4;
 const MAX_FRAMES: u64 = 48_000 * 60;
 
+// One shared decode budget and worker, even for a large selection.
+const MAX_TRACKS: usize = 128;
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum RollRequest {
+    Single(String, bool, Vec<String>),
+    Group(Vec<String>, bool),
+}
+
+impl RollRequest {
+    pub(crate) fn prepare(&self, batch: RollBatch) -> document::Result<PreparedRoll> {
+        match self {
+            Self::Single(id, entire, regions) => batch.input(id, *entire, regions)?.prepare(),
+            Self::Group(ids, skip) => batch.prepare_tracks(ids, *skip),
+        }
+    }
+}
+
 pub(crate) struct NextRoll {
     session: String,
-    track: String,
-    selected: Vec<(String, String)>,
+    request: RollRequest,
+    skipped: Vec<String>,
     catalog: Weak<Catalog>,
     original: Vec<u8>,
     // Dropping the last owner cancels work at the next checkpoint.
@@ -25,22 +43,30 @@ pub(crate) struct NextRoll {
 }
 
 impl NextRoll {
-    pub(crate) fn start(job: RollInput) -> Option<Self> {
-        if job
-            .selected
-            .iter()
-            .map(|(_, id)| id)
-            .collect::<BTreeSet<_>>()
-            .len()
-            > MAX_SOURCES
-        {
-            return None;
+    pub(crate) fn start(
+        job: RollBatch,
+        request: RollRequest,
+        result: &serde_json::Value,
+    ) -> Option<Self> {
+        let mut forecast = request.clone();
+        let mut skipped = vec![];
+        if let RollRequest::Group(ids, _) = &mut forecast {
+            if ids.len() > MAX_TRACKS {
+                return None;
+            }
+            skipped = result["skipped"]
+                .as_array()?
+                .iter()
+                .map(|r| r["track_id"].as_str().map(String::from))
+                .collect::<Option<Vec<_>>>()?;
+            ids.retain(|id| !skipped.contains(id));
+            if ids.is_empty() {
+                return None;
+            }
         }
         let owner = Arc::new(());
         let token = Arc::downgrade(&owner);
         let session = job.session.clone();
-        let track = job.track.clone();
-        let selected = job.selected.clone();
         let catalog = Arc::downgrade(&job.catalog);
         let original = job.original.clone();
         let started = Instant::now();
@@ -51,15 +77,25 @@ impl NextRoll {
                 static SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
                 let _slot = SLOT.try_lock().ok()?;
                 crate::projects::file_metadata::lower_priority();
-                let mut watch = Watch::new(&job, token, started)?;
-                let prepared = job.prepare_inner(Some(&mut watch)).ok()?;
+                let mut watch = Watch::new(token, started);
+                // Any speculative error invalidates the whole prediction.
+                let prepared = match forecast {
+                    RollRequest::Single(id, entire, regions) => job
+                        .input(&id, entire, &regions)
+                        .ok()?
+                        .prepare_inner(Some(&mut watch)),
+                    RollRequest::Group(ids, _) => {
+                        job.prepare_tracks_inner(&ids, false, Some(&mut watch))
+                    }
+                }
+                .ok()?;
                 watch.valid().then_some((prepared, watch))
             })
             .ok()?;
         Some(Self {
             session,
-            track,
-            selected,
+            request,
+            skipped,
             catalog,
             original,
             owner,
@@ -77,20 +113,43 @@ impl NextRoll {
 
     // Called on the foreground Roll worker, never the event loop. Reuse in-flight
     // work too. Speculative failures are cache misses, never visible edit failures.
-    pub(crate) fn claim(self, job: RollInput) -> document::Result<PreparedRoll> {
-        if self.track != job.track
-            || self.selected != job.selected
+    pub(crate) fn claim(
+        self,
+        job: RollBatch,
+        request: &RollRequest,
+    ) -> document::Result<PreparedRoll> {
+        if &self.request != request
+            || self.session != job.session
+            || self.original != job.original
             || !self.catalog.ptr_eq(&Arc::downgrade(&job.catalog))
         {
             drop(self);
-            return job.prepare();
+            return request.prepare(job);
         }
         let Self { worker, owner, .. } = self;
         let hit = worker.join().ok().flatten().and_then(|(mut ready, watch)| {
             if ready.session != job.session || ready.original != job.original || !watch.valid() {
                 return None;
             }
+            // Never cache a failure. If any former skip is now eligible, rebuild
+            // in the original order. Otherwise show the current reasons for review.
+            let need = Arc::new(std::sync::OnceLock::new());
+            if !self.skipped.is_empty() {
+                if !matches!(request, RollRequest::Group(_, true)) {
+                    return None;
+                }
+                let mut trial = job.clone();
+                trial.missing = need.clone();
+                let retry = trial.prepare_tracks(&self.skipped, true).ok()?;
+                if !retry.result["tracks"].as_array()?.is_empty() {
+                    return None;
+                }
+                ready.result["skipped"] = retry.result["skipped"].clone();
+            }
             watch.stage(&job, &mut ready).ok()?;
+            if let Some(n) = need.get() {
+                let _ = job.missing.set(n.clone());
+            }
             ready.prediction_catalog = Some(Arc::downgrade(&job.catalog));
             ready.result["prepared_ahead"] = json!(true);
             Some(ready)
@@ -99,7 +158,7 @@ impl NextRoll {
         if let Some(ready) = hit {
             Ok(ready)
         } else {
-            job.prepare()
+            request.prepare(job)
         }
     }
 }
@@ -109,18 +168,28 @@ pub(super) struct Watch {
     started: Instant,
     stamps: BTreeMap<PathBuf, Option<FileStamp>>,
     remaining: u64,
-    decoded: Vec<(PathBuf, PathBuf, String, fframes::AudioData<'static>)>,
+    decoded: Vec<(
+        PathBuf,
+        PathBuf,
+        String,
+        Option<fframes::AudioData<'static>>,
+    )>,
 }
 
 impl Watch {
-    fn new(job: &RollInput, token: Weak<()>, started: Instant) -> Option<Self> {
-        let mut watch = Self {
+    fn new(token: Weak<()>, started: Instant) -> Self {
+        Self {
             token,
             started,
             stamps: Default::default(),
             remaining: MAX_FRAMES,
             decoded: Vec::new(),
-        };
+        }
+    }
+    pub(super) fn observe(&mut self, job: &RollInput) -> Option<()> {
+        if self.cancellation()() {
+            return None;
+        }
         let pools = &job.doc.pools;
         let t = &job.track;
         let semantic = pools.semantic_roll.get(t);
@@ -144,25 +213,32 @@ impl Watch {
             if used {
                 for suffix in ["", "-wal"] {
                     let path = job.prefs.join(format!("{db}{suffix}"));
-                    watch.stamps.insert(path.clone(), FileStamp::read(&path));
+                    self.stamps
+                        .entry(path.clone())
+                        .or_insert_with(|| FileStamp::read(&path));
                 }
             }
         }
         if tags {
             let path = job.prefs.join("library-metadata-sources.json");
-            watch.stamps.insert(path.clone(), FileStamp::read(&path));
+            self.stamps
+                .entry(path.clone())
+                .or_insert_with(|| FileStamp::read(&path));
         }
-        for id in job
+        let sources = job
             .selected
             .iter()
             .map(|(_, id)| id)
-            .collect::<BTreeSet<_>>()
-        {
+            .collect::<BTreeSet<_>>();
+        if sources.len() > MAX_SOURCES {
+            return None;
+        }
+        for id in sources {
             let asset = job.doc.assets.iter().find(|a| &a.id == id)?;
             let path = document::checked_file(&job.root, asset).ok()?;
-            watch.record(&path).ok()?;
+            self.record(&path).ok()?;
         }
-        Some(watch)
+        Some(())
     }
     pub(super) fn record(&mut self, path: &std::path::Path) -> document::Result<()> {
         let stamp = FileStamp::read(path).ok_or("Missing Roll source")?;
@@ -175,22 +251,35 @@ impl Watch {
         dest: PathBuf,
         name: String,
     ) -> document::Result<()> {
-        let (props, _) = fframes::media::audio_file_metadata::read_audio_file_metadata(&path)?;
-        let duration = props.duration_seconds.ok_or("Unknown sample length")?;
-        let frames = duration * f64::from(props.sample_rate_hz);
-        if !(frames > 0. && frames <= self.remaining as f64) {
-            return Err("Roll exceeds prediction budget".into());
-        }
-        let audio = document::decode(&path)?;
+        // Beyond the shared PCM budget keep only the validated choice.
+        let audio = if self.remaining > 0 {
+            let (props, _) = fframes::media::audio_file_metadata::read_audio_file_metadata(&path)?;
+            let frames =
+                props.duration_seconds.unwrap_or_default() * f64::from(props.sample_rate_hz);
+            if frames > 0. && frames <= self.remaining as f64 {
+                self.preload(&path)?
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        self.decoded.push((path, dest, name, audio));
+        Ok(())
+    }
+    fn preload(
+        &mut self,
+        path: &std::path::Path,
+    ) -> document::Result<Option<fframes::AudioData<'static>>> {
+        let audio = document::decode(path)?;
         let fframes::AudioData::Preloaded(data) = &audio else {
             return Err("Cannot preload sample".into());
         };
-        self.remaining = self
-            .remaining
-            .checked_sub(data.samples.len() as u64)
-            .ok_or("Roll exceeds prediction budget")?;
-        self.decoded.push((path, dest, name, audio));
-        Ok(())
+        let Some(left) = self.remaining.checked_sub(data.samples.len() as u64) else {
+            return Ok(None);
+        };
+        self.remaining = left;
+        Ok(Some(audio))
     }
     fn valid(&self) -> bool {
         self.token.strong_count() > 0
@@ -200,7 +289,7 @@ impl Watch {
                 .iter()
                 .all(|(p, stamp)| FileStamp::read(p) == *stamp)
     }
-    fn stage(mut self, job: &RollInput, ready: &mut PreparedRoll) -> document::Result<()> {
+    fn stage(mut self, job: &RollBatch, ready: &mut PreparedRoll) -> document::Result<()> {
         let samples = job.root.join("Samples");
         if samples.canonicalize().ok().as_ref() != Some(&samples) {
             return Err("Invalid Samples folder".into());
@@ -212,9 +301,12 @@ impl Watch {
             }
         }
         for (path, dest, name, data) in self.decoded.drain(..) {
-            ready
-                .staged
-                .push((stage_file(&path, &samples)?, dest, name, data));
+            let tmp = stage_file(&path, &samples)?;
+            let audio = match data {
+                Some(data) => data,
+                None => document::decode(tmp.path())?,
+            };
+            ready.staged.push((tmp, dest, name, audio));
         }
         if !self.valid() {
             return Err("Stale prediction".into());
@@ -264,9 +356,10 @@ mod tests {
         let track = w.song().unwrap().doc.arrangement.tracks[0].id.clone();
         let asset = w.import(&root.join("start.wav"), None).unwrap();
         w.place(&asset, &track, 0.).unwrap();
-        let input = |w: &Workspace| w.roll_input(&track, true, &[]).unwrap();
+        let input = |w: &Workspace| w.roll_batch().unwrap();
+        let request = RollRequest::Single(track.clone(), true, vec![]);
         let predict = |w: &Workspace| {
-            let next = NextRoll::start(input(w)).unwrap();
+            let next = NextRoll::start(input(w), request.clone(), &json!({})).unwrap();
             while !next.worker.is_finished() {
                 assert!(next.started.elapsed() < Duration::from_secs(5));
                 thread::sleep(Duration::from_millis(5));
@@ -284,21 +377,58 @@ mod tests {
         let next = predict(&w);
         assert_eq!(snapshot(), before);
         assert_eq!(w.undo.len(), undo);
-        let ready = next.claim(input(&w)).unwrap();
+        let ready = next.claim(input(&w), &request).unwrap();
         assert_eq!(ready.result["prepared_ahead"], true);
         w.finish_roll(ready).unwrap();
         assert_eq!(w.undo.len(), undo + 1);
         let next = predict(&w);
-        let ready = next.claim(input(&w)).unwrap();
+        let ready = next.claim(input(&w), &request).unwrap();
         assert_eq!(ready.result["prepared_ahead"], true);
         Arc::make_mut(&mut w.catalog);
         assert!(w.finish_roll(ready).is_err());
+        let second = w.add_audio_tracks(1, None).unwrap().remove(0);
+        w.place(&asset, &second, 0.).unwrap();
+        let group = RollRequest::Group(vec![track.clone(), second.clone()], true);
+        let forecast = |w: &Workspace, skipped: serde_json::Value| {
+            let next =
+                NextRoll::start(input(w), group.clone(), &json!({"skipped":skipped})).unwrap();
+            while !next.worker.is_finished() {
+                assert!(next.started.elapsed() < Duration::from_secs(5));
+                thread::sleep(Duration::from_millis(5));
+            }
+            next
+        };
+        let before = snapshot();
+        let revisions = w.undo.len();
+        let next = forecast(&w, json!([]));
+        assert_eq!(snapshot(), before);
+        assert_eq!(w.undo.len(), revisions);
+        let ready = next.claim(input(&w), &group).unwrap();
+        assert_eq!(ready.result["prepared_ahead"], true);
+        assert_eq!(ready.result["tracks"].as_array().unwrap().len(), 2);
+        w.finish_roll(ready).unwrap();
+        assert_eq!(w.undo.len(), revisions + 1);
+
+        // A previously blocked track can now roll. Discard the partial
+        // prediction and prepare both tracks in their requested order.
+        let next = forecast(&w, json!([{"track_id":second}]));
+        let fresh = next.claim(input(&w), &group).unwrap();
+        assert_ne!(fresh.result["prepared_ahead"], true);
+        assert_eq!(fresh.result["tracks"].as_array().unwrap().len(), 2);
+        drop(fresh);
+        let next = forecast(&w, json!([]));
+        let reversed = RollRequest::Group(vec![second, track.clone()], true);
+        let fresh = next.claim(input(&w), &reversed).unwrap();
+        assert_ne!(fresh.result["prepared_ahead"], true);
+        drop(fresh);
+
+        let undo = w.undo.len();
         let next = predict(&w);
         for name in ["one.wav", "two.wav"] {
             write(pack.join(name), 5000);
         }
-        let fresh = next.claim(input(&w)).unwrap();
+        let fresh = next.claim(input(&w), &request).unwrap();
         assert_ne!(fresh.result["prepared_ahead"], true);
-        assert_eq!(w.undo.len(), undo + 1);
+        assert_eq!(w.undo.len(), undo);
     }
 }

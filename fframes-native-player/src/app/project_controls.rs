@@ -128,11 +128,11 @@ fn metadata_source_dialog(
         .then(|| report["preview_id"].as_str().unwrap().to_owned()))
 }
 
+use crate::projects::RollRequest;
+
 #[derive(Clone, PartialEq, Eq)]
 struct RollTarget {
-    track: String,
-    entire: bool,
-    regions: Vec<String>,
+    request: RollRequest,
     headers: std::collections::BTreeSet<String>,
     selection: std::collections::BTreeSet<String>,
 }
@@ -151,7 +151,6 @@ struct RollRetry {
     session: String,
     original: Vec<u8>,
     target: RollTarget,
-    group: Option<Vec<String>>,
     missing: std::sync::Arc<std::sync::OnceLock<crate::projects::roll_analysis::Need>>,
 }
 pub(super) struct PendingRoll {
@@ -232,21 +231,23 @@ impl App<'_, '_> {
             } => (vec![track], entire_track, region),
             _ => unreachable!(),
         };
+        let request = if single {
+            RollRequest::Single(tracks[0].clone(), entire, regions)
+        } else {
+            RollRequest::Group(tracks.clone(), skip)
+        };
         let target = RollTarget {
-            track: tracks[0].clone(),
-            entire,
-            regions: regions.clone(),
+            request: request.clone(),
             headers: self.config.studio.selected_track_ids(),
             selection: self.config.studio.selection.clone(),
         };
-        let repeat = (single && target.headers.len() <= 1).then(|| target.clone());
+        let repeat = (!single || target.headers.len() <= 1).then(|| target.clone());
         let w = ws.lock().unwrap();
         let job = w.roll_batch()?;
         let retry = reply.is_none().then(|| RollRetry {
             session: w.session.clone(),
             original: w.current.as_ref().unwrap().bytes.clone(),
             target,
-            group: (!single).then(|| tracks.clone()),
             missing: job.missing.clone(),
         });
         let prediction = self
@@ -268,13 +269,9 @@ impl App<'_, '_> {
                 if let Some(task) = task {
                     task.run()?;
                 }
-                if !single {
-                    return job.prepare_tracks(&tracks, skip);
-                }
-                let job = job.input(&tracks[0], entire, &regions)?;
                 match prediction {
-                    Some(p) => p.next.claim(job),
-                    None => job.prepare(),
+                    Some(p) => p.next.claim(job, &request),
+                    None => request.prepare(job),
                 }
             }),
             reply,
@@ -321,10 +318,13 @@ impl App<'_, '_> {
             .set_buttons(MessageButtons::YesNoCancelCustom("Analyze Sample".into(),"Disable Filter".into(),"Cancel".into())).show();
         if choice == R::Yes || choice == R::Custom("Analyze Sample".into()) {
             let task = current()?.roll_task(&need.asset, need.filter)?;
+            let RollRequest::Single(track, entire, regions) = &retry.target.request else {
+                return Err("Expected a single Roll".into());
+            };
             let command = SessionCommand::RollRegions {
-                track: retry.target.track.clone(),
-                entire_track: retry.target.entire,
-                region: retry.target.regions.clone(),
+                track: track.clone(),
+                entire_track: *entire,
+                region: regions.clone(),
             };
             self.start_roll_with_analysis(command, None, Some(task))?;
         } else if choice == R::No || choice == R::Custom("Disable Filter".into()) {
@@ -402,7 +402,10 @@ impl App<'_, '_> {
             };
             self.start_roll_with_analysis(
                 SessionCommand::RollTracks {
-                    tracks: retry.group.clone().ok_or("Missing Roll selection")?,
+                    tracks: match &retry.target.request {
+                        RollRequest::Group(ids, _) => ids.clone(),
+                        _ => return Err("Missing Roll selection".into()),
+                    },
                     skip_affected: false,
                 },
                 None,
@@ -446,7 +449,10 @@ impl App<'_, '_> {
             {
                 return Err("Selection changed during analysis. Roll again.".into());
             }
-            if let Some(retry) = pending.retry.as_ref().filter(|r| r.group.is_some())
+            if let Some(retry) = pending
+                .retry
+                .as_ref()
+                .filter(|r| matches!(r.target.request, RollRequest::Group(..)))
                 && !self.review_roll(retry, prepared.report())?
             {
                 return Ok(serde_json::Value::Null);
@@ -467,8 +473,9 @@ impl App<'_, '_> {
             if let Some(target) = pending
                 .repeat
                 .filter(|t| t.still_selected(&self.config.studio))
-                && let Ok(job) = ws.roll_input(&target.track, target.entire, &target.regions)
-                && let Some(next) = crate::projects::NextRoll::start(job)
+                && let Ok(job) = ws.roll_batch()
+                && let Some(next) =
+                    crate::projects::NextRoll::start(job, target.request.clone(), &result)
             {
                 self.next_roll = Some(Prediction {
                     target,
@@ -480,7 +487,7 @@ impl App<'_, '_> {
         })();
         if result.is_err()
             && let Some(retry) = pending.retry
-            && retry.group.is_none()
+            && matches!(retry.target.request, RollRequest::Single(..))
             && let Some(need) = retry.missing.get()
         {
             self.region_save_error = self.missing_roll_dialog(&retry, need).err();

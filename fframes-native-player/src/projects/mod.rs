@@ -28,7 +28,7 @@ mod roll_filters;
 pub(crate) mod semantic;
 use document::{Loaded, Result, id};
 use fframes::{AudioData, SampleArrangement, SampleLane, SampleRegion};
-pub(crate) use roll::{NextRoll, PreparedRoll, populated_roll_tracks};
+pub(crate) use roll::{NextRoll, PreparedRoll, RollRequest, populated_roll_tracks};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
