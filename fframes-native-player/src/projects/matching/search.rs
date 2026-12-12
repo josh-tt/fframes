@@ -153,7 +153,21 @@ pub struct Interval {
 #[derive(Default)]
 pub(super) struct Cache {
     pub(super) text_encoder: Option<(PathBuf, fframes_embeddings::Encoder)>,
-    entry: Option<(Arc<Catalog>, String, i64, [f64; DIM], usize)>,
+    entry: Option<Scaling>,
+}
+
+struct Scaling {
+    database: PathBuf,
+    catalog: Arc<Catalog>,
+    key: String,
+    generation: i64,
+    inv: [f64; DIM],
+    ready_rows: usize,
+    files: usize,
+    ready_files: usize,
+    indexed_files: usize,
+    stale: usize,
+    failed: usize,
 }
 pub(super) fn run(
     input: Input,
@@ -198,6 +212,11 @@ pub(super) fn acoustic(
         }
     };
     check()?;
+    let profile = std::env::var_os("FFRAMES_PROFILE_MATCH").is_some();
+    let started = std::time::Instant::now();
+    let mut verification = std::time::Duration::ZERO;
+    let mut normalization = std::time::Duration::ZERO;
+    let mut ranking = std::time::Duration::ZERO;
     let mut db = Connection::open_with_flags(
         q.slice_set.database(&prefs),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -281,9 +300,29 @@ pub(super) fn acoustic(
     let generation: i64 = db
         .query_row("SELECT n FROM match_generation", [], |r| r.get(0))
         .map_err(err)?;
-    let cache_key = serde_json::to_string(&(&inc, &exc, hits, q.slice_set)).map_err(err)?;
+    let cache_key =
+        serde_json::to_string(&(&inc, &exc, hits, q.slice_set, version)).map_err(err)?;
     let ids: BTreeSet<_> = inc.iter().map(|s| s.library.as_str()).collect();
     let mut inv = [0.; DIM];
+    // Coverage and normalization share the same catalog and SQLite read snapshot.
+    // Never reuse query-specific filtering, scores, or audition availability.
+    let reused = if let Some(saved) = &cache.entry
+        && Arc::ptr_eq(&saved.catalog, &catalog)
+        && saved.key == cache_key
+        && saved.generation == generation
+        && saved.database == q.slice_set.database(&prefs)
+    {
+        inv = saved.inv;
+        ready_rows = saved.ready_rows;
+        files = saved.files;
+        ready_files = saved.ready_files;
+        indexed_files = saved.indexed_files;
+        stale = saved.stale;
+        failed = saved.failed;
+        true
+    } else {
+        false
+    };
     let name = q.name.as_ref().map(|s| s.to_lowercase());
     let tag = q.tag.as_ref().map(|s| s.to_lowercase());
     // Paths in the catalog and the SQLite primary keys use the same byte order.
@@ -318,6 +357,10 @@ pub(super) fn acoustic(
                 merged.push((a, b))
             }
         }
+        if reused {
+            windows.insert(id, merged);
+            continue;
+        }
         windows.insert(id, merged.clone());
         for (a, b) in merged {
             for (j, p) in l.files[a..b].iter().enumerate() {
@@ -335,18 +378,9 @@ pub(super) fn acoustic(
     } else {
         None
     };
-    let reused = if let Some((cat, key, g, scale, count)) = &cache.entry
-        && Arc::ptr_eq(cat, &catalog)
-        && key == &cache_key
-        && *g == generation
-    {
-        inv = *scale;
-        ready_rows = *count;
-        true
-    } else {
-        false
-    };
-    for pass in 0..2 {
+    let setup = started.elapsed();
+    for pass in usize::from(reused)..2 {
+        let phase = std::time::Instant::now();
         for &id in &ids {
             let l = catalog.get(id)?;
             for &(a, b) in &windows[id] {
@@ -356,18 +390,21 @@ pub(super) fn acoustic(
                 .prepare_cached("SELECT s.path,s.stamp,s.version,s.error,m.path IS NOT NULL FROM match_status s LEFT JOIN match_files m USING(library,path,stamp,version) WHERE s.library=? AND s.path BETWEEN ? AND ?")
                 .map_err(err)?;
                 if pass == 0 {
+                    let status = std::time::Instant::now();
                     let mut rr = paths.query(params![id, lo, hi]).map_err(err)?;
                     while let Some(row) = rr.next().map_err(err)? {
                         check()?;
-                        let p: String = row.get(0).map_err(err)?;
-                        if !included(&inc, &exc, id, &p)
-                            || l.files.binary_search(&p).is_err()
-                            || !catalog.owns(l, &p)
+                        let p = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
+                        if !included(&inc, &exc, id, p)
+                            || l.files
+                                .binary_search_by(|path| path.as_str().cmp(p))
+                                .is_err()
+                            || !catalog.owns(l, p)
                         {
                             continue;
                         }
-                        let st: String = row.get(1).map_err(err)?;
-                        if !valid(id, &p, &st) || row.get::<_, i32>(2).map_err(err)? != version {
+                        let st = row.get_ref(1).map_err(err)?.as_str().map_err(err)?;
+                        if !valid(id, p, st) || row.get::<_, i32>(2).map_err(err)? != version {
                             stale += 1
                         } else if row.get::<_, Option<String>>(3).map_err(err)?.is_some() {
                             failed += 1
@@ -376,10 +413,9 @@ pub(super) fn acoustic(
                             ready_files += 1
                         }
                     }
+                    verification += status.elapsed();
                 }
-                if pass == 0 && reused {
-                    continue;
-                }
+
                 let mut stmt=db.prepare_cached(if hits{"SELECT r.path,r.slice,r.start,r.end,r.features,m.stamp FROM match_rows r JOIN match_files m USING(library,path) WHERE r.library=? AND r.slice>=0 AND m.version=? AND r.path BETWEEN ? AND ?"}else{"SELECT r.path,r.slice,r.start,r.end,r.features,m.stamp FROM match_files m JOIN match_rows r ON r.library=m.library AND r.path=m.path AND r.slice=-1 WHERE m.library=? AND m.version=? AND m.path BETWEEN ? AND ?"}).map_err(err)?;
                 let mut rr = stmt.query(params![id, version, lo, hi]).map_err(err)?;
                 let mut last = String::new();
@@ -422,9 +458,14 @@ pub(super) fn acoustic(
                     if !owned || pass == 1 && !derived.allows(id, p, row.get(1).map_err(err)?) {
                         continue;
                     }
+                    let sample = profile && n % 256 == 0;
+                    let stamp = sample.then(std::time::Instant::now);
                     let f = unpack(row.get_ref(4).map_err(err)?.as_blob().map_err(err)?)?;
                     if pass == 0 {
                         stats.add(&f);
+                        if let Some(t) = stamp {
+                            normalization += t.elapsed() * 256;
+                        }
                         ready_rows += 1;
                         continue;
                     }
@@ -437,7 +478,11 @@ pub(super) fn acoustic(
                         text_filtered += 1;
                         continue;
                     }
-                    if let Some((score, distance, _)) = evaluate(&rules, &rv, &f, &inv, false) {
+                    let evaluated = evaluate(&rules, &rv, &f, &inv, false);
+                    if let Some(t) = stamp {
+                        ranking += t.elapsed() * 256;
+                    }
+                    if let Some((score, distance, _)) = evaluated {
                         usable += 1;
                         if q.radius.zip(distance).is_some_and(|(limit, d)| d > limit) {
                             continue;
@@ -479,15 +524,28 @@ pub(super) fn acoustic(
                 }
             }
         }
+        if profile {
+            eprintln!(
+                "match setup={setup:?} pass={pass} elapsed={:?} coverage={verification:?} estimated_normalization={normalization:?} estimated_score={ranking:?}",
+                phase.elapsed()
+            );
+        }
         if pass == 0 && !reused {
             inv = stats.inv();
-            cache.entry = Some((
-                catalog.clone(),
-                cache_key.clone(),
+            check()?;
+            cache.entry = Some(Scaling {
+                database: q.slice_set.database(&prefs),
+                catalog: catalog.clone(),
+                key: cache_key.clone(),
                 generation,
                 inv,
                 ready_rows,
-            ))
+                files,
+                ready_files,
+                indexed_files,
+                stale,
+                failed,
+            });
         }
     }
     check()?;

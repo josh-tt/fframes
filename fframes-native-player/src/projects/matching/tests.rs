@@ -61,6 +61,10 @@ fn ranks_filters_cache_offline_hits_and_radius() {
     assert_eq!(v["results"][0]["interval"]["source"]["path"], "b");
     assert_eq!(v["results"][0]["audition_available"], false);
     assert_eq!(v["coverage"]["matched"], 3);
+    let warm = run(q.clone(), &mut cache);
+    assert_eq!(warm["reused_scaling"], true);
+    assert_eq!(warm["results"], v["results"]);
+    assert_eq!(warm["coverage"], v["coverage"]);
     q.radius = Some(0.);
     assert_eq!(run(q.clone(), &mut cache)["coverage"]["matched"], 0);
     q.radius = None;
