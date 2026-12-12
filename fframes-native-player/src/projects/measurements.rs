@@ -219,6 +219,25 @@ impl Snapshot {
                 json!({"scope":scope,"audio":{"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}}),
             );
         }
+        if energy {
+            // The map needs the two K-weighted curves, but no 4x true peak or section reports.
+            let loudness = fframes::LoudnessAnalysis::new(&l, &r, SR);
+            let curves = fframes::LoudnessCurves {
+                momentary: loudness.momentary(),
+                short_term: loudness.short_term(),
+            };
+            let profiles = [Profile::compute(&l, stop)?, Profile::compute(&r, stop)?];
+            let mut series = energy::series(
+                self.song.music,
+                span.start as f64 / SR as f64,
+                &profiles,
+                [&l, &r],
+                curves,
+                stop,
+            )?;
+            series["scope"] = scope;
+            return Ok(series);
+        }
         let labels = sections
             .iter()
             .enumerate()
@@ -230,7 +249,7 @@ impl Snapshot {
             })
             .collect::<Vec<_>>();
         check(stop)?;
-        let (mut report, curves) = fframes::analyze_audio_with_curves(&l, &r, SR, &labels);
+        let mut report = fframes::analyze_audio(&l, &r, SR, &labels);
         for s in &mut report.sections {
             s.start_seconds += range.start;
             s.end_seconds += range.start;
@@ -243,7 +262,6 @@ impl Snapshot {
         let mut v = json!(report);
         let mut sum = [0.; 5];
         let mut stereo = [0.; 3];
-        let mut profiles = Vec::new();
         for ch in [&l, &r] {
             let profile = Profile::compute(ch, stop)?;
             for row in &profile.frames {
@@ -251,21 +269,6 @@ impl Snapshot {
                     *total += *p as f64
                 }
             }
-            if energy {
-                profiles.push(profile);
-            }
-        }
-        if energy {
-            let mut series = energy::series(
-                self.song.music,
-                range.start,
-                &profiles,
-                [&l, &r],
-                curves,
-                stop,
-            )?;
-            series["scope"] = scope;
-            return Ok(series);
         }
         let spectrum = lap();
         for (&x, &y) in l.iter().zip(&r) {

@@ -196,6 +196,41 @@ mod tests {
         assert_eq!(v["short_term_lufs"].as_array().unwrap().len(), 11);
     }
     #[test]
+    fn build_and_isolated_attacks_have_different_density() {
+        let stop = AtomicBool::new(false);
+        let signal: Vec<_> = (0..5 * SR)
+            .map(|i| {
+                let t = i as f32 / SR as f32;
+                let amplitude = if i < 3 * SR {
+                    0.03 + 0.07 * t
+                } else if i < 4 * SR {
+                    0.24
+                } else if i % (SR / 2) < SR / 20 {
+                    0.4
+                } else {
+                    0.
+                };
+                amplitude * (t * 90. * std::f32::consts::TAU).sin()
+            })
+            .collect();
+        let profiles = [
+            Profile::compute(&signal, &stop).unwrap(),
+            Profile::compute(&signal, &stop).unwrap(),
+        ];
+        let (_, curves) = fframes::analyze_audio_with_curves(&signal, &signal, SR, &[]);
+        let v = series(None, 0., &profiles, [&signal, &signal], curves, &stop).unwrap();
+        let rows = &v["bars"];
+        for n in 1..4 {
+            assert!(
+                rows[n]["rms_dbfs"].as_f64().unwrap() > rows[n - 1]["rms_dbfs"].as_f64().unwrap()
+            );
+        }
+        assert_eq!(rows[3]["density"], 1.);
+        assert!(rows[4]["density"].as_f64().unwrap() < 0.5);
+        assert!(rows[4]["onset_count"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
     fn silence_and_page_boundaries() {
         let s = Snapshot {
             song: Default::default(),

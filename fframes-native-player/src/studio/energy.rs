@@ -94,10 +94,10 @@ impl Studio {
                     .start("energy", move |stop| snap.energy(args, stop, true))?;
                 Ok(())
             })();
+            self.energy.stale = result.is_err();
             if let Err(e) = result {
                 self.energy.job.state = json!({"status":"failed","error":e})
             }
-            self.energy.stale = false;
             self.timeline_revision += 1;
             return true;
         }
