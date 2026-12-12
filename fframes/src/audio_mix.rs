@@ -280,8 +280,7 @@ struct PreparedTrack<'m> {
     bus: Option<String>,
     region_id: Option<String>,
     file: String,
-    left: &'m [f32],
-    right: Option<&'m [f32]>,
+    source: &'m crate::media::PreloadedAudioData<'m>,
     /// The track after its effects, one or two channels from `range.start` at the output
     /// rate. `None` for a track without effects, which is read from the file.
     processed: Option<std::sync::Arc<Vec<Vec<f32>>>>,
@@ -310,6 +309,28 @@ struct PreparedTrack<'m> {
 fn source_position(offset: f64, ratio: f64, length: usize, index: usize, reverse: bool) -> f64 {
     offset + (if reverse { length - 1 - index } else { index }) as f64 * ratio
 }
+fn region_pan(pan: f32, stereo: bool) -> (f32, f32) {
+    let pan = pan.clamp(-1., 1.);
+    if pan.abs() < 1e-6 {
+        (1., 1.)
+    } else if stereo {
+        // Balance: attenuate the opposite side.
+        let attenuation = (pan.abs() * std::f32::consts::FRAC_PI_2).cos();
+        if pan > 0. {
+            (attenuation, 1.)
+        } else {
+            (1., attenuation)
+        }
+    } else {
+        // Equal power, compensated to unity at the center.
+        let x = f32::midpoint(pan, 1.) * std::f32::consts::FRAC_PI_2;
+        (
+            (std::f32::consts::SQRT_2 * x.cos()).min(1.),
+            (std::f32::consts::SQRT_2 * x.sin()).min(1.),
+        )
+    }
+}
+
 impl PreparedTrack<'_> {
     fn audible(&self) -> bool {
         !self.muted && !self.mix.muted
@@ -329,8 +350,10 @@ impl PreparedTrack<'_> {
         );
         let resampler = self.resampler.as_deref();
         (
-            read_sample(resampler, self.left, position),
-            self.right
+            read_sample(resampler, self.source.samples.as_ref(), position),
+            self.source
+                .right
+                .as_deref()
                 .map(|right| read_sample(resampler, right, position)),
         )
     }
@@ -613,25 +636,7 @@ impl<'m> AudioMixer<'m> {
                 .as_ref()
                 .map_or(audio.is_stereo(), |channels| channels.len() == 2);
 
-            let pan = track.mix.pan.clamp(-1., 1.);
-            let pan = if pan.abs() < 1e-6 {
-                (1., 1.)
-            } else if stereo {
-                // Balance: attenuate the opposite side.
-                let attenuation = (pan.abs() * std::f32::consts::FRAC_PI_2).cos();
-                if pan > 0. {
-                    (attenuation, 1.)
-                } else {
-                    (1., attenuation)
-                }
-            } else {
-                // Equal power, compensated to unity at the center.
-                let x = f32::midpoint(pan, 1.) * std::f32::consts::FRAC_PI_2;
-                (
-                    (std::f32::consts::SQRT_2 * x.cos()).min(1.),
-                    (std::f32::consts::SQRT_2 * x.sin()).min(1.),
-                )
-            };
+            let pan = region_pan(track.mix.pan, stereo);
 
             let duck_under = match track.mix.duck {
                 Some(ducking) => merge_ranges(
@@ -655,8 +660,7 @@ impl<'m> AudioMixer<'m> {
                 bus: track.bus.as_ref().map(|b| b.0.clone()),
                 region_id: track.region_id.clone(),
                 file: track.file.clone(),
-                left: audio.samples.as_ref(),
-                right: audio.right.as_deref(),
+                source: audio,
                 processed,
                 normalize_db,
                 source_start,
@@ -769,12 +773,26 @@ impl<'m> AudioMixer<'m> {
             let at = |s: f64| (s * self.sample_rate as f64).round() as usize;
             let range = at(region.start)..at(region.start + region.duration);
             refresh_ducking |= track.mix.voice || region.mix.voice || region.mix.duck.is_some();
+            // These controls run after preparation. All other DSP inputs must match.
+            track.mix.pan = region.mix.pan;
+            track.mix.fade_in = region.mix.fade_in;
+            track.mix.fade_out = region.mix.fade_out;
+            track.mix.fade_curve = region.mix.fade_curve;
             track.mix.gain_db = region.mix.gain_db;
             track.mix.muted = region.mix.muted;
             if track.file == region.sample
                 && track.mix == region.mix
                 && track.range.len() == range.len()
+                && matches!(media.and_then(|m| m.resolve_audio(&track.file)),
+                    Some(AudioData::Preloaded(source)) if std::ptr::eq(track.source,source))
             {
+                let stereo = track
+                    .processed
+                    .as_ref()
+                    .map_or(track.source.is_stereo(), |ch| ch.len() == 2);
+                track.pan = region_pan(track.mix.pan, stereo);
+                track.fade_in = f64::from(track.mix.fade_in) * self.sample_rate as f64;
+                track.fade_out = f64::from(track.mix.fade_out) * self.sample_rate as f64;
                 track.range = range;
                 track.gain = db_to_gain(region.mix.gain_db);
             } else {
@@ -1559,6 +1577,33 @@ mod tests {
         let mut reopened =
             AudioMixer::new(Some(&fresh), Some(&media), RATE, 0..RATE, RATE, no_master());
         assert_eq!(live.render_all(), reopened.render_all());
+
+        // Change post-effect controls, undo them and redo them. Each render must
+        // agree sample-for-sample with a cold mixer, including the ducked track.
+        let buffer = live.tracks[1].processed.clone().unwrap();
+        let initial = project.tracks[0].regions[1].mix.clone();
+        for changed in [true, false, true] {
+            let hit = &mut project.tracks[0].regions[1];
+            hit.mix = initial.clone();
+            if changed {
+                hit.mix.pan = -0.6;
+                hit.mix.fade_in = 0.008;
+                hit.mix.fade_out = 0.005;
+                hit.mix.fade_curve = crate::FadeCurve::Linear;
+            }
+            live.update_regions(
+                &HashMap::from([(hit.id.clone(), hit.clone())]),
+                Some(&media),
+            );
+            assert!(std::sync::Arc::ptr_eq(
+                &buffer,
+                live.tracks[1].processed.as_ref().unwrap()
+            ));
+            let fresh = resolve(project.append_to(AudioMap::none()), &media);
+            let mut cold =
+                AudioMixer::new(Some(&fresh), Some(&media), RATE, 0..RATE, RATE, no_master());
+            assert_eq!(live.render_all(), cold.render_all());
+        }
     }
 
     #[test]

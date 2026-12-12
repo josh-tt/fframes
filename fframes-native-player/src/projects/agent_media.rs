@@ -1943,6 +1943,84 @@ fn benchmark_track_mix_reports() {
         .translate(&loaded.doc.arrangement, false)
         .unwrap();
     let duration = loaded.doc.duration_seconds;
+    if std::env::var_os("FFRAMES_PROFILE_EDITS").is_some() {
+        use fframes::{AudioMixOptions, AudioMixer, AudioTimelineSamples, MediaProvider, TimeBase};
+        let bank = loaded.media.as_ref();
+        let total = (duration * 44100.) as usize;
+        let resolved = song
+            .append_to(fframes::AudioMap(None))
+            .resolve_with_scenes::<AudioTimelineSamples>(
+                None,
+                &TimeBase {
+                    fps: 30,
+                    sample_rate: 44100,
+                },
+                |k| Ok(bank.resolve_audio(k).unwrap().duration_in_seconds() as f64),
+            )
+            .unwrap();
+        let mut mixer = AudioMixer::new(
+            resolved.as_ref(),
+            Some(bank),
+            44100,
+            0..total,
+            total,
+            AudioMixOptions::default(),
+        );
+        let mut r = song
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .find(|r| r.mix.timing.pitch_cents.is_none())
+            .unwrap()
+            .clone();
+        let alt = song
+            .tracks
+            .iter()
+            .flat_map(|t| &t.regions)
+            .find(|x| x.sample != r.sample)
+            .unwrap()
+            .sample
+            .clone();
+        for op in [
+            "gain", "move", "trim", "swap", "effect", "pan", "fade", "track", "mute", "solo",
+            "tempo", "master",
+        ] {
+            match op {
+                "gain" => r.mix.gain_db -= 1.,
+                "move" => r.start += 0.1,
+                "trim" => r.duration *= 0.9,
+                "swap" => r.sample = alt.clone(),
+                "effect" => r
+                    .mix
+                    .effects
+                    .push(fframes::Effect::Highpass { hz: 120., q: 0.71 }),
+                "pan" => r.mix.pan = 0.4,
+                "fade" => r.mix.fade_in = 0.01,
+                "tempo" => r.mix.rate *= 1.05,
+                _ => {}
+            }
+            let start = std::time::Instant::now();
+            match op {
+                "track" => mixer.update_mix(&[(song.tracks[0].id.clone(), -4., 0.2)], None, None),
+                "master" => mixer.update_mix(&[], Some(-6.), None),
+                "mute" | "solo" => {
+                    let mut a = song.clone();
+                    a.tracks[0].state.muted = op == "mute";
+                    a.tracks[0].state.solo = op == "solo";
+                    mixer.set_muted_regions(&a.muted_regions())
+                }
+                _ => mixer.update_regions(&[(r.id.clone(), r.clone())].into(), Some(bank)),
+            }
+            let update = start.elapsed();
+            mixer.render(
+                (r.start * 44100.) as usize,
+                &mut [0.; 1024],
+                &mut [0.; 1024],
+            );
+            eprintln!("{op} update={update:?} first_buffer={:?}", start.elapsed());
+        }
+        return;
+    }
     w.open(loaded).unwrap();
     w.begin_generation();
     let rows: Vec<_> = song
