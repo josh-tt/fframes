@@ -569,13 +569,26 @@ impl RollCandidates {
         })
     }
 
+    #[cfg(test)]
     fn visit<'a>(
         &mut self,
         catalog: &Catalog,
         choices: &[(&'a Source, f64)],
+        visit: impl FnMut(&'a Source, f64, &Row),
+    ) -> Result<()> {
+        self.visit_until(catalog, choices, &|| false, visit)
+    }
+    fn visit_until<'a>(
+        &mut self,
+        catalog: &Catalog,
+        choices: &[(&'a Source, f64)],
+        cancelled: &dyn Fn() -> bool,
         mut visit: impl FnMut(&'a Source, f64, &Row),
     ) -> Result<()> {
         for batch in choices.chunks(fframes_embeddings::storage::FILE_BATCH) {
+            if cancelled() {
+                return Err("Roll cancelled".into());
+            }
             let mut missing = Vec::new();
             for &(source, score) in batch {
                 if let Some(cached) = self.rows.get(source) {
@@ -623,8 +636,8 @@ pub(super) fn rank_replacements<'a>(
     required_seconds: f64,
     encoder: &mut dyn fframes_embeddings::SemanticModel,
     text: Option<&[f32]>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<&'a Source>> {
-    let _priority = Interactive::begin();
     let db = &candidates.db;
     // A project-owned copy can differ from its current library original.
     let cached = if let Some(src) = origin
@@ -652,7 +665,7 @@ pub(super) fn rank_replacements<'a>(
     let mut eligible = Vec::new();
     let mut scores = Vec::new();
     let mut indexed = 0;
-    candidates.visit(catalog, &choices, |source, score, row| {
+    candidates.visit_until(catalog, &choices, cancelled, |source, score, row| {
         indexed += 1;
         if (row.end as f64 + 1.) / 48000. >= required_seconds {
             scores.push((

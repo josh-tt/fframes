@@ -304,7 +304,7 @@ cargo test --release -p fframes_native_player --no-default-features --features m
 
 The test checks the command list and command-specific long option names. Argument meanings, effects, return fields, and the inspector’s dynamic rows still need a handler review when they change.
 
-For portable songs, `get-project` includes `roll_preparing` and `preview_generation`. The generation stays unchanged across Roll and its undo/redo. `roll-regions` replies after the document and running arrangement accept the edit. Already sounding hits finish before using the replacement on their next trigger.
+For portable songs, `get-project` includes `roll_preparing` and `preview_generation`. The generation stays unchanged across Roll and its undo/redo. `roll-regions` replies after the document and running arrangement accept the edit. Already sounding hits finish before using the replacement on their next trigger. A live single-track reply includes `prepared_ahead: true` when it reused background preparation. Preparation alone makes no edit and does not set `roll_preparing`.
 
 With audio enabled, `get-project.audio_unfilled_frames` counts output frames that the playing transport requested when no eligible mixed frame was queued. Compare two reads during steady playback. Startup, seeks and the end of a song can also advance the counter.
 

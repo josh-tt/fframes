@@ -142,7 +142,7 @@ edit = { tool = "roll_tracks", args = { track_ids = ["track", "dest"] } }
 name = "roll-regions"
 domain = "regions"
 disposition = "Available"
-note = "Roll a whole track or explicit regions. One replacement per distinct original asset."
+note = "Roll a whole track or explicit regions. One replacement per distinct original asset. Live single-track replies include prepared_ahead=true when a prediction was reused."
 edit = { tool = "roll_regions", args = { track_id = "track", entire_track = true } }
 
 [[command]]

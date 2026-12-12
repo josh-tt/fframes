@@ -518,6 +518,7 @@ pub(super) fn character_scores<'a>(
     origin: Option<&Source>,
     project_file: &std::path::Path,
     candidates: Vec<&'a Source>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<(&'a Source, f64)>> {
     let mut db = Connection::open_with_flags(
         prefs.join("audio-file-analysis.sqlite"),
@@ -569,6 +570,9 @@ pub(super) fn character_scores<'a>(
     stats.add(&reference);
     let mut measured = Vec::new();
     for source in candidates {
+        if cancelled() {
+            return Err("Roll cancelled".into());
+        }
         if let Some(v) = vector(source)?
             && usable(&v)
         {

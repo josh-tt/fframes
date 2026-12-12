@@ -492,11 +492,14 @@ pub(in crate::projects) fn rank_roll<'a>(
     v: Vec<&'a Source>,
     character: bool,
     rhythm: bool,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<&'a Source>> {
-    Ok(roll_scores(prefs, c, o, p, v, character, rhythm)?
-        .into_iter()
-        .map(|x| x.0)
-        .collect())
+    Ok(
+        roll_scores(prefs, c, o, p, v, character, rhythm, cancelled)?
+            .into_iter()
+            .map(|x| x.0)
+            .collect(),
+    )
 }
 pub(in crate::projects) fn roll_scores<'a>(
     prefs: &Path,
@@ -506,9 +509,10 @@ pub(in crate::projects) fn roll_scores<'a>(
     v: Vec<&'a Source>,
     character: bool,
     rhythm: bool,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<(&'a Source, f64)>> {
     let v = if character {
-        search::character_scores(prefs, c, o, p, v)?
+        search::character_scores(prefs, c, o, p, v, cancelled)?
     } else {
         v.into_iter().map(|s| (s, 0.)).collect()
     };
@@ -520,6 +524,9 @@ pub(in crate::projects) fn roll_scores<'a>(
         .map_err(|e| format!("Roll reference: {e}"))?;
     let mut ranked = vec![];
     for (s, sc) in v {
+        if cancelled() {
+            return Err("Roll cancelled".into());
+        }
         let steps = match super::super::derived_features::steps(&db, c, s) {
             Some(v) => v,
             None => read(&db, c, s, None)?

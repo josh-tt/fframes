@@ -228,6 +228,8 @@ to toggle the filter and `get-track-roll-source TRACK` to read its state.
 
 Click M, S or Lock on any selected header to switch the whole selection on, or off if all are on. Click the dice or choose **Roll N selected tracks** to roll all their regions in a single undo step. Each track keeps its own filters and pool. Empty tracks are skipped. A locked populated track or missing replacement blocks the whole operation. Outside the selection the buttons still act on that row alone. Use `set-track-state --selected --muted true` or `roll-tracks A B` in a live session. Check `get-visible-arrangement` for the dice target IDs and busy states.
 
+After a successful single-track Roll, the player can prepare one repeat in memory for up to 30 seconds. Only a matching explicit Roll can apply it. Changing the target, project, pool or relevant index can discard that work. Group Rolls use the regular path. File publication, undo and playback changes still happen on demand.
+
 While a Roll is being prepared, further clicks on the track dice are ignored. After 150 ms the active track shows a spinner in place of its dice. In live session readback, its visible row reports `roll.busy`. Concurrent `roll-regions` commands still return the existing busy warning.
 
 If the saved pool has no matching local approval, checking a folder in Libraries offers to replace the selected song or track pool with just that folder. Cancel keeps the saved assignment. An ordinary checkbox edit preserves other folders in an approved pool.

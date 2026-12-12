@@ -127,7 +127,27 @@ fn metadata_source_dialog(
         .then(|| report["preview_id"].as_str().unwrap().to_owned()))
 }
 
+#[derive(PartialEq, Eq)]
+struct RollTarget {
+    track: String,
+    entire: bool,
+    regions: Vec<String>,
+    headers: std::collections::BTreeSet<String>,
+    selection: std::collections::BTreeSet<String>,
+}
+impl RollTarget {
+    fn still_selected(&self, studio: &crate::studio::Studio) -> bool {
+        self.selection == studio.selection && self.headers == studio.selected_track_ids()
+    }
+}
+pub(super) struct Prediction {
+    target: RollTarget,
+    next: crate::projects::NextRoll,
+    checked: std::time::Instant,
+}
+
 pub(super) struct PendingRoll {
+    repeat: Option<RollTarget>,
     worker: std::thread::JoinHandle<Result<crate::projects::PreparedRoll, String>>,
     reply: Option<std::sync::mpsc::Sender<Reply>>,
 }
@@ -169,6 +189,7 @@ impl App<'_, '_> {
             .workspace
             .as_ref()
             .ok_or("Open a song first")?;
+        let single = matches!(&command, SessionCommand::RollRegions { .. });
         let (tracks, entire, regions) = match command {
             crate::session::SessionCommand::RollTracks { tracks } => (
                 crate::projects::populated_roll_tracks(&self.config.studio.arrangement, tracks)?,
@@ -182,19 +203,50 @@ impl App<'_, '_> {
             } => (vec![track], entire_track, region),
             _ => unreachable!(),
         };
-        let job = ws
-            .lock()
-            .unwrap()
-            .roll_input(&tracks[0], entire, &regions)?;
+        let repeat = (tracks.len() == 1 && single)
+            .then(|| RollTarget {
+                track: tracks[0].clone(),
+                entire,
+                regions: regions.clone(),
+                headers: self.config.studio.selected_track_ids(),
+                selection: self.config.studio.selection.clone(),
+            })
+            .filter(|t| t.headers.len() <= 1);
+        let w = ws.lock().unwrap();
+        let job = w.roll_input(&tracks[0], entire, &regions)?;
+        let prediction = self
+            .next_roll
+            .take()
+            .filter(|p| Some(&p.target) == repeat.as_ref() && p.next.current(&w));
+        drop(w);
         self.config.studio.roll_notice = None;
         self.config.studio.roll_in_progress = Some((tracks.clone(), std::time::Instant::now()));
         self.pending_roll = Some(PendingRoll {
-            worker: std::thread::spawn(move || job.prepare_tracks(&tracks[1..])),
+            repeat,
+            worker: std::thread::spawn(move || match prediction {
+                Some(p) => p.next.claim(job),
+                None => job.prepare_tracks(&tracks[1..]),
+            }),
             reply,
         });
         Ok(())
     }
     pub(super) fn finish_ready_roll(&mut self) {
+        // Never redraw or wake the player just to service a speculative result.
+        if let Some(p) = &mut self.next_roll
+            && p.checked.elapsed() >= std::time::Duration::from_millis(250)
+        {
+            p.checked = std::time::Instant::now();
+            let studio = &self.config.studio;
+            if !p.target.still_selected(studio)
+                || studio
+                    .workspace
+                    .as_ref()
+                    .is_none_or(|host| host.try_lock().is_ok_and(|w| !p.next.current(&w)))
+            {
+                self.next_roll = None;
+            }
+        }
         if !self
             .pending_roll
             .as_ref()
@@ -215,6 +267,19 @@ impl App<'_, '_> {
             let mut ws = host.lock().unwrap();
             let result = ws.finish_roll(prepared)?;
             self.install_source_swap(&ws)?;
+            // Snapshot the newly installed sources, never the pre-Roll reference.
+            if let Some(target) = pending
+                .repeat
+                .filter(|t| t.still_selected(&self.config.studio))
+                && let Ok(job) = ws.roll_input(&target.track, target.entire, &target.regions)
+                && let Some(next) = crate::projects::NextRoll::start(job)
+            {
+                self.next_roll = Some(Prediction {
+                    target,
+                    next,
+                    checked: std::time::Instant::now(),
+                });
+            }
             Ok(result)
         })();
         self.region_save_error = result.as_ref().err().cloned();

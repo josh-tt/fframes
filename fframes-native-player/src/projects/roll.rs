@@ -11,6 +11,28 @@ use std::{
     sync::Arc,
 };
 
+mod ahead;
+pub(crate) use ahead::NextRoll;
+
+fn stage_file(
+    path: &std::path::Path,
+    samples: &std::path::Path,
+) -> document::Result<tempfile::NamedTempFile> {
+    let mut temp = tempfile::Builder::new()
+        .suffix(&format!(
+            ".{}",
+            path.extension()
+                .ok_or("Missing sample extension")?
+                .to_string_lossy()
+        ))
+        .tempfile_in(samples)
+        .map_err(|e| e.to_string())?;
+    let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
+    std::io::copy(&mut input, &mut temp).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    Ok(temp)
+}
+
 pub(crate) struct RollInput {
     session: String,
     original: Vec<u8>,
@@ -29,6 +51,7 @@ pub(crate) struct RollInput {
     media: Arc<fframes::ProjectAudioBank>,
 }
 pub(crate) struct PreparedRoll {
+    prediction_catalog: Option<std::sync::Weak<Catalog>>,
     session: String,
     original: Vec<u8>,
     pub(super) doc: document::Document,
@@ -243,6 +266,19 @@ impl RollInput {
         })
     }
     pub(crate) fn prepare(self) -> document::Result<PreparedRoll> {
+        self.prepare_inner(None)
+    }
+    fn prepare_inner(self, mut watch: Option<&mut ahead::Watch>) -> document::Result<PreparedRoll> {
+        let cancel = watch.as_ref().map(|w| w.cancellation());
+        let cancelled = || cancel.as_ref().is_some_and(|check| check());
+        let check = || {
+            if cancelled() {
+                Err("Prediction cancelled".to_string())
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
         let Self {
             session,
             original: original_bytes,
@@ -287,6 +323,7 @@ impl RollInput {
             .filter(|_| roll_source == TrackRollSource::AssignedPool)
         {
             for f in &l.files {
+                check()?;
                 if super::library::included(&scopes, &exclusions, &l.id, f) && catalog.owns(l, f) {
                     candidates.push(Source {
                         library: l.id.clone(),
@@ -296,7 +333,8 @@ impl RollInput {
             }
         }
         if let Some(filter) = &name_filter {
-            candidates.retain(|s| filter.matches(&catalog, s));
+            candidates.retain(|s| !cancelled() && filter.matches(&catalog, s));
+            check()?;
         }
         let samples = root.join("Samples");
         if samples.canonicalize().ok().as_ref() != Some(&samples) {
@@ -331,7 +369,9 @@ impl RollInput {
             .map(|_| fframes_embeddings::Encoder::open(&prefs))
             .transpose()
             .map_err(|e| e.to_string())?;
-        let _priority = semantic.map(|_| super::semantic::Interactive::begin());
+        let _priority = semantic
+            .filter(|_| watch.is_none())
+            .map(|_| super::semantic::Interactive::begin());
         let text = if let (Some(s), Some(e)) = (semantic, encoder.as_mut())
             && !s.description.trim().is_empty()
         {
@@ -361,6 +401,7 @@ impl RollInput {
             .transpose()
             .map_err(|e| e.to_string())?;
         for old in originals {
+            check()?;
             let a = doc
                 .assets
                 .iter()
@@ -516,6 +557,7 @@ impl RollInput {
                     ));
                 }
             }
+            check()?;
             let ranked = character || rhythm || semantic.is_some();
             if let Some(s) = semantic {
                 s.validate()?;
@@ -529,6 +571,7 @@ impl RollInput {
                         choices,
                         character,
                         rhythm,
+                        &cancelled,
                     )?
                 } else {
                     choices.into_iter().map(|v| (v, 0.)).collect()
@@ -544,6 +587,7 @@ impl RollInput {
                     required[old.as_str()],
                     encoder.as_mut().unwrap(),
                     text.as_deref(),
+                    &cancelled,
                 )
                 .map_err(|e| e.to_string())?;
             } else if ranked {
@@ -555,6 +599,7 @@ impl RollInput {
                     choices,
                     character,
                     rhythm,
+                    &cancelled,
                 )?;
             }
             let synced: Vec<_> = doc
@@ -571,6 +616,7 @@ impl RollInput {
             let available = choices.len();
             let mut timing_rejections = 0;
             let (source, path) = loop {
+                check()?;
                 if choices.is_empty() {
                     if available == 0 {
                         return Err(format!(
@@ -654,15 +700,24 @@ impl RollInput {
                 }
                 break (source.clone(), path);
             };
+            if let Some(w) = watch.as_deref_mut() {
+                w.record(&path)?;
+            }
             chosen.push(source.clone());
             let reuse = doc.assets.iter().find(|a| {
                 a.origin.as_ref() == Some(&source)
                     && (media.get(&a.name).is_some()
                         || pending.contains_key(&a.id)
-                        || staged.iter().any(|(_, _, key, _)| key == &a.name))
+                        || staged.iter().any(|(_, _, key, _)| key == &a.name)
+                        || watch.as_ref().is_some_and(|w| w.has(&a.name)))
                     && a.id != *old
             });
             let new = if let Some(a) = reuse {
+                if let Some(w) = watch.as_deref_mut()
+                    && !w.has(&a.name)
+                {
+                    w.record(&document::checked_file(&root, a)?)?;
+                }
                 a.id.clone()
             } else {
                 let mut a = doc.asset(
@@ -672,15 +727,13 @@ impl RollInput {
                         .ok_or("Invalid sample name")?,
                 );
                 a.origin = Some(source);
-                let mut temp = tempfile::Builder::new()
-                    .suffix(&format!(".{}", path.extension().unwrap().to_string_lossy()))
-                    .tempfile_in(&samples)
-                    .map_err(|e| e.to_string())?;
-                let mut input = fs::File::open(&path).map_err(|e| e.to_string())?;
-                std::io::copy(&mut input, &mut temp).map_err(|e| e.to_string())?;
-                temp.as_file().sync_all().map_err(|e| e.to_string())?;
-                let data = document::decode(temp.path())?;
-                staged.push((temp, root.join(&a.path), a.name.clone(), data));
+                if let Some(w) = watch.as_deref_mut() {
+                    w.decode(path, root.join(&a.path), a.name.clone())?;
+                } else {
+                    let temp = stage_file(&path, &samples)?;
+                    let data = document::decode(temp.path())?;
+                    staged.push((temp, root.join(&a.path), a.name.clone(), data));
+                }
                 let key = a.id.clone();
                 doc.assets.push(a);
                 key
@@ -717,6 +770,7 @@ impl RollInput {
             }
         }
         Ok(PreparedRoll {
+            prediction_catalog: None,
             session,
             original: original_bytes,
             doc,
@@ -734,6 +788,7 @@ impl RollInput {
 impl Workspace {
     pub(crate) fn finish_roll(&mut self, prepared: PreparedRoll) -> document::Result<Value> {
         let PreparedRoll {
+            prediction_catalog,
             session,
             original,
             doc,
@@ -744,6 +799,9 @@ impl Workspace {
         } = prepared;
         if self.session != session || self.song()?.bytes != original {
             return Err("Project changed while preparing Roll. Try again.".into());
+        }
+        if prediction_catalog.is_some_and(|c| !c.ptr_eq(&Arc::downgrade(&self.catalog))) {
+            return Err("Library changed while preparing Roll. Try again.".into());
         }
         for (id, scopes) in checks {
             let (_, current, approved) = self.resolved(Some(&id), None)?;

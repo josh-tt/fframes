@@ -202,6 +202,7 @@ pub(crate) struct App<'s, 'media> {
     track_list_focused: bool,
     media_focused: bool,
     pending_roll: Option<project_controls::PendingRoll>,
+    next_roll: Option<project_controls::Prediction>,
     region_save_error: Option<String>,
 
     stats_since: Instant,
@@ -284,6 +285,7 @@ impl<'s, 'media> App<'s, 'media> {
             track_list_focused: false,
             media_focused: false,
             pending_roll: None,
+            next_roll: None,
             region_save_error: None,
             stats_since: now,
             frames_shown: 0,

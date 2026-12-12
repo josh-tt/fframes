@@ -156,7 +156,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 |---|---|---|---|---|
 | `search-regions-by-sample-name` | `search_regions_by_sample_name` | `search_regions_by_sample_name` | Available | Search draft placements by sample name. Chat renders live results on demand. |
 | `roll-tracks` | — | `roll_tracks` | Available | Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit. |
-| `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. |
+| `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. Live single-track replies include prepared_ahead=true when a prediction was reused. |
 | `place-region` | — | `place_sample_regions` | Available | Place by seconds or quarters with optional anchor override. Retry an unknown project asset or track ID with only that ID corrected before publishing the turn. Match recognized loops using the project default or explicit playback and tempo settings. |
 | `reveal-region` | — | — | Explicit live | Already available on clickable result rows. A direct provider action would change selection and optionally transport. |
 | `adjust-region-gain` | — | `adjust_region_gain` | Available | Relative dB on stable IDs, preserving differences. |

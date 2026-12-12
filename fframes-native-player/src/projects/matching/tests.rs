@@ -348,6 +348,7 @@ fn character_ranks_only_eligible_analyzed_files() {
         vec![&refs[2], &refs[4], &refs[1]],
         true,
         false,
+        &|| false,
     )
     .unwrap();
     assert_eq!(ranked, [&refs[1], &refs[2]]);
@@ -456,6 +457,7 @@ fn rhythm_index_scope_ranking_roll_and_invalidation() {
         vec![&sources[2], &sources[1]],
         false,
         true,
+        &|| false,
     )
     .unwrap();
     assert_eq!(ranked[0], &sources[1]);
