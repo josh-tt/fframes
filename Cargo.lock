@@ -5631,6 +5631,7 @@ dependencies = [
  "fframes",
  "fframes_native_player",
  "fframes_skia_renderer",
+ "objc2-foundation 0.3.2",
  "serde_json",
  "tempfile",
 ]

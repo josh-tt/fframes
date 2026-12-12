@@ -1,4 +1,4 @@
-import { FolderDetails, folderStages, folderLabel } from "./library-progress";
+import { FolderDetails, folderStages, folderLabel, scanComplete } from "./library-progress";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ProjectPane, EditorPane, PluginChainPane } from "./media-panes";
@@ -13,7 +13,7 @@ import {
   Settings2,
   Search,
   Plus,
-  MoreHorizontal, Pause, Play,
+  MoreHorizontal, Pause, Play, RefreshCw, CircleAlert, Check, LoaderCircle, Clock3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -52,7 +52,7 @@ function Path({ parts }) {
     collapsed = parts.length > 3;
   return (
     <Breadcrumb aria-label="Library path">
-      <BreadcrumbList>
+      <BreadcrumbList className="library-path">
         {parts.map((name, i) => {
           if (collapsed && i > 1 && i < end) return null;
           return (
@@ -60,7 +60,7 @@ function Path({ parts }) {
               {i > 0 && <BreadcrumbSeparator />}
               <BreadcrumbItem className="min-w-0 max-w-full">
                 {i === end ? (
-                  <BreadcrumbPage className="truncate">{name}</BreadcrumbPage>
+                  <BreadcrumbPage title={name} className="truncate">{name}</BreadcrumbPage>
                 ) : collapsed && i === 1 ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger aria-label="Parent folders">
@@ -79,6 +79,8 @@ function Path({ parts }) {
                   </DropdownMenu>
                 ) : (
                   <BreadcrumbLink
+                    title={name}
+                    className="truncate"
                     render={<button type="button" />}
                     onClick={() => send("crumb", { i })}
                   >
@@ -93,6 +95,50 @@ function Path({ parts }) {
     </Breadcrumb>
   );
 }
+function FooterDivider() {
+  const drag = useRef(null);
+  function resize(el, height) {
+    const footer = el.parentElement;
+    const max = Math.max(60, footer.parentElement.clientHeight * .72);
+    footer.style.flexBasis = Math.min(max, Math.max(60, height))+"px";
+  }
+  return <div className="index-divider" role="separator" tabIndex={0} aria-label="Resize indexing details"
+    onPointerDown={e=>{
+      if (e.button!==0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = e.clientY + e.currentTarget.parentElement.offsetHeight;
+    }}
+    onPointerMove={e=>{
+      if (drag.current!==null) resize(e.currentTarget,drag.current-e.clientY);
+    }}
+    onLostPointerCapture={()=>{drag.current=null}}
+    onDoubleClick={e=>e.currentTarget.parentElement.style.removeProperty("flex-basis")}
+    onKeyDown={e=>{
+      if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      resize(e.currentTarget,e.currentTarget.parentElement.offsetHeight+(e.key==="ArrowUp"?24:-24));
+    }}/>;
+}
+
+function FolderStatus({stages,name,tab,inspected,onClick}) {
+  const running = stages.find(stage=>stage.status==="Running");
+  const checking = stages.some(stage=>stage.status==="Checking saved results");
+  const issue = stages.find(stage=>stage.failed || stage.error || stage.data?.without_evidence ||
+    ["Failed","Offline","Worker error","Model unavailable","Incomplete"].includes(stage.status));
+  const paused = stages.some(stage=>["Paused","Pausing","Library paused","Waiting for global resume","Stopped"].includes(stage.status));
+  const complete = scanComplete(stages);
+  const moving = running || checking;
+  const Icon = moving ? LoaderCircle : issue ? CircleAlert : complete ? Check : paused ? Pause : Clock3;
+  const percent = running?.total ? Math.floor(100*(running.ready+(running.failed??0))/running.total) : null;
+  const label = moving ? folderLabel(stages) : issue ? issue.name+" · "+(issue.failed ? issue.failed+" failed" : issue.status) : folderLabel(stages);
+  return <button className="index-status" title={label+" · Show details"} tabIndex={tab}
+    aria-label={"Index details for "+name} aria-description={label} aria-pressed={inspected}
+    aria-controls="library-index-footer" onClick={onClick}>
+    {percent!=null && <span>{percent}%</span>}
+    <Icon size={14} className={moving ? "index-spinner" : issue ? "index-warning" : complete ? "index-check" : ""}/>
+  </button>;
+}
+
 function Libraries({ s }) {
   const [query, setQuery] = useState(""),
     scroller = useRef(null),
@@ -130,14 +176,16 @@ function Libraries({ s }) {
   );
   const entryCount = s.total + (!s.location && !s.query ? registering.length : 0);
   const visibleFolders = s.rows.filter(r => r.membership != null);
-  const initialFolder = visibleFolders.find(r => same(r.source,s.selected)) ?? visibleFolders[0];
+  const current = !s.query && s.location && same(s.location,s.currentFolder?.source) ? s.currentFolder : null;
+  const initialFolder = current ?? visibleFolders.find(r => same(r.source,s.selected)) ?? visibleFolders[0];
   const pinnedRow = pinned?.scope === scope
-    ? s.rows.find(r=>same(r.source,pinned.row.source))
+    ? (current && same(current.source,pinned.row.source) ? current : null) ?? s.rows.find(r=>same(r.source,pinned.row.source))
       ?? (same(s.indexDetail?.source,pinned.row.source) ? s.indexDetail : pinned.row)
     : initialFolder;
   useEffect(() => {
     if (pinned?.scope === scope) return;
-    if (initialFolder) showDetails(initialFolder, s.first + s.rows.indexOf(initialFolder));
+    if (current) { pin({row:current,scope}); send("index-detail",{}); }
+    else if (initialFolder) showDetails(initialFolder, s.first + s.rows.indexOf(initialFolder));
     else send("index-detail",{});
   }, [scope, pinned?.scope, initialFolder?.source.library, initialFolder?.source.path]);
   useLayoutEffect(() => {
@@ -248,7 +296,9 @@ function Libraries({ s }) {
           : r.metadata_summary;
     const state = r.library_offline ? "offline" : p?.state;
     const stages = folder ? folderStages(r,s) : null;
-    const detail = folder ? folderLabel(stages) : summary;
+
+    const inspected = folder && same(r.source,pinnedRow?.source);
+
     const tab =
       (active >= first && active < last ? active : first) === i ? 0 : -1;
     const main = (<button
@@ -258,7 +308,7 @@ function Libraries({ s }) {
           tabIndex={
             (active >= first && active < last ? active : first) === i ? 0 : -1
           }
-          onFocus={() => setActive(i)}
+          onFocus={()=>setActive(i)}
           onKeyDown={e => keys(e, i, folder, d)}
           aria-description={r.name + " " + summary}
           onClick={e => {
@@ -289,9 +339,9 @@ function Libraries({ s }) {
             <ItemTitle className="title">
               {folder ? r.name : r.name.split("/").at(-1)}
             </ItemTitle>
-            {detail && !folder && (
+            {summary && !folder && (
               <ItemDescription className="summary" data-state={state}>
-                {detail}
+                {summary}
               </ItemDescription>
             )}
           </ItemContent>
@@ -300,6 +350,7 @@ function Libraries({ s }) {
       <Item
         role="listitem"
         size="xs"
+        data-inspected={inspected || undefined}
         aria-posinset={i + 1}
         aria-setsize={s.total}
         className={
@@ -312,9 +363,8 @@ function Libraries({ s }) {
         key={JSON.stringify(r.source)}
       >
         {main}
-        {folder && <button className="index-status" tabIndex={tab} title={detail}
-          aria-label={`Index details for ${r.name}`} aria-controls="library-index-footer" aria-pressed={!!pinnedRow && same(r.source,pinnedRow.source)}
-          onClick={()=>showDetails(r,i)}>{detail}</button>}
+        {folder && <FolderStatus stages={stages} name={r.name} tab={tab} inspected={inspected}
+          onClick={()=>showDetails(r,i)}/>}
         <ItemActions>
           {folder ? (
             <Checkbox
@@ -341,7 +391,11 @@ function Libraries({ s }) {
   }
   const libraryId=pinnedRow?.source.library, libraryName=s.libraryNames?.[libraryId] ?? libraryId;
   const local=s.scopes?.libraries?.[libraryId] ?? [], libraryHeld=local.includes("all");
-  const libraryAction=libraryHeld?"Resume library":"Pause library";
+  const pinnedStages=pinnedRow ? folderStages(pinnedRow,s) : [];
+  const refresh = !libraryHeld && scanComplete(pinnedStages);
+  const canPause = pinnedStages.some(stage=>["Running","Queued","Pending","Remaining"].includes(stage.status));
+  const libraryAction=refresh ? "Refresh library" : libraryHeld ? "Resume library" : "Pause library";
+  const LibraryIcon=refresh ? RefreshCw : libraryHeld ? Play : Pause;
   const control=(group,paused)=>send("index-control",{library:libraryId,group,operation:paused?"resume":"pause"});
   const globalAction=s.scopes?.global?"Resume all indexing":"Pause all indexing";
   return (
@@ -434,7 +488,7 @@ function Libraries({ s }) {
         role="list"
         aria-label="Library results"
         ref={scroller}
-        onScroll={e => send("scroll", { y: e.currentTarget.scrollTop, seq: scrollSeq.current = Math.max(scrollSeq.current, s.scrollAck ?? 0) + 1 })}
+        onScroll={e => {send("scroll", { y: e.currentTarget.scrollTop, seq: scrollSeq.current = Math.max(scrollSeq.current, s.scrollAck ?? 0) + 1 });}}
       >
         {(s.pending || s.error || (!s.total && !registering.length)) && (
           <p>{s.pending ? "Searching…" : s.error || "No matches"}</p>
@@ -459,11 +513,16 @@ function Libraries({ s }) {
         </div>
       </div>
       <footer id="library-index-footer" className="index-footer" aria-label="Library indexing">
+        <FooterDivider/>
         <header><strong title={pinnedRow?.name}>{pinnedRow?.source.path ? (libraryName+" / "+pinnedRow.name) : (pinnedRow?.name ?? "Library folders")}</strong>
-          {pinnedRow && <Button size="xs" variant="outline" title={libraryAction+" · "+libraryName} aria-label={libraryAction+" · "+libraryName} onClick={()=>control("all",libraryHeld)}>{libraryAction}</Button>}
+          {pinnedRow && (refresh || libraryHeld || canPause) && <Button size="icon-xs" variant="ghost" title={libraryAction+" · "+libraryName}
+            aria-label={libraryAction+" · "+libraryName}
+            onClick={()=>refresh ? send("refresh-library",{library:libraryId}) : control("all",libraryHeld)}>
+            <LibraryIcon/>
+          </Button>}
         </header>
-        {pinnedRow ? <FolderDetails stages={folderStages(pinnedRow,s)} library={libraryName} root={!pinnedRow.source.path} local={local} control={control}
-          onRetry={group=>send("retry-index-stage",{library:libraryId,group})} onEnableHarmony={()=>send("enable-folder-harmony",{library:libraryId})}/>
+        {pinnedRow ? <FolderDetails stages={pinnedStages} library={libraryName} root={!pinnedRow.source.path} local={local} control={control}
+          onRetry={group=>send("retry-index-stage",{library:libraryId,group})} onEnable={stage=>send("enable-folder-"+stage,{library:libraryId})}/>
           : <div className="index-card"><small>{registering.length ? (registering[0][1].error || "Waiting for file discovery.") : "No folder in this view."}</small></div>}
       </footer>
     </>

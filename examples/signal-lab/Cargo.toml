@@ -12,6 +12,7 @@ fframes = { workspace = true, features = ["compile-time-svgtree", "cli"] }
 # `--renderer cpu|skia-cpu|gpu`: Skia on Metal on macOS, on Vulkan everywhere else
 # `preview`: real-time GPU window
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSString", "NSObject", "NSValue", "NSUserDefaults"] }
 fframes_skia_renderer = { workspace = true, features = ["metal", "cli"] }
 fframes_native_player = { workspace = true, features = ["metal", "audio"] }
 

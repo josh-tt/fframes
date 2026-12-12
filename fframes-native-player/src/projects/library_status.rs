@@ -54,7 +54,7 @@ impl Workspace {
             "Catalog available"
         };
         let mut stages = vec![
-            json!({"name":"File discovery","status":scan_state,"error":if root{scan["error"].clone()}else{Value::Null}}),
+            json!({"name":"File discovery","lastScan":self.catalog.last_scan.get(id),"status":scan_state,"error":if root{scan["error"].clone()}else{Value::Null}}),
         ];
         for (name, group, mode, enabled, model, f, base, error) in [
             (

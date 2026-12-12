@@ -600,6 +600,38 @@ impl App<'_, '_> {
                 continue;
             }
             let act = match v["op"].as_str().unwrap_or("") {
+                "refresh-library" => {
+                    if let Some(id) = v["library"].as_str() {
+                        self.region_save_error = self
+                            .project_command(crate::session::SessionCommand::RefreshLibrary {
+                                library: id.to_owned(),
+                            })
+                            .err();
+                    }
+                    None
+                }
+                "enable-folder-clap" | "enable-folder-tags" => {
+                    let Some(id) = v["library"].as_str() else { continue };
+                    let request = {
+                        let w = host.lock().unwrap();
+                        let Some(browser) = &w.browser else { continue };
+                        if op == "enable-folder-clap" {
+                            let st = &browser.semantic_state["libraries"][id];
+                            json!({"action":"index","library":id,"files":true,"hits":st["hits"]==true})
+                        } else {
+                            let st = &browser.tag_state["libraries"][id];
+                            json!({"action":"tags","op":"configure","library":id,"config":{
+                                "acoustic":true,"experimental":st["experimental"]==true,
+                                "files":st["files"]==true,"hits":st["hits"]==true,
+                                "models":st["models"].as_array().cloned().unwrap_or_default()
+                            }})
+                        }
+                    };
+                    self.region_save_error = self.project_command(
+                        crate::session::SessionCommand::SemanticLibrary { request: request.to_string() }
+                    ).err();
+                    None
+                }
                 "enable-folder-harmony" => {
                     if let Some(id) = v["library"].as_str() {
                         self.region_save_error = self
@@ -813,7 +845,7 @@ impl App<'_, '_> {
             let start = p.first.min(b.entries.len());
             let end = p.last.min(b.entries.len()).max(start);
             let grid = b.layout == LibraryLayout::Grid;
-            json!({"tab":"libraries","indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"stageReports":b.entries[start..end].iter().chain(p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src))).filter(|r|r.folder_progress.is_some()).map(|r|(r.source.spec(),w.stage_report(b,r))).collect::<std::collections::BTreeMap<_,_>>(),"scopes":w.catalog.holds.read().unwrap().clone(),"libraryNames":w.catalog.libraries.iter().map(|l|(&l.id,&l.name)).collect::<std::collections::BTreeMap<_,_>>(),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagStatus":b.tag_state["status"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{crate::studio::StudioLayout::library_grid_columns(r.width())}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
+            json!({"tab":"libraries","currentFolder":b.current_folder,"indexDetail":p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src)),"stageReports":b.entries[start..end].iter().chain(b.current_folder.iter()).chain(p.index_detail.as_ref().and_then(|(i,src)|b.entries.get(*i).filter(|r| &r.source==src))).filter(|r|r.folder_progress.is_some()).map(|r|(r.source.spec(),w.stage_report(b,r))).collect::<std::collections::BTreeMap<_,_>>(),"scopes":w.catalog.holds.read().unwrap().clone(),"libraryNames":w.catalog.libraries.iter().map(|l|(&l.id,&l.name)).collect::<std::collections::BTreeMap<_,_>>(),"scans":w.scan_status,"clapInstalled":b.semantic_state["installed"],"harmonyInstalled":b.harmonic_state["installed"],"scrollAck":p.scroll_ack,"indexing":b.indexing,"clapLibraries":b.semantic_state["libraries"],"harmonyLibraries":b.harmonic_state["libraries"],"tagStatus":b.tag_state["status"],"tagLibraries":b.tag_state["libraries"],"auditioning":w.auditioning.is_some(),"query":b.query,"ack":p.ack,"location":b.location,"selected":b.selected,"pending":b.search_pending,"error":b.search_error,"scroll":b.scroll,"focus":self.config.studio.library_search_focused,"inherited":b.track.is_some()&&b.pool["mode"]=="song","targetTrack":b.track.is_some(),"grid":grid,"cols":if grid{crate::studio::StudioLayout::library_grid_columns(r.width())}else{1},"total":b.entries.len(),"first":start,"rows":&b.entries[start..end],"track":self.config.studio.library_track_target_label(b),"crumbs":b.breadcrumbs.iter().map(|(_,s)|s).collect::<Vec<_>>()}).to_string()
         };
         drop(w);
         if p.previous != snapshot {

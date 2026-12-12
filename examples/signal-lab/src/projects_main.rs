@@ -182,10 +182,34 @@ enum Action {
         command: session::SessionCommand,
     },
 }
+#[cfg(target_os = "macos")]
+fn register_edit_menu_defaults() {
+    use objc2_foundation::{NSDictionary, NSNumber, NSUserDefaults, ns_string};
+
+    let yes = NSNumber::numberWithBool(true);
+    let no = NSNumber::numberWithBool(false);
+    let defaults = NSDictionary::from_slices(
+        &[
+            ns_string!("NSAutoFillSystemInsertMenuEnabled"),
+            ns_string!("NSDisabledDictationMenuItem"),
+            ns_string!("NSDisabledCharacterPaletteMenuItem"),
+        ],
+        &[no.as_ref(), yes.as_ref(), yes.as_ref()],
+    );
+    // SAFETY: All keys and values are property-list strings and booleans.
+    // The registration domain is process-local and is never written to disk.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
+
 fn main() -> std::result::Result<ExitCode, Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-time-stretch-worker")) { fframes::time_stretch_worker()?; return Ok(ExitCode::SUCCESS); }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-pitch-worker")) { fframes::pitch_worker()?; return Ok(ExitCode::SUCCESS); }
     let args = Args::parse();
+    // AppKit caches the automatic Edit items during application initialization.
+    #[cfg(target_os = "macos")]
+    if args.action.is_none() {
+        register_edit_menu_defaults();
+    }
     let prefs = projects::preferences()?;
     if let Some(Action::Session {
         pid,

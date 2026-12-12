@@ -246,12 +246,12 @@ test("folder indexing explains running, disabled and failed stages without leavi
   const footer=page.getByRole("contentinfo",{name:"Library indexing"});
   await expect(footer).toBeVisible();
   const initialBox=await footer.boundingBox();
-  const row=page.locator(".main"); await expect(page.locator(".index-status")).toContainText("Harmony · 38%");
+  const row=page.locator(".main"); await expect(page.locator(".index-status")).toContainText("38%");
   await row.hover();
-  await expect(footer.locator("header")).toHaveText("drive / DrumsPause library");
-  await page.getByRole("button",{name:"Index details for Drums"}).click();
+  await expect(footer.locator("header")).toHaveText("drive / Drums");
+
   const card=page.locator(".index-card");await expect(card).toBeVisible();
-  for (const txt of ["CLAP embeddings","Off for library","Kick.wav · Decode failed","Snare.wav","38 / 100 ready","Paused"])
+  for (const txt of ["CLAP embeddings","Off","Kick.wav · Decode failed","Snare.wav","38 / 100 ready","Paused"])
     await expect(card).toContainText(txt);
   const box=await card.boundingBox(); expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(311);
   await expect(page.locator(".scroll")).toBeVisible();
@@ -263,11 +263,12 @@ test("folder indexing explains running, disabled and failed stages without leavi
       ...r.folder_progress,harmonic:{ready:45,total:100,active_source:"Hat.wav"}}}});
   });
   await expect(card).toContainText("45 / 100 ready");
-  await expect(card.locator("section").filter({hasText:"CLAP embeddings"})).toContainText("0 / 100 ready");
+  await expect(card.locator("section").filter({hasText:"CLAP embeddings"})).toContainText("Enable for library");
+  await card.locator("summary").filter({hasText:"Derived tags"}).click();
   await footer.getByRole("button",{name:"Pause Derived tags · drive"}).click();
   expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",library:"drive",group:"tags",operation:"pause"});
-  await footer.getByRole("button",{name:"Pause Discovery and metadata · drive"}).click();
-  expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",library:"drive",group:"catalog",operation:"pause"});
+  await expect(footer.getByRole("button",{name:"Pause Discovery and metadata · drive"})).toHaveCount(0);
+
   await page.getByRole("button",{name:"Pause all indexing"}).click();
   expect(await page.evaluate(()=>window.lastIndexRequest)).toEqual({op:"index-control",group:"all",operation:"pause"});
   await page.evaluate(()=>{
@@ -316,6 +317,7 @@ for (const width of [212,436]) {
     await expect(foot.locator("header strong")).toHaveText("Kit");
     await page.evaluate(()=>document.fonts.ready);
     const boxes=()=>foot.locator("section,section button").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+    await foot.locator("summary").filter({hasText:"Audio analysis"}).click();
     const before=await boxes();
     await page.evaluate(()=>window.updateFooter(true));
     await expect(foot.locator(".index-detail").filter({hasText:"Very long filename.wav"})).toBeVisible();
@@ -338,13 +340,13 @@ for (const width of [230, 390, 1440]) {
     const status = page.locator(".index-status");
     const checkbox = page.getByRole("checkbox");
     await update(9,"Clap.wav");
-    await expect(status).toHaveText("Harmony · 9%");
+    await expect(status).toHaveText("9%");
     await checkbox.focus();
     const geometry = () => Promise.all([page.locator(".main"),status,checkbox].map(e=>e.boundingBox()));
     const before = await geometry();
     for (const [ready,file] of [[9,null],[10,"Kick.wav"],[10,null],[84,"Snare.wav"]]) {
       await update(ready,file);
-      await expect(status).toHaveText(`Harmony · ${ready}%`);
+      await expect(status).toHaveText(file ? `${ready}%` : "");
       expect(await geometry()).toEqual(before);
       await expect(checkbox).toBeFocused();
     }
@@ -365,10 +367,10 @@ test("folder rows distinguish local Harmony coverage from a global Audio analysi
       clapLibraries:{drive:{files:true}},tagLibraries:{},harmonyLibraries:{drive:{enabled:true}},
       rows:[folder("80s New Wave Library",160),folder("Working",83,"Snare.wav"),folder("Later",0)]});
   });
-  await expect(page.locator(".index-status")).toHaveText(["Harmony · ready","Harmony · 51%","Harmony · queued"]);
+  await expect(page.locator(".index-status")).toHaveText(["","51%",""]);
   const audio=page.locator(".index-card section").filter({hasText:"Audio analysis"});
-  await expect(audio).toContainText("Ready");
-  await expect(audio.getByRole("button",{name:"Pause Audio analysis · drive"})).toBeVisible();
+  await expect(audio.locator(".index-check")).toBeVisible();
+  await expect(audio.locator("summary")).toBeVisible();
 });
 
 test("Logic footer separates a completed error from global pause and enables the pinned library", async ({page})=>{
@@ -378,9 +380,13 @@ test("Logic footer separates a completed error from global pause and enables the
     indexing:{analysis:"paused"},harmonyInstalled:true,harmonyLibraries:{},rows:[{name:"Logic",source:{library:"logic",path:""},membership:"none",
     folder_progress:{total:38806,analyzed:38805,analysis_failed:1,analysis_error:"Modulated Sine SW.caf · No finite audio buffer"}}]}));
   const audio=page.locator(".index-card section").filter({hasText:"Audio analysis"});
-  await expect(audio).toContainText("Finished with errors");
-  await expect(audio).toContainText("1 failed");
+  await expect(audio.locator("summary")).toContainText("1 failed");
+  await expect(audio.getByText("Retry 1 failed")).toBeHidden();
   await expect(audio).not.toContainText("Paused");
+  await audio.locator("summary.index-heading").click();
+  await page.getByText("Retry 1 failed",{exact:true}).click();
+  expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"retry-index-stage",library:"logic",group:"audio"});
+  await page.locator("summary").filter({hasText:"Harmony"}).click();
   await page.getByRole("button",{name:"Enable Harmony for this library"}).click();
   expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"enable-folder-harmony",library:"logic"});
 });
@@ -409,8 +415,9 @@ test("global, library and stage buttons send distinct scopes", async ({page})=>{
   await page.goto(pathToFileURL(resolve("libraries.html")).href);
   await page.evaluate(()=>window.libraryUpdate({tab:"libraries",cols:1,first:0,total:1,scroll:0,query:"",crumbs:["Libraries"],
     scopes:{global:true,libraries:{alpha:["semantic"]}},libraryNames:{alpha:"Alpha"},
-    stageReports:{alpha:[{name:"CLAP embeddings",mode:"semantic",enabled:true,status:"Paused",data:{total:100,ready:37},total:100,ready:37}]},
+    stageReports:{alpha:[{name:"Metadata",mode:"catalog",status:"Queued"},{name:"CLAP embeddings",mode:"semantic",enabled:true,status:"Paused",data:{total:100,ready:37},total:100,ready:37}]},
     rows:[{name:"Alpha",membership:"full",source:{library:"alpha",path:""},folder_progress:{total:100}}]}));
+  await page.locator("summary").filter({hasText:"CLAP embeddings"}).click();
   for (const [label,payload] of [
     ["Resume all indexing",{group:"all",operation:"resume"}],
     ["Pause library · Alpha",{library:"alpha",group:"all",operation:"pause"}],
@@ -482,4 +489,119 @@ test("library cards keep names and progress on separate lines across sidebar wid
   await page.getByRole("checkbox").first().click();
   await page.locator(".main").nth(1).click();
   expect(await page.evaluate(() => window.requests.filter(m => ["include","folder"].includes(m.op)).map(m=>m.op))).toEqual(["include","folder"]);
+});
+
+test("index divider resizes and disabled stages enable the pinned library", async ({page})=>{
+  await page.setViewportSize({width:330,height:1000});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    window.ipc={postMessage:raw=>window.lastMessage=JSON.parse(raw)};
+    window.libraryUpdate({tab:"libraries",cols:1,first:0,total:1,scroll:0,query:"",crumbs:["Libraries"],
+      rows:[{name:"Pack",source:{library:"drive",path:""},membership:"none"}],
+      stageReports:{drive:[{name:"File discovery",status:"Catalog available",lastScan:1735689600},
+        {name:"CLAP embeddings",mode:"semantic",status:"Off for library"},
+        {name:"Derived tags",mode:"tags",status:"Off for library"}]}});
+  });
+  const footer=page.locator(".index-footer");
+  const divider=page.getByRole("separator",{name:"Resize indexing details"});
+  const before=await footer.boundingBox();
+  await divider.hover();
+  await page.mouse.down();
+  await page.mouse.move(150,before.y-100);
+  await page.mouse.up();
+  expect((await footer.boundingBox()).height).toBeGreaterThan(before.height+80);
+  await footer.locator("summary").first().click();
+  await expect(footer.getByText(/Last library scan/)).not.toContainText("Not recorded");
+  for(const [name,stage] of [["CLAP embeddings","clap"],["Derived tags","tags"]]){
+    const row=footer.locator("section").filter({hasText:name});
+    await row.locator("summary").click();
+    await expect(row.getByRole("button")).toHaveCount(1);
+    await row.getByText("Enable for library").click();
+    expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"enable-folder-"+stage,library:"drive"});
+  }
+});
+
+test("status clicks preserve disclosures across pointer travel and scrolling",async({page})=>{
+  await page.setViewportSize({width:350,height:850});
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    const rows=Array.from({length:50},(_,i)=>({name:"Pack "+i,membership:"none",source:{library:"p"+i,path:""},
+      folder_progress:{total:100,metadata:100,analyzed:100,harmonic:{ready:100,total:100}}}));
+    window.libraryUpdate({tab:"libraries",cols:1,first:0,total:rows.length,rows,scroll:0,query:"",crumbs:["Libraries"],
+      clapLibraries:{},tagLibraries:{}});
+  });
+  const title=page.locator(".index-footer strong");
+  const harmony=page.locator("details").filter({hasText:"Harmony"});
+  await harmony.locator("summary").click();
+  const before=await harmony.boundingBox();
+  const entries=page.locator(".entry");
+  await entries.nth(1).locator(".index-status").click();
+
+  await expect(title).toHaveText("Pack 1");
+  await expect(harmony).toHaveAttribute("open","");
+  expect(await harmony.boundingBox()).toEqual(before);
+  await entries.nth(3).hover();
+  await page.waitForTimeout(180);
+  await expect(title).toHaveText("Pack 1");
+  await page.mouse.wheel(0,300);
+  await page.waitForTimeout(400);
+  await expect(title).toHaveText("Pack 1");
+  await expect(harmony).toHaveAttribute("open","");
+});
+
+test("opening a folder keeps its own report until a child status is clicked",async({page})=>{
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    const folder=path=>({name:path||"Pack",source:{library:"pack",path},membership:"none",folder_progress:{total:8,metadata:8,analyzed:8}});
+    const parent=folder("");
+    const view={tab:"libraries",cols:1,first:0,total:1,rows:[parent],scroll:0,query:"",crumbs:["Libraries"],libraryNames:{pack:"Pack"}};
+    window.ipc={postMessage:raw=>{
+      if(JSON.parse(raw).op==="folder") window.libraryUpdate({...view,location:parent.source,currentFolder:parent,rows:[folder("Drums")],crumbs:["Libraries","Pack"]});
+    }};
+    window.libraryUpdate(view);
+  });
+  await page.locator(".main").click();
+  await expect(page.locator(".main")).toContainText("Drums");
+  await page.waitForTimeout(160);
+  await expect(page.locator(".index-footer strong")).toHaveText("Pack");
+  await page.locator(".index-status").click();
+  await expect(page.locator(".index-footer strong")).toHaveText("Pack / Drums");
+});
+
+test("status icons distinguish checking, failures and completion and refresh the inspected library",async({page})=>{
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.evaluate(()=>{
+    window.ipc={postMessage:raw=>window.lastMessage=JSON.parse(raw)};
+    const rows=["A","B","C"].map(name=>({name,source:{library:name,path:""},membership:"none"}));
+    const stageReports={A:[{name:"Metadata",status:"Checking saved results"}],
+      B:[{name:"Metadata",status:"Finished with errors",failed:1,total:10,ready:9}],
+      C:[{name:"Metadata",status:"Up to date",total:10,ready:10}]};
+    window.libraryUpdate({tab:"libraries",cols:1,first:0,total:3,rows,stageReports,query:"",scroll:0,crumbs:["Libraries"]});
+  });
+  const icons=page.locator(".index-status");
+  await expect(icons.nth(0).locator(".index-spinner")).toBeVisible();
+  await expect(icons.nth(1).locator(".index-warning")).toBeVisible();
+  await expect(icons.nth(2).locator(".index-check")).toBeVisible();
+  await icons.nth(1).click();
+  await icons.nth(2).hover();
+  await page.waitForTimeout(160);
+  await page.getByRole("button",{name:"Refresh library · B"}).click();
+  expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"refresh-library",library:"B"});
+});
+
+test("long library breadcrumbs reserve one line for the current folder and count",async({page})=>{
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  const name="Logic Pro Library.bundle ".repeat(8).trim();
+  await page.evaluate(name=>window.libraryUpdate({tab:"libraries",cols:1,first:0,total:11,rows:[],scroll:0,query:"",
+    location:{library:"id",path:"Samples"},crumbs:["Libraries",name,"Samples"]}),name);
+  for(const width of [220,360,550]){
+    await page.setViewportSize({width,height:700});
+    const link=page.getByTitle(name);
+    expect(await link.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+    const current=await page.getByTitle("Samples").boundingBox();
+    const count=await page.locator(".count").boundingBox();
+    expect(current.y).toBe((await link.boundingBox()).y);
+    expect(current.x+current.width).toBeLessThanOrEqual(count.x);
+    expect(count.x+count.width).toBeLessThanOrEqual(width);
+  }
 });

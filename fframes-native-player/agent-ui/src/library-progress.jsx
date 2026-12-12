@@ -1,6 +1,4 @@
-
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { Pause, Play, MoreHorizontal } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 const count = n => n.toLocaleString();
 export function folderStages(row, view) {
@@ -43,54 +41,90 @@ export function folderStages(row, view) {
     make("Derived tags","tags",p.derived,view.tagLibraries ? !!(tags?.acoustic || tags?.experimental || tags?.models?.length) : undefined)
   ];
 }
+const completed = new Set(["Ready","Up to date","Finished with errors","Finished without evidence","Catalog available"]);
+export function scanComplete(stages) {
+  return stages.some(s=>completed.has(s.status)) &&
+    stages.every(s=>completed.has(s.status) || ["Off for library","No eligible files"].includes(s.status));
+}
 export function folderLabel(stages) {
+  if (scanComplete(stages)) return "Ready";
   // A file name is transient between worker batches. Summarize coverage in
   // pipeline order and leave current-file activity and errors in the footer.
   const inProgress = s => s.status === "Running" ||
     (["Pending","Remaining","Queued"].includes(s.status) && s.ready > 0 && s.waiting > 0);
   const stage = stages.find(s=>s.status==="Running") ?? stages.find(inProgress)
-    ?? stages.find(s=>s.failed || s.error) ?? stages.find(s=>["Pending","Queued","Remaining","Checking saved results"].includes(s.status))
+    ?? stages.find(s=>!completed.has(s.status) && s.error && !s.failed) ?? stages.find(s=>["Pending","Queued","Remaining","Checking saved results"].includes(s.status))
     ?? stages.find(s=>["Pausing","Paused","Library paused","Waiting for global resume","Stopped","Offline"].includes(s.status));
   if (!stage) return stages.some(s=>["Ready","Up to date"].includes(s.status)) &&
     stages.every(s=>["Catalog available","Ready","Up to date","Off for library","No eligible files"].includes(s.status))
     ? "Ready" : stages.some(s=>s.mode==="harmonic" && ["Ready","Up to date"].includes(s.status)) ? "Harmony · ready" : "Index details";
+  if (stage.status==="Checking saved results") return "Checking";
   if (stage.status==="Offline") return "Offline";
   return stage.name+" · "+(inProgress(stage) && stage.total ? Math.floor(100*stage.ready/stage.total)+"%" :
-    stage.failed ? count(stage.failed)+" failed" : stage.status==="Pending" ? "queued" : stage.status.toLowerCase());
+    stage.status==="Pending" ? "queued" : stage.status.toLowerCase());
 }
-export function FolderDetails({stages,onEnableHarmony,control,local=[],library,root=true,onRetry}) {
+const descriptions = {
+  catalog: "Reads duration, sample rate and embedded file tags.",
+  analysis: "Estimates tempo and detects individual hits in the audio.",
+  semantic: "Finds similar sounds and lets you search by description.",
+  harmonic: "Identifies notes and chords for harmonic matching.",
+  tags: "Adds searchable labels based on the sound’s characteristics."
+};
+const enableActions = {semantic:"clap", harmonic:"harmony", tags:"tags"};
+export function FolderDetails({stages,onEnable,control,local=[],library,root=true,onRetry}) {
   return <div className="index-card">{stages.map(s=>{
-    const enableHarmony = s.mode==="harmonic" && s.status==="Off for library";
+    const done = completed.has(s.status);
+    const status = done ? "Ready" : s.status;
+    const retry = root && s.failed>0 && s.mode!=="tags" && onRetry && s.enabled!==false;
+    const enable = s.status==="Off for library" && enableActions[s.mode];
     const paused=local.includes(s.mode), verb=paused?"Resume":"Pause";
     const stageLabel=s.mode==="catalog"?"Discovery and metadata":s.name;
-    const progress = s.total==null ? "" : [
+    const counts = s.total==null ? "" : [
       count(s.ready)+" / "+count(s.total)+" ready",
       s.waiting>0 && !s.data?.cached_only && s.enabled!==false && count(s.waiting)+(s.status==="Finished without evidence" ? " without tag evidence" : s.mode==="tags" ? " awaiting tags" : " pending"),
-      s.data?.without_evidence>0 && count(s.data.without_evidence)+" without tag evidence",
-      s.failed>0 && count(s.failed)+" failed"
+      s.data?.without_evidence>0 && count(s.data.without_evidence)+" without tag evidence"
     ].filter(Boolean).join(" · ");
+    const progress = counts + (s.failed>0 ? " · "+count(s.failed)+" failed" : "");
     const details = [s.error, typeof s.data?.active_source==="string" && s.data.active_source,
       s.data?.hits_total>0 && count(s.data.hits_done)+" / "+count(s.data.hits_total)+" hits in current file",
       s.data?.awaiting_hits>0 && count(s.data.awaiting_hits)+" awaiting hit detection",
-      s.note, s.mode==="catalog" && "Shares a worker with file discovery.",
+      s.note,
       s.mode==="semantic" && s.total==null && s.status!=="Offline" && "No folder-level count available."
     ].filter(Boolean);
     const detail = details[0] ?? "";
     const [path,...message] = detail.split(" · ");
     const short = [path.split("/").pop(), ...message].join(" · ");
-    const full = [s.name+" · "+s.status,progress,...details].filter(Boolean).join("\n");
-    const compactStatus = ({"Off for library":"Off","Catalog available":"Available","Model unavailable":"Unavailable","Finished with errors":"Errors"})[s.status] ?? s.status;
+    const brief = {
+      "Off for library":"Off", "Checking saved results":"Checking", "No report yet":"Unknown",
+      "No eligible files":"Empty", "Model unavailable":"Unavailable", "Waiting for global resume":"Paused",
+      "Library paused":"Paused", "Waiting for audio analysis":"Waiting", "Waiting for embeddings":"Waiting",
+      "Waiting for hit detection":"Waiting", "Worker error":"Error", "Remaining":"Queued"
+    }[status] ?? status;
+    const percent = status==="Running" && s.total ? Math.floor(100*(s.ready+(s.failed??0))/s.total)+"%" : null;
+    const failures = done && s.failed>0;
+    const canControl = !enable && s.mode && control && s.enabled!==false && !done &&
+      !["No eligible files","Offline","Model unavailable"].includes(status);
+    return <section key={s.name}>
+      <details>
+        <summary className="index-heading" title={s.name+" · "+status}>
+          <ChevronRight size={13}/><b>{s.name}</b>
+          {done && !failures ? <Check className="index-check" size={15} aria-label="Ready"/> : <span className={failures ? "index-failed" : ""}>{failures ? count(s.failed)+" failed" : percent ?? brief}</span>}
+        </summary>
+        <div className="index-expanded">
+          <p>{descriptions[s.mode] ?? "Finds audio files in this library and tracks changes."}</p>
+          {!s.mode && <small>Last library scan · {s.lastScan ? new Date(s.lastScan*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}) : "Not recorded"}</small>}
+          {!enable && (status!==brief || percent) && <small>{status}</small>}
+          {progress && (!enable || s.ready>0) && <small title={progress}>{failures ? counts : progress}</small>}
+          {(short || (canControl && s.mode!=="catalog")) && <small className="index-detail" title={details.join("\n")}>{short}</small>}
 
-    return <section key={s.name} title={full}>
-      <div className="index-heading"><b>{s.name}</b><span title={s.status}><i className="index-wide">{s.status}</i><i className="index-compact">{compactStatus}</i></span>
-        {s.mode && s.enabled!==false && control && (root && s.failed>0 && s.mode!=="tags" ?
-          <DropdownMenu><DropdownMenuTrigger render={<Button size="icon-xs" variant="ghost"/>} aria-label={stageLabel+" actions · "+library}><MoreHorizontal size={14}/></DropdownMenuTrigger>
-            <DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>control(s.mode,paused)}>{verb} {stageLabel}</DropdownMenuItem>
-            <DropdownMenuItem disabled={s.held || s.status==="Running"} onClick={()=>onRetry?.(({analysis:"audio",catalog:"metadata"})[s.mode]??s.mode)}>Retry {count(s.failed)} failed</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
-          : <Button size="icon-xs" variant="ghost" title={verb+" "+stageLabel+" · "+library} aria-label={verb+" "+stageLabel+" · "+library} onClick={()=>control(s.mode,paused)}>{paused?<Play size={12}/>:<Pause size={12}/>}</Button>)}
-        {enableHarmony && <Button size="xs" variant="outline" title="Enable Harmony for this library" aria-label="Enable Harmony for this library" onClick={onEnableHarmony}>Enable</Button>}</div>
-      <small className="index-count">{progress ? <><i className="index-wide">{progress}</i><i className="index-compact">{count(s.ready)} / {count(s.total)} ready{s.failed>0 && " · "+count(s.failed)+" failed"}</i></> : short}</small>
-      {s.mode && <small className="index-detail" title={details.join("\n")}>{progress && short}</small>}
+          {canControl && <Button size="xs" variant="outline" aria-label={verb+" "+stageLabel+" · "+library} onClick={()=>control(s.mode,paused)}>{verb}</Button>}
+          {enable && <Button size="xs" variant="outline" aria-label={"Enable "+s.name+" for this library"} onClick={()=>onEnable(enable)}>Enable for library</Button>}
+          {retry && <>
+            {done && paused && <Button size="xs" variant="outline" onClick={()=>control(s.mode,true)}>Resume</Button>}
+            <Button size="xs" variant="outline" disabled={s.held || s.status==="Running"} onClick={()=>onRetry(({analysis:"audio",catalog:"metadata"})[s.mode]??s.mode)}>Retry {count(s.failed)} failed</Button>
+          </>}
+        </div>
+      </details>
     </section>;
   })}</div>;
 }

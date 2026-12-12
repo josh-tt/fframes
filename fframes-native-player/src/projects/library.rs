@@ -288,6 +288,8 @@ pub struct Catalog {
     #[serde(skip)]
     pub(crate) holds: Arc<std::sync::RwLock<super::index_control::Holds>>,
     pub libraries: Vec<Library>,
+    #[serde(default)]
+    pub(super) last_scan: BTreeMap<String, u64>,
     grants: BTreeMap<String, Vec<Source>>,
     #[serde(default)]
     excluded_grants: BTreeMap<String, Vec<Source>>,
@@ -442,6 +444,10 @@ impl Workspace {
             midi_folders,
             file_stamps: Some(stamps),
         };
+        let scanned = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         if self.catalog.get(&key).ok() != Some(&l) {
             let mut c = (*self.catalog).clone();
             if let Some(old) = c.libraries.iter_mut().find(|l| l.id == key) {
@@ -449,6 +455,7 @@ impl Workspace {
             } else {
                 c.libraries.push(l)
             }
+            c.last_scan.insert(key.clone(), scanned);
             let new_library = self.catalog.get(&key).is_err();
             c.persist(&self.prefs)?;
             let mut configure = || -> Result<()> {
@@ -468,6 +475,11 @@ impl Workspace {
                 return Err(err);
             }
             self.catalog = c.into();
+        } else {
+            let mut catalog = (*self.catalog).clone();
+            catalog.last_scan.insert(key.clone(), scanned);
+            catalog.persist(&self.prefs)?;
+            self.catalog = catalog.into();
         }
         self.analysis
             .schedule(self.catalog.clone(), key.clone(), true);
@@ -478,6 +490,7 @@ impl Workspace {
         self.catalog.get(key)?;
         let mut cat = (*self.catalog).clone();
         cat.libraries.retain(|l| l.id != key);
+        cat.last_scan.remove(key);
         cat.persist(&self.prefs)?;
         self.catalog = cat.into();
         self.pending.remove(key);
@@ -1528,7 +1541,7 @@ impl Browser {
             return false;
         }
         self.folder_generation = Some((snapshot.generation, tags.generation, harmony.generation));
-        for entry in &mut self.entries {
+        for entry in self.entries.iter_mut().chain(self.current_folder.iter_mut()) {
             let Some(p) = &mut entry.folder_progress else {
                 continue;
             };
@@ -1709,6 +1722,8 @@ pub struct Browser {
     pub location: Option<Source>,
     pub breadcrumbs: Vec<(Option<Source>, String)>,
     pub entries: Vec<BrowserEntry>,
+    #[serde(skip)]
+    pub current_folder: Option<BrowserEntry>,
     pub layout: LibraryLayout,
     pub scroll: f32,
     pub selected: Option<Source>,
@@ -1856,6 +1871,9 @@ impl Workspace {
             .get(&key(&folder))
             .cloned()
             .unwrap_or_default();
+        b.current_folder = folder.as_ref().and_then(|source| {
+            b.entries.iter().find(|entry| entry.membership.is_some() && &entry.source == source).cloned()
+        });
         b.location = folder;
 
         self.refresh_browser()
@@ -2233,7 +2251,7 @@ type SearchKey = (String, Option<String>, Option<Source>, String);
 pub(super) struct SearchWorker {
     active: Option<(
         SearchKey,
-        std::thread::JoinHandle<Result<Vec<BrowserEntry>>>,
+        std::thread::JoinHandle<Result<(Vec<BrowserEntry>, Option<BrowserEntry>)>>,
     )>,
     queued: bool,
     pub(super) progress_dirty: bool,
@@ -2305,19 +2323,35 @@ impl Workspace {
             std::thread::Builder::new()
                 .name("library-search".into())
                 .spawn(move || {
-                    SearchData {
+                    let data = SearchData {
                         catalog: &cat,
                         metadata: &meta,
                         analysis: &analysis,
                         enrichment: &enrichment,
-                    }
-                    .entries(
+                    };
+                    let rows = data.entries(
                         &prefs,
                         folder.as_ref(),
                         &query,
                         &a,
                         Some(&cancel),
-                    )
+                    )?;
+                    let current = folder.filter(|_| query.is_empty() && !cancel.load(Ordering::Relaxed))
+                        .and_then(|source| {
+                            let lib = cat.get(&source.library).ok()?;
+                            let library_offline = !lib.root.is_dir();
+                            Some(BrowserEntry {
+                                name: source.path.rsplit('/').next().filter(|n| !n.is_empty())
+                                    .unwrap_or(&lib.name).to_owned(),
+                                folder_progress: data.folder_progress(lib, &source.path, library_offline),
+                                source,
+                                library_offline,
+                                membership: None,
+                                first_matching_slice_index: None,
+                                metadata_summary: String::new(),
+                            })
+                        });
+                    Ok((rows, current))
                 })
                 .map_err(|e| e.to_string())?,
         ));
@@ -2345,7 +2379,8 @@ impl Workspace {
             b.indexing = self.indexing;
             b.harmonic_state = self.harmonic.status();
             match result {
-                Ok(rows) => {
+                Ok((rows, current)) => {
+                    b.current_folder = current;
                     b.entries = rows;
                     b.search_error = None
                 }
