@@ -131,6 +131,7 @@ impl App<'_, '_> {
             | ListLibraries
             | GetLibraryBrowser
             | GetLibraryPool { .. }
+            | GetRollAnalysis
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
             | GetTrackStringInfo { .. }
@@ -181,6 +182,7 @@ impl App<'_, '_> {
             | ListLibraries
             | GetLibraryBrowser
             | GetLibraryPool { .. }
+            | GetRollAnalysis
             | GetTrackRollSource { .. }
             | SearchLibrary { .. }
             | ShowAudioProcessingResult { .. }
@@ -227,6 +229,7 @@ impl App<'_, '_> {
             | RequestLibraryAction { .. }
             | RegisterLibrary { .. }
             | SetSemanticRoll { .. }
+            | AnalyzeRollSource { .. }
             | SetTrackRollState { .. }
             | SetLibraryPool { .. }
             | ImportLibrarySample { .. }

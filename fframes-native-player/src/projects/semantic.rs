@@ -548,27 +548,19 @@ pub fn blend(scores: &[(f64, f64)], amount: u8) -> Vec<f64> {
     a.iter().zip(b).map(|(a, b)| a * (1. - t) + b * t).collect()
 }
 
-/// One SQLite snapshot per Roll. Retain at most 128 MiB of vector payload.
-/// Larger pools still participate in full, with overflow read in bounded batches.
+use super::roll_cache::{Measurement, Snapshot};
+/// One read transaction per Roll. Only immutable vectors survive between Rolls.
 pub(super) struct RollCandidates {
     db: Store,
-    rows: std::collections::HashMap<Source, Option<Row>>,
-    limit: usize,
+    cache: Arc<Snapshot>,
 }
-
 impl RollCandidates {
-    pub(super) fn open(prefs: &Path, reuse: bool) -> Result<Self> {
+    pub(super) fn open(prefs: &Path, cache: Arc<Snapshot>) -> Result<Self> {
         Ok(Self {
             db: Store::reader(prefs)?,
-            rows: Default::default(),
-            limit: if reuse {
-                (128 << 20) / (fframes_embeddings::DIM * size_of::<f32>())
-            } else {
-                0
-            },
+            cache,
         })
     }
-
     #[cfg(test)]
     fn visit<'a>(
         &mut self,
@@ -585,39 +577,42 @@ impl RollCandidates {
         cancelled: &dyn Fn() -> bool,
         mut visit: impl FnMut(&'a Source, f64, &Row),
     ) -> Result<()> {
-        for batch in choices.chunks(fframes_embeddings::storage::FILE_BATCH) {
+        // Read hits before admitting misses. A sequential scan larger than the
+        // LRU would otherwise evict the entire previous pass before reaching it.
+        let mut missing = Vec::new();
+        for &(source, score) in choices {
             if cancelled() {
                 return Err("Roll cancelled".into());
             }
-            let mut missing = Vec::new();
-            for &(source, score) in batch {
-                if let Some(cached) = self.rows.get(source) {
-                    if let Some(row) = cached {
-                        visit(source, score, row);
-                    }
-                } else if let Some(stamp) = catalog_stamp(catalog, source) {
-                    missing.push((source, score, stamp));
-                }
-            }
-            if missing.is_empty() {
+            let Some(key) = self.cache.key(catalog, source, "clap") else {
                 continue;
+            };
+            if let Some(Measurement::Clap(row)) = self.cache.get(key) {
+                visit(source, score, &row);
+            } else {
+                missing.push((source, score, key));
             }
-            let keys = missing
+        }
+        for batch in missing.chunks(fframes_embeddings::storage::FILE_BATCH) {
+            if cancelled() {
+                return Err("Roll cancelled".into());
+            }
+            let stamps = batch
                 .iter()
-                .map(|(src, _, stamp)| (src.library.as_str(), src.path.as_str(), stamp.as_str()))
+                .map(|(s, _, _)| catalog_stamp(catalog, s).ok_or("Missing catalog stamp"))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let keys = batch
+                .iter()
+                .zip(&stamps)
+                .map(|((src, _, _), stamp)| {
+                    (src.library.as_str(), src.path.as_str(), stamp.as_str())
+                })
                 .collect::<Vec<_>>();
-            let rows = self.db.whole_files(&keys)?;
-            for ((source, score, _), candidate) in missing.into_iter().zip(rows) {
-                let current = candidate.filter(|_| {
-                    catalog
-                        .indexed_path(source)
-                        .is_ok_and(|path| check_current(catalog, source, &path))
-                });
-                if let Some(row) = &current {
-                    visit(source, score, row);
-                }
-                if self.rows.len() < self.limit {
-                    self.rows.insert(source.clone(), current);
+            for (&(source, score, key), candidate) in batch.iter().zip(self.db.whole_files(&keys)?)
+            {
+                if let Some(row) = candidate {
+                    visit(source, score, &row);
+                    self.cache.put(key, Measurement::Clap(Arc::new(row)));
                 }
             }
         }
@@ -634,17 +629,14 @@ pub(super) fn rank_replacements<'a>(
     settings: &Settings,
     has_acoustic: bool,
     required_seconds: f64,
-    encoder: &mut dyn fframes_embeddings::SemanticModel,
+    prefs: &Path,
     text: Option<&[f32]>,
+    need: &dyn Fn(super::library::RollFilter) -> String,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<&'a Source>> {
     let db = &candidates.db;
-    // A project-owned copy can differ from its current library original.
     let cached = if let Some(src) = origin
         && let Some(st) = catalog_stamp(catalog, src)
-        && let Ok(library_path) = catalog.indexed_path(src)
-        && check_current(catalog, src, &library_path)
-        && same_audio_file(&library_path, path)?
     {
         db.rows(&src.library, &src.path, &st, false)?
             .pop()
@@ -652,10 +644,9 @@ pub(super) fn rank_replacements<'a>(
     } else {
         None
     };
-    let audio = match cached {
-        Some(v) => v,
-        None => encoder.embed_audio(&pcm(path)?, &mut || Ok(()))?,
-    };
+    let audio = cached
+        .or_else(|| super::roll_analysis::embedding(prefs, path))
+        .ok_or_else(|| need(super::library::RollFilter::Semantic))?;
     let query = if let Some(t) = text {
         fframes_embeddings::combined(&audio, t)?
     } else {
@@ -681,7 +672,37 @@ pub(super) fn rank_replacements<'a>(
     let scores = blend(&scores, if has_acoustic { settings.amount() } else { 100 });
     let mut ranked: Vec<_> = eligible.into_iter().zip(scores).collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+    validate_shortlist(catalog, &mut ranked, cancelled)?;
     Ok(ranked.into_iter().map(|r| r.0).collect())
+}
+
+// The draw uses at most eight of the highest ranked matches. Resolve those
+// paths here. Every replacement, including any fallback after a rejection,
+// must also pass indexed_path and check_current immediately before use.
+fn validate_shortlist(
+    catalog: &Catalog,
+    ranked: &mut Vec<(&Source, f64)>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    let mut valid = 0;
+    ranked.retain(|(src, _)| {
+        if valid >= 8 || cancelled() {
+            return true;
+        }
+        if catalog
+            .indexed_path(src)
+            .is_ok_and(|p| check_current(catalog, src, &p))
+        {
+            valid += 1;
+            true
+        } else {
+            false
+        }
+    });
+    if cancelled() {
+        return Err("Roll cancelled".into());
+    }
+    Ok(())
 }
 
 /// Compare the project-owned copy without holding two full recordings in memory.
@@ -750,16 +771,17 @@ mod tests {
         }
         std::fs::write(root.join("stale"), b"changed length")?;
         let [a, b, stale] = &sources;
-        let mut pool = RollCandidates::open(&root, true)?;
-        pool.limit = 1;
+        let cache = super::super::roll_cache::Cache::default();
+        let mut pool = RollCandidates::open(&root, Arc::new(cache.snapshot(&root)))?;
         let mut found = Vec::new();
         pool.visit(
             &catalog,
             &[(a, 0.1), (b, 0.2), (stale, 0.3)],
             |src, score, _| found.push((src, score)),
         )?;
+        validate_shortlist(&catalog, &mut found, &|| false)?;
         assert_eq!(found, vec![(a, 0.1), (b, 0.2)]);
-        assert_eq!(pool.rows.len(), 1);
+        assert_eq!(pool.cache.stats()["hits"], 0);
         found.clear();
         pool.visit(&catalog, &[(b, 0.7)], |src, score, _| {
             found.push((src, score))
@@ -771,11 +793,14 @@ mod tests {
         })?;
         assert_eq!(found, vec![(a, 0.8)]);
         std::fs::remove_file(root.join("a"))?;
-        let mut next = RollCandidates::open(&root, false)?;
-        next.visit(&catalog, &[(a, 0.9)], |_, _, _| {
-            panic!("stale source survived the Roll")
+        let mut next = RollCandidates::open(&root, Arc::new(cache.snapshot(&root)))?;
+        found.clear();
+        next.visit(&catalog, &[(a, 0.9)], |src, score, _| {
+            found.push((src, score))
         })?;
-        assert!(next.rows.is_empty());
+        validate_shortlist(&catalog, &mut found, &|| false)?;
+        assert!(found.is_empty(), "stale source survived the Roll");
+        assert_eq!(next.cache.stats()["hits"], 1);
         Ok(())
     }
 

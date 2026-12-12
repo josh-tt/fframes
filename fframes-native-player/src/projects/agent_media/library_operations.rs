@@ -8,6 +8,32 @@ use crate::projects::{
 use std::sync::Arc;
 
 impl MediaDraft {
+    pub fn roll_analysis_status(&self) -> Result<Value> {
+        Ok(self.bound_workspace()?.roll_analysis_status())
+    }
+    pub fn analyze_roll_source(
+        &self,
+        id: &str,
+        filter: crate::projects::library::RollFilter,
+    ) -> Result<Value> {
+        let asset = self
+            .doc
+            .assets
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("Unknown project asset")?;
+        let path = if let Some((tmp, _, _)) = self.staged.iter().find(|(_, a, _)| a.id == id) {
+            tmp.path().to_path_buf()
+        } else {
+            document::checked_file(&self.root, asset)?
+        };
+        let task = self
+            .bound_workspace()?
+            .analysis_task(path, id.into(), filter)?;
+        // Agent calls already run on a worker. Keep temporary draft imports alive.
+        task.run()
+    }
+
     pub(super) fn rules(
         &self,
         track: Option<&str>,
@@ -228,9 +254,17 @@ impl MediaDraft {
         let t = tracks.first().ok_or("Missing track")?;
         let mut doc = self.doc.clone();
         doc.arrangement = doc.translate(song, true)?;
-        let prefs = self.bound_workspace()?.prefs.clone();
-        let names = self.bound_workspace()?.analysis.names.clone();
+        let (prefs, names, cache, media) = {
+            let w = self.bound_workspace()?;
+            (
+                w.prefs.clone(),
+                w.analysis.names.clone(),
+                w.roll_cache.clone(),
+                w.song()?.media.clone(),
+            )
+        };
         let input = RollInput::from_document(
+            cache,
             self.session.clone(),
             vec![],
             doc,
@@ -240,7 +274,7 @@ impl MediaDraft {
             ids,
             self.catalog.clone(),
             names,
-            self.bound_workspace()?.song()?.media.clone(),
+            media,
             prefs,
             self.staged
                 .iter()

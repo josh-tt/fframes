@@ -348,6 +348,8 @@ fn character_ranks_only_eligible_analyzed_files() {
         vec![&refs[2], &refs[4], &refs[1]],
         true,
         false,
+        &super::super::roll_cache::Cache::default().snapshot(dir),
+        &|_| "Missing".into(),
         &|| false,
     )
     .unwrap();
@@ -457,6 +459,8 @@ fn rhythm_index_scope_ranking_roll_and_invalidation() {
         vec![&sources[2], &sources[1]],
         false,
         true,
+        &super::super::roll_cache::Cache::default().snapshot(dir),
+        &|_| "Missing".into(),
         &|| false,
     )
     .unwrap();

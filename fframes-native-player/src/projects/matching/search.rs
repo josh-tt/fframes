@@ -518,6 +518,8 @@ pub(super) fn character_scores<'a>(
     origin: Option<&Source>,
     project_file: &std::path::Path,
     candidates: Vec<&'a Source>,
+    cache: &super::super::roll_cache::Snapshot,
+    need: &dyn Fn(super::super::library::RollFilter) -> String,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<(&'a Source, f64)>> {
     let mut db = Connection::open_with_flags(
@@ -528,6 +530,13 @@ pub(super) fn character_scores<'a>(
     let transaction = db.transaction().map_err(err)?;
     let mut lookup = transaction.prepare_cached("SELECT r.features FROM match_files m JOIN match_rows r USING(library,path) WHERE m.library=? AND m.path=? AND m.version=? AND m.stamp=? AND r.slice=-1").map_err(err)?;
     let mut vector = |s: &Source| -> Result<Option<[f64; DIM]>> {
+        use super::super::roll_cache::Measurement;
+        let Some(key) = cache.key(catalog, s, "character") else {
+            return Ok(None);
+        };
+        if let Some(Measurement::Character(v)) = cache.get(key) {
+            return unpack(&v).map(Some);
+        }
         let lib = catalog.get(&s.library)?;
         let Some(stamp) = lib.file_stamps.as_ref().and_then(|m| m.get(&s.path)) else {
             return Ok(None);
@@ -544,7 +553,13 @@ pub(super) fn character_scores<'a>(
             )
             .optional()
             .map_err(err)?;
-        blob.as_deref().map(unpack).transpose()
+        if let Some(blob) = blob {
+            let features = unpack(&blob)?;
+            cache.put(key, Measurement::Character(blob.into()));
+            Ok(Some(features))
+        } else {
+            Ok(None)
+        }
     };
     let reference = match origin
         .filter(|s| catalog.get(&s.library).is_ok())
@@ -553,9 +568,10 @@ pub(super) fn character_scores<'a>(
         .flatten()
     {
         Some(v) => v,
-        None => {
-            index::feature_values(&super::super::file_analysis::measure(project_file)?["families"])
-        }
+        None => index::feature_values(
+            &super::super::roll_analysis::character(prefs, project_file)
+                .ok_or_else(|| need(super::super::library::RollFilter::Character))?,
+        ),
     };
     let rules = Preset::Similar.rules();
     let usable = |v: &[f64; DIM]| {

@@ -253,6 +253,8 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `audition-library-inspection BOOL` | Play the exact inspected interval or stop independent audition. |
 | `analyze-mix [REQUEST]` | Measure the live mix. Optional JSON scope, or status, show and cancel. |
 | `analyze-harmony REQUEST` | Analyze a JSON source, asset_id, regions or current selection. Poll with status or a JSON op status including notes, offset and limit. Cancel with cancel. |
+| `analyze-roll-source ASSET_ID FILTER` | Explicitly analyze one project reference locally for `character` or `semantic`. Pass the session ID and poll get-roll-analysis. Edit tool `analyze_roll_source` waits for completion. |
+| `get-roll-analysis` | Latest targeted analysis in this project session, idle, running, ready or failed. Available in both Agent modes as `get_roll_analysis`. |
 | `analyze-rhythm-grid REQUEST` | Measure a library source, project asset or region using a JSON request, or status, show and cancel. |
 | `get-library-sample-analysis LIBRARY_ID PATH [--slice INDEX] [--summary-only]` | Read cached waveform measurements, onset times, algorithm version, readiness and errors. Use a zero-based slice index or omit all slice vectors with the summary option. Works offline for completed files. |
 | `get-library-pool [--track ID]` | Plan and Edit report the effective assignment, inheritance, empty state, local approval, and each included folder’s status (`online`, `library_offline`, `folder_unavailable` or `unknown_library`). |
@@ -303,6 +305,8 @@ cargo test --release -p fframes_native_player --no-default-features --features m
 ```
 
 The test checks the command list and command-specific long option names. Argument meanings, effects, return fields, and the inspector’s dynamic rows still need a handler review when they change.
+
+Roll uses indexed candidates and current reference measurements. When the reference is missing, explain the missing filter and request explicit approval before running `analyze_roll_source` or changing filters. Retry the Roll only after successful analysis. Project reference analysis is machine-local. It does not register the file as a library candidate.
 
 For portable songs, `get-project` includes `roll_preparing` and `preview_generation`. The generation stays unchanged across Roll and its undo/redo. `roll-regions` replies after the document and running arrangement accept the edit. Already sounding hits finish before using the replacement on their next trigger. A live single-track reply includes `prepared_ahead: true` when it reused background preparation. Preparation alone makes no edit and does not set `roll_preparing`.
 

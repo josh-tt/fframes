@@ -19,6 +19,12 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     roll_settings["properties"]["same_subtype"] = b.clone();
     let mut v = vec![
         tool(
+            "get_roll_analysis",
+            "Read the most recent explicit Roll reference analysis status for this project.",
+            json!({}),
+            json!([]),
+        ),
+        tool(
             "get_semantic_library",
             "Read model readiness and saved coverage. For an approved library named in the prompt, pass its exact display name or ID from get_library_pool. No @ mention is required.",
             json!({"library_id":s}),
@@ -57,6 +63,7 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
     ];
     if !read_only {
         v.extend([
+        tool("analyze_roll_source","Only on explicit user request, analyze one project asset locally for Character or Semantic Roll. Saves only that reference and returns its status. Never starts a library scan.",json!({"asset_id":s,"filter":{"enum":["semantic","character"]}}),json!(["asset_id","filter"])),
         tool("control_library_indexing","Pause or resume one approved whole library or one analysis stage within it. Preserves parent holds and saved evidence.",json!({"library_id":s,"group":{"enum":["all","catalog","analysis","semantic","harmonic","tags"]},"operation":{"enum":["pause","resume"]}}),json!(["library_id","group","operation"])),
         tool("retry_library_analysis","On request retry only failed files for one approved whole library. Use semantic for CLAP. Does not rescan folders or enable analysis.",json!({"library_id":s,"group":{"enum":["audio","metadata","semantic","harmonic"]}}),json!(["library_id","group"])),
         tool("configure_derived_tags","Configure whole-file or hit labels for an approved entire library, using existing vectors and measurements. Experimental predictions need explicit consent.",json!({"library_id":s,"files":b,"hits":b,"experimental":b,"acoustic":b}),json!(["library_id","files","hits","experimental","acoustic"])),
@@ -77,6 +84,14 @@ pub(super) fn schemas(read_only: bool) -> Vec<Value> {
 }
 impl Draft {
     pub(super) fn library_read(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "get_roll_analysis" {
+            return Ok(Some(
+                self.media
+                    .as_ref()
+                    .ok_or("Open a project")?
+                    .roll_analysis_status()?,
+            ));
+        }
         if name == "get_semantic_library" {
             return Ok(Some(
                 self.media
@@ -123,6 +138,17 @@ impl Draft {
         }))
     }
     pub(super) fn library_write(&mut self, name: &str, a: &Value) -> Result<Option<Value>, String> {
+        if name == "analyze_roll_source" {
+            return self
+                .media
+                .as_ref()
+                .ok_or("Open a project")?
+                .analyze_roll_source(
+                    a["asset_id"].as_str().ok_or("Missing asset")?,
+                    serde_json::from_value(a["filter"].clone()).map_err(|e| e.to_string())?,
+                )
+                .map(Some);
+        }
         if name == "control_library_indexing" {
             return Ok(Some(
                 self.media

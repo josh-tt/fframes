@@ -34,6 +34,8 @@ fn stage_file(
 }
 
 pub(crate) struct RollInput {
+    cache: super::roll_cache::Cache,
+    pub(crate) missing: Arc<std::sync::OnceLock<super::roll_analysis::Need>>,
     session: String,
     original: Vec<u8>,
     doc: document::Document,
@@ -74,6 +76,7 @@ impl Workspace {
     ) -> document::Result<RollInput> {
         let song = self.song()?;
         RollInput::from_document(
+            self.roll_cache.clone(),
             self.session.clone(),
             song.bytes.clone(),
             song.doc.clone(),
@@ -141,6 +144,8 @@ impl RollInput {
             self.prefs.clone(),
             self.pending.clone(),
         );
+        let cache = self.cache.clone();
+        let missing = self.missing.clone();
         let mut out = self.prepare()?;
         let mut results = vec![out.result];
         let mut processed = 0;
@@ -155,7 +160,8 @@ impl RollInput {
                 pending.insert(asset.id.clone(), tmp.path().to_owned());
             }
             processed = out.staged.len();
-            let next = Self::from_document(
+            let mut next = Self::from_document(
+                cache.clone(),
                 out.session.clone(),
                 vec![],
                 out.doc,
@@ -168,8 +174,9 @@ impl RollInput {
                 media.clone(),
                 prefs.clone(),
                 pending.clone(),
-            )?
-            .prepare()?;
+            )?;
+            next.missing = missing.clone();
+            let next = next.prepare()?;
             out.doc = next.doc;
             out.checks.extend(next.checks);
             out.chosen.extend(next.chosen);
@@ -188,6 +195,7 @@ impl RollInput {
     }
 
     pub(super) fn from_document(
+        cache: super::roll_cache::Cache,
         session: String,
         original: Vec<u8>,
         doc: document::Document,
@@ -248,6 +256,8 @@ impl RollInput {
             TrackRollSource::OriginalLibraryFolder => (None, vec![], vec![]),
         };
         Ok(Self {
+            cache,
+            missing: Default::default(),
             session,
             original,
             doc,
@@ -281,6 +291,8 @@ impl RollInput {
         check()?;
         let Self {
             session,
+            cache,
+            missing,
             original: original_bytes,
             mut doc,
             root,
@@ -365,20 +377,14 @@ impl RollInput {
             .semantic_roll
             .get(&track)
             .filter(|s| s.amount() > 0);
-        let mut encoder = semantic
-            .map(|_| fframes_embeddings::Encoder::open(&prefs))
-            .transpose()
-            .map_err(|e| e.to_string())?;
+        let snapshot = Arc::new(cache.snapshot(&prefs));
         let _priority = semantic
             .filter(|_| watch.is_none())
             .map(|_| super::semantic::Interactive::begin());
-        let text = if let (Some(s), Some(e)) = (semantic, encoder.as_mut())
-            && !s.description.trim().is_empty()
-        {
-            Some(e.text(&s.description).map_err(|e| e.to_string())?)
-        } else {
-            None
-        };
+        let text = semantic
+            .filter(|s| !s.description.trim().is_empty())
+            .map(|s| snapshot.text(&prefs, &s.description, watch.is_some()))
+            .transpose()?;
         let mut required: BTreeMap<&str, f64> = BTreeMap::new();
         if semantic.is_some() || tag_settings.is_some() {
             let ids: BTreeSet<_> = selected.iter().map(|(id, _)| id).collect();
@@ -397,7 +403,7 @@ impl RollInput {
         }
         let originals = selected.iter().map(|(_, s)| s).collect::<BTreeSet<_>>();
         let mut semantic_candidates = semantic
-            .map(|_| super::semantic::RollCandidates::open(&prefs, originals.len() > 1))
+            .map(|_| super::semantic::RollCandidates::open(&prefs, snapshot.clone()))
             .transpose()
             .map_err(|e| e.to_string())?;
         for old in originals {
@@ -559,6 +565,30 @@ impl RollInput {
             }
             check()?;
             let ranked = character || rhythm || semantic.is_some();
+            let need = |filter| {
+                let request = super::roll_analysis::Need {
+                    asset: a.id.clone(),
+                    track: track.clone(),
+                    filter,
+                };
+                let message = request.message();
+                if watch.is_none() {
+                    let _ = missing.set(request);
+                }
+                message
+            };
+            // Project-owned audio can diverge from the file originally imported.
+            let origin = if ranked {
+                a.origin.as_ref().filter(|src| {
+                    catalog.indexed_path(src).is_ok_and(|file| {
+                        super::semantic::check_current(&catalog, src, &file)
+                            && super::semantic::same_audio_file(&reference_path, &file)
+                                .unwrap_or(false)
+                    })
+                })
+            } else {
+                None
+            };
             if let Some(s) = semantic {
                 s.validate()?;
                 let acoustic = (character || rhythm) && s.amount() < 100;
@@ -566,11 +596,13 @@ impl RollInput {
                     super::matching::roll_scores(
                         &prefs,
                         &catalog,
-                        a.origin.as_ref(),
+                        origin,
                         &reference_path,
                         choices,
                         character,
                         rhythm,
+                        &snapshot,
+                        &need,
                         &cancelled,
                     )?
                 } else {
@@ -580,13 +612,14 @@ impl RollInput {
                     semantic_candidates.as_mut().unwrap(),
                     &catalog,
                     &reference_path,
-                    a.origin.as_ref(),
+                    origin,
                     scored,
                     s,
                     acoustic,
                     required[old.as_str()],
-                    encoder.as_mut().unwrap(),
-                    text.as_deref(),
+                    &prefs,
+                    text.as_ref().map(|v| v.as_slice()),
+                    &need,
                     &cancelled,
                 )
                 .map_err(|e| e.to_string())?;
@@ -594,11 +627,13 @@ impl RollInput {
                 choices = super::matching::rank_roll(
                     &prefs,
                     &catalog,
-                    a.origin.as_ref(),
+                    origin,
                     &reference_path,
                     choices,
                     character,
                     rhythm,
+                    &snapshot,
+                    &need,
                     &cancelled,
                 )?;
             }
@@ -647,7 +682,7 @@ impl RollInput {
                 let Ok(path) = catalog.indexed_path(source) else {
                     continue;
                 };
-                if (semantic.is_some() || tag_settings.is_some())
+                if (ranked || tag_settings.is_some())
                     && !super::semantic::check_current(&catalog, source, &path)
                 {
                     continue;
@@ -781,7 +816,7 @@ impl RollInput {
             },
             chosen,
             staged,
-            result: json!({"track_id":track,"roll_source":roll_source,"pool_origin":pool_origin,"changes":changes,"derived_tag_counts":tag_counts}),
+            result: json!({"measurement_cache":snapshot.stats(),"track_id":track,"roll_source":roll_source,"pool_origin":pool_origin,"changes":changes,"derived_tag_counts":tag_counts}),
         })
     }
 }

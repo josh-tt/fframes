@@ -230,6 +230,10 @@ Click M, S or Lock on any selected header to switch the whole selection on, or o
 
 **Similarity Filters** shows a dash for a mixed selection. Click a mixed filter to enable it for all selected tracks. Click a checked filter to disable it for all. **Reset All Filters** clears similarity and tag restrictions in one undo step, preserving the Roll source, pool assignments, semantic strength and description. Automatic tags apply across the selection. Edit advanced fields on one track at a time. Use `set-track-roll-state` with `reset-filters` or `auto-tags` and inspect each track with `get-track-roll-source`.
 
+**Analyze Sample** computes missing Character or Semantic measurements only for the indicated reference and retries the original Roll. **Disable Filter** changes the indicated track without rolling. Cancel leaves the project alone. In a live session, run `analyze-roll-source ASSET_ID character` or `analyze-roll-source ASSET_ID semantic`, check `get-roll-analysis`, then retry. These local results follow the audio content and analysis version. Library indexing is separate.
+
+Roll shares up to 128 MiB of measurements across requests, including semantic descriptions. The first deliberate Roll with a new description can encode its text. Background preparation never runs model inference or measures missing audio. Each track result includes `measurement_cache` hits, misses and estimated resident bytes. Rankings always use the current reference and eligible candidates.
+
 After a successful single-track Roll, the player can prepare one repeat in memory for up to 30 seconds. Only a matching explicit Roll can apply it. Changing the target, project, pool or relevant index can discard that work. Group Rolls use the regular path. File publication, undo and playback changes still happen on demand.
 
 While a Roll is being prepared, further clicks on the track dice are ignored. After 150 ms the active track shows a spinner in place of its dice. In live session readback, its visible row reports `roll.busy`. Concurrent `roll-regions` commands still return the existing busy warning.

@@ -127,7 +127,7 @@ fn metadata_source_dialog(
         .then(|| report["preview_id"].as_str().unwrap().to_owned()))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct RollTarget {
     track: String,
     entire: bool,
@@ -146,7 +146,16 @@ pub(super) struct Prediction {
     checked: std::time::Instant,
 }
 
+struct RollRetry {
+    session: String,
+    original: Vec<u8>,
+    target: RollTarget,
+    group: Option<Vec<String>>,
+    missing: std::sync::Arc<std::sync::OnceLock<crate::projects::roll_analysis::Need>>,
+}
 pub(super) struct PendingRoll {
+    retry: Option<RollRetry>,
+    analyzing: bool,
     repeat: Option<RollTarget>,
     worker: std::thread::JoinHandle<Result<crate::projects::PreparedRoll, String>>,
     reply: Option<std::sync::mpsc::Sender<Reply>>,
@@ -180,6 +189,14 @@ impl App<'_, '_> {
         command: crate::session::SessionCommand,
         reply: Option<std::sync::mpsc::Sender<Reply>>,
     ) -> Result<(), String> {
+        self.start_roll_with_analysis(command, reply, None)
+    }
+    fn start_roll_with_analysis(
+        &mut self,
+        command: SessionCommand,
+        reply: Option<std::sync::mpsc::Sender<Reply>>,
+        task: Option<crate::projects::roll_analysis::Task>,
+    ) -> Result<(), String> {
         if self.pending_roll.is_some() {
             return Err("A Roll is already being prepared".into());
         }
@@ -203,17 +220,23 @@ impl App<'_, '_> {
             } => (vec![track], entire_track, region),
             _ => unreachable!(),
         };
-        let repeat = (tracks.len() == 1 && single)
-            .then(|| RollTarget {
-                track: tracks[0].clone(),
-                entire,
-                regions: regions.clone(),
-                headers: self.config.studio.selected_track_ids(),
-                selection: self.config.studio.selection.clone(),
-            })
-            .filter(|t| t.headers.len() <= 1);
+        let target = RollTarget {
+            track: tracks[0].clone(),
+            entire,
+            regions: regions.clone(),
+            headers: self.config.studio.selected_track_ids(),
+            selection: self.config.studio.selection.clone(),
+        };
+        let repeat = (single && target.headers.len() <= 1).then(|| target.clone());
         let w = ws.lock().unwrap();
         let job = w.roll_input(&tracks[0], entire, &regions)?;
+        let retry = reply.is_none().then(|| RollRetry {
+            session: w.session.clone(),
+            original: w.current.as_ref().unwrap().bytes.clone(),
+            target,
+            group: (!single).then(|| tracks.clone()),
+            missing: job.missing.clone(),
+        });
         let prediction = self
             .next_roll
             .take()
@@ -222,13 +245,83 @@ impl App<'_, '_> {
         self.config.studio.roll_notice = None;
         self.config.studio.roll_in_progress = Some((tracks.clone(), std::time::Instant::now()));
         self.pending_roll = Some(PendingRoll {
+            retry,
+            analyzing: task.is_some(),
             repeat,
-            worker: std::thread::spawn(move || match prediction {
-                Some(p) => p.next.claim(job),
-                None => job.prepare_tracks(&tracks[1..]),
+            worker: std::thread::spawn(move || {
+                if let Some(task) = task {
+                    task.run()?;
+                }
+                match prediction {
+                    Some(p) => p.next.claim(job),
+                    None => job.prepare_tracks(&tracks[1..]),
+                }
             }),
             reply,
         });
+        Ok(())
+    }
+    fn missing_roll_dialog(
+        &mut self,
+        retry: &RollRetry,
+        need: &crate::projects::roll_analysis::Need,
+    ) -> Result<(), String> {
+        use rfd::{MessageButtons, MessageDialog, MessageDialogResult as R};
+        let host = self
+            .config
+            .studio
+            .workspace
+            .clone()
+            .ok_or("Project closed")?;
+        let current = || {
+            let w = host.lock().unwrap();
+            if w.session != retry.session
+                || w.current.as_ref().is_none_or(|s| s.bytes != retry.original)
+            {
+                return Err("Project changed. Roll again.".to_string());
+            }
+            Ok(w)
+        };
+        if !retry.target.still_selected(&self.config.studio) {
+            return Err("Selection changed. Roll again.".into());
+        }
+        let name = current()?
+            .song()?
+            .doc
+            .assets
+            .iter()
+            .find(|a| a.id == need.asset)
+            .ok_or("Asset changed")?
+            .name
+            .clone();
+        let filter = need.filter.label();
+        let choice=MessageDialog::new().set_parent(self.window.as_deref().ok_or("No project window")?)
+            .set_title(format!("{filter} analysis unavailable"))
+            .set_description(format!("Analyze “{name}” locally and retry Roll? Disabling {filter} only changes this track’s settings."))
+            .set_buttons(MessageButtons::YesNoCancelCustom("Analyze Sample".into(),"Disable Filter".into(),"Cancel".into())).show();
+        if choice == R::Yes || choice == R::Custom("Analyze Sample".into()) {
+            let task = current()?.roll_task(&need.asset, need.filter)?;
+            let command = match &retry.group {
+                Some(tracks) => SessionCommand::RollTracks {
+                    tracks: tracks.clone(),
+                },
+                None => SessionCommand::RollRegions {
+                    track: retry.target.track.clone(),
+                    entire_track: retry.target.entire,
+                    region: retry.target.regions.clone(),
+                },
+            };
+            self.start_roll_with_analysis(command, None, Some(task))?;
+        } else if choice == R::No || choice == R::Custom("Disable Filter".into()) {
+            drop(current()?);
+            self.project_command(SessionCommand::SetTrackRollState {
+                tracks: vec![need.track.clone()],
+                change: crate::projects::library::RollChange::Filter {
+                    filter: need.filter,
+                    enabled: false,
+                },
+            })?;
+        }
         Ok(())
     }
     pub(super) fn finish_ready_roll(&mut self) {
@@ -258,6 +351,14 @@ impl App<'_, '_> {
         self.config.studio.roll_in_progress = None;
         let result = (|| {
             let prepared = pending.worker.join().map_err(|_| "Roll worker stopped")??;
+            if pending.analyzing
+                && pending
+                    .retry
+                    .as_ref()
+                    .is_some_and(|r| !r.target.still_selected(&self.config.studio))
+            {
+                return Err("Selection changed during analysis. Roll again.".into());
+            }
             let host = self
                 .config
                 .studio
@@ -282,6 +383,18 @@ impl App<'_, '_> {
             }
             Ok(result)
         })();
+        if result.is_err()
+            && let Some(retry) = pending.retry
+            && let Some(need) = retry.missing.get()
+        {
+            self.region_save_error = self.missing_roll_dialog(&retry, need).err();
+            self.config.studio.roll_notice = self
+                .region_save_error
+                .clone()
+                .map(|s| (s, std::time::Instant::now()));
+            self.needs_redraw = true;
+            return;
+        }
         self.region_save_error = result.as_ref().err().cloned();
         self.config.studio.roll_notice = self
             .region_save_error
@@ -485,6 +598,7 @@ impl App<'_, '_> {
                     | ListLibraries
                     | GetLibraryBrowser
                     | GetLibraryPool { .. }
+                    | GetRollAnalysis
                     | GetTrackRollSource { .. }
                     | SearchLibrary { .. }
                     | GetTrackStringInfo { .. }
@@ -1358,6 +1472,10 @@ impl App<'_, '_> {
                 }
             }
             ListLibraries => return Ok(w.list_libraries()),
+            GetRollAnalysis => return Ok(w.roll_analysis_status()),
+            AnalyzeRollSource { asset_id, filter } => {
+                return w.roll_task(&asset_id, filter)?.start();
+            }
             GetTrackRollSource { track } => {
                 return Ok(
                     json!({"track_id":track,"auto_tag_types":crate::projects::derived_tags::track_types(&w,&track),"semantic":w.song()?.doc.pools.semantic_roll.get(&track).cloned().unwrap_or_default(), "roll_source":w.track_roll_source(&track)?, "character":w.song()?.doc.pools.character_roll_tracks.contains(&track),"filters":w.song()?.doc.pools.roll_filters(&track)}),

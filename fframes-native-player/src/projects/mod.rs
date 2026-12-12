@@ -22,6 +22,8 @@ pub(crate) mod processing;
 mod render_analysis;
 pub(crate) mod rhythm;
 mod roll;
+pub(crate) mod roll_analysis;
+mod roll_cache;
 mod roll_filters;
 pub(crate) mod semantic;
 use document::{Loaded, Result, id};
@@ -94,6 +96,8 @@ pub struct Workspace {
     enrichment: Arc<metadata_sources::Store>,
     metadata: file_metadata::FileCache,
     analysis: file_metadata::FileCache,
+    roll_cache: roll_cache::Cache,
+    roll_jobs: roll_analysis::Jobs,
     render_analysis: Option<render_analysis::Cache>,
     pub(crate) indexing: index_control::Controls,
     scan_slot: Arc<std::sync::Mutex<()>>,
@@ -298,6 +302,8 @@ impl Workspace {
             derived: Default::default(),
             matches: Default::default(),
             agent_matches: Default::default(),
+            roll_cache: Default::default(),
+            roll_jobs: Default::default(),
             render_analysis: index_libraries
                 .then(|| render_analysis::Cache::new(&prefs))
                 .transpose()?,

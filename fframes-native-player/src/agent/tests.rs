@@ -86,6 +86,7 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             "list_lanes",
             "get_agent_activity",
             "list_agent_turn_regions",
+            "get_roll_analysis",
             "get_semantic_library",
             "detect_metadata_sources",
             "find_library_matches",

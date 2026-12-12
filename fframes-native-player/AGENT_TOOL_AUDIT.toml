@@ -132,17 +132,31 @@ note = "Edit requests the native picker, review or confirmation. Only the user c
 edit = { tool = "request_library_action", args = { action = "register" } }
 
 [[command]]
+name = "analyze-roll-source"
+domain = "analysis"
+disposition = "Available"
+note = "Explicitly requested local Character or Semantic analysis for one project reference. Live calls start a worker. Edit waits for the result, including staged imports."
+edit = { tool = "analyze_roll_source", args = { asset_id = "asset", filter = "character" } }
+
+[[command]]
+name = "get-roll-analysis"
+domain = "analysis"
+disposition = "Available"
+note = "Read status of the latest explicit reference analysis in this document session."
+both = { tool = "get_roll_analysis", args = {} }
+
+[[command]]
 name = "roll-tracks"
 domain = "regions"
 disposition = "Available"
-note = "Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit."
+note = "Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit. Missing Character or CLAP reference data requires explicit analysis."
 edit = { tool = "roll_tracks", args = { track_ids = ["track", "dest"] } }
 
 [[command]]
 name = "roll-regions"
 domain = "regions"
 disposition = "Available"
-note = "Roll a whole track or explicit regions. One replacement per distinct original asset. Live single-track replies include prepared_ahead=true when a prediction was reused."
+note = "Roll a whole track or explicit regions. One replacement per distinct original asset. Missing Character or CLAP reference data requires explicit analysis. Live single-track replies include prepared_ahead=true when a prediction was reused."
 edit = { tool = "roll_regions", args = { track_id = "track", entire_track = true } }
 
 [[command]]

@@ -474,6 +474,14 @@ pub enum SessionCommand {
         #[arg(long)]
         scope: Vec<String>,
     },
+    /// Explicitly analyze one project asset for character or semantic Roll. Poll get-roll-analysis.
+    AnalyzeRollSource {
+        asset_id: String,
+        #[arg(value_enum)]
+        filter: crate::projects::library::RollFilter,
+    },
+    /// Read the latest targeted Roll analysis in this project session.
+    GetRollAnalysis,
     /// Read which source the track dice and roll-regions use.
     GetTrackRollSource {
         track: String,

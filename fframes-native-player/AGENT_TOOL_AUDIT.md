@@ -97,6 +97,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
+| `analyze-roll-source` | — | `analyze_roll_source` | Available | Explicitly requested local Character or Semantic analysis for one project reference. Live calls start a worker. Edit waits for the result, including staged imports. |
+| `get-roll-analysis` | `get_roll_analysis` | `get_roll_analysis` | Available | Read status of the latest explicit reference analysis in this document session. |
 | `get-library-sample-metadata` | `get_library_sample_metadata` | `get_library_sample_metadata` | Partial | Authored metadata for a candidate within the approved pool or explicit mention. Exact project assets also have a separate read. Agent requests can batch up to 64 independent reads in order. |
 | `get-library-analysis-capabilities` | `get_library_analysis_capabilities` | `get_library_analysis_capabilities` | Available | Native descriptor and scope inventory. |
 | `set-library-inspection` | — | — | Keep out | Drive inspection by source ID. Leave drawer selection with the user. |
@@ -155,8 +157,8 @@ Each command belongs to one domain according to what it controls. Domain does no
 | Native command | Plan tool | Edit tool | Disposition | Scope or next step |
 |---|---|---|---|---|
 | `search-regions-by-sample-name` | `search_regions_by_sample_name` | `search_regions_by_sample_name` | Available | Search draft placements by sample name. Chat renders live results on demand. |
-| `roll-tracks` | — | `roll_tracks` | Available | Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit. |
-| `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. Live single-track replies include prepared_ahead=true when a prediction was reused. |
+| `roll-tracks` | — | `roll_tracks` | Available | Roll populated tracks together with independent pools and filters. One locked populated track blocks the edit. Missing Character or CLAP reference data requires explicit analysis. |
+| `roll-regions` | — | `roll_regions` | Available | Roll a whole track or explicit regions. One replacement per distinct original asset. Missing Character or CLAP reference data requires explicit analysis. Live single-track replies include prepared_ahead=true when a prediction was reused. |
 | `place-region` | — | `place_sample_regions` | Available | Place by seconds or quarters with optional anchor override. Retry an unknown project asset or track ID with only that ID corrected before publishing the turn. Match recognized loops using the project default or explicit playback and tempo settings. |
 | `reveal-region` | — | — | Explicit live | Already available on clickable result rows. A direct provider action would change selection and optionally transport. |
 | `adjust-region-gain` | — | `adjust_region_gain` | Available | Relative dB on stable IDs, preserving differences. |

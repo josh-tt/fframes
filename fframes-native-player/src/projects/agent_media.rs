@@ -1374,6 +1374,25 @@ fn draft_analysis_and_atomic_roll() {
         .call("import_library_sample", &json!({"source":source}))
         .unwrap()["asset_id"]
         .clone();
+    let analyze = json!({"asset_id":asset,"filter":"character"});
+    assert_eq!(
+        d.call("get_roll_analysis", &json!({})).unwrap()["status"],
+        "idle"
+    );
+    d.plan = true;
+    assert!(d.call("analyze_roll_source", &analyze).is_err());
+    d.plan = false;
+    assert_eq!(
+        d.call("analyze_roll_source", &analyze).unwrap()["status"],
+        "ready"
+    );
+    assert_eq!(
+        d.call("get_roll_analysis", &json!({})).unwrap()["asset_id"],
+        asset
+    );
+    assert!(
+        super::roll_analysis::character(&root.join("prefs"), &pack.join("snare.wav")).is_some()
+    );
     let edits=(0..16).map(|i|json!({"asset_id":asset,"track_id":track,"start_quarters":i as f64/4.,"duration_seconds":0.125,"gain_db":i-18,"pan":if i%2==0{-0.25}else{0.25},"effects":[{"highpass":{"hz":100+i,"q":0.707}}]})).collect::<Vec<_>>();
     let batch = json!({"batch_id":"snare","edits":edits});
     let mut bad = batch.clone();

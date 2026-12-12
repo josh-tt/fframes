@@ -492,10 +492,12 @@ pub(in crate::projects) fn rank_roll<'a>(
     v: Vec<&'a Source>,
     character: bool,
     rhythm: bool,
+    cache: &super::super::roll_cache::Snapshot,
+    need: &dyn Fn(super::super::library::RollFilter) -> String,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<&'a Source>> {
     Ok(
-        roll_scores(prefs, c, o, p, v, character, rhythm, cancelled)?
+        roll_scores(prefs, c, o, p, v, character, rhythm, cache, need, cancelled)?
             .into_iter()
             .map(|x| x.0)
             .collect(),
@@ -509,10 +511,12 @@ pub(in crate::projects) fn roll_scores<'a>(
     v: Vec<&'a Source>,
     character: bool,
     rhythm: bool,
+    cache: &super::super::roll_cache::Snapshot,
+    need: &dyn Fn(super::super::library::RollFilter) -> String,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<(&'a Source, f64)>> {
     let v = if character {
-        search::character_scores(prefs, c, o, p, v, cancelled)?
+        search::character_scores(prefs, c, o, p, v, cache, need, cancelled)?
     } else {
         v.into_iter().map(|s| (s, 0.)).collect()
     };
@@ -527,11 +531,22 @@ pub(in crate::projects) fn roll_scores<'a>(
         if cancelled() {
             return Err("Roll cancelled".into());
         }
-        let steps = match super::super::derived_features::steps(&db, c, s) {
-            Some(v) => v,
-            None => read(&db, c, s, None)?
-                .map(|(p, _)| p.steps)
-                .unwrap_or_default(),
+        use super::super::roll_cache::Measurement;
+        let Some(k) = cache.key(c, s, "rhythm") else {
+            continue;
+        };
+        let steps = if let Some(Measurement::Rhythm(v)) = cache.get(k) {
+            v
+        } else {
+            let steps = match super::super::derived_features::steps(&db, c, s) {
+                Some(v) => v,
+                None => read(&db, c, s, None)?
+                    .map(|(p, _)| p.steps)
+                    .unwrap_or_default(),
+            };
+            let steps: std::sync::Arc<[u8]> = steps.into();
+            cache.put(k, Measurement::Rhythm(steps.clone()));
+            steps
         };
         if !steps.is_empty() {
             let r = score_steps(&a.steps, &steps, false);
