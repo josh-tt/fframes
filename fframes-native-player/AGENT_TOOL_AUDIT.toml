@@ -1221,6 +1221,12 @@ disposition = "Available"
 note = "Measure a read-only song snapshot or scoped draft through the master. Session jobs support status and cancellation. Agent calls return the report directly. Agent requests can batch up to 64 independent reads in order."
 both = { tool = "analyze_mix", args = { requests = [ { start_seconds = 0, end_seconds = 8 } ] } }
 
+[[provider_only]]
+name = "listen_to_mix"
+domain = "analysis"
+note = "Listen to up to 20 seconds of the current draft through the master. Available in chat with an explicitly selected audio-capable Codex model. Returns stereo WAV audio for a time range, section or cycle, optionally scoped to tracks."
+both = { tool = "listen_to_mix", args = { start_seconds = 264, end_seconds = 284 } }
+
 [[command]]
 name = "analyze-rhythm-grid"
 domain = "analysis"

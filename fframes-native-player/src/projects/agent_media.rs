@@ -276,6 +276,10 @@ impl MediaDraft {
         for (_, asset, data) in &self.staged {
             snap.staged.insert(asset.name.clone(), data.clone())
         }
+        if name == "listen_to_mix" {
+            drop(w);
+            return snap.listen(a.clone(), stop);
+        }
         if name == "analyze_mix" {
             drop(w);
             if let Some(rows) = a.get("requests").and_then(Value::as_array) {
@@ -1389,6 +1393,18 @@ fn draft_analysis_and_atomic_roll() {
     // discard other reports or change their order.
     let scoped = json!({"track_ids":[track],"start_seconds":0.25,"end_seconds":1.5});
     let expected = d.call("analyze_mix", &scoped).unwrap();
+    let heard = d.call("listen_to_mix", &scoped).unwrap();
+    assert_eq!(heard["scope"], expected["scope"]);
+    assert_eq!(heard["audio"]["mimeType"], "audio/wav");
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let wav = STANDARD
+        .decode(heard["audio"]["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(wav.len(), 44 + 55_125 * 4);
+    assert!(wav[44..].chunks_exact(2).any(|frame| {
+        i16::from_le_bytes([frame[0], frame[1]]).unsigned_abs() > 2
+    }));
     let reports = d
         .call(
             "analyze_mix",

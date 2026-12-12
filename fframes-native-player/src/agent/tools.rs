@@ -112,6 +112,12 @@ impl Draft {
                 json!([]),
             ),
             tool(
+                "listen_to_mix",
+                "Hear the current draft as stereo audio through the master. Returns up to the first 20 seconds of the requested second range, cycle, section or song. Optionally restrict to track IDs. Use start_seconds to hear later passages.",
+                json!({"track_ids":ids,"cycle":{"type":"boolean"},"section_id":string,"start_seconds":{"type":"number"},"end_seconds":{"type":"number"}}),
+                json!([]),
+            ),
+            tool(
                 "analyze_rhythm_grid",
                 "Measure accents, RMS, density and estimated feel (straight, swung, triplet or unknown). Use 12 for eighth triplets or 24 for sixteenth triplets (default 16). Choose a library source with the search track scope, project asset_id or edited region_id. Sources use explicit bpm, saved loop timing or metadata, falling back to song tempo. Optional beat-one origin_seconds. Regions follow the song. Request bands for band levels. Page via next_offset.",
                 json!({"source":{"type":"object","properties":{"library":string,"path":string},"required":["library","path"],"additionalProperties":false},"track_id":string,"asset_id":string,"region_id":string,"bpm":{"type":"number"},"origin_seconds":{"type":"number"},"subdivision":{"type":"integer","enum":[4,8,12,16,24,32]},"offset":{"type":"integer","minimum":0},"bands":{"type":"boolean"}}),
@@ -433,7 +439,10 @@ impl Draft {
                 stop,
             );
         }
-        if matches!(name, "analyze_mix" | "analyze_rhythm_grid") {
+        if matches!(
+            name,
+            "analyze_mix" | "listen_to_mix" | "analyze_rhythm_grid"
+        ) {
             return self.media.as_ref().ok_or("Open a project")?.measure(
                 &self.song,
                 self.duration,

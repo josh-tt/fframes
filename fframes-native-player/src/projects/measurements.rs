@@ -89,6 +89,14 @@ impl Snapshot {
     }
 
     pub fn mix(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
+        self.render_mix(args, stop, false)
+    }
+
+    pub fn listen(&self, args: Value, stop: &AtomicBool) -> Result<Value> {
+        self.render_mix(args, stop, true)
+    }
+
+    fn render_mix(&self, args: Value, stop: &AtomicBool, listen: bool) -> Result<Value> {
         let mut song = std::borrow::Cow::Borrowed(&self.song);
         let q: MixRequest = serde_json::from_value(args).map_err(|e| e.to_string())?;
         let seconds = q.start_seconds.is_some() || q.end_seconds.is_some();
@@ -110,6 +118,11 @@ impl Snapshot {
         if !(range.start >= 0. && range.end <= self.duration + 1e-7 && range.end > range.start) {
             return Err("Range outside the song".into());
         }
+        let range = if listen {
+            range.start..range.end.min(range.start + 20.)
+        } else {
+            range
+        };
         if !q.track_ids.is_empty() {
             for id in &q.track_ids {
                 if !self.song.tracks.iter().any(|t| &t.id == id) {
@@ -177,6 +190,15 @@ impl Snapshot {
             l.extend_from_slice(&a[from..to]);
             r.extend_from_slice(&b[from..to]);
         }
+        check(stop)?;
+        let scope = json!({"start_seconds":range.start,"end_seconds":range.end,"track_ids":q.track_ids,"master_gain_db":opts.master_gain_db,"limiter_enabled":opts.limiter.is_some()});
+        if listen {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            let wav = fframes::encode_wav(&l, &r, SR, false);
+            return Ok(
+                json!({"scope":scope,"audio":{"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}}),
+            );
+        }
         let labels = sections
             .iter()
             .enumerate()
@@ -220,7 +242,7 @@ impl Snapshot {
             json!((denominator > 0.).then(|| (stereo[0] / denominator).clamp(-1., 1.)));
         v["band_fraction"] = json!((total > 0.).then(|| sum.map(|x| x / total)));
         v["band_edges_hz"] = json!(super::rhythm::EDGES);
-        v["scope"] = json!({"start_seconds":range.start,"end_seconds":range.end,"track_ids":q.track_ids,"master_gain_db":opts.master_gain_db,"limiter_enabled":opts.limiter.is_some()});
+        v["scope"] = scope;
         Ok(v)
     }
 }

@@ -61,6 +61,7 @@ fn draft_reads_its_writes_and_refuses_stale_or_locked_targets() {
             .collect::<Vec<_>>(),
         [
             "analyze_mix",
+            "listen_to_mix",
             "analyze_rhythm_grid",
             "get_song",
             "list_regions",

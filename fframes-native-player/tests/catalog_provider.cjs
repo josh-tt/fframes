@@ -7,6 +7,10 @@ const path = require("node:path");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function main() {
+  if (process.argv.includes("--version")) {
+    console.log("codex-cli 0.0.1");
+    return;
+  }
   const root = process.env.FFRAMES_CATALOG_TEST;
   const input = JSON.parse(fs.readFileSync(0, "utf8"));
   const mode = input.mode.startsWith("plan") ? "plan" : "edit";

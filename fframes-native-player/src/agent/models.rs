@@ -10,6 +10,8 @@ pub(crate) struct Model {
     provider: &'static str,
     id: String,
     label: String,
+    #[serde(skip)]
+    audio_input: bool,
     efforts: Vec<String>,
     speeds: Vec<String>,
     default_effort: Option<String>,
@@ -47,6 +49,9 @@ fn catalog(data: &Value) -> Vec<Model> {
         models.push(Model {
             provider: "codex",
             id: id.into(),
+            audio_input: m["input_modalities"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|x| x == "audio")),
             label: m["display_name"].as_str().unwrap_or(id).into(),
             efforts,
             speeds,
@@ -62,6 +67,7 @@ fn catalog(data: &Value) -> Vec<Model> {
             provider: "claude",
             id: id.into(),
             label: label.into(),
+            audio_input: false,
             efforts: ["low", "medium", "high", "xhigh", "max"]
                 .map(String::from)
                 .to_vec(),
@@ -79,14 +85,34 @@ pub(crate) static MODELS: LazyLock<Vec<Model>> = LazyLock::new(|| {
             std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(|p| std::path::PathBuf::from(p).join(".codex"))
         });
-    let cache = home
+    let cache: Value = home
         .and_then(|h| std::fs::read(h.join("models_cache.json")).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    // Desktop and standalone Codex share a cache, even when their model catalogs differ.
+    let output = |args: &[&str]| {
+        let result = super::provider::cli("codex").ok()?.args(args).output().ok()?;
+        result.status.success().then_some(result.stdout)
+    };
+    let version = output(&["--version"]).and_then(|bytes| String::from_utf8(bytes).ok());
+    if let Some(version) = version.as_deref().and_then(|s| s.split_whitespace().last())
+        && cache["client_version"].as_str() != Some(version)
+        && let Some(bytes) = output(&["debug", "models"])
+        && let Ok(current) = serde_json::from_slice::<Value>(&bytes)
+        && current["models"].is_array()
+    {
+        return catalog(&current);
+    }
     catalog(&cache)
 });
 
 impl Composer {
+    pub fn supports_audio_input(&self) -> bool {
+        MODELS
+            .iter()
+            .any(|m| m.provider == self.provider && m.id == self.model && m.audio_input)
+    }
+
     pub fn updated(
         mut self,
         provider: Option<String>,

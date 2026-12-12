@@ -64,7 +64,15 @@ def run(exe, root):
         shim = bindir/"codex"
     shutil.copy(fixture,shim)
     shim.chmod(0o755)
-    env = dict(os.environ, FFRAMES_PROJECT_HOME=str(root/"Prefs"), FFRAMES_CATALOG_TEST=str(root),
+    # Exercise the complete provider catalog with a model that accepts audio.
+    codex_home = root / "codex"
+    codex_home.mkdir()
+    (codex_home / "models_cache.json").write_text(json.dumps({
+        "client_version": "0.0.1", "models": [{
+            "slug": "fixture-audio", "visibility": "list", "input_modalities": ["text", "audio"]
+        }]
+    }), encoding="utf-8")
+    env = dict(os.environ, CODEX_HOME=str(codex_home), FFRAMES_PROJECT_HOME=str(root/"Prefs"), FFRAMES_CATALOG_TEST=str(root),
                PATH=str(bindir)+os.pathsep+os.environ["PATH"])
     player_log = root / "player-stderr.log"
     with player_log.open("wb") as log:
@@ -151,7 +159,7 @@ def run(exe, root):
         call("send-agent-message","Read the project @library:Pack/Approved")
         readonly = until(completed)
         assert not readonly["affected"] and view()==initial_view and project.read_bytes()==baseline
-        call("send-agent-message","--plan","Mute the hit region. @library:Pack/Approved")
+        call("send-agent-message","--model","fixture-audio","--plan","Mute the hit region. @library:Pack/Approved")
         plan = until(completed)
         assert not call("get-session-state")["can_undo"]
         validate_advertised(catalog,"plan",json.loads((root/"plan.json").read_text()))

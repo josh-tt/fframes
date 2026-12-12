@@ -45,7 +45,7 @@ fn completed_usage(event: &Value) -> Option<super::TokenUsage> {
     Some(usage)
 }
 
-fn cli(name: &str) -> Result<Command, String> {
+pub(super) fn cli(name: &str) -> Result<Command, String> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)
         .unwrap_or_default();
@@ -79,6 +79,7 @@ fn serve(
     closed: Arc<AtomicBool>,
     tx: Sender<Event>,
     origin: std::time::Instant,
+    audio_input: bool,
 ) {
     while !closed.load(Ordering::Acquire) {
         let Ok(Some(mut req)) = server.recv_timeout(Duration::from_millis(50)) else {
@@ -112,17 +113,28 @@ fn serve(
                 json!({"protocolVersion":m["params"]["protocolVersion"].as_str().unwrap_or("2025-03-26"),"serverInfo":{"name":"fframes","version":"1"},"capabilities":{"tools":{}}}),
             ),
             Some("ping") => Ok(json!({})),
-            Some("tools/list") => Ok(json!({"tools":draft.lock().unwrap().catalog()})),
+            Some("tools/list") => {
+                let mut tools = draft.lock().unwrap().catalog();
+                tools.retain(|t| audio_input || t["name"] != "listen_to_mix");
+                Ok(json!({"tools":tools}))
+            }
             Some("tools/call") => {
                 let n = m["params"]["name"].as_str().unwrap_or("");
                 let mut draft = draft.lock().unwrap();
                 let started = draft.settings.tool_timing.then(std::time::Instant::now);
-                let r = draft
-                    .call_cancellable(n, &m["params"]["arguments"], &closed)
-                    .map(|mut v| {
-                        draft.cite_result(n, &mut v);
-                        v
-                    });
+                let mut audio = None;
+                let r = if n == "listen_to_mix" && !audio_input {
+                    Err("Choose a Codex model with audio input to listen".into())
+                } else {
+                    draft.call_cancellable(n, &m["params"]["arguments"], &closed)
+                }
+                .map(|mut v| {
+                    if n == "listen_to_mix" {
+                        audio = v.as_object_mut().and_then(|o| o.remove("audio"));
+                    }
+                    draft.cite_result(n, &mut v);
+                    v
+                });
                 draft.record.push_timed(
                     n,
                     &m["params"]["arguments"],
@@ -140,7 +152,9 @@ fn serve(
                 } else {
                     n.to_owned()
                 }));
-                Ok(json!({"content":[{"type":"text","text":text}],"isError":error}))
+                let mut content = vec![json!({"type":"text","text":text})];
+                content.extend(audio);
+                Ok(json!({"content":content,"isError":error}))
             }
             _ => Err(json!({"code":-32601,"message":"Unknown method"})),
         };
@@ -324,7 +338,8 @@ pub fn run(
     });
     let stop = Arc::new(AtomicBool::new(false));
     let done = stop.clone();
-    std::thread::spawn(move || serve(server, path, draft, done, tx, origin));
+    let audio_input = composer.supports_audio_input();
+    std::thread::spawn(move || serve(server, path, draft, done, tx, origin, audio_input));
     let mut stdin = child.stdin.take().unwrap();
     std::thread::spawn(move || {
         let _ = stdin.write_all(input.to_string().as_bytes());
