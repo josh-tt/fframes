@@ -253,6 +253,7 @@ function Libraries({ s }) {
       (active >= first && active < last ? active : first) === i ? 0 : -1;
     const main = (<button
           className="main"
+          title={s.grid ? r.name : undefined}
           data-index={i}
           tabIndex={
             (active >= first && active < last ? active : first) === i ? 0 : -1
@@ -441,7 +442,7 @@ function Libraries({ s }) {
         <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {items.map(v => (
             <div
-              className={"stripe " + (s.grid ? "grid" : "")}
+              className={"stripe " + (s.grid ? "grid library-cards" : "")}
               key={v.index}
               style={{
                 transform: `translateY(${v.start}px)`,

@@ -22,6 +22,8 @@ pub(super) enum Entry {
     Separator,
 }
 
+#[cfg(feature = "audio")]
+use crate::projects::PreviewMode;
 use Action::{Control as Cmd, Launch, Timeline};
 use Control::*;
 use Entry::{Check, Command, Separator};
@@ -140,6 +142,24 @@ const VIEW: &[Entry] = &[
         ],
     ),
     Separator,
+    #[cfg(feature = "audio")]
+    Entry::Submenu(
+        "Preview",
+        &[
+            Check(
+                "Picture",
+                Cmd(ProjectAction(MenuAction::Preview(PreviewMode::Picture))),
+            ),
+            Check(
+                "Strings",
+                Cmd(ProjectAction(MenuAction::Preview(PreviewMode::Strings))),
+            ),
+            Check(
+                "Rings",
+                Cmd(ProjectAction(MenuAction::Preview(PreviewMode::Rings))),
+            ),
+        ],
+    ),
     Check("Show Overview", Cmd(ToggleArrangeOverview)),
     Entry::Submenu(
         "Overview Style",
@@ -354,10 +374,11 @@ pub(super) fn sync(items: &mut Items, layout: Option<&StudioLayout>, model: &Stu
     }
 }
 
-pub(super) fn action(items: &Items, id: &muda::MenuId) -> Option<Action> {
-    items
-        .iter()
-        .find_map(|(action, item, _)| (item.id() == id).then_some(*action))
+pub(super) fn action(items: &mut Items, id: &muda::MenuId) -> Option<Action> {
+    let (action, _, previous) = items.iter_mut().find(|(_, item, _)| item.id() == id)?;
+    // Native check items toggle even when reselecting the active preview.
+    *previous = None;
+    Some(*action)
 }
 
 impl App<'_, '_> {

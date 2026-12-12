@@ -446,3 +446,40 @@ test("new folders appear during discovery and hand off to the catalog once", asy
   await expect(row).toHaveCount(0);
   await expect(page.getByText(name,{exact:true}).first()).toBeVisible();
 });
+
+test("library cards keep names and progress on separate lines across sidebar widths", async ({page}) => {
+  await page.addInitScript(() => {
+    window.requests = [];
+    window.ipc = { postMessage: m => window.requests.push(JSON.parse(m)) };
+  });
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.waitForFunction(() => !!window.libraryUpdate);
+  for (const [width, cols] of [[240, 1], [410, 2], [620, 2]]) {
+    await page.setViewportSize({width, height: 940});
+    await page.evaluate(cols => {
+      const rows = ["Alchemy Samples with a very long name", "Bass", "Brass", "Drums & Percussion", "Guitar", "Vocal take 03.wav"].map((name, i) => ({
+        name, source: {library:"drive", path:name},
+        membership: i === 5 ? null : i === 1 ? "full" : "none",
+        metadata_summary: "120 BPM · A minor · Stereo",
+        folder_progress: i === 5 ? null : {total:100, metadata:100, analyzed:100, harmonic:{total:100,ready:i ? 100 : 84}},
+      }));
+      window.libraryUpdate({tab:"libraries",query:"",ack:0,location:null,selected:null,scroll:0,
+        grid:true,cols,first:0,total:rows.length,rows,crumbs:["Libraries"],libraryNames:{drive:"Logic"}});
+    }, cols);
+    await expect(page.locator(".stripe").first().locator(".entry")).toHaveCount(cols);
+    await expect(page.locator(".entry")).toHaveCount(6);
+    for (const card of await page.locator(".entry").all()) {
+      const box = await card.boundingBox();
+      const title = await card.locator(".title").boundingBox();
+      const detail = await card.locator(".index-status, .summary").boundingBox();
+      expect(title.y + title.height).toBeLessThanOrEqual(detail.y + 1);
+      expect(detail.y + detail.height).toBeLessThanOrEqual(box.y + box.height);
+      expect(title.x + title.width).toBeLessThanOrEqual(box.x + box.width);
+      expect(box.height).toBe(86);
+    }
+    await page.screenshot({path:test.info().outputPath("cards-"+width+".png")});
+  }
+  await page.getByRole("checkbox").first().click();
+  await page.locator(".main").nth(1).click();
+  expect(await page.evaluate(() => window.requests.filter(m => ["include","folder"].includes(m.op)).map(m=>m.op))).toEqual(["include","folder"]);
+});

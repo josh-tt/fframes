@@ -26,7 +26,7 @@ mod sample_stage;
 pub(crate) use sample_stage::curve as automation_curve;
 pub(crate) use sample_stage::LaneDrag;
 mod strings_overview;
-use region_display::RegionDisplay;
+use region_display::{RegionDisplay, RegionPalette};
 mod project_media;
 mod project_menu;
 pub(crate) mod transport_buttons;
@@ -593,7 +593,7 @@ impl Studio {
             );
         }
         if !arrangement.tracks.is_empty() {
-            // Tracks paints the Regions lanes continuously. Keep a single set of placements.
+            // Tracks and Regions share placements and cached waveform paths.
             self.views.insert(
                 1,
                 LaneView {
@@ -1499,6 +1499,8 @@ fn toolbar_buttons(
     top: f32,
     native: bool,
 ) -> impl Iterator<Item = (Control, &'static str, Rect)> {
+    #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
+    use crate::projects::{MenuAction::Preview, PreviewMode};
     use ViewportAction::*;
     const INLINE: &[ToolbarItem] = &[
         (Control::History(Direction::Undo), "Undo", 50.),
@@ -1529,6 +1531,12 @@ fn toolbar_buttons(
         (Control::Zoom(PanEarlier), "Pan ‹", 54.),
         (Control::Zoom(PanLater), "Pan ›", 54.),
         (Control::Zoom(Reset), "Reset", 54.),
+        #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
+        (Control::ProjectAction(Preview(PreviewMode::Picture)), "Picture", 65.),
+        #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
+        (Control::ProjectAction(Preview(PreviewMode::Strings)), "Strings", 65.),
+        #[cfg(all(feature = "audio", not(any(target_os = "macos", windows))))]
+        (Control::ProjectAction(Preview(PreviewMode::Rings)), "Rings", 55.),
         #[cfg(not(any(target_os = "macos", windows)))]
         (Control::ToggleArrangeOverview, "Show Overview", 108.),
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -2300,12 +2308,17 @@ impl StudioLayout {
                 QUIET,
                 false,
             );
-            let continuous = model.view().kind == TimelineViewMode::Tracks;
-            if continuous {
-                ui.fill(
+            let view = model.view().kind;
+            if view == TimelineViewMode::Tracks {
+                region_display::draw_track(
+                    ui,
                     Rect::from_ltrb(x, track.top, x + lane_width - 3., track.bottom),
-                    AUDIO,
+                    true,
+                    &lane.clips,
+                    |clip| at(clip.frames.start)..at(clip.frames.end),
+                    model.state.track_waveform_display_normalized,
                 );
+                continue;
             }
             for clip in &lane.clips {
                 let r = Rect::from_ltrb(
@@ -2314,23 +2327,14 @@ impl StudioLayout {
                     x + lane_width - 3.,
                     at(clip.frames.end),
                 );
-                if !continuous {
-                    let fill = if model.view().kind == TimelineViewMode::Regions {
-                        region_display::region_fill(
-                            clip.region
-                                .as_ref()
-                                .is_some_and(|r| model.selection.contains(&r.id)),
-                        )
-                    } else {
-                        AUDIO
-                    };
-                    ui.round(r, fill, 4.);
-                }
-                if let Some(region) = clip
-                    .region
-                    .as_ref()
-                    .filter(|_| model.view().kind == TimelineViewMode::Regions)
-                {
+                let selected = view == TimelineViewMode::Regions
+                    && clip
+                        .region
+                        .as_ref()
+                        .is_some_and(|r| model.selection.contains(&r.id));
+                let palette = RegionPalette::for_view(view, selected);
+                ui.round(r, palette.map_or(AUDIO, |p| p.fill), 4.);
+                if let (Some(region), Some(palette)) = (&clip.region, palette) {
                     canvas.save();
                     canvas.translate((r.right, r.top));
                     canvas.rotate(90., None);
@@ -2339,13 +2343,11 @@ impl StudioLayout {
                         Rect::from_wh(r.height(), r.width()),
                         clip,
                         model.state.track_waveform_display_normalized,
-                        model.selection.contains(&region.id),
+                        palette,
                     );
                     canvas.restore();
-                    region_display::region_outline(ui, r, model.selection.contains(&region.id));
-                    if model.selection.contains(&region.id)
-                        && let Some(visible) = visible_part(r, track)
-                    {
+                    palette.draw_outline(ui, r);
+                    if selected && let Some(visible) = visible_part(r, track) {
                         region.mix.readout(ui, r, visible, true);
                     }
                 } else if let Some(waveform) = &clip.waveform {
@@ -2356,7 +2358,7 @@ impl StudioLayout {
                     waveform.draw(canvas, model.state.track_waveform_display_normalized);
                     canvas.restore();
                 }
-                if !continuous && r.width() >= 55. && r.height() >= 17. {
+                if r.width() >= 55. && r.height() >= 17. {
                     let label = Rect::from_ltrb(r.left + 5., r.top, r.right - 3., r.bottom);
                     ui.clipped_text(&clip.name, label, r.top + 13., 11., TEXT, false);
                 }
@@ -3137,6 +3139,23 @@ impl StudioLayout {
                 if model.state.track_waveform_display_normalized =>
             {
                 Active
+            }
+            Control::ProjectAction(crate::projects::MenuAction::Preview(mode)) => {
+                use crate::projects::PreviewMode;
+                let current = if !model.state.mix_visualizer {
+                    PreviewMode::Picture
+                } else if model.state.string_style {
+                    PreviewMode::Strings
+                } else {
+                    PreviewMode::Rings
+                };
+                if model.workspace.is_none() || model.file_menu || self.sample_editor_expanded {
+                    Disabled
+                } else if mode == current {
+                    Active
+                } else {
+                    Normal
+                }
             }
             Control::ToggleHarmony if model.state.harmonic_visible => Active,
             Control::ToggleArrangeOverview if model.state.overview_visible => Active,
@@ -5091,12 +5110,18 @@ impl StudioLayout {
             }
             canvas.save();
             canvas.clip_rect(track, None, false);
-            let continuous = model.view().kind == TimelineViewMode::Tracks;
-            if continuous {
-                ui.fill(
+            let view = model.view().kind;
+            if view == TimelineViewMode::Tracks {
+                region_display::draw_track(
+                    ui,
                     Rect::from_ltrb(track.left, top, track.right, top + height - 3.),
-                    Color::from_rgb(138, 194, 168),
+                    false,
+                    &lane.clips,
+                    |clip| self.clip_bounds(clip, model, 0.),
+                    model.state.track_waveform_display_normalized,
                 );
+                canvas.restore();
+                continue;
             }
             let shifted = model.drag_tracks != 0 && model.view().kind == TimelineViewMode::Regions;
             let is_selected = |c: &Clip| {
@@ -5152,26 +5177,15 @@ impl StudioLayout {
                 if r.right <= track.left || r.left >= track.right {
                     continue;
                 }
-                if !continuous {
-                    ui.round(
-                        r,
-                        if model.view().kind == TimelineViewMode::Regions {
-                            region_display::region_fill(selected)
-                        } else if selected {
-                            ORANGE
-                        } else if model.view().kind != TimelineViewMode::PackedLanes {
-                            Color::from_rgb(138, 194, 168)
-                        } else {
-                            AUDIO
-                        },
-                        4.,
-                    );
-                }
-                let display = clip
-                    .region
-                    .as_ref()
-                    .filter(|_| model.view().kind == TimelineViewMode::Regions);
-                if let Some(region) = display {
+                let palette = RegionPalette::for_view(view, selected);
+                let fill = match palette {
+                    Some(p) => p.fill,
+                    None if selected => ORANGE,
+                    None if view == TimelineViewMode::PackedLanes => AUDIO,
+                    None => Color::from_rgb(138, 194, 168),
+                };
+                ui.round(r, fill, 4.);
+                if let (Some(region), Some(palette)) = (&clip.region, palette) {
                     if selected && model.trim_left.is_some() {
                         let original = self.clip_bounds(clip, model, 0.);
                         canvas.save();
@@ -5181,7 +5195,7 @@ impl StudioLayout {
                             Rect::from_ltrb(original.start, r.top, original.end, r.bottom),
                             clip,
                             model.state.track_waveform_display_normalized,
-                            selected,
+                            palette,
                         );
                         canvas.restore();
                     } else {
@@ -5190,11 +5204,14 @@ impl StudioLayout {
                             r,
                             clip,
                             model.state.track_waveform_display_normalized,
-                            selected,
+                            palette,
                         );
                     }
-                    region_display::region_outline(ui, r, selected);
-                    if selected && let Some(visible) = visible_part(r, track) {
+                    palette.draw_outline(ui, r);
+                    if view == TimelineViewMode::Regions
+                        && selected
+                        && let Some(visible) = visible_part(r, track)
+                    {
                         region.mix.readout(ui, r, visible, false);
                     }
                 } else if let Some(waveform) = &clip.waveform {
@@ -5204,7 +5221,7 @@ impl StudioLayout {
                     waveform.draw(canvas, model.state.track_waveform_display_normalized);
                     canvas.restore();
                 }
-                if !continuous && r.width() > 20. {
+                if r.width() > 20. {
                     let label = Rect::from_ltrb(r.left + 5., r.top, r.right - 2., r.bottom);
                     ui.clipped_text(&clip.name, label, r.top + 13., 11., TEXT, true);
                 }
@@ -5437,6 +5454,25 @@ mod tests {
             drag_seconds: 0.,
             drag_tracks: 0,
             timeline_revision: 0,
+        }
+    }
+
+    #[test]
+    fn preview_menu_checks_only_the_visible_mode() {
+        use crate::projects::{MenuAction::Preview, PreviewMode::*, Workspace};
+        let mut m = studio();
+        let dir = tempfile::tempdir().unwrap();
+        m.workspace = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            Workspace::new(dir.path().into()).unwrap(),
+        )));
+        let ui = StudioLayout::new(1200., 720., 3, 1.6).unwrap();
+        for mode in [Strings, Rings, Picture] {
+            m.state.mix_visualizer = mode != Picture;
+            m.state.string_style = mode == Strings;
+            for option in [Picture, Strings, Rings] {
+                let control = Control::ProjectAction(Preview(option));
+                assert_eq!(ui.text_button_state(control, &m) == TextButtonState::Active, mode == option);
+            }
         }
     }
 

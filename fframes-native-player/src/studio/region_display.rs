@@ -10,29 +10,91 @@ pub(super) struct RegionDisplay {
     curve: fframes::FadeCurve,
 }
 
-pub(super) fn region_fill(selected: bool) -> Color {
-    if selected {
-        Color::from_rgb(87, 49, 28)
-    } else {
-        Color::from_rgb(39, 61, 48)
+#[derive(Clone, Copy)]
+pub(super) struct RegionPalette {
+    pub(super) fill: Color,
+    outline: Color,
+    waveform: Color,
+}
+
+impl RegionPalette {
+    pub(super) fn for_view(view: TimelineViewMode, selected: bool) -> Option<Self> {
+        match view {
+            TimelineViewMode::Tracks => Some(Self {
+                fill: Color::from_rgb(48, 53, 60),
+                outline: Color::from_rgb(94, 103, 115),
+                waveform: Color::from_rgb(171, 184, 198),
+            }),
+            TimelineViewMode::Regions if selected => Some(Self {
+                fill: Color::from_rgb(87, 49, 28),
+                outline: ORANGE,
+                waveform: Color::from_rgb(255, 161, 88),
+            }),
+            TimelineViewMode::Regions => Some(Self {
+                fill: Color::from_rgb(39, 61, 48),
+                outline: Color::from_rgb(91, 140, 110),
+                waveform: Color::from_rgb(133, 203, 155),
+            }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn draw_outline(self, ui: &Ink<'_>, r: Rect) {
+        if r.is_empty() {
+            return;
+        }
+        let width = r.width().min(r.height()).min(1.);
+        let mut paint = Ink::paint(self.outline);
+        paint
+            .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
+            .set_stroke_width(width)
+            .set_anti_alias(true);
+        let inner = r.with_inset((width / 2., width / 2.));
+        ui.canvas.draw_round_rect(inner, 3.5, 3.5, &paint);
     }
 }
-pub(super) fn region_outline(ui: &Ink<'_>, r: Rect, selected: bool) {
-    if r.is_empty() {
-        return;
-    }
-    let width = r.width().min(r.height()).min(1.);
-    let mut paint = Ink::paint(if selected {
-        ORANGE
+
+// One surface per lane, including silence. Only the waveform uses clip bounds.
+pub(super) fn draw_track(
+    ui: &Ink<'_>,
+    lane: Rect,
+    portrait: bool,
+    clips: &[Clip],
+    bounds: impl Fn(&Clip) -> Range<f32>,
+    normalized: bool,
+) {
+    let palette = RegionPalette::for_view(TimelineViewMode::Tracks, false).unwrap();
+    let c = ui.canvas;
+    ui.round(lane, palette.fill, 4.);
+    c.save();
+    c.clip_rrect(RRect::new_rect_xy(lane, 4., 4.), None, true);
+    let (start, end, height) = if portrait {
+        c.translate((lane.right, 0.));
+        c.rotate(90., None);
+        (lane.top, lane.bottom, lane.width())
     } else {
-        Color::from_rgb(91, 140, 110)
-    });
-    paint
-        .set_style(fframes_skia_renderer::skia_safe::PaintStyle::Stroke)
-        .set_stroke_width(width)
-        .set_anti_alias(true);
-    let inner = r.with_inset((width / 2., width / 2.));
-    ui.canvas.draw_round_rect(inner, 3.5, 3.5, &paint);
+        c.translate((0., lane.top));
+        (lane.left, lane.right, lane.height())
+    };
+    for clip in clips {
+        let x = bounds(clip);
+        if x.end <= start || x.start >= end || x.is_empty() {
+            continue;
+        }
+        let mix = clip
+            .region
+            .as_ref()
+            .map_or_else(RegionDisplay::default, |r| r.mix);
+        mix.draw_waveform(
+            ui,
+            Rect::from_ltrb(x.start, 0., x.end, height),
+            clip,
+            normalized,
+            palette,
+        );
+    }
+    c.restore();
+    palette.draw_outline(ui, lane);
 }
 
 impl RegionDisplay {
@@ -78,14 +140,15 @@ impl RegionDisplay {
         path.line_to((1., 0.)).close();
         Some(path.detach())
     }
-    // Coordinates run left to right in playback time, also for portrait's rotated canvas.
-    pub(super) fn draw(self, ui: &Ink<'_>, r: Rect, clip: &Clip, normalized: bool, selected: bool) {
-        if r.width() <= 0. || r.height() < 3. {
-            return;
-        }
+    fn draw_waveform(
+        self,
+        ui: &Ink<'_>,
+        r: Rect,
+        clip: &Clip,
+        normalized: bool,
+        palette: RegionPalette,
+    ) {
         let c = ui.canvas;
-        c.save();
-        c.clip_rrect(RRect::new_rect_xy(r, 3., 3.), None, true);
         if let Some(w) = &clip.waveform {
             let level = 10f32.powf(self.gain / 20.) * if normalized { 1. } else { w.peak };
             c.save();
@@ -96,16 +159,27 @@ impl RegionDisplay {
                 .as_ref()
                 .and_then(|v| v.faded_shape.as_ref())
                 .unwrap_or(&w.shape);
-            c.draw_path(
-                shape,
-                &Ink::paint(if selected {
-                    Color::from_rgb(255, 161, 88)
-                } else {
-                    Color::from_rgb(133, 203, 155)
-                }),
-            );
+            c.draw_path(shape, &Ink::paint(palette.waveform));
             c.restore();
         }
+    }
+
+    // Coordinates run left to right in playback time, also for portrait's rotated canvas.
+    pub(super) fn draw(
+        self,
+        ui: &Ink<'_>,
+        r: Rect,
+        clip: &Clip,
+        normalized: bool,
+        palette: RegionPalette,
+    ) {
+        if r.width() <= 0. || r.height() < 3. {
+            return;
+        }
+        let c = ui.canvas;
+        c.save();
+        c.clip_rrect(RRect::new_rect_xy(r, 3., 3.), None, true);
+        self.draw_waveform(ui, r, clip, normalized, palette);
         // Trace just the fades. Subdivide each interval separately so short fades
         // keep their exact endpoints even on a long region.
         let mut cuts = [0., self.attack.min(1.), (1. - self.release).max(0.), 1.];
@@ -198,6 +272,56 @@ impl RegionDisplay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tracks_keep_a_neutral_palette_for_the_regions_selection() {
+        use TimelineViewMode::{Regions, Tracks};
+
+        let colors = |view, selected| {
+            let p = RegionPalette::for_view(view, selected).unwrap();
+            (p.fill, p.outline, p.waveform)
+        };
+        assert_eq!(colors(Tracks, true), colors(Tracks, false));
+        assert_ne!(colors(Tracks, false), colors(Regions, false));
+        assert_eq!(colors(Regions, true).1, ORANGE);
+        assert!(RegionPalette::for_view(TimelineViewMode::PackedLanes, false).is_none());
+    }
+
+    #[test]
+    fn tracks_have_one_outline_across_clips_and_silence() {
+        let controls = Controls::new();
+        let clips = [10..30, 60..85].map(|frames| Clip {
+            frames,
+            region: None,
+            waveform: None,
+            name: "Clip".into(),
+        });
+        for portrait in [false, true] {
+            let (w, h) = if portrait { (24, 100) } else { (100, 24) };
+            let info = ImageInfo::new_n32_premul((w, h), None);
+            let mut s = surfaces::raster(&info, None, None).unwrap();
+            s.canvas().clear(Color::TRANSPARENT);
+            draw_track(
+                &Ink::new(s.canvas(), &controls),
+                Rect::from_wh(w as f32, h as f32),
+                portrait,
+                &clips,
+                |c| c.frames.start as f32..c.frames.end as f32,
+                false,
+            );
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            assert!(s.read_pixels(&info, &mut buf, w as usize * 4, (0, 0)));
+            let pixel = |t: usize| {
+                let (x, y) = if portrait { (12, t) } else { (t, 12) };
+                let i = (y * w as usize + x) * 4;
+                &buf[i..i + 4]
+            };
+            assert_eq!(pixel(45)[3], 255);
+            assert_ne!(pixel(0), pixel(45));
+            assert_ne!(pixel(99), pixel(45));
+            assert!((2..98).all(|t| pixel(t) == pixel(45)));
+        }
+    }
+
     #[test]
     fn readouts_fit_in_both_bottom_corners_or_stay_hidden() {
         let controls = Controls::new();

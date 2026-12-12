@@ -214,11 +214,16 @@ impl StudioLayout {
     }
     // Fixed header shared by both layouts. Only the entries / pool menu scroll.
     pub(super) const LIBRARY_ROWS_TOP: f32 = 150.;
+    // Keep the native scroll and hit-test geometry in sync with the web panel.
+    pub(crate) fn library_grid_columns(panel_width: f32) -> usize {
+        if panel_width >= 344. { 2 } else { 1 }
+    }
+
     fn library_geometry(&self, b: &Browser) -> (usize, f32, f32) {
         let width = self.media_panel().map_or(176., |p| p.width());
         let grid = b.layout == LibraryLayout::Grid;
         let cols = if grid {
-            ((width - 12.) / 135.).floor().max(1.) as usize
+            Self::library_grid_columns(width)
         } else {
             1
         };

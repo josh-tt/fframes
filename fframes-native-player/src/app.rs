@@ -4590,7 +4590,7 @@ impl ApplicationHandler<PlayerEvent> for App<'_, '_> {
                     self.toolbar_action(c);
                 } else if let Some(action) = self
                     .native_menu
-                    .as_ref()
+                    .as_mut()
                     .and_then(|m| m.arrange_action(&id))
                 {
                     self.activate_native_arrange_action(action);

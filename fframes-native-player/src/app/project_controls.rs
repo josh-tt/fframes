@@ -1827,21 +1827,17 @@ impl App<'_, '_> {
                     editor: tab == "editor" && s.selection.is_empty(),
                 })
             }
-            VisualizerStyle => Some(C::SetMixVisualizer {
-                enabled: true,
-                style: Some(
-                    if self.config.studio.state.string_style {
-                        "rings"
-                    } else {
-                        "strings"
-                    }
-                    .into(),
-                ),
-            }),
-            MixVisualizer => Some(C::SetMixVisualizer {
-                style: None,
-                enabled: !self.config.studio.state.mix_visualizer,
-            }),
+            Preview(mode) => {
+                use crate::projects::PreviewMode;
+                Some(C::SetMixVisualizer {
+                    enabled: mode != PreviewMode::Picture,
+                    style: match mode {
+                        PreviewMode::Picture => None,
+                        PreviewMode::Strings => Some("strings".into()),
+                        PreviewMode::Rings => Some("rings".into()),
+                    },
+                })
+            }
             ProcessView("analyze" | "matches" | "listen") => {
                 let w = host.lock().unwrap();
                 let b = w.browser.as_ref().unwrap();

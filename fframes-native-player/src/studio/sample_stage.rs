@@ -349,9 +349,6 @@ impl Studio {
 }
 
 impl StudioLayout {
-    pub(crate) fn stage_tab_strip(&self) -> Rect {
-        Rect::from_xywh(self.stage.left, self.stage.top, self.stage.width(), 35.)
-    }
     pub(super) fn lower_editor_panel(&self) -> Rect {
         if self.sample_editor_expanded {
             return Rect::from_ltrb(
@@ -414,11 +411,6 @@ impl StudioLayout {
         panel
     }
 
-    pub(crate) fn stage_content(&self) -> Rect {
-        let mut content = self.stage;
-        content.top = self.stage_tab_strip().bottom.min(content.bottom);
-        content
-    }
     pub(crate) fn plugin_chain_panel(&self) -> Option<Rect> {
         let stage = self.sample_editor_content();
         if !cfg!(any(target_os = "macos", windows)) || stage.width() < 215. || stage.height() < 155.

@@ -709,6 +709,13 @@ impl Workspace {
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviewMode {
+    Picture,
+    Strings,
+    Rings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuAction {
     TimelineSetting(&'static str, &'static str),
     SongLibraries,
@@ -775,13 +782,12 @@ pub(crate) enum MenuAction {
     StopListen,
     InheritSongPool,
     ClearLibraryPool,
-    MixVisualizer,
+    Preview(PreviewMode),
     HarmonyStage,
     ExpandSampleStage,
     CloseSampleStage,
     SampleStage,
     RegionStage,
-    VisualizerStyle,
     EditorTab,
     ProjectEditor,
     LibraryEditor(usize),

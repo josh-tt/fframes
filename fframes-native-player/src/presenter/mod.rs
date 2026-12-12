@@ -206,7 +206,6 @@ impl Presenter {
                 frame.map(usvgr::Tree::size),
                 window,
                 view,
-                model.workspace.is_some(),
                 strings,
                 studio,
                 pixel_scale,
@@ -296,7 +295,6 @@ fn preview_rect(
     video: Option<fframes::usvgr::Size>,
     window: Rect,
     view: Option<&StudioLayout>,
-    has_tabs: bool,
     strings: bool,
     studio: f32,
     pixel_scale: f32,
@@ -318,11 +316,7 @@ fn preview_rect(
     let Some(ui) = view else {
         return Some(focus);
     };
-    let stage = if has_tabs {
-        ui.stage_content()
-    } else {
-        ui.stage
-    };
+    let stage = ui.stage;
     let viewport = Rect::from_ltrb(
         stage.left * pixel_scale,
         stage.top * pixel_scale,
@@ -635,12 +629,12 @@ mod string_selection_tests {
         for height in [360., 120.] {
             ui.stage.bottom = height;
             let rect = |strings| {
-                preview_rect(Some(video), window, Some(&ui), true, strings, 1., 2.).unwrap()
+                preview_rect(Some(video), window, Some(&ui), strings, 1., 2.).unwrap()
             };
             let area = rect(true);
             assert_eq!(
                 area,
-                Rect::from_ltrb(420., ui.stage_content().top * 2., 2240., height * 2.)
+                Rect::from_ltrb(420., 0., 2240., height * 2.)
             );
             assert!(rect(false).width() < area.width());
         }

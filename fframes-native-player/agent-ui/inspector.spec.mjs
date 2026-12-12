@@ -210,6 +210,7 @@ test("Region Effects stays independent and adding an effect keeps the picker in 
     .locator('[data-slot="card"]')
     .filter({ has: button("Region") });
   await expect(region.getByRole("button").last()).toHaveText("Sample Editor");
+  await expect(button("Region Effects")).toContainText("None");
   await button("Region").click();
   await expect(button("Add effect")).toBeVisible();
   await button("Region Effects").click();
@@ -230,6 +231,7 @@ test("Region Effects stays independent and adding an effect keeps the picker in 
   );
   await page.evaluate(s => window.inspectorUpdate(s), state);
   await expect(button("1. Compressor")).toBeVisible();
+  await expect(button("Region Effects")).not.toContainText("None");
   await expect(picker).toBeFocused();
   expect((await picker.boundingBox()).y).toBeCloseTo(before.y, 0);
   await picker.click();
@@ -238,4 +240,61 @@ test("Region Effects stays independent and adding an effect keeps the picker in 
       window.events.filter(e => e.op === "property").map(e => e.index)
     )
   ).toEqual([8, 10]);
+});
+
+test("collapsed Fades shows the active edges, curve and exact times", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 220, height: 720 });
+  const fades = page.getByRole("button", { name: "Fades", exact: true });
+  const line = fades.locator("polyline");
+  async function update(start, end, curve = "EqualPower") {
+    await page.evaluate(s => window.inspectorUpdate(s), {
+      ...fixture,
+      region: {
+        ...fixture.region,
+        rows: [
+          { label: "Fade in s", value: start, action: "input" },
+          { label: "Fade out s", value: end, action: "input" },
+          { label: "Fade curve", value: curve, action: "button" },
+        ],
+      },
+    });
+  }
+  await update("0", "0");
+  await expect(fades).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await update("1", "0");
+  await expect(line).toHaveAttribute("points", /^0,14\.00 .*64,2\.00$/);
+  await update("0", "0.006");
+  await expect(line).toHaveAttribute("points", /^0,2\.00 .*64,14\.00$/);
+  const curves = new Set();
+  for (const [index, curve] of [
+    "Linear",
+    "EqualPower",
+    "SCurve",
+    "Exponential",
+  ].entries()) {
+    await update("1", "0.006", curve);
+    await expect(fades).toHaveAccessibleDescription(
+      "Fade in 1 s, Fade out 0.006 s"
+    );
+    await expect(line).toHaveAttribute(
+      "points",
+      /^0,14\.00 .*32,2\.00 .*64,14\.00$/
+    );
+    await expect
+      .poll(async () => {
+        curves.add(await line.getAttribute("points"));
+        return curves.size;
+      })
+      .toBe(index + 1);
+  }
+  await fades.click();
+  await expect(line).toHaveCount(0);
+  await fades.click();
+  await expect(line).toBeVisible();
+  await update("Mixed", "0");
+  await expect(fades).toContainText("Mixed");
+  await expect(line).toHaveCount(0);
 });

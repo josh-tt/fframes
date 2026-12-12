@@ -354,31 +354,6 @@ impl StudioLayout {
                     ));
                 }
             }
-            if !self.sample_editor_expanded && cfg!(feature = "audio") && self.stage.width() > 210.
-            {
-                out.push((
-                    MixVisualizer,
-                    if m.state.mix_visualizer {
-                        "Show Picture"
-                    } else {
-                        "Mix Visualizer"
-                    }
-                    .into(),
-                    Rect::from_xywh(self.stage.right - 110., self.stage.top + 4., 104., 26.),
-                ));
-                if m.state.mix_visualizer {
-                    out.push((
-                        VisualizerStyle,
-                        if m.state.string_style {
-                            "Rings"
-                        } else {
-                            "Strings"
-                        }
-                        .into(),
-                        Rect::from_xywh(self.stage.right - 181., self.stage.top + 4., 67., 26.),
-                    ));
-                }
-            }
             #[cfg(not(any(target_os = "macos", windows)))]
             out.push((
                 Menu,
@@ -654,14 +629,6 @@ impl StudioLayout {
             {
                 self.draw_libraries(ui, m, b, workspace.auditioning.is_some(), hovered);
             }
-        }
-        if !m.file_menu {
-            let strip = self.stage_tab_strip();
-            ui.fill(strip, SURFACE);
-            ui.fill(
-                Rect::from_xywh(strip.left, strip.bottom - 1., strip.width(), 1.),
-                LINE,
-            );
         }
         if !m.file_menu && (self.harmonic_height > 0. || self.sample_editor_expanded) {
             let strip = self.lower_editor_strip();

@@ -13,7 +13,7 @@ The local preview work began at upstream commit `356429f`. The native player use
 | Feature | Behavior |
 | --- | --- |
 | Regions | Displays the project's scheduled regions and waveform slices on fixed instrument lanes. |
-| Tracks | Shows the sample arrangement as one continuous waveform strip per instrument. Silence has an empty waveform, and region boundaries are hidden. It uses the same placements as Regions. |
+| Tracks | Shows one continuous, neutral outlined block per track. The waveform follows the audio and fades, leaving silence clear inside the block. Click anywhere on the strip to seek. Switch to Regions to edit. |
 | Stems | Displays each named stem's placements on a fixed lane. |
 | Lanes | The packed lanes view draws each clip in the first available row. Clips from different tracks can share a row when their times do not overlap. This is the default for a project without custom lanes. |
 | View selection | The upper-right buttons and V switch views during playback. |
@@ -302,7 +302,7 @@ Click the track name in Regions or Tracks to select that track and replace the r
 
 ### Live mix visualizer
 
-Songs open with the **Strings** visualizer above Arrange. **Show Overview** restores the project picture and **Mix Visualizer** brings back the visualizer. Choose **Rings** for the master mix display. Bass expands the rings, mids bend them, and highs add ripples. Two first-order filters at 180 Hz and 2.5 kHz split the stereo output into three approximate bands. The player measures their RMS level per device buffer, with a 120 ms release. It taps the playing song after master processing and before separate sample auditions. The drawing uses a cached Skia shader on the active presenter, including its CPU fallback. This session-only view leaves the project and video export unchanged.
+Songs open with the **Strings** visualizer above Arrange. On macOS and Windows, choose **View → Preview → Picture, Strings or Rings**. The checkmark identifies the active preview. Other platforms expose these choices in the Arrange toolbar. The preview fills the space above Arrange without a separate toolbar. **Picture** restores the project picture. Choose **Rings** for the master mix display. Bass expands the rings, mids bend them, and highs add ripples. Two first-order filters at 180 Hz and 2.5 kHz split the stereo output into three approximate bands. The player measures their RMS level per device buffer, with a 120 ms release. It taps the playing song after master processing and before separate sample auditions. The drawing uses a cached Skia shader on the active presenter, including its CPU fallback. This session-only view leaves the project and video export unchanged.
 
 Use `set-mix-visualizer true|false` on a live session and read `get-session-state.mix_visualizer` for the mode, current low/mid/high levels, and whether the presenter is GPU-backed.
 

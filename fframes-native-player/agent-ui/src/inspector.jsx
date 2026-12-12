@@ -224,9 +224,70 @@ const groupByLabel = new Map(
   )
 );
 
+// Match FadeCurve::gain. Reserve enough space to see even a short de-click fade.
+function fadePreview(start, end, curve) {
+  if (start === "Mixed" || end === "Mixed") return "Mixed";
+  const a = Number(start) || 0,
+    b = Number(end) || 0;
+  if (!a && !b) return null;
+  if (curve === "Mixed") return "Mixed";
+  const width = seconds => (seconds ? 15 + (12 * seconds) / Math.max(a, b) : 0);
+  const left = width(a),
+    right = width(b);
+  function gain(t) {
+    switch (curve) {
+      case "EqualPower":
+        return Math.sin((t * Math.PI) / 2);
+      case "SCurve":
+        return (1 - Math.cos(t * Math.PI)) / 2;
+      case "Exponential":
+        return t ? 10 ** (3 * (t - 1)) : 0;
+      default:
+        return t;
+    }
+  }
+  const points = Array.from({ length: 65 }, (_, x) => {
+    const t = x < left ? x / left : x > 64 - right ? (64 - x) / right : 1;
+    return x + "," + (14 - 12 * gain(t)).toFixed(2);
+  }).join(" ");
+  const description = [
+    a && "Fade in " + start + " s",
+    b && "Fade out " + end + " s",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return {
+    description,
+    graphic: (
+      <svg className="fade-preview" viewBox="-1 0 66 16" aria-hidden="true">
+        <title>{description}</title>
+        <polygon
+          points={"0,14 " + points + " 64,14"}
+          fill="currentColor"
+          fillOpacity=".16"
+        />
+        <polyline
+          points={points}
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+      </svg>
+    ),
+  };
+}
+
 function groupSummary(name, fields) {
   const get = key => fields.find(f => f.label === key)?.value;
   switch (name) {
+    case "Fades":
+      return fadePreview(
+        get("Fade in s"),
+        get("Fade out s"),
+        get("Fade curve")
+      );
     case "Playback":
       return get("Playback");
     case "Placement":
@@ -331,15 +392,18 @@ function Disclosure({
   onChange,
   locked,
 }) {
+  const detail = name === "Fades" && open ? null : summary;
+  const description = detail?.description ?? detail;
   return (
     <Collapsible open={open} onOpenChange={onChange}>
       <CollapsibleTrigger
         className="disclosure"
         aria-label={name}
+        aria-description={description}
         data-inspector={control}
       >
         <strong>{name}</strong>
-        <span title={summary}>{summary}</span>
+        <span title={description}>{detail?.graphic ?? detail}</span>
         {locked && <LockKeyhole aria-label="Locked" />}
         <ChevronRight aria-hidden="true" />
       </CollapsibleTrigger>
@@ -565,6 +629,7 @@ function Inspector({ s, sections, setSections }) {
             <Disclosure
               name="Region Effects"
               control="Region Effects"
+              summary={effects.length ? undefined : "None"}
               locked={r.locked}
               {...disclosure("Region Effects", true)}
             >

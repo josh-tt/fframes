@@ -163,15 +163,6 @@ nav[aria-label="Sample pool"] button:nth-child(2) {
   width: 12px;
   height: 12px;
 }
-.grid .main {
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-}
-.grid [data-slot="item-content"] {
-  flex: 0 1 auto;
-  max-width: 100%;
-}
 #root {
   gap: 0;
   padding: 10px 8px 4px;
@@ -546,3 +537,75 @@ header {
 .index-heading:has(button) {grid-template-columns:minmax(0,1fr) minmax(0,max-content) auto;}
 
 .index-global-note { padding: 3px 8px; color: var(--muted-foreground); font-size: 11px; }
+
+
+/* The virtualizer reserves 94px per row, including the gutter. */
+.library-cards {
+  column-gap: 8px;
+  padding: 4px;
+}
+.library-cards .entry {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 10px;
+}
+.library-cards .entry:hover,
+.library-cards .entry:focus-within {
+  background: var(--muted);
+  border-color: var(--input);
+}
+.library-cards .entry.selected {
+  background: color-mix(in srgb, var(--foreground) 7%, var(--card));
+  border-color: var(--ring);
+}
+.library-cards .main {
+  display: grid;
+  grid-template-rows: 20px 38px;
+  align-content: start;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: inherit;
+}
+.library-cards .entry .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--foreground);
+}
+.library-cards .icon svg {
+  width: 18px;
+  height: 18px;
+}
+.library-cards [data-slot="item-content"] {
+  display: block;
+  align-self: start;
+  width: 100%;
+}
+.library-cards .title {
+  font-weight: 550;
+  line-height: 19px;
+}
+.library-cards .summary,
+.library-cards .index-status {
+  line-height: 18px;
+  text-align: left;
+  max-width: none;
+}
+.library-cards .index-status {
+  position: absolute;
+  bottom: 9px;
+  left: 11px;
+  right: 11px;
+  width: fit-content;
+  max-width: calc(100% - 22px);
+}
+.library-cards .entry [data-slot="item-actions"] {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}

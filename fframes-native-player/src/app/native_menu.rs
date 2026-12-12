@@ -189,9 +189,9 @@ impl NativeMenu {
         arrange::sync(&mut self.arrange_items, layout, model, cycle);
     }
 
-    pub(super) fn arrange_action(&self, id: &muda::MenuId) -> Option<arrange::Action> {
-        arrange::action(&self.arrange_items, id)
-            .or_else(|| arrange::action(&self.arrange_popup, id))
+    pub(super) fn arrange_action(&mut self, id: &muda::MenuId) -> Option<arrange::Action> {
+        arrange::action(&mut self.arrange_items, id)
+            .or_else(|| arrange::action(&mut self.arrange_popup, id))
     }
 
     pub(super) fn sync_agent(&self) {
