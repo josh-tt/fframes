@@ -7,10 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +192,7 @@ impl Workspace {
                 &serde_json::to_vec(&next).unwrap(),
             )?;
             *self.catalog.holds.write().unwrap() = next.clone();
+            self.dispatch_scans();
             let (mut sem, mut harmony) = (false, false);
             for l in &self.catalog.libraries {
                 let resumed = |g| old.held(&l.id, g) && !next.held(&l.id, g);
@@ -223,16 +221,6 @@ impl Workspace {
         Ok(self.indexing_status())
     }
 }
-#[derive(Debug, Default)]
-pub(super) struct Scans {
-    pub paused: Arc<AtomicBool>,
-    pub cancelled: Arc<AtomicBool>,
-}
-impl Drop for Scans {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-    }
-}
 pub(super) fn wait(paused: &AtomicBool, stop: &AtomicBool) -> bool {
     while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
         std::thread::sleep(std::time::Duration::from_millis(40));
@@ -251,7 +239,7 @@ impl Workspace {
                     .and_then(|t| t.get(""))
                     .and_then(|f| f.active_source.clone())
             };
-            working.insert(id.clone(),json!({"discovery":self.pending.contains_key(id)&&!scopes.held(id,Group::Catalog),
+            working.insert(id.clone(),json!({"discovery":self.pending.get(id).is_some_and(|job| job.running()),
                 "catalog":self.metadata.active_file(id,""),"analysis":self.analysis.active_file(id,""),
                 "semantic":file(&self.semantic.folders.lock().unwrap()),"harmonic":file(&self.harmonic.progress.lock().unwrap()),"tags":file(&self.derived.progress.lock().unwrap())}));
         }
@@ -284,24 +272,13 @@ impl Workspace {
         let mut refill_metadata = false;
         if old.catalog != next.catalog {
             if next.catalog == Mode::Stopped {
-                self.scans = Scans::default();
                 for key in self.pending.keys() {
                     self.scan_status
                         .insert(key.clone(), json!({"state":"stopped"}));
                 }
                 self.pending.clear();
             }
-            self.scans
-                .paused
-                .store(next.catalog == Mode::Paused, Ordering::Release);
-            for key in self.pending.keys() {
-                self.scan_status.entry(key.clone()).or_default()["state"] =
-                    json!(if next.catalog == Mode::Paused {
-                        "paused"
-                    } else {
-                        "scanning"
-                    });
-            }
+            self.dispatch_scans();
             refill_metadata = self.metadata.suspend(next.catalog);
         }
         let refill_analysis = old.analysis != next.analysis && self.analysis.suspend(next.analysis);
@@ -411,6 +388,71 @@ mod tests {
             .unwrap();
         assert_eq!(w.indexing_status()["scopes"]["global"], false);
     }
+    #[test]
+    fn refresh_all_serializes_walks_and_preserves_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = Workspace::new(dir.path().join("profile")).unwrap();
+        let [a, b, c, d] = ["first", "offline", "third", "fourth"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            w.register_library(&path).unwrap()
+        });
+        std::fs::remove_dir(dir.path().join("offline")).unwrap();
+        std::fs::create_dir(dir.path().join("third/new")).unwrap();
+        w.scoped_indexing(Some(&a), Group::All, Operation::Pause)
+            .unwrap();
+        w.scoped_indexing(Some(&c), Group::Analysis, Operation::Pause)
+            .unwrap();
+        w.scoped_indexing(Some(&d), Group::Catalog, Operation::Pause)
+            .unwrap();
+        w.scoped_indexing(None, Group::All, Operation::Pause)
+            .unwrap();
+        w.refresh_all_libraries().unwrap();
+        w.refresh_all_libraries().unwrap();
+        assert_eq!(w.pending.len(), 4);
+        assert!(w.pending.values().all(|job| !job.running()));
+        w.scoped_indexing(None, Group::All, Operation::Resume)
+            .unwrap();
+        assert_eq!(w.scan_status[&a]["state"], "paused");
+        assert_eq!(w.scan_status[&b]["state"], "scanning");
+        assert_eq!(w.scan_status[&c]["state"], "queued");
+        assert_eq!(w.scan_status[&d]["state"], "paused");
+        w.refresh_library(&c).unwrap();
+        let drain = |w: &mut Workspace| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while w.pending.values().any(|job| job.running()) {
+                assert!(std::time::Instant::now() < end);
+                assert_eq!(w.pending.values().filter(|job| job.running()).count(), 1);
+                w.finish_scans();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        drain(&mut w);
+        assert_eq!(w.scan_status[&b]["state"], "failed");
+        assert_eq!(w.scan_status[&c]["state"], "ready");
+        assert!(
+            w.catalog
+                .get(&c)
+                .unwrap()
+                .folders
+                .contains(&"new".to_string())
+        );
+        assert!(w.catalog.held(&c, Group::Analysis));
+        w.scoped_indexing(Some(&a), Group::All, Operation::Resume)
+            .unwrap();
+        w.scoped_indexing(Some(&d), Group::Catalog, Operation::Resume)
+            .unwrap();
+        w.scoped_indexing(Some(&a), Group::All, Operation::Pause)
+            .unwrap();
+        assert_eq!(w.scan_status[&d]["state"], "scanning");
+        drain(&mut w);
+        assert_eq!(w.pending.len(), 1);
+        w.scoped_indexing(Some(&a), Group::All, Operation::Resume)
+            .unwrap();
+        drain(&mut w);
+        assert!(w.pending.is_empty());
+    }
+
     #[test]
     fn stop_discards_an_unpublished_scan() {
         let dir = tempfile::tempdir().unwrap();

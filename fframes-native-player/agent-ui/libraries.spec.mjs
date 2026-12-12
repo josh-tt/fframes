@@ -605,3 +605,28 @@ test("long library breadcrumbs reserve one line for the current folder and count
     expect(count.x+count.width).toBeLessThanOrEqual(width);
   }
 });
+
+test("footer refresh stays beside pause and resume and deduplicates pending discovery", async ({page})=>{
+  await page.goto(pathToFileURL(resolve("libraries.html")).href);
+  await page.setViewportSize({width:280,height:700});
+  await page.evaluate(()=>{
+    window.ipc={postMessage:raw=>window.lastMessage=JSON.parse(raw)};
+    window.updateScan=(state,held)=>window.libraryUpdate({tab:"libraries",cols:1,first:0,total:1,
+      rows:[{name:"Pack",source:{library:"pack",path:""},membership:"none"}],libraryNames:{pack:"Pack"},
+      scopes:{libraries:{pack:held?["all"]:[]}},scans:{pack:{state}},
+      stageReports:{pack:[{name:"Audio analysis",mode:"analysis",status:held?"Paused":"Running",total:100,ready:10}]},
+      query:"",scroll:0,crumbs:["Libraries"]});
+    window.updateScan("ready",false);
+  });
+  const refresh=page.getByRole("button",{name:"Refresh library · Pack"});
+  await expect(page.getByRole("button",{name:"Pause library · Pack"})).toBeVisible();
+  await refresh.click();
+  expect(await page.evaluate(()=>window.lastMessage)).toEqual({op:"refresh-library",library:"pack"});
+  for(const state of ["queued","scanning","paused"]){
+    await page.evaluate(state=>window.updateScan(state,state==="paused"),state);
+    await expect(refresh).toBeDisabled();
+  }
+  await expect(page.getByRole("button",{name:"Resume library · Pack"})).toBeVisible();
+  await page.evaluate(()=>window.updateScan("ready",true));
+  await expect(refresh).toBeEnabled();
+});

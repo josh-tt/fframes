@@ -77,7 +77,7 @@ Each command belongs to one domain according to what it controls. Domain does no
 | `list-libraries` | `list_libraries` | `list_libraries` | Available | Registered roots by ID and name with scan, metadata and analysis progress. No absolute root paths. |
 | `relocate-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
 | `remove-library` | — | `request_library_action` | Partial | Edit requests the native picker, review or confirmation. Only the user can complete the dialog. |
-| `refresh-library` | — | `refresh_library` | Available | Explicit Edit request starts the same registered-library rescan as the UI. Read progress with list_libraries. No pool or project edits. |
+| `refresh-library` | — | `refresh_library` | Available | Explicit Edit request queues the same registered-library rescan as the UI. Reports scanning, queued or paused. Read progress with list_libraries. No pool or project edits. |
 | `get-library-browser` | `get_library_browser` | `get_library_browser` | Partial | Current tab, location, layout and pool target. Browsing grants no access to out-of-pool file details. |
 | `navigate-library-folder` | — | — | Keep out | Keep browser layout, focus and navigation in the host. Folder discovery is available without moving the UI. |
 | `set-pool-folder-included` | — | `set_pool_folder_included` | Available | Stage native subtree inclusion and exclusion rules. A satisfied request preserves inheritance. Including a folder checks its availability and preserves other approved folders even when offline. |

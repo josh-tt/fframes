@@ -48,6 +48,10 @@ impl Workspace {
             "Offline"
         } else if root && scan["state"] == "scanning" {
             if shared { "Paused" } else { "Running" }
+        } else if root && scan["state"] == "queued" {
+            "Queued"
+        } else if root && scan["state"] == "paused" {
+            "Paused"
         } else if root && scan["state"] == "failed" {
             "Failed"
         } else {

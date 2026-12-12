@@ -96,7 +96,7 @@ pub struct Workspace {
     analysis: file_metadata::FileCache,
     render_analysis: Option<render_analysis::Cache>,
     pub(crate) indexing: index_control::Controls,
-    scans: index_control::Scans,
+    scan_slot: Arc<std::sync::Mutex<()>>,
     pub pending: library::Pending,
     pub(crate) library_dialog: Option<LibraryDialog>,
     pub(crate) library_dialog_status: Value,
@@ -274,7 +274,7 @@ impl Workspace {
         };
         let mut workspace = Self {
             indexing,
-            scans: Default::default(),
+            scan_slot: Default::default(),
             enrichment: if index_libraries {
                 Arc::new(metadata_sources::Store::load(&prefs)?)
             } else {
@@ -394,7 +394,7 @@ impl Workspace {
             || self.processing.busy()
             || self.corpus.busy()
             || self.detail.busy()
-            || (self.indexing.catalog == index_control::Mode::Enabled && !self.pending.is_empty())
+            || self.pending.values().any(|job| job.running())
             || self.metadata.polling()
             || self.analysis.polling()
     }
@@ -735,6 +735,7 @@ pub(crate) enum MenuAction {
     HeaderLibraryIncluded(usize, usize, bool),
     LibraryRegister,
     LibraryRefresh,
+    LibraryRefreshAll,
     LibraryLocate,
     LibraryRemove,
     LibraryMetadataSource,

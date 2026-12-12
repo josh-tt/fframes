@@ -30,7 +30,7 @@ export function folderStages(row, view) {
     ? {total:p.total, ready:0, cached_only:true} : null);
   const scan = row.source.path ? null : view.scans?.[id];
   return [
-    {name:"File discovery",status:row.library_offline ? "Offline" : scan?.state==="paused" ? "Paused" : scan?.state==="stopped" ? "Stopped" : scan?.state==="scanning" ? "Running" : scan?.state==="failed" ? "Failed" : "Catalog available",
+    {name:"File discovery",status:row.library_offline ? "Offline" : scan?.state==="paused" ? "Paused" : scan?.state==="stopped" ? "Stopped" : scan?.state==="queued" ? "Queued" : scan?.state==="scanning" ? "Running" : scan?.state==="failed" ? "Failed" : "Catalog available",
       error:scan?.error, note:scan?.state==="scanning" ? "Scanning the library. The file count is not known yet." : undefined},
     make("Metadata","catalog",base("metadata",p.metadata),true,p.metadata_error),
     make("Audio analysis","analysis",base("analysis",p.analyzed),true,p.analysis_error),
@@ -117,6 +117,7 @@ export function FolderDetails({stages,onEnable,control,local=[],library,root=tru
           {progress && (!enable || s.ready>0) && <small title={progress}>{failures ? counts : progress}</small>}
           {(short || (canControl && s.mode!=="catalog")) && <small className="index-detail" title={details.join("\n")}>{short}</small>}
 
+          {!s.mode && status==="Paused" && local.includes("catalog") && <Button size="xs" variant="outline" onClick={()=>control("catalog",true)}>Resume discovery and metadata</Button>}
           {canControl && <Button size="xs" variant="outline" aria-label={verb+" "+stageLabel+" · "+library} onClick={()=>control(s.mode,paused)}>{verb}</Button>}
           {enable && <Button size="xs" variant="outline" aria-label={"Enable "+s.name+" for this library"} onClick={()=>onEnable(enable)}>Enable for library</Button>}
           {retry && <>

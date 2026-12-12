@@ -491,6 +491,8 @@ Semantic indexing uses the same low-priority file scheduling as signal analysis.
 
 New libraries start with discovery, metadata, audio analysis, whole-file CLAP embeddings, Harmony and acoustic tags enabled. Global holds still apply, and models must be installed before model-based analysis runs. Existing library choices survive refresh. Hit embeddings, experimental predictions and user-trained models remain separate options.
 
+Use **Refresh library** in the footer to check the entire named library for file changes, even while analysis is pending. **Libraries → Refresh All Libraries** queues all registered roots. Discovery walks one root at a time and skips paused requests until resumed. Repeated requests for a pending root share the same job. An unavailable drive keeps its previous catalog. Enabled analysis stages process changes in the background under their existing pause settings.
+
 The sticky footer shows saved coverage for the named library or folder. The pause buttons there apply to the named library, including when viewing a subfolder. **Pause library** holds all its stages. The button on a stage holds just that stage. Discovery and metadata share the catalog control. **Enable** on a disabled Harmony row enables Harmony for that library.
 
 The Libraries header has one global pause/resume. Resuming globally preserves every local pause. Resuming a library also preserves its individual stage pauses. A file already in progress may finish. Completed files remain searchable and completed stages stay up to date when paused.

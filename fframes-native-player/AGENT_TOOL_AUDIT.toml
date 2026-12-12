@@ -365,7 +365,7 @@ edit = { tool = "request_library_action", args = { action = "remove", library_id
 name = "refresh-library"
 domain = "library"
 disposition = "Available"
-note = "Explicit Edit request starts the same registered-library rescan as the UI. Read progress with list_libraries. No pool or project edits."
+note = "Explicit Edit request queues the same registered-library rescan as the UI. Reports scanning, queued or paused. Read progress with list_libraries. No pool or project edits."
 edit = { tool = "refresh_library", args = { library_id = "pack" } }
 
 [[command]]

@@ -390,8 +390,10 @@ impl MediaDraft {
         self.bound_workspace()?
             .request_library_action(action, library, source)
     }
-    pub fn refresh_library(&self, id: &str) -> Result<String> {
-        self.bound_workspace()?.refresh_library(id)
+    pub fn refresh_library(&self, id: &str) -> Result<Value> {
+        let mut w = self.bound_workspace()?;
+        let key = w.refresh_library(id)?;
+        Ok(json!({"library_id":key,"state":w.scan_status[&key]["state"]}))
     }
     pub fn library_status(&self) -> Result<Value> {
         let w = self.bound_workspace()?;

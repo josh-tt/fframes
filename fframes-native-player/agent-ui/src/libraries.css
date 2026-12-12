@@ -574,7 +574,8 @@ details[open] > .index-heading svg:first-child {transform:rotate(90deg);}
 
 .index-divider::before {border-radius:0;}
 
-.index-footer header > button {margin-left:auto;flex:none;}
+.index-footer header > strong {flex:1;}
+.index-footer header > button {flex:none;}
 
 
 .index-global-note { padding: 3px 8px; color: var(--muted-foreground); font-size: 11px; }

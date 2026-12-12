@@ -3076,6 +3076,11 @@ impl App<'_, '_> {
                     }
                 })
             }
+            LibraryRefreshAll => {
+                self.region_save_error = host.lock().unwrap().refresh_all_libraries().err();
+                self.needs_redraw = true;
+                return;
+            }
             LibraryRefresh => host
                 .lock()
                 .unwrap()

@@ -230,8 +230,7 @@ impl Draft {
         if name == "refresh_library" {
             let m = self.media.as_ref().ok_or("Open a project")?;
             let id = a["library_id"].as_str().ok_or("Missing library ID")?;
-            let key = m.refresh_library(id)?;
-            return Ok(Some(json!({"library_id":key,"state":"scanning"})));
+            return m.refresh_library(id).map(Some);
         }
         if name == "set_track_roll_state" {
             let tracks = serde_json::from_value::<Vec<String>>(a["track_ids"].clone())

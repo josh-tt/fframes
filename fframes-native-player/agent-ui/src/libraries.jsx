@@ -172,7 +172,7 @@ function Libraries({ s }) {
   const same = (a,b) => a?.library === b?.library && a?.path === b?.path;
   // Discovery runs before the catalog can publish a browsable folder.
   const registering = Object.entries(s.scans ?? {}).filter(([id, scan]) =>
-    !Object.hasOwn(s.libraryNames ?? {}, id) && ["scanning", "paused", "failed"].includes(scan.state)
+    !Object.hasOwn(s.libraryNames ?? {}, id) && ["scanning", "queued", "paused", "failed"].includes(scan.state)
   );
   const entryCount = s.total + (!s.location && !s.query ? registering.length : 0);
   const visibleFolders = s.rows.filter(r => r.membership != null);
@@ -392,10 +392,12 @@ function Libraries({ s }) {
   const libraryId=pinnedRow?.source.library, libraryName=s.libraryNames?.[libraryId] ?? libraryId;
   const local=s.scopes?.libraries?.[libraryId] ?? [], libraryHeld=local.includes("all");
   const pinnedStages=pinnedRow ? folderStages(pinnedRow,s) : [];
-  const refresh = !libraryHeld && scanComplete(pinnedStages);
-  const canPause = pinnedStages.some(stage=>["Running","Queued","Pending","Remaining"].includes(stage.status));
-  const libraryAction=refresh ? "Refresh library" : libraryHeld ? "Resume library" : "Pause library";
-  const LibraryIcon=refresh ? RefreshCw : libraryHeld ? Play : Pause;
+  const scanState=s.scans?.[libraryId]?.state;
+  const requested=["scanning","queued","paused"].includes(scanState);
+  const refreshLabel="Refresh library · "+libraryName;
+  const canPause = scanState==="scanning" || scanState==="queued" || pinnedStages.some(stage=>["Running","Queued","Pending","Remaining"].includes(stage.status));
+  const libraryAction=libraryHeld ? "Resume library" : "Pause library";
+  const LibraryIcon=libraryHeld ? Play : Pause;
   const control=(group,paused)=>send("index-control",{library:libraryId,group,operation:paused?"resume":"pause"});
   const globalAction=s.scopes?.global?"Resume all indexing":"Pause all indexing";
   return (
@@ -478,7 +480,7 @@ function Libraries({ s }) {
             <div key={id} title={scan.error || scan.root}>
               <Folder size={16} />
               <strong>{scan.root?.split(/[\\/]/).filter(Boolean).at(-1) || id}</strong>
-              <span>{scan.state === "failed" ? "Scan failed" : scan.state === "paused" ? "Scan paused" : "Discovering files…"}</span>
+              <span>{scan.state === "failed" ? "Scan failed" : scan.state === "paused" ? "Scan paused" : scan.state === "queued" ? "Queued" : "Discovering files…"}</span>
             </div>
           ))}
         </div>
@@ -515,10 +517,15 @@ function Libraries({ s }) {
       <footer id="library-index-footer" className="index-footer" aria-label="Library indexing">
         <FooterDivider/>
         <header><strong title={pinnedRow?.name}>{pinnedRow?.source.path ? (libraryName+" / "+pinnedRow.name) : (pinnedRow?.name ?? "Library folders")}</strong>
-          {pinnedRow && (refresh || libraryHeld || canPause) && <Button size="icon-xs" variant="ghost" title={libraryAction+" · "+libraryName}
+          {pinnedRow && (libraryHeld || canPause) && <Button size="icon-xs" variant="ghost" title={libraryAction+" · "+libraryName}
             aria-label={libraryAction+" · "+libraryName}
-            onClick={()=>refresh ? send("refresh-library",{library:libraryId}) : control("all",libraryHeld)}>
+            onClick={()=>control("all",libraryHeld)}>
             <LibraryIcon/>
+          </Button>}
+          {pinnedRow && <Button size="icon-xs" variant="ghost" aria-label={refreshLabel}
+            title={requested ? "Refresh "+scanState+" · "+libraryName : refreshLabel}
+            disabled={requested} onClick={()=>send("refresh-library",{library:libraryId})}>
+            <RefreshCw/>
           </Button>}
         </header>
         {pinnedRow ? <FolderDetails stages={pinnedStages} library={libraryName} root={!pinnedRow.source.path} local={local} control={control}

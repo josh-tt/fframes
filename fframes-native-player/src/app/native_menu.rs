@@ -74,6 +74,7 @@ impl NativeMenu {
             true,
             LibraryRegister,
         );
+        add(&libraries, "Refresh All Libraries", true, LibraryRefreshAll);
         add(&libraries, "Song Libraries…", open, SongLibraries);
         add(
             &libraries,

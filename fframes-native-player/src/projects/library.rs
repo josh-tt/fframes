@@ -314,18 +314,37 @@ type Index = (
     Vec<String>,
     BTreeMap<String, super::file_metadata::FileStamp>,
 );
-pub type Pending =
-    std::collections::BTreeMap<String, (PathBuf, std::thread::JoinHandle<Result<Index>>)>;
+pub type Pending = BTreeMap<String, ScanJob>;
+
+#[derive(Debug)]
+pub struct ScanJob {
+    root: PathBuf,
+    queued: std::time::Instant,
+    worker: Option<std::thread::JoinHandle<Result<Index>>>,
+    paused: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+}
+impl ScanJob {
+    pub(super) fn running(&self) -> bool {
+        self.worker.is_some() && !self.paused.load(Ordering::Acquire)
+    }
+}
+impl Drop for ScanJob {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
 pub(super) fn scan(root: &Path) -> Result<Index> {
     scan_checked(root, || Ok(()))
 }
-pub(super) fn scan_checked(root: &Path, check: impl Fn() -> Result<()>) -> Result<Index> {
+pub(super) fn scan_checked(root: &Path, mut check: impl FnMut() -> Result<()>) -> Result<Index> {
     let mut stamps = BTreeMap::new();
     let mut folders = vec![];
     let mut midi_folders = BTreeSet::new();
     let mut pending = vec![root.to_owned()];
     let mut files = vec![];
     while let Some(dir) = pending.pop() {
+        check()?;
         for e in fs::read_dir(dir).map_err(|e| e.to_string())? {
             check()?;
             let e = e.map_err(|e| e.to_string())?;
@@ -494,6 +513,7 @@ impl Workspace {
         cat.persist(&self.prefs)?;
         self.catalog = cat.into();
         self.pending.remove(key);
+        self.dispatch_scans();
         self.scan_status.remove(key);
         for b in [
             &mut self.browser,
@@ -529,7 +549,7 @@ impl Workspace {
         if !root.is_dir() {
             return Err("Choose a folder".into());
         }
-        if let Some((id, _)) = self.pending.iter().find(|(_, v)| v.0 == root) {
+        if let Some((id, _)) = self.pending.iter().find(|(_, v)| v.root == root) {
             return Ok(id.clone());
         }
         let key = self.library_id(&root);
@@ -551,7 +571,7 @@ impl Workspace {
             || self
                 .pending
                 .iter()
-                .any(|(id, (p, _))| id != library && p == &root)
+                .any(|(id, job)| id != library && job.root == root)
         {
             return Err(
                 "That folder is already registered or being scanned as another library".into(),
@@ -560,8 +580,8 @@ impl Workspace {
         self.queue_scan(library.to_owned(), root)
     }
     fn queue_scan(&mut self, key: String, root: PathBuf) -> Result<String> {
-        if let Some((pending, _)) = self.pending.get(&key) {
-            return if pending == &root {
+        if let Some(job) = self.pending.get(&key) {
+            return if job.root == root {
                 Ok(key)
             } else {
                 Err("A scan of this library is already running. Try again when it finishes.".into())
@@ -572,37 +592,93 @@ impl Workspace {
                 "Folders and metadata indexing is on hold. Resume or start it in Libraries.".into(),
             );
         }
-        let paused = self.scans.paused.clone();
-        let cancelled = self.scans.cancelled.clone();
-        let scopes = self.catalog.holds.clone();
-        let scan_id = key.clone();
-        let worker = root.clone();
-        self.scan_status
-            .insert(key.clone(), json!({"state":"scanning","root":root}));
-        self.pending.insert(
-            key.clone(),
-            (
-                root,
-                std::thread::spawn(move || {
-                    scan_checked(&worker, || {
-                        while scopes
-                            .read()
-                            .unwrap()
-                            .held(&scan_id, super::index_control::Group::Catalog)
-                            && !cancelled.load(std::sync::atomic::Ordering::Relaxed)
-                        {
-                            std::thread::sleep(std::time::Duration::from_millis(40));
-                        }
-                        if super::index_control::wait(&paused, &cancelled) {
-                            Ok(())
-                        } else {
-                            Err("Stopped".into())
-                        }
-                    })
-                }),
-            ),
-        );
+        self.enqueue_scan(key.clone(), root);
+        self.dispatch_scans();
         Ok(key)
+    }
+
+    fn enqueue_scan(&mut self, key: String, root: PathBuf) {
+        self.scan_status
+            .insert(key.clone(), json!({"state":"queued","root":root}));
+        self.pending.insert(
+            key,
+            ScanJob {
+                root,
+                queued: std::time::Instant::now(),
+                worker: None,
+                paused: Arc::new(AtomicBool::new(true)),
+                cancelled: Default::default(),
+            },
+        );
+    }
+
+    pub(crate) fn refresh_all_libraries(&mut self) -> Result<()> {
+        // Let the worker discover offline roots. Never probe every drive on the UI thread.
+        if self.indexing.catalog != super::index_control::Mode::Enabled {
+            return Err("Folders and metadata indexing is on hold.".into());
+        }
+        for l in &self.catalog.clone().libraries {
+            if !self.pending.contains_key(&l.id) {
+                self.enqueue_scan(l.id.clone(), l.root.clone());
+            }
+        }
+        self.dispatch_scans();
+        Ok(())
+    }
+
+    /// Keep an eligible scan running, otherwise pick the oldest unpaused request.
+    pub(super) fn dispatch_scans(&mut self) {
+        use super::index_control::{Group, Mode};
+        let holds = self.catalog.holds.read().unwrap();
+        let held =
+            |key: &str| self.indexing.catalog != Mode::Enabled || holds.held(key, Group::Catalog);
+        let next = self
+            .pending
+            .iter()
+            .filter(|(id, _)| !held(id))
+            .min_by_key(|(_, job)| (!job.running(), job.queued))
+            .map(|(id, _)| id.clone());
+        for (id, job) in &mut self.pending {
+            let run = next.as_ref() == Some(id);
+            job.paused.store(!run, Ordering::Release);
+            self.scan_status.get_mut(id).unwrap()["state"] = json!(if run {
+                "scanning"
+            } else if held(id) {
+                "paused"
+            } else {
+                "queued"
+            });
+        }
+        let Some(job) = next.and_then(|id| self.pending.get_mut(&id)) else {
+            return;
+        };
+        if job.worker.is_some() {
+            return;
+        }
+        let root = job.root.clone();
+        let paused = job.paused.clone();
+        let cancelled = job.cancelled.clone();
+        let slot = self.scan_slot.clone();
+        job.worker = Some(std::thread::spawn(move || {
+            // Release the slot at a pause checkpoint but retain the partial walk.
+            let mut guard = None;
+            scan_checked(&root, || {
+                loop {
+                    if paused.load(Ordering::Acquire) {
+                        guard.take();
+                        super::index_control::wait(&paused, &cancelled);
+                    }
+                    if cancelled.load(Ordering::Acquire) {
+                        return Err("Stopped".into());
+                    }
+                    if guard.is_some() {
+                        return Ok(());
+                    }
+                    // A hold may have changed while another walk released the slot.
+                    guard = Some(slot.lock().unwrap_or_else(|e| e.into_inner()));
+                }
+            })
+        }));
     }
     pub fn library_sample_metadata(&self, s: &Source) -> Result<Value> {
         let l = self.indexed_sample(s)?;
@@ -652,23 +728,25 @@ impl Workspace {
         let done = self
             .pending
             .iter()
-            .filter(|(_, v)| v.1.is_finished())
+            .filter(|(_, job)| {
+                job.running() && job.worker.as_ref().is_some_and(|h| h.is_finished())
+            })
             .map(|(k, _)| k.clone())
             .collect::<Vec<_>>();
-        let done = if self.indexing.catalog == super::index_control::Mode::Paused {
-            vec![]
-        } else {
-            done
-        };
         let catalog_changed = !done.is_empty();
         let updated = catalog_changed;
         for key in done {
-            let (root, h) = self.pending.remove(&key).unwrap();
+            let mut job = self.pending.remove(&key).unwrap();
+            let root = job.root.clone();
+            let h = job.worker.take().unwrap();
             let result = h
                 .join()
                 .unwrap_or_else(|_| Err("Index worker stopped".into()))
                 .and_then(|data| self.publish_library(root.clone(), key.clone(), data));
             self.scan_status.insert(key,json!({"state":if result.is_ok(){"ready"}else{"failed"},"error":result.err(),"root":root}));
+        }
+        if catalog_changed {
+            self.dispatch_scans();
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2);
         let updated = self.analysis.poll(&self.catalog, deadline) || updated;

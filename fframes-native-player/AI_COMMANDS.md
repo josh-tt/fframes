@@ -227,7 +227,7 @@ The Agent uses a private clipboard for the current turn. `select_regions_in_cycl
 | `attach-metadata-source LIBRARY PREVIEW_ID` | Attach that reviewed snapshot to this library on this computer. |
 | `relocate-library LIBRARY_ID NEW_FOLDER` | Reconnect a moved root while retaining library and pool references. |
 | `remove-library LIBRARY_ID` | Forget a local registration without changing project files. |
-| `refresh-library LIBRARY_ID` | Edit chat and the UI start the same live rescan of a registered library. Check completion with `list_libraries`. Refresh leaves project assignments and approvals unchanged. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
+| `refresh-library LIBRARY_ID` | Edit chat and the footer queue the same registered-library rescan. Libraries → Refresh All Libraries queues every registered root. Discovery runs one at a time, skipping held requests until resumed. Check completion with `list_libraries`. Refresh leaves project assignments and approvals unchanged. Keeps the previous index until discovery succeeds, then refreshes new or changed files and retries failures. |
 | `get-library-sample-metadata LIBRARY_ID PATH` | Read cached embedded tags, Broadcast Wave fields and grouped Apple file metadata, container properties, per-file read status and errors, including while offline. PATH is relative to the registered root. |
 | `set-corpus-browser true/false` | Open or leave optional corpus tools in Libraries. Read location and results with get-library-browser. |
 | `show-audio-processing-result JOB` | Open this retained preview in Sample Editor without starting audio, applying it, or moving the playhead. |
